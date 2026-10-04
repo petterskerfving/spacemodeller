@@ -7,6 +7,7 @@ import type {
   Model,
   Violation,
 } from "./api.js";
+import { resolveConnect } from "./connect.js";
 
 function violation(
   code: string,
@@ -137,11 +138,6 @@ export function resolve(model: Model, command: Command): DispatchResult {
     }
 
     case "Connect":
-      return {
-        ok: false,
-        violations: [
-          violation("unsupported-command", "Connect is not implemented yet"),
-        ],
-      };
+      return resolveConnect(model, command);
   }
 }

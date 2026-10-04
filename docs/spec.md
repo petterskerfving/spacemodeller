@@ -155,6 +155,12 @@ Decisions:
 - **Node** is 22 LTS (`.nvmrc`, `engines`).
 - **`Connect` direction.** `from` is the part being placed and `to` is the side already in place. The first `Connect` for an unplaced part places it; later ones on a placed part close a loop and are checked within a tolerance (`mate-loop-inconsistent`).
 - **`ConnectorRef`** is `{ entity, connector, at? }`, where `at` holds integer lattice coordinates `[column, row]`.
+- **A mate makes two connector frames coincide**, in position and yaw. Which way a connector "faces" is encoded in the catalog's frames, so a mirrored part (such as the right side panel, turned 180°) uses mirrored frames on the parts that mate with it. A connector frame is `{ position, yaw }` in the part's local axes; yaw is about the vertical (y) axis, and positive yaw turns +x towards -z.
+- **Lattice connectors.** A connector with a `grid { pitch, columns, rows }` is addressed by `at: [column, row]` with `0 <= column < columns` and `0 <= row < rows`. The connector at `[column, row]` sits at `frame.position + (0, row × pitch, column × pitch)` in the connector's own frame axes, so the offset turns with `frame.yaw`. Rows go up, columns go back.
+- **Placement is derived, not stored.** An entity with an explicit `transform` is anchored. Everything else is placed by walking the mates from the anchored entities; `worldTransform` throws for an entity that is not placed. A mate between unplaced parts is valid (partial knowledge). Mates are stored on both entities. The solver is symmetric: `from` and `to` only say which part the author is placing.
+- **Loop tolerance.** A mate that reaches an already placed part must agree with it within 0.1 mm (1e-4 m) and 1e-6 rad, or the `Connect` is rejected with `mate-loop-inconsistent`.
+- **Connect violations:** `unknown-entity`, `unknown-connector`, `invalid-lattice-coordinate`, `self-mate`, `already-connected`, `mate-loop-inconsistent`. Connector compatibility and one-mate-per-connector are behaviours and come with the behaviour registry, not with `Connect` itself.
+- **Cost.** The solver re-walks the whole mate graph on every `Connect` and every `worldTransform` call. That is fine at phase 1 sizes; caching comes if profiling asks for it.
 - **Rotation** is yaw only for now. Full 3D rotation (quaternion) waits until a domain needs it.
 - **Text projection.** Phase 1 tests assert on substrings, not an exact format: label, part counts per type, shelf heights, and an `Incomplete:` line.
 - **Catalogs are installed by a command.** `InstallCatalog` copies the catalog's types and connector kinds into the model and is logged like any other command, so the model is self-contained and replayable (rule: commands are the only way to change a model). Installing a type id that already exists is a violation; restating an identical connector kind is allowed, a different one is a conflict. The cost is that the catalog sits in the log; referencing it by content hash is a later optimisation.
@@ -162,7 +168,7 @@ Decisions:
 - **Model state** is copied on every accepted command. That is fine at phase 1 sizes; structural sharing comes if profiling asks for it.
 - **Violations** are `{ code, message, entity? }`; a rejected command is not logged.
 
-- **Catalog** is plain JSON-serialisable data, never code: connector kinds with their compatibility rules, and part types with versioned ids, dimensions and envelope, connectors (local frame, kind, optional lattice) and behaviours as `{ type, ...params }` entries. Behaviour implementations stay in the core registry. The exact field shapes are settled when the types and connectors are implemented.
+- **Catalog** is plain JSON-serialisable data, never code: connector kinds with their compatibility rules, and part types with versioned ids, dimensions and envelope, connectors (local frame, kind, optional lattice) and behaviours as `{ type, ...params }` entries. Behaviour implementations stay in the core registry. Connector fields are settled below; behaviour fields come with the behaviour registry.
 
 ## Persistence
 

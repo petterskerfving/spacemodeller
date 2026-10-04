@@ -1,5 +1,5 @@
 // Core API types, agreed in docs/spec.md ("Core API, phase 1").
-// Functions still declared here (worldTransform, billOfMaterials, renderText) have
+// Functions still declared here (billOfMaterials, renderText) have
 // no implementation yet; the story test in packages/storage fails until they exist.
 
 export type EntityId = string;
@@ -40,6 +40,30 @@ export interface CatalogType {
   /** Versioned id, such as "shelf@1". */
   readonly id: TypeRef;
   readonly label?: string;
+  readonly connectors?: readonly ConnectorDef[];
+}
+
+/**
+ * A named connector on a part type. Two connected connectors have coinciding frames,
+ * so the catalog chooses frames (position and yaw, in the part's local axes) to make
+ * parts end up facing the right way.
+ */
+export interface ConnectorDef {
+  readonly name: string;
+  /** Key of a connector kind in the catalog. */
+  readonly kind: string;
+  readonly frame: Transform;
+  /**
+   * Makes this a lattice of connectors addressed by integer `at: [column, row]`
+   * (0 <= column < columns, 0 <= row < rows). The connector at [column, row] sits at
+   * `frame.position + (0, row * pitch, column * pitch)` in the connector's own frame
+   * axes, so the offset turns with `frame.yaw`.
+   */
+  readonly grid?: {
+    readonly pitch: number;
+    readonly columns: number;
+    readonly rows: number;
+  };
 }
 
 export type Command =
@@ -70,6 +94,17 @@ export interface Components {
   instanceOf?: TypeRef;
   /** Logical membership: the entities in this group. */
   members?: readonly EntityId[];
+  /** Mates this entity takes part in, recorded on both sides. */
+  mates?: readonly Mate[];
+}
+
+/** One side's view of a connection between two connectors. */
+export interface Mate {
+  /** This entity's connector. */
+  connector: string;
+  at?: readonly [column: number, row: number];
+  /** The connector on the other side. */
+  other: ConnectorRef;
 }
 
 export interface Entity {

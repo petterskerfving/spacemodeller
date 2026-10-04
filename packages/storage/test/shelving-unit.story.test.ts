@@ -3,8 +3,10 @@
 //
 // Invented system "demo-shelf": 32 mm hole lattice, shelves rest on shelf pins.
 // Lattice: column c is at z = 0.032 * c from the panel front, row r at
-// y = 0.032 * r from the panel bottom. Panels are 0.8 m tall and 0.3 m deep and
-// 0.018 m thick; the interior between panels is 0.6 m.
+// y = 0.032 * r from the panel bottom. Panels are 0.8 m tall, 0.288 m deep (nine
+// pitches) and 0.018 m thick; the interior between panels is 0.6 m. The right panel
+// is the same part turned 180 degrees about its origin, so its front column is at
+// the back of the unit and its pins use the columns the other way round.
 
 import {
   billOfMaterials,
@@ -19,6 +21,7 @@ import { demoShelfCatalog } from "../src/index.js";
 const PITCH = 0.032;
 const PIN_LEDGE = 0.002; // height of a pin's ledge above its hole centre
 const PANEL_THICKNESS = 0.018;
+const PANEL_DEPTH = 0.288;
 const INTERIOR = 0.6;
 const FRONT_COL = 2;
 const BACK_COL = 7;
@@ -40,9 +43,9 @@ function newUnit() {
     type: "CreateEntity",
     id: "panel-right",
     instanceOf: "side-panel@1",
-    // Mirrored so its holes face the interior.
+    // The same part turned half a revolution, so its holes face the interior.
     transform: {
-      position: [INTERIOR + 2 * PANEL_THICKNESS, 0, 0],
+      position: [INTERIOR + 2 * PANEL_THICKNESS, 0, PANEL_DEPTH],
       yaw: Math.PI,
     },
   });
@@ -63,9 +66,10 @@ function addPins(
     ["left", "panel-left", rows.left],
     ["right", "panel-right", rows.right],
   ] as const) {
+    const mirrored = side === "right";
     for (const [pos, col] of [
-      ["front", FRONT_COL],
-      ["back", BACK_COL],
+      ["front", mirrored ? BACK_COL : FRONT_COL],
+      ["back", mirrored ? FRONT_COL : BACK_COL],
     ] as const) {
       const id = `${shelf}-pin-${side}-${pos}`;
       editor.dispatch({ type: "CreateEntity", id, instanceOf: "shelf-pin@1" });

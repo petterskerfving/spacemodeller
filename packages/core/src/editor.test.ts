@@ -236,19 +236,3 @@ describe("command log", () => {
     expect(replayed).toEqual(editor.model);
   });
 });
-
-describe("unimplemented commands", () => {
-  it("rejects Connect until mates exist, without changing anything", () => {
-    const editor = createEditor({ actor: "test" });
-    const before = editor.model;
-    const violations = violationsOf(
-      editor.dispatch({
-        type: "Connect",
-        from: { entity: "a", connector: "x" },
-        to: { entity: "b", connector: "y" },
-      }),
-    );
-    expect(violations.map((v) => v.code)).toEqual(["unsupported-command"]);
-    expect(editor.model).toBe(before);
-  });
-});
