@@ -46,9 +46,23 @@ export interface Model {
   readonly entities: ReadonlyMap<EntityId, unknown>;
 }
 
-/** Data a domain package hands to the core: types, connector kinds, behaviours. Shape not yet decided. */
+/**
+ * Data a domain package hands to the core. Plain JSON-serialisable data, never code:
+ * connector kinds with compatibility rules, and part types with connectors and behaviours.
+ * Only the top level is fixed; the inner shapes are defined with types and connectors.
+ */
 export interface Catalog {
   readonly name: string;
+  readonly connectorKinds: Readonly<
+    Record<string, { readonly matesWith: readonly string[] }>
+  >;
+  readonly types: readonly CatalogType[];
+}
+
+export interface CatalogType {
+  /** Versioned id, such as "shelf@1". */
+  readonly id: TypeRef;
+  readonly label?: string;
 }
 
 export interface Editor {

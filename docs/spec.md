@@ -158,7 +158,7 @@ Decisions:
 - **Text projection.** Phase 1 tests assert on substrings, not an exact format: label, part counts per type, shelf heights, and an `Incomplete:` line.
 - **Violations** are `{ code, message, entity? }`; a rejected command is not logged.
 
-Not yet decided: the shape of a `Catalog`.
+- **Catalog** is plain JSON-serialisable data, never code: connector kinds with their compatibility rules, and part types with versioned ids, dimensions and envelope, connectors (local frame, kind, optional lattice) and behaviours as `{ type, ...params }` entries. Behaviour implementations stay in the core registry. The exact field shapes are settled when the types and connectors are implemented.
 
 ## Persistence
 
@@ -467,5 +467,4 @@ The immediate next step is phase 1: scaffold the monorepo and the `core` package
 - [ ] When an edit splits or merges spaces, which space keeps its identity?
 - [ ] Should native clients embed the core for offline editing, or always rely on the server?
 - [ ] Fastify or Hono for the server?
-- [ ] What is the shape of a catalog (types, connector kinds, behaviours) as data?
 - [ ] When does the model need full 3D rotation instead of yaw?
