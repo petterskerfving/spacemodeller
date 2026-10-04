@@ -139,5 +139,75 @@ export function resolve(model: Model, command: Command): DispatchResult {
 
     case "Connect":
       return resolveConnect(model, command);
+
+    case "AttachBehaviour": {
+      const entity = model.entities.get(command.entity);
+      if (!entity) {
+        return {
+          ok: false,
+          violations: [
+            violation(
+              "unknown-entity",
+              `Entity ${command.entity} does not exist`,
+              command.entity,
+            ),
+          ],
+        };
+      }
+      const others = (entity.components.behaviours ?? []).filter(
+        (b) => b.type !== command.behaviour.type,
+      );
+      return {
+        ok: true,
+        changes: [
+          {
+            kind: "set",
+            entity: command.entity,
+            set: { behaviours: [...others, command.behaviour] },
+          },
+        ],
+      };
+    }
+
+    case "DetachBehaviour": {
+      const entity = model.entities.get(command.entity);
+      if (!entity) {
+        return {
+          ok: false,
+          violations: [
+            violation(
+              "unknown-entity",
+              `Entity ${command.entity} does not exist`,
+              command.entity,
+            ),
+          ],
+        };
+      }
+      const current = entity.components.behaviours ?? [];
+      if (!current.some((b) => b.type === command.behaviour)) {
+        return {
+          ok: false,
+          violations: [
+            violation(
+              "behaviour-not-attached",
+              `${command.entity} has no ${command.behaviour} behaviour attached`,
+              command.entity,
+            ),
+          ],
+        };
+      }
+      return {
+        ok: true,
+        changes: [
+          {
+            kind: "set",
+            entity: command.entity,
+            set: {
+              behaviours: current.filter((b) => b.type !== command.behaviour),
+            },
+          },
+        ],
+      };
+    }
   }
 }

@@ -41,6 +41,42 @@ export interface CatalogType {
   readonly id: TypeRef;
   readonly label?: string;
   readonly connectors?: readonly ConnectorDef[];
+  /**
+   * An axis-aligned box in the part's local axes, spanning [0, size] from the part's
+   * origin. It turns with the part's yaw. Used by behaviours such as no-overlap.
+   */
+  readonly envelope?: { readonly size: Vec3 };
+  /** Behaviours that apply to every instance of this type. */
+  readonly behaviours?: readonly BehaviourSpec[];
+}
+
+/** A behaviour attached as data: its registry key and its parameters. */
+export interface BehaviourSpec {
+  readonly type: string;
+  readonly [param: string]: unknown;
+}
+
+/**
+ * A behaviour implementation, kept in a registry in the core. Implementations must be
+ * pure and deterministic, so a client's preview and the server's verdict agree.
+ */
+export interface Behaviour<P = unknown> {
+  type: string;
+  /** Reads the parameters of an attached spec, or says what is wrong with them. */
+  parse(
+    spec: BehaviourSpec,
+  ): { ok: true; params: P } | { ok: false; error: string };
+  /** Adjusts the command before it is validated, for example snapping a position. */
+  adjust?(command: Command, entity: Entity, model: Model, params: P): Command;
+  /** Violations of the (adjusted) command, judged against the model before it applies. */
+  validate?(
+    command: Command,
+    entity: Entity,
+    model: Model,
+    params: P,
+  ): Violation[];
+  /** Follow-on commands after the command applied; `model` includes its effect. */
+  react?(command: Command, entity: Entity, model: Model, params: P): Command[];
 }
 
 /**
@@ -78,7 +114,10 @@ export type Command =
   /** `from` is the part being placed; `to` is the side already in place. */
   | { type: "Connect"; from: ConnectorRef; to: ConnectorRef }
   /** Makes a catalog's types and connector kinds available to the model. */
-  | { type: "InstallCatalog"; catalog: Catalog };
+  | { type: "InstallCatalog"; catalog: Catalog }
+  /** Attaches a behaviour to an entity, replacing one of the same type (that configures it). */
+  | { type: "AttachBehaviour"; entity: EntityId; behaviour: BehaviourSpec }
+  | { type: "DetachBehaviour"; entity: EntityId; behaviour: string };
 
 export interface Violation {
   code: string;
@@ -96,6 +135,8 @@ export interface Components {
   members?: readonly EntityId[];
   /** Mates this entity takes part in, recorded on both sides. */
   mates?: readonly Mate[];
+  /** Behaviours attached to this entity itself, after those of its type. */
+  behaviours?: readonly BehaviourSpec[];
 }
 
 /** One side's view of a connection between two connectors. */

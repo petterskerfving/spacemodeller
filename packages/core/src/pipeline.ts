@@ -1,0 +1,200 @@
+import type {
+  Behaviour,
+  BehaviourSpec,
+  Change,
+  Command,
+  Entity,
+  Model,
+  Violation,
+} from "./api.js";
+import { resolve } from "./commands.js";
+import { applyChanges } from "./model.js";
+
+export type Registry = ReadonlyMap<string, Behaviour>;
+
+export type Execution =
+  | { ok: true; model: Model; changes: readonly Change[] }
+  | { ok: false; violations: readonly Violation[] };
+
+/** How many reactions may trigger further reactions before a command is rejected. */
+const MAX_REACTION_DEPTH = 16;
+
+interface Attached {
+  behaviour: Behaviour;
+  params: unknown;
+}
+
+function fail(code: string, message: string, entity?: string): Execution {
+  return {
+    ok: false,
+    violations: [
+      entity === undefined ? { code, message } : { code, message, entity },
+    ],
+  };
+}
+
+/** Looks a spec up in the registry and reads its parameters. */
+function attach(
+  registry: Registry,
+  spec: BehaviourSpec,
+  where: string,
+): Attached | Violation {
+  const behaviour = registry.get(spec.type);
+  if (!behaviour) {
+    return {
+      code: "unknown-behaviour",
+      message: `${where}: no behaviour ${spec.type} is registered`,
+    };
+  }
+  const parsed = behaviour.parse(spec);
+  if (!parsed.ok)
+    return { code: "invalid-behaviour", message: `${where}: ${parsed.error}` };
+  return { behaviour, params: parsed.params };
+}
+
+function isViolation(x: Attached | Violation): x is Violation {
+  return "code" in x;
+}
+
+/** The entities a command is about. A created entity is represented by what it will be. */
+function affectedEntities(model: Model, command: Command): Entity[] {
+  const existing = (...ids: string[]) =>
+    ids.flatMap((id) => {
+      const e = model.entities.get(id);
+      return e ? [e] : [];
+    });
+  switch (command.type) {
+    case "CreateEntity":
+      return [
+        model.entities.get(command.id) ?? {
+          id: command.id,
+          components: command.instanceOf
+            ? { instanceOf: command.instanceOf }
+            : {},
+        },
+      ];
+    case "AddToGroup":
+      return existing(command.group, command.member);
+    case "Connect":
+      return existing(command.from.entity, command.to.entity);
+    case "AttachBehaviour":
+    case "DetachBehaviour":
+      return existing(command.entity);
+    case "InstallCatalog":
+      return [];
+  }
+}
+
+/** Behaviours of an entity: those of its type first, then its own. */
+function behavioursOf(
+  model: Model,
+  registry: Registry,
+  entity: Entity,
+): Attached[] | Violation[] {
+  const typeSpecs = entity.components.instanceOf
+    ? (model.types.get(entity.components.instanceOf)?.behaviours ?? [])
+    : [];
+  const specs = [...typeSpecs, ...(entity.components.behaviours ?? [])];
+  const attached = specs.map((spec) => attach(registry, spec, entity.id));
+  const problems = attached.filter(isViolation);
+  return problems.length > 0 ? problems : (attached as Attached[]);
+}
+
+function specProblems(registry: Registry, command: Command): Violation[] {
+  const specs: [string, BehaviourSpec][] =
+    command.type === "InstallCatalog"
+      ? command.catalog.types.flatMap((t) =>
+          (t.behaviours ?? []).map((s): [string, BehaviourSpec] => [t.id, s]),
+        )
+      : command.type === "AttachBehaviour"
+        ? [[command.entity, command.behaviour]]
+        : [];
+  return specs
+    .map(([where, spec]) => attach(registry, spec, where))
+    .filter(isViolation);
+}
+
+function dedupe(violations: Violation[]): Violation[] {
+  const seen = new Set<string>();
+  return violations.filter((v) => {
+    const key = JSON.stringify(v);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/**
+ * The command pipeline on a model, without authorisation or logging (the editor does
+ * those): behaviours adjust the command, it is validated, applied, and behaviours react
+ * with follow-on commands, which go through the same pipeline. Pure; all or nothing.
+ */
+export function execute(
+  model: Model,
+  registry: Registry,
+  command: Command,
+  depth = 0,
+): Execution {
+  if (depth > MAX_REACTION_DEPTH) {
+    return fail(
+      "reaction-depth-exceeded",
+      `Reactions to ${command.type} nest too deeply`,
+    );
+  }
+  const problems = specProblems(registry, command);
+  if (problems.length > 0) return { ok: false, violations: problems };
+
+  const affected = affectedEntities(model, command);
+  const plan: { entity: Entity; attached: Attached[] }[] = [];
+  for (const entity of affected) {
+    const attached = behavioursOf(model, registry, entity);
+    if (attached.some(isViolation))
+      return { ok: false, violations: attached as Violation[] };
+    plan.push({ entity, attached: attached as Attached[] });
+  }
+
+  // Behaviours adjust the command.
+  let adjusted = command;
+  for (const { entity, attached } of plan) {
+    for (const { behaviour, params } of attached) {
+      if (behaviour.adjust)
+        adjusted = behaviour.adjust(adjusted, entity, model, params);
+    }
+  }
+
+  // Validate against the schema first, then against behaviours.
+  const resolved = resolve(model, adjusted);
+  if (!resolved.ok) return resolved;
+  const violations = dedupe(
+    plan.flatMap(({ entity, attached }) =>
+      attached.flatMap(
+        ({ behaviour, params }) =>
+          behaviour.validate?.(adjusted, entity, model, params) ?? [],
+      ),
+    ),
+  );
+  if (violations.length > 0) return { ok: false, violations };
+
+  // Apply.
+  let next = applyChanges(model, resolved.changes);
+  const changes: Change[] = [...resolved.changes];
+
+  // Behaviours react with follow-on commands, run on the new state.
+  for (const { entity, attached } of plan) {
+    const current = next.entities.get(entity.id) ?? entity;
+    for (const { behaviour, params } of attached) {
+      for (const followOn of behaviour.react?.(
+        adjusted,
+        current,
+        next,
+        params,
+      ) ?? []) {
+        const result = execute(next, registry, followOn, depth + 1);
+        if (!result.ok) return result;
+        next = result.model;
+        changes.push(...result.changes);
+      }
+    }
+  }
+  return { ok: true, model: next, changes };
+}

@@ -1,4 +1,11 @@
 export * from "./api.js";
+export {
+  builtInBehaviours,
+  connectorCompatibility,
+  noOverlap,
+  snapToGrid,
+} from "./behaviours/index.js";
 export { createEditor } from "./editor.js";
 export { applyChanges, emptyModel } from "./model.js";
 export { worldTransform } from "./placement.js";
+export { previewCommand } from "./preview.js";
