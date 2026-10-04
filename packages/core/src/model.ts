@@ -1,0 +1,31 @@
+import type { Change, Model } from "./api.js";
+
+export function emptyModel(): Model {
+  return { entities: new Map(), types: new Map(), connectorKinds: new Map() };
+}
+
+/** Applies resolved changes to a model, returning a new one. Used for apply and replay. */
+export function applyChanges(model: Model, changes: readonly Change[]): Model {
+  const entities = new Map(model.entities);
+  const types = new Map(model.types);
+  const connectorKinds = new Map(model.connectorKinds);
+  for (const change of changes) {
+    switch (change.kind) {
+      case "set": {
+        const existing = entities.get(change.entity)?.components ?? {};
+        entities.set(change.entity, {
+          id: change.entity,
+          components: { ...existing, ...change.set },
+        });
+        break;
+      }
+      case "type-added":
+        types.set(change.type.id, change.type);
+        break;
+      case "connector-kind-added":
+        connectorKinds.set(change.name, change.definition);
+        break;
+    }
+  }
+  return { entities, types, connectorKinds };
+}

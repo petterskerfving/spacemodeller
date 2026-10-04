@@ -1,5 +1,6 @@
-// Phase 1 core API: declarations only, agreed in docs/spec.md ("Core API, phase 1").
-// Implementations follow; until then the story test in packages/storage fails.
+// Core API types, agreed in docs/spec.md ("Core API, phase 1").
+// Functions still declared here (worldTransform, billOfMaterials, renderText) have
+// no implementation yet; the story test in packages/storage fails until they exist.
 
 export type EntityId = string;
 /** A type at a version, such as "shelf@1". */
@@ -19,6 +20,28 @@ export interface ConnectorRef {
   at?: readonly [column: number, row: number];
 }
 
+export interface ConnectorKind {
+  /** Connector kinds this kind can be mated with. */
+  readonly matesWith: readonly string[];
+}
+
+/**
+ * Data a domain package hands to the core. Plain JSON-serialisable data, never code:
+ * connector kinds with compatibility rules, and part types with connectors and behaviours.
+ * Only the top level is fixed; the inner shapes are defined with types and connectors.
+ */
+export interface Catalog {
+  readonly name: string;
+  readonly connectorKinds: Readonly<Record<string, ConnectorKind>>;
+  readonly types: readonly CatalogType[];
+}
+
+export interface CatalogType {
+  /** Versioned id, such as "shelf@1". */
+  readonly id: TypeRef;
+  readonly label?: string;
+}
+
 export type Command =
   | {
       type: "CreateEntity";
@@ -29,7 +52,9 @@ export type Command =
     }
   | { type: "AddToGroup"; group: EntityId; member: EntityId }
   /** `from` is the part being placed; `to` is the side already in place. */
-  | { type: "Connect"; from: ConnectorRef; to: ConnectorRef };
+  | { type: "Connect"; from: ConnectorRef; to: ConnectorRef }
+  /** Makes a catalog's types and connector kinds available to the model. */
+  | { type: "InstallCatalog"; catalog: Catalog };
 
 export interface Violation {
   code: string;
@@ -37,44 +62,61 @@ export interface Violation {
   entity?: EntityId;
 }
 
-export type DispatchResult =
-  | { ok: true; changes: readonly unknown[] }
-  | { ok: false; violations: readonly Violation[] };
+/** What an entity is follows from its components. */
+export interface Components {
+  label?: string;
+  transform?: Transform;
+  /** The type this entity is an instance of. */
+  instanceOf?: TypeRef;
+  /** Logical membership: the entities in this group. */
+  members?: readonly EntityId[];
+}
+
+export interface Entity {
+  readonly id: EntityId;
+  readonly components: Readonly<Components>;
+}
 
 /** Read-only, immutable model state. */
 export interface Model {
-  readonly entities: ReadonlyMap<EntityId, unknown>;
+  readonly entities: ReadonlyMap<EntityId, Entity>;
+  readonly types: ReadonlyMap<TypeRef, CatalogType>;
+  readonly connectorKinds: ReadonlyMap<string, ConnectorKind>;
 }
 
 /**
- * Data a domain package hands to the core. Plain JSON-serialisable data, never code:
- * connector kinds with compatibility rules, and part types with connectors and behaviours.
- * Only the top level is fixed; the inner shapes are defined with types and connectors.
+ * A resolved effect of a command. Replay applies changes and never re-runs
+ * behaviour code, so saved designs do not shift when behaviours change.
  */
-export interface Catalog {
-  readonly name: string;
-  readonly connectorKinds: Readonly<
-    Record<string, { readonly matesWith: readonly string[] }>
-  >;
-  readonly types: readonly CatalogType[];
+export type Change =
+  /** Sets components on an entity, creating it if it does not exist. */
+  | { kind: "set"; entity: EntityId; set: Readonly<Components> }
+  | { kind: "type-added"; type: CatalogType }
+  | { kind: "connector-kind-added"; name: string; definition: ConnectorKind };
+
+export interface LogEntry {
+  /** Starts at 1. */
+  seq: number;
+  actor: string;
+  /** The intent as sent. */
+  command: Command;
+  /** The resolved effect. */
+  changes: readonly Change[];
 }
 
-export interface CatalogType {
-  /** Versioned id, such as "shelf@1". */
-  readonly id: TypeRef;
-  readonly label?: string;
-}
+export type DispatchResult =
+  | { ok: true; changes: readonly Change[] }
+  | { ok: false; violations: readonly Violation[] };
 
 export interface Editor {
-  install(catalog: Catalog): void;
+  /** Dispatches an `InstallCatalog` command. */
+  install(catalog: Catalog): DispatchResult;
   dispatch(command: Command): DispatchResult;
   /** Replaced, never mutated: a rejected command leaves it identical. */
   readonly model: Model;
   /** Accepted commands only. */
-  readonly log: readonly Command[];
+  readonly log: readonly LogEntry[];
 }
-
-export declare function createEditor(options: { actor: string }): Editor;
 
 export declare function worldTransform(
   model: Model,

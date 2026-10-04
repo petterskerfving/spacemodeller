@@ -134,14 +134,15 @@ The first slice of the core's public surface, as assumed by the shelving story t
 
 ```ts
 createEditor({ actor }): Editor
-editor.install(catalog)          // types, connector kinds, behaviours from a domain package
+editor.install(catalog)          // dispatches InstallCatalog; returns the same result as dispatch
 editor.dispatch(cmd)             // { ok: true, changes } | { ok: false, violations }
 editor.model                     // immutable; a rejected command leaves it identical
-editor.log                       // accepted commands only
+editor.log                       // accepted commands only: { seq, actor, command, changes }
 
 { type: "CreateEntity", id, label?, instanceOf?, transform? }
 { type: "AddToGroup", group, member }
 { type: "Connect", from: ConnectorRef, to: ConnectorRef }
+{ type: "InstallCatalog", catalog }
 
 worldTransform(model, id)        // { position, yaw }
 billOfMaterials(model)           // { type, count }[], sorted by type id, groups excluded
@@ -156,6 +157,9 @@ Decisions:
 - **`ConnectorRef`** is `{ entity, connector, at? }`, where `at` holds integer lattice coordinates `[column, row]`.
 - **Rotation** is yaw only for now. Full 3D rotation (quaternion) waits until a domain needs it.
 - **Text projection.** Phase 1 tests assert on substrings, not an exact format: label, part counts per type, shelf heights, and an `Incomplete:` line.
+- **Catalogs are installed by a command.** `InstallCatalog` copies the catalog's types and connector kinds into the model and is logged like any other command, so the model is self-contained and replayable (rule: commands are the only way to change a model). Installing a type id that already exists is a violation; restating an identical connector kind is allowed, a different one is a conflict. The cost is that the catalog sits in the log; referencing it by content hash is a later optimisation.
+- **Log entries** carry `seq`, `actor`, the original command and the resolved `changes`. Replay applies `changes` only. Timestamp and application are added with persistence in phase 2.
+- **Model state** is copied on every accepted command. That is fine at phase 1 sizes; structural sharing comes if profiling asks for it.
 - **Violations** are `{ code, message, entity? }`; a rejected command is not logged.
 
 - **Catalog** is plain JSON-serialisable data, never code: connector kinds with their compatibility rules, and part types with versioned ids, dimensions and envelope, connectors (local frame, kind, optional lattice) and behaviours as `{ type, ...params }` entries. Behaviour implementations stay in the core registry. The exact field shapes are settled when the types and connectors are implemented.

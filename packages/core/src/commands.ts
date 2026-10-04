@@ -1,0 +1,147 @@
+import type {
+  Change,
+  Command,
+  Components,
+  DispatchResult,
+  EntityId,
+  Model,
+  Violation,
+} from "./api.js";
+
+function violation(
+  code: string,
+  message: string,
+  entity?: EntityId,
+): Violation {
+  return entity === undefined ? { code, message } : { code, message, entity };
+}
+
+function sameKind(a: readonly string[], b: readonly string[]): boolean {
+  return JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+}
+
+/** Validates a command against a model and resolves it to concrete changes. Pure. */
+export function resolve(model: Model, command: Command): DispatchResult {
+  switch (command.type) {
+    case "CreateEntity": {
+      const violations: Violation[] = [];
+      if (model.entities.has(command.id)) {
+        violations.push(
+          violation(
+            "entity-exists",
+            `Entity ${command.id} already exists`,
+            command.id,
+          ),
+        );
+      }
+      if (
+        command.instanceOf !== undefined &&
+        !model.types.has(command.instanceOf)
+      ) {
+        violations.push(
+          violation(
+            "unknown-type",
+            `Type ${command.instanceOf} is not installed`,
+            command.id,
+          ),
+        );
+      }
+      if (violations.length > 0) return { ok: false, violations };
+
+      const set: Components = {};
+      if (command.label !== undefined) set.label = command.label;
+      if (command.instanceOf !== undefined) set.instanceOf = command.instanceOf;
+      if (command.transform !== undefined) set.transform = command.transform;
+      return { ok: true, changes: [{ kind: "set", entity: command.id, set }] };
+    }
+
+    case "AddToGroup": {
+      const { group, member } = command;
+      const violations: Violation[] = [];
+      const groupEntity = model.entities.get(group);
+      if (!groupEntity) {
+        violations.push(
+          violation("unknown-entity", `Group ${group} does not exist`, group),
+        );
+      }
+      if (!model.entities.has(member)) {
+        violations.push(
+          violation(
+            "unknown-entity",
+            `Member ${member} does not exist`,
+            member,
+          ),
+        );
+      }
+      if (group === member) {
+        violations.push(
+          violation(
+            "member-is-group",
+            `${group} cannot be a member of itself`,
+            member,
+          ),
+        );
+      }
+      const members = groupEntity?.components.members ?? [];
+      if (members.includes(member)) {
+        violations.push(
+          violation(
+            "already-member",
+            `${member} is already in ${group}`,
+            member,
+          ),
+        );
+      }
+      if (violations.length > 0) return { ok: false, violations };
+      return {
+        ok: true,
+        changes: [
+          {
+            kind: "set",
+            entity: group,
+            set: { members: [...members, member] },
+          },
+        ],
+      };
+    }
+
+    case "InstallCatalog": {
+      const { catalog } = command;
+      const violations: Violation[] = [];
+      const changes: Change[] = [];
+      for (const [name, definition] of Object.entries(catalog.connectorKinds)) {
+        const existing = model.connectorKinds.get(name);
+        if (!existing) {
+          changes.push({ kind: "connector-kind-added", name, definition });
+        } else if (!sameKind(existing.matesWith, definition.matesWith)) {
+          violations.push(
+            violation(
+              "connector-kind-conflict",
+              `Connector kind ${name} is already defined differently`,
+            ),
+          );
+        }
+      }
+      const seen = new Set<string>();
+      for (const type of catalog.types) {
+        if (model.types.has(type.id) || seen.has(type.id)) {
+          violations.push(
+            violation("type-exists", `Type ${type.id} is already defined`),
+          );
+        }
+        seen.add(type.id);
+        changes.push({ kind: "type-added", type });
+      }
+      if (violations.length > 0) return { ok: false, violations };
+      return { ok: true, changes };
+    }
+
+    case "Connect":
+      return {
+        ok: false,
+        violations: [
+          violation("unsupported-command", "Connect is not implemented yet"),
+        ],
+      };
+  }
+}
