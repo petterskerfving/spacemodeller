@@ -1,0 +1,17 @@
+{
+  "name": "@space-model/storage",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run --passWithNoTests",
+    "typecheck": "tsc -p tsconfig.json",
+    "test:story": "vitest run --config vitest.story.config.ts"
+  },
+  "dependencies": {
+    "@space-model/core": "workspace:*"
+  }
+}

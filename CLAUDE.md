@@ -1,0 +1,19 @@
+# Space model platform
+
+Monorepo (pnpm workspaces, TypeScript strict, Vitest, Biome, Node 22 LTS).
+Packages: `core`, `storage` (assembly domain), `cli`. More follow per the roadmap.
+
+## Ground rules
+
+1. `docs/spec.md` is the source of truth. When a decision changes, update the spec in the same change.
+2. `core` never imports from a domain package (`storage`, later `architecture`). Dependencies point towards `core` only.
+3. Commands are the only way to change a model. No other code path mutates model state.
+4. Behaviours are pure and deterministic: same inputs, same outputs, no clocks, randomness or I/O.
+5. Every change comes with tests.
+6. Ask before choosing anything the spec does not cover. Do not decide silently; record the answer in the spec.
+
+## Commands
+
+- `pnpm test` runs unit tests in all packages.
+- `pnpm test:story` runs the end-to-end story tests (phase 1 exit criterion; red until the core exists).
+- `pnpm typecheck`, `pnpm lint`, `pnpm format`.

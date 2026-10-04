@@ -1,0 +1,437 @@
+# Space modelling platform — specification v0.1
+
+Oct 4, 2026 · @Petter
+
+## Overview
+
+The platform models physical things at any scale, from a modular storage system to rooms and buildings, in one scale-independent information model. Views are exchangeable projections of that model: a text description, a 2D plan, an interactive 3D scene. People author and change models through a CLI, the web app and later native clients, all of which send the same commands to the same core.
+
+The model accepts partial knowledge as normal. A user can start with one corner of a room or a single shelf, extend it step by step, and connect it to neighbouring rooms or parts later. Behaviours such as snapping or "stay inside the room" attach to entities at runtime and apply no matter which client made the change.
+
+This document captures the design as discussed on 4 October 2026. It is a working specification, not a final one.
+
+## Goals and non-goals
+
+The first versions prove that one generic core can serve several domains, views and clients.
+
+Goals:
+
+- A domain-free core: entities, components, relations, types, connectors, commands, behaviours, projections.
+- One command pipeline that every client uses, with the same validation in browser, server and CLI.
+- Exchangeable projections, starting with text and 3D.
+- Direct manipulation in viewers, such as dragging a part, with live previews.
+- Incremental authoring: incomplete models are valid models.
+- A design that admits authentication, ownership, sharing and groups later without restructuring.
+
+Non-goals for now:
+
+- Full BIM or IFC compliance; IFC is a source of vocabulary only.
+- Real-time multi-user co-editing; server-ordered commands are enough until it is needed.
+- Roofs, stairs and other elements that span storeys.
+- A general constraint solver; tree placement plus loop checks come first.
+- User-scripted behaviours; a built-in registry comes first.
+
+## Requirements
+
+These are the requirements stated so far, numbered for reference.
+
+| ID | Requirement | Roadmap phase |
+| --- | --- | --- |
+| R1 | An information model separate from its visualisations | 1 |
+| R2 | Exchangeable views, including a text representation and a 3D view | 1 (text), 2 (3D) |
+| R3 | A CLI for authoring and updating models | 1 |
+| R4 | Behaviours that attach dynamically to entities | 1 |
+| R5 | Non-physical entities, such as a group of furniture treated as one thing | 1 |
+| R6 | The core works at any scale, down to a modular storage system or a LEGO set | 1 |
+| R7 | Users manipulate the model through viewers, such as dragging a chair in 3D | 3 |
+| R8 | Incremental authoring: start with one room or a corner, extend stepwise, connect to adjacent rooms later | 4 |
+| R9 | Native clients can be added | 6 |
+| R10 | Authenticated users and ownership of models | 5 |
+| R11 | Sharing models between users | 5 |
+| R12 | Groups of users with configurable levels of authorisation | 5 |
+| R13 | Applications that limit what parts of a model can be seen and changed, such as a room planner treating a storage solution as a solitaire | 4 (scopes), 5 (with users) |
+| R14 | Composite objects describe their own changeable properties and operations, so other applications can discover and use them, such as changing door colour from a room planner | 4 |
+| R15 | Replaceable visual assets per purpose, such as real-time and high resolution, with a bounding-box fallback when no asset exists | 2 (fallback), later (asset versions) |
+| R16 | Parts map to purchasable articles; an article can contain several parts placed as separate entities, and packs can contain multiples | Not yet scheduled |
+
+## Architecture
+
+One core package, shared by browser, server and CLI, holds all model logic; clients, storage and domains sit around it.
+
+&#91;embedded content: architecture · clients, API, core, domains\]
+
+Domain packages build on the core and never the other way round. The server re-runs the same core to validate every command a client sends.
+
+## Core information model
+
+An entity is an id with a set of components; what an entity is follows from its components, not from a class hierarchy. The core knows nothing about rooms, walls or shelves.
+
+### Entities and components
+
+Typical components are `Transform`, `Footprint`, `Mesh`, `Label`, `Physical`, `Connectors` and `Behaviours`. A chair has a transform, a mesh and a physical footprint. A furniture group has a transform and no mesh. A fire zone may have only a label and members. Non-physical entities are entities without geometric components, not a special case.
+
+### Three separate hierarchies
+
+Each entity takes part in three independent structures:
+
+| Hierarchy | Question it answers | Cardinality | Example |
+| --- | --- | --- | --- |
+| Spatial containment | Which space or storey is it in? | Exactly one container, optional | A chair is in the kitchen |
+| Transform parenting | What does it move with? | Exactly one parent, optional | A chair moves with the dining set |
+| Logical membership | Which sets does it belong to? | Any number | Fire zone B, items to replace |
+
+They must never be merged into one tree.
+
+### Types and instances
+
+A type is an entity holding shared components and behaviours: a wall type, a shelf model, a LEGO brick. Instances reference a type and may override its values. Changing the type updates every instance. A type can be composite: an assembly saved as a type and placed as an instance, nested to any depth.
+
+### Connectors and mates
+
+A part type declares named connectors. Each has a local frame (position and orientation), a kind such as peg, hole, stud or rail, and compatibility rules. A connection (mate) between two connectors places one part relative to the other and states its freedom: fixed, sliding along an axis, rotating, or snapping to discrete positions. Positions follow from walking the mate graph from an anchored part; loops are checked for consistency within a tolerance.
+
+### Units and precision
+
+Geometry is stored in metres as float64. A part system may define a lattice, such as an 8 mm stud pitch or 32 mm hole spacing. Connectors on a lattice store integer grid coordinates so snapping is exact and loops close without drift.
+
+### Partial knowledge
+
+Incomplete is a computed status, never a validation error: open boundaries, unknown dimensions, unconnected connectors, unplaced frames. Dimensions can record their source: measured, estimated or assumed.
+
+## Commands and behaviours
+
+Every change to a model is a command, and every command passes through one pipeline. Examples: `CreateEntity`, `SetComponent`, `MoveEntity`, `Connect`, `Disconnect`, `AddToGroup`.
+
+The pipeline runs in this order:
+
+1. Authorise the command for the principal (a pass-through until authentication exists).
+2. Let behaviours on affected entities adjust it, for example snapping a position.
+3. Validate it against the schema and against behaviours; collect violations.
+4. Apply it, producing a new model state.
+5. Let behaviours react with follow-on commands, for example moving group members or recomputing a room's area.
+6. Append it to the command log.
+
+The log provides history, undo, audit, assembly instructions and, later, synchronisation between viewers.
+
+### Behaviours
+
+A behaviour attached to an entity is data, such as `{ type: "keep-inside-container", margin: 0.1 }`. Its implementation lives in a registry in the core. Behaviours can therefore be attached, detached and configured at runtime from any client without code changes. Behaviours attached to a type apply to all its instances.
+
+```ts
+interface Behaviour<P> {
+  type: string;
+  adjust?(cmd: Command, e: Entity, m: Model, p: P): Command;
+  validate?(cmd: Command, e: Entity, m: Model, p: P): Violation[];
+  react?(cmd: Command, e: Entity, m: Model, p: P): Command[];
+}
+```
+
+Implementations must be pure and deterministic, so the browser's preview and the server's verdict always agree. Initial candidates: snap to floor, snap to grid, keep inside container, keep corners orthogonal, no overlap, keep openings inside their wall, connector compatibility.
+
+## Persistence
+
+Each design is stored as an append-only log of accepted commands, with periodic snapshots for fast loading. The current state is the result of applying the log in order.
+
+### Log and snapshots
+
+Every accepted command is appended with a sequence number, actor, application and timestamp. A snapshot is written every N commands and on explicit save; loading reads the latest snapshot and applies the commands after it. The same log provides history, undo, audit, assembly instructions and synchronisation between viewers.
+
+### Log the effect, not only the intent
+
+Each entry stores the resolved changes produced after behaviours have adjusted and reacted, as concrete component updates, alongside the original command. Replay applies these stored changes and never re-runs behaviour code. Saved designs therefore do not shift when behaviours are improved later.
+
+### Versioned types, catalogs and schema
+
+Instances reference a type at a version, such as `shelf-unit@3`. A catalog update leaves existing designs unchanged; an application may offer an upgrade that the user accepts as a normal command. Snapshots carry a schema version, and migrations upgrade old snapshots and log entries on load.
+
+### Models referencing models
+
+A storage solution is its own model with its own log, owner and sharing, edited in the storage planner. A room model holds a placed instance that references it, as linked files do in CAD. The reference is either pinned to a version or follows the latest. This makes the solitaire boundary between applications a document boundary as well.
+
+### Versions and alternatives
+
+A named version, such as "sent to customer", is a tag on a log position. Design alternatives are branches from a log position; they are not needed early, but the log allows them without a new storage model.
+
+### Storage layout
+
+| Table | Holds |
+| --- | --- |
+| models | Id, owner, kind, current sequence |
+| commands | Model id, sequence, actor, application, intent and resolved changes as JSONB, timestamp |
+| snapshots | Model id, sequence, schema version, state as JSONB |
+| tags | Model id, sequence, name |
+| model\_references | Referencing model, referenced model, pinned version or latest |
+
+Writes carry the expected sequence number, so concurrent edits fail visibly instead of overwriting each other. Meshes and catalog assets live in object storage, referenced by content hash. The CLI's YAML file is an editable view that compiles to commands, not where a design is stored.
+
+## Projections and interaction
+
+A projection is a function from a read-only model to an output: `project(model, options) → output`. Adding a view never changes the core.
+
+| Projection | Output | Runs in |
+| --- | --- | --- |
+| Text | Indented tree or prose, including what is still missing | Core: CLI, server, browser |
+| 3D scene | Scene graph rendered with three.js; glTF export for native clients | Browser, server for export |
+| 2D plan | SVG with outlines, hatching and door swings | Browser or server |
+| Bill of materials | Parts counted by type | Core |
+| Assembly instructions | Ordered `Connect` steps from the command log, each rendered in 3D | Browser |
+| Exploded view | Parts pushed apart along connector axes | Browser |
+
+Every interactive projection keeps a two-way mapping between entities and view objects, so a picked mesh resolves to an entity id. Incomplete parts are shown as such: open boundaries dashed or faded, open ends and free connectors offered as handles.
+
+### Viewers send intents, not edits
+
+A viewer never mutates the model directly. A drag works like this:
+
+1. On pointer down, the viewer resolves the picked object to an entity.
+2. While dragging, it asks the core for a preview of a hypothetical command; behaviours adjust and validate it, and the viewer draws the result, marking violations. Nothing is committed.
+3. On drop, one command enters the pipeline, is applied optimistically, and is sent to the server, which revalidates it with the same core and confirms or rolls back.
+
+The CLI and native clients produce the same commands, so behaviours apply wherever an edit comes from.
+
+## Assets and representations
+
+Visual assets are presentation, not model: a type defines what an object is, and assets only define how it looks in a given viewer. Replacing an asset never changes a design.
+
+### What the type owns, what assets own
+
+The type owns everything that affects the design: dimensions, envelope, origin and orientation, connectors, and material slots that parameters bind to. It is versioned and pinned in saved designs. Assets are swappable files attached to a type for a purpose; they are not recorded in the model's log.
+
+### Representations by purpose
+
+| Representation | Used by | Typical format |
+| --- | --- | --- |
+| Bounding box | Any 3D viewer; always available, generated from the envelope | None |
+| Proxy | Fast previews, large scenes, mobile | Low-poly glTF |
+| Real-time | Interactive 3D viewer, levels of detail | glTF with compressed textures |
+| High resolution | Photorealistic rendering | USD or high-poly glTF |
+| Plan symbol | 2D plan projection | SVG |
+| Thumbnail | Catalogs, property inspectors | Image |
+
+### Resolution and fallback
+
+A projection asks an asset resolver for the best asset for a type version, a purpose and the viewer's capabilities. The resolver walks a fallback chain, for example high resolution, then real-time, then proxy, then bounding box. A 3D viewer shows the bounding box immediately and swaps in the asset once it has loaded.
+
+### Replacing assets
+
+Each asset has versions and a status such as draft or approved. By default viewers resolve the latest approved version, unlike types, which are pinned. A new armchair asset therefore appears in every existing design without any change to those designs. A viewer may opt in to drafts for review.
+
+When an asset is registered, it is checked against its type: it must fit the envelope within a tolerance and share the type's origin and orientation, so connectors and placement still line up.
+
+### Materials follow parameters
+
+Assets expose named material slots, such as door front or frame. A parameter like door colour binds to a slot, so changing colour needs no new asset, and every representation of the same type responds to the same parameter.
+
+Asset files live in object storage, addressed by content hash, which also makes caching in viewers straightforward.
+
+## Assembly domain: modular storage
+
+Modular storage is the first domain because it exercises the hardest parts of the core with simple, mostly box-shaped geometry: connectors, mates, types, composite types, behaviours, drag interaction, bill of materials and instructions.
+
+The domain defines part types with connectors, connection kinds (fixed, sliding, snapping) and the system's lattice. A catalog of real parts is data loaded into the domain, not code.
+
+Example rules expressed as behaviours on part types:
+
+- A shelf spans exactly one standard width.
+- A rail must be mounted to a wall surface.
+- A bracket has a maximum load.
+- Parts may not overlap.
+
+A subassembly, such as one shelving column, is a non-physical group entity and can be saved as a composite type. Once rooms exist, storage is placed into them by connecting a rail to a wall face, which tests whether the two domains truly share one core.
+
+## Commerce domain: articles and packages
+
+Parts in the model and articles that can be purchased are different things, connected by a mapping. The design is made of parts; what to buy is derived from them.
+
+### Concepts
+
+| Concept | What it is | Example |
+| --- | --- | --- |
+| Part type | What the model places and connects | Side panel, door, hinge, shelf pin |
+| Article | A sellable unit with an article number (SKU) | A wardrobe frame |
+| Article composition | The part types an article contains, with quantities | Frame: 2 side panels, 1 top, 1 base, 16 shelf pins |
+| Package | A physical box an article ships in; one article may need several | Frame ships in 2 packages |
+
+The relationships are many-to-many with quantities. One article contains several parts, a pack contains multiples of the same part, and one part type may be sold in several articles, such as in a set and as a spare part.
+
+### Placing an article
+
+When a user adds an article, it expands into its contained parts as separate entities, each with its own connectors and behaviours, so a door can be hung on a frame on its own. The parts keep a link to the article instance they came from, as a logical membership. Parts included in an article but not placed, such as spare screws, stay on that membership.
+
+### Deriving the shopping list
+
+A shopping list is a projection over the design's bill of materials. It covers the parts with articles, rounding up to whole packs and reporting surplus: 6 shelf pins needed, sold in packs of 8, gives 1 pack and 2 spare. Where the user chose a specific article, that choice is kept; elsewhere the projection picks articles by a rule such as lowest price or fewest articles.
+
+### Market context
+
+Assortment, prices and availability vary by market and over time, so they are not stored in the design. Like assets, they are resolved when the projection runs, for a given market. A part type with no current article is flagged as not purchasable in that market rather than blocking the design.
+
+Article data, compositions and packages are catalog data, versioned like part types and loaded into the domain, not code.
+
+## Architecture domain: rooms and construction
+
+Rooms are authored first and may stay open; walls emerge from them as more becomes known. The domain's friendly commands compile into core operations.
+
+### Spaces
+
+A space is a non-physical entity created when the user starts, in its own local coordinate frame. Its boundary is an ordered chain of segments that may be open. Each segment is a wall surface, an opening, an open boundary (an open-plan transition) or unknown. Closed, partially known and unplaced are computed statuses.
+
+### Wall surfaces before walls
+
+From inside a room the user knows a wall's inner face, not its thickness. Boundary segments therefore describe surfaces. A physical wall element, with thickness and a wall type, is created when the thickness is stated or when the room on the other side is connected. Across rooms, walls and their junctions form a graph per storey: junctions are nodes shared by meeting walls, so moving one moves all connected walls.
+
+### Connecting rooms
+
+Connecting two rooms states that two wall surfaces are the two sides of one wall, or that a door joins them. This is a mate in core terms. It aligns the rooms' frames, creates the shared wall and records any mismatch between measurements as a visible warning instead of rejecting the command.
+
+### Openings, floors and types
+
+Doors and windows are hosted by a wall: transform parent is the wall, position is an offset along it plus a sill height. A door also creates a connects-to relation between the two spaces. Slabs are polygons with thickness at a storey's elevation; snap-to-floor uses the slab top. Wall, door and window types carry shared properties such as thickness, layer build-up and fire rating. Construction elements store parameters only; geometry is generated by projections.
+
+### Example session
+
+1. `CreateSpace(living-room)` in its own frame.
+2. `AddBoundarySegment(wall surface, 4.2 m)`, then `AddBoundarySegment(wall surface, 3.1 m, 90°)`: a corner, still open.
+3. More segments, a window and a door, then `CloseBoundary`.
+4. `SetWallThickness` on one segment creates a physical wall.
+5. `ConnectSpaces(living-room.seg3, hallway.seg1)` aligns frames, creates the shared wall and reports any mismatch.
+
+Buildings and storeys are optional; a room can float until it is placed in one. Containment rules: walls, slabs and junctions belong to the storey; furniture belongs to a space.
+
+## Clients and API
+
+All clients speak commands and queries through one HTTP API, described schema-first in OpenAPI.
+
+### CLI
+
+The CLI is declarative, in the style of kubectl. The user edits a model file, and the CLI diffs it against the stored model and turns the difference into commands. Because it includes the core, it validates and renders the text projection locally before sending anything; the server still revalidates every command. It talks to the API from the start, even a local dev server, so authentication later only adds a login command and a token.
+
+```yaml
+building: office-limhamn
+storeys:
+  - id: ground
+    elevation: 0
+    spaces:
+      - id: kitchen
+        footprint: [[0,0],[4,0],[4,3],[0,3]]
+        height: 2.6
+        connects_to: [hallway]
+```
+
+Indicative commands: `apply`, `get <entity> -o text`, `diff`, `history`.
+
+### Web app
+
+A React app with react-three-fiber for 3D and the core running in the browser for previews and optimistic updates.
+
+### Native clients
+
+Client SDKs for Swift and Kotlin are generated from the OpenAPI spec. Native 3D views can load the glTF projection. For live previews during manipulation they either ask the server or, later, embed the core through a JavaScript runtime.
+
+## Authentication, ownership and sharing
+
+These come later, but three things are built in from the first version:
+
+- Every model has an `owner_id` from the first migration.
+- Every request and command passes through one `authorize(principal, action, resource)` function, returning true until real rules exist.
+- Login is delegated to an external OIDC provider such as Keycloak, Zitadel or Auth0; no home-grown password handling.
+
+Sharing is a set of access entries: principal, role, model. A principal is a user or a group. Initial roles are viewer, editor and admin; a group's role is configurable per model. If permissions grow richer, such as inherited access through folders or rights per storey, a relationship-based authorisation service such as OpenFGA or SpiceDB replaces the simple table.
+
+When several users view a shared model, the server orders commands and broadcasts them to open viewers. Simultaneous co-editing with CRDTs is out of scope until there is a real need.
+
+## Applications
+
+An application is a scoped lens on a model: it decides what a user sees, what they can change and at what level of detail. A storage planner works inside a storage solution part by part; a room planner sees the same solution as one solid object, a solitaire, and can only place it. Each application stays simple because it shows only what its task needs.
+
+### What an application defines
+
+- Domains it edits fully, domains it sees as read-only context, and domains it does not see.
+- Encapsulation: which composite instances appear opaque, collapsed to a single entity.
+- The commands and tools it offers, such as move, rotate, delete or swap variant for a solitaire.
+- Default projections and how violations are explained to its users.
+
+| Application | Storage solution | Rooms and walls |
+| --- | --- | --- |
+| Storage planner | Full: parts, connectors, rules | Read-only context to mount against |
+| Room planner | Solitaire: place, rotate, delete, swap variant | Full |
+
+### Composite types describe their own interface
+
+A composite type declares a public interface that any application can discover at runtime. The knowledge of what can be changed sits with the type; an application only knows how to present an interface, never what a storage solution is.
+
+| Element | Example | What the type declares |
+| --- | --- | --- |
+| Parameters | Door colour, handle style, width variant | Name, value type, allowed values, default, label, group |
+| Read-only properties | Width, height, part count | How each value is derived from the internals |
+| Operations | Swap variant, open doors | Inputs and their own validation |
+| Connectors | Mounts to wall | Frame, kind, compatibility |
+| Envelope | Footprint, bounding volume | Shape used when the object is opaque |
+
+Changing the door colour from a room planner works like this:
+
+1. The room planner calls `describe(entity, application)` and gets the interface with current values and the options allowed right now. Options can depend on state, for example the colours offered for this door model.
+2. It renders a generic property inspector from that description.
+3. The user picks white, and the planner sends `SetParameter(solution, "doorColour", "white")`.
+4. A binding on the type turns this into internal commands, such as setting the finish on every door part. Internal behaviours validate them as usual.
+
+Each interface element carries audience tags, such as furnishing or assembly. An application chooses which tags it shows; it can hide elements but never add them. Interfaces are versioned with their type so saved models and applications keep working, and labels can be localised.
+
+### Same pipeline, same rules
+
+The application is one more input to the existing check: `authorize(principal, application, action, resource)`. Effective rights are the user's role on the model intersected with the application's scope. Collapsing a solution hides its internals but never disables its behaviours. If a room planner moves a solitaire so its rail no longer meets a wall, the internal rule still fires, and the room planner gets a plain message such as "needs a wall behind it".
+
+Later, third-party applications can be registered as OAuth clients whose scopes express the same thing.
+
+## Technology stack
+
+TypeScript end to end, because the core and its behaviours must run in the browser during drags and on the server for validation. A Ruby core was considered and would have meant writing every behaviour twice.
+
+| Area | Choice |
+| --- | --- |
+| Language | TypeScript, strict mode |
+| Repository | pnpm workspaces monorepo |
+| Server | Fastify or Hono |
+| Storage | Postgres: model documents as JSONB, command log as a table |
+| Web | React, three.js via react-three-fiber |
+| CLI | Node-based, packaged from the monorepo |
+| API contract | OpenAPI, SDKs generated for native clients |
+| 3D exchange | glTF |
+| Identity | External OIDC provider |
+
+Repository layout:
+
+```
+space-model/
+  packages/
+    core/        # entities, components, commands, behaviours, projections
+    storage/     # assembly domain: parts, connectors, catalogs
+    architecture/ # spaces, boundaries, walls, openings, slabs
+    server/
+    web/
+    cli/
+  openapi.yaml
+```
+
+## Roadmap
+
+Build in vertical slices; each phase ends with something usable and a clear exit criterion.
+
+1. **Core and storage slice.** Entities, components, the three hierarchies, types, connectors and mates, the command pipeline with log, a behaviour registry with snap-to-grid, connector compatibility and no-overlap, the text and bill-of-materials projections, a small shelving catalog, and a CLI working on local files. Exit: a shelving unit is assembled, validated and described in text from the CLI, with tests.
+2. **Server and 3D viewer.** Postgres storage, the HTTP API with its OpenAPI spec, the CLI against the server, a read-only 3D viewer. Exit: the same unit is viewed in 3D in the browser.
+3. **Direct manipulation.** Picking, drag previews, optimistic commands with server confirmation, groups and composite types. Exit: a user drags a shelf to a new position and invalid placements show before drop.
+4. **Architecture domain.** Spaces with open boundaries, wall surfaces, walls and junctions, openings, connecting rooms, the 2D plan projection, placing storage against a wall. Exit: a user models one room from a corner, closes it, connects a second room and mounts a rail on a wall.
+5. **Users and sharing.** OIDC login, ownership, access entries, groups and roles, broadcast of commands to open viewers. Exit: two users in a group view and edit a shared model with different rights.
+6. **Native clients.** Generated SDKs and a first native viewer using glTF.
+
+The immediate next step is phase 1: scaffold the monorepo and the `core` package with tests.
+
+## Open questions
+
+- [ ] Will users mainly model existing spaces they measure, or design new ones? This decides how central tolerances and dimension sources are.
+- [ ] How much construction detail is needed: single-thickness walls, or material layers, quantities and energy data?
+- [ ] Which real modular storage system should the first catalog describe?
+- [ ] What is the model file format for the CLI, and is it one file per model or per entity type?
+- [ ] When an edit splits or merges spaces, which space keeps its identity?
+- [ ] Should native clients embed the core for offline editing, or always rely on the server?
+- [ ] Fastify or Hono for the server?

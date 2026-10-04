@@ -1,0 +1,17 @@
+{
+  "name": "@space-model/cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run --passWithNoTests",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@space-model/core": "workspace:*",
+    "@space-model/storage": "workspace:*"
+  }
+}
