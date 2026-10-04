@@ -128,6 +128,38 @@ interface Behaviour<P> {
 
 Implementations must be pure and deterministic, so the browser's preview and the server's verdict always agree. Initial candidates: snap to floor, snap to grid, keep inside container, keep corners orthogonal, no overlap, keep openings inside their wall, connector compatibility.
 
+## Core API, phase 1
+
+The first slice of the core's public surface, as assumed by the shelving story test in `packages/storage/test`. Declarations live in `packages/core/src/api.ts`.
+
+```ts
+createEditor({ actor }): Editor
+editor.install(catalog)          // types, connector kinds, behaviours from a domain package
+editor.dispatch(cmd)             // { ok: true, changes } | { ok: false, violations }
+editor.model                     // immutable; a rejected command leaves it identical
+editor.log                       // accepted commands only
+
+{ type: "CreateEntity", id, label?, instanceOf?, transform? }
+{ type: "AddToGroup", group, member }
+{ type: "Connect", from: ConnectorRef, to: ConnectorRef }
+
+worldTransform(model, id)        // { position, yaw }
+billOfMaterials(model)           // { type, count }[], sorted by type id, groups excluded
+renderText(model, { root })      // string
+```
+
+Decisions:
+
+- **Package scope** is `@space-model/*`. Packages export TypeScript source directly; there is no build step yet.
+- **Node** is 22 LTS (`.nvmrc`, `engines`).
+- **`Connect` direction.** `from` is the part being placed and `to` is the side already in place. The first `Connect` for an unplaced part places it; later ones on a placed part close a loop and are checked within a tolerance (`mate-loop-inconsistent`).
+- **`ConnectorRef`** is `{ entity, connector, at? }`, where `at` holds integer lattice coordinates `[column, row]`.
+- **Rotation** is yaw only for now. Full 3D rotation (quaternion) waits until a domain needs it.
+- **Text projection.** Phase 1 tests assert on substrings, not an exact format: label, part counts per type, shelf heights, and an `Incomplete:` line.
+- **Violations** are `{ code, message, entity? }`; a rejected command is not logged.
+
+Not yet decided: the shape of a `Catalog`.
+
 ## Persistence
 
 Each design is stored as an append-only log of accepted commands, with periodic snapshots for fast loading. The current state is the result of applying the log in order.
@@ -435,3 +467,5 @@ The immediate next step is phase 1: scaffold the monorepo and the `core` package
 - [ ] When an edit splits or merges spaces, which space keeps its identity?
 - [ ] Should native clients embed the core for offline editing, or always rely on the server?
 - [ ] Fastify or Hono for the server?
+- [ ] What is the shape of a catalog (types, connector kinds, behaviours) as data?
+- [ ] When does the model need full 3D rotation instead of yaw?
