@@ -231,6 +231,41 @@ describe("loop closure", () => {
     ]);
   });
 
+  it("names the anchored parts the two sides are placed from", () => {
+    const { make, plugIn } = setup();
+    make("a", "plate@1", { position: [0, 0, 0] });
+    make("c", "plate@1", { position: [1, 0, 0] });
+    make("pin", "pin@1");
+    plugIn("pin", "a", [2, 3]);
+
+    const result = plugIn("pin", "c", [2, 3]);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    const message = result.violations[0]?.message ?? "";
+    expect(message).toMatch(
+      /placed from different anchored parts, [ac] and [ac]/,
+    );
+    expect(message).toContain("a");
+    expect(message).toContain("c");
+  });
+
+  it("names the anchored part when a loop within one anchor's parts does not close", () => {
+    const { make, plugIn, rest } = setup();
+    make("plate", "plate@1", { position: [0, 0, 0] });
+    for (const id of ["pin1", "pin2"]) make(id, "pin@1");
+    make("beam", "beam@1");
+    plugIn("pin1", "plate", [2, 3]);
+    plugIn("pin2", "plate", [8, 3]);
+    rest("beam", "a", "pin1", "ledge");
+
+    const result = rest("beam", "b", "pin2", "ledge");
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.violations[0]?.message).toContain(
+      "Both are placed from plate",
+    );
+  });
+
   it("rejects a loop turned the wrong way round", () => {
     const { make, plugIn } = setup();
     make("a", "plate@1", { position: [0, 0, 0] });

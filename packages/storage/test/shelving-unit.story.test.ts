@@ -26,7 +26,8 @@ const INTERIOR = 0.6;
 const FRONT_COL = 2;
 const BACK_COL = 7;
 
-function newUnit() {
+/** `spacing` is how far the right panel is from where the shelves fit, in metres. */
+function newUnit(spacing = 0) {
   const editor = createEditor({ actor: "story" });
   editor.install(demoShelfCatalog); // types, connector kinds, behaviours
 
@@ -45,7 +46,7 @@ function newUnit() {
     instanceOf: "side-panel@1",
     // The same part turned half a revolution, so its holes face the interior.
     transform: {
-      position: [INTERIOR + 2 * PANEL_THICKNESS, 0, PANEL_DEPTH],
+      position: [INTERIOR + 2 * PANEL_THICKNESS + spacing, 0, PANEL_DEPTH],
       yaw: Math.PI,
     },
   });
@@ -157,6 +158,27 @@ describe("assembling a shelving unit", () => {
     );
     expect(editor.model).toBe(before); // models are immutable values
     expect(editor.log).toHaveLength(logLength); // rejected commands are not logged
+  });
+
+  it("lets the panels be placed individually, and a shelf only fits where they are the right distance apart", () => {
+    // The panels are independent: both are accepted wherever they are placed.
+    const editor = newUnit(0.002); // the right panel is 2 mm too far out
+    const results = addShelf(editor, "shelf-1", 6);
+
+    // Seats on the left place the shelf; the right panel's pins cannot agree with it.
+    expect(results.map((r) => r.ok)).toEqual([true, true, false, false]);
+    const failed = results.find((r) => !r.ok);
+    if (!failed || failed.ok) throw new Error("expected a violation");
+    expect(failed.violations[0]).toMatchObject({
+      code: "mate-loop-inconsistent",
+    });
+    // The message names the two anchored parts to check.
+    expect(failed.violations[0]?.message).toContain("panel-left");
+    expect(failed.violations[0]?.message).toContain("panel-right");
+    expect(failed.violations[0]?.message).toContain("0.0020 m");
+
+    // Moving the panel to where the shelf fits is a matter of placing it there:
+    expect(addShelf(newUnit(0), "shelf-1", 6).every((r) => r.ok)).toBe(true);
   });
 
   it("counts the bill of materials by type", () => {

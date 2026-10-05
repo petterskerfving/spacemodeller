@@ -28,6 +28,8 @@ export interface Inconsistency {
 
 export interface Solution {
   placements: Map<EntityId, Frame>;
+  /** For each placed entity, the anchored entity its placement was derived from. */
+  anchors: Map<EntityId, EntityId>;
   inconsistencies: Inconsistency[];
 }
 
@@ -78,6 +80,7 @@ function connectorFrame(model: Model, r: ConnectorRef): Frame | undefined {
  */
 export function solve(model: Model): Solution {
   const placements = new Map<EntityId, Frame>();
+  const anchors = new Map<EntityId, EntityId>();
   const inconsistencies: Inconsistency[] = [];
   const reported = new Set<string>();
   const queue: EntityId[] = [];
@@ -89,6 +92,7 @@ export function solve(model: Model): Solution {
         position: transform.position,
         yaw: normalizeYaw(transform.yaw ?? 0),
       });
+      anchors.set(entity.id, entity.id);
       queue.push(entity.id);
     }
   }
@@ -116,6 +120,7 @@ export function solve(model: Model): Solution {
           ...expected,
           yaw: normalizeYaw(expected.yaw),
         });
+        anchors.set(theirs.entity, anchors.get(next) as EntityId);
         queue.push(theirs.entity);
         continue;
       }
@@ -128,15 +133,21 @@ export function solve(model: Model): Solution {
         !reported.has(key)
       ) {
         reported.add(key);
+        const first = anchors.get(next) as EntityId;
+        const second = anchors.get(theirs.entity) as EntityId;
+        const where =
+          first === second
+            ? `Both are placed from ${first}, whose mates form a loop that does not close.`
+            : `They are placed from different anchored parts, ${first} and ${second}: check where those are placed.`;
         inconsistencies.push({
           a: mine,
           b: theirs,
-          message: `Mate ${refLabel(mine)} to ${refLabel(theirs)} does not close: ${gap.toFixed(4)} m and ${turn.toFixed(4)} rad off`,
+          message: `${refLabel(mine)} and ${refLabel(theirs)} do not meet: ${gap.toFixed(4)} m and ${turn.toFixed(4)} rad off. ${where}`,
         });
       }
     }
   }
-  return { placements, inconsistencies };
+  return { placements, anchors, inconsistencies };
 }
 
 /** Where an entity is in the world, derived from its mates. Throws if it is not placed. */
