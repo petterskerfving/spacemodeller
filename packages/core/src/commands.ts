@@ -126,6 +126,17 @@ export function resolve(model: Model, command: Command): DispatchResult {
       const seen = new Set<string>();
       for (const type of catalog.types) {
         for (const def of type.connectors ?? []) {
+          if (
+            !(def.kind in catalog.connectorKinds) &&
+            !model.connectorKinds.has(def.kind)
+          ) {
+            violations.push(
+              violation(
+                "unknown-connector-kind",
+                `${type.id}: connector ${def.name} has unknown kind ${def.kind}`,
+              ),
+            );
+          }
           if (def.required && def.grid) {
             violations.push(
               violation(

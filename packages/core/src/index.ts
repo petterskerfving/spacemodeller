@@ -7,6 +7,7 @@ export {
 } from "./behaviours/index.js";
 export { createEditor } from "./editor.js";
 export { applyChanges, emptyModel } from "./model.js";
+export { ParseError, parseCatalog, parseCommand } from "./parse.js";
 export { worldTransform } from "./placement.js";
 export { previewCommand } from "./preview.js";
 export { billOfMaterials } from "./projections/bill-of-materials.js";

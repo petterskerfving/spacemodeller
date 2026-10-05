@@ -1,0 +1,275 @@
+import type {
+  BehaviourSpec,
+  Catalog,
+  CatalogType,
+  Command,
+  ConnectorDef,
+  ConnectorKind,
+  ConnectorRef,
+  Transform,
+  Vec3,
+} from "./api.js";
+
+/** Thrown when JSON data is not a valid catalog or command. The message names the path. */
+export class ParseError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ParseError";
+  }
+}
+
+type Rec = Record<string, unknown>;
+
+function fail(path: string, expected: string): never {
+  throw new ParseError(`${path}: expected ${expected}`);
+}
+
+function record(
+  value: unknown,
+  path: string,
+  allowed?: readonly string[],
+): Rec {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    fail(path, "an object");
+  const rec = value as Rec;
+  if (allowed) {
+    for (const key of Object.keys(rec)) {
+      if (!allowed.includes(key))
+        throw new ParseError(`${path}: unknown field ${key}`);
+    }
+  }
+  return rec;
+}
+
+function string(value: unknown, path: string): string {
+  return typeof value === "string" && value !== ""
+    ? value
+    : fail(path, "a non-empty string");
+}
+
+function number(value: unknown, path: string): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? value
+    : fail(path, "a number");
+}
+
+function positive(value: unknown, path: string): number {
+  const n = number(value, path);
+  return n > 0 ? n : fail(path, "a number above 0");
+}
+
+function whole(value: unknown, path: string): number {
+  return typeof value === "number" && Number.isInteger(value)
+    ? value
+    : fail(path, "an integer");
+}
+
+function array(value: unknown, path: string): unknown[] {
+  return Array.isArray(value) ? value : fail(path, "a list");
+}
+
+function vec3(value: unknown, path: string, item = number): Vec3 {
+  const list = array(value, path);
+  if (list.length !== 3) fail(path, "three numbers");
+  return [
+    item(list[0], `${path}[0]`),
+    item(list[1], `${path}[1]`),
+    item(list[2], `${path}[2]`),
+  ];
+}
+
+/** `{ key: value }` if the value is present, else nothing: for optional fields. */
+function maybe<K extends string, V>(
+  key: K,
+  value: V | undefined,
+): { [P in K]?: V } {
+  return value === undefined ? {} : ({ [key]: value } as { [P in K]?: V });
+}
+
+function optional<T>(
+  rec: Rec,
+  key: string,
+  path: string,
+  read: (v: unknown, p: string) => T,
+) {
+  return rec[key] === undefined ? undefined : read(rec[key], `${path}.${key}`);
+}
+
+function transform(value: unknown, path: string): Transform {
+  const rec = record(value, path, ["position", "yaw"]);
+  return {
+    position: vec3(rec.position, `${path}.position`),
+    ...maybe("yaw", optional(rec, "yaw", path, number)),
+  };
+}
+
+function behaviourSpec(value: unknown, path: string): BehaviourSpec {
+  const rec = record(value, path);
+  return { ...rec, type: string(rec.type, `${path}.type`) };
+}
+
+function connectorRef(value: unknown, path: string): ConnectorRef {
+  const rec = record(value, path, ["entity", "connector", "at"]);
+  return {
+    entity: string(rec.entity, `${path}.entity`),
+    connector: string(rec.connector, `${path}.connector`),
+    ...maybe(
+      "at",
+      optional(rec, "at", path, (v, p): [number, number] => {
+        const list = array(v, p);
+        if (list.length !== 2) fail(p, "[column, row]");
+        return [whole(list[0], `${p}[0]`), whole(list[1], `${p}[1]`)];
+      }),
+    ),
+  };
+}
+
+function connectorDef(value: unknown, path: string): ConnectorDef {
+  const rec = record(value, path, [
+    "name",
+    "kind",
+    "frame",
+    "required",
+    "grid",
+  ]);
+  return {
+    name: string(rec.name, `${path}.name`),
+    kind: string(rec.kind, `${path}.kind`),
+    frame: transform(rec.frame, `${path}.frame`),
+    ...maybe(
+      "required",
+      optional(rec, "required", path, (v, p) =>
+        typeof v === "boolean" ? v : fail(p, "true or false"),
+      ),
+    ),
+    ...maybe(
+      "grid",
+      optional(rec, "grid", path, (v, p) => {
+        const grid = record(v, p, ["pitch", "columns", "rows"]);
+        const count = (x: unknown, q: string) => {
+          const n = whole(x, q);
+          return n > 0 ? n : fail(q, "an integer above 0");
+        };
+        return {
+          pitch: positive(grid.pitch, `${p}.pitch`),
+          columns: count(grid.columns, `${p}.columns`),
+          rows: count(grid.rows, `${p}.rows`),
+        };
+      }),
+    ),
+  };
+}
+
+function catalogType(value: unknown, path: string): CatalogType {
+  const rec = record(value, path, [
+    "id",
+    "label",
+    "connectors",
+    "envelope",
+    "behaviours",
+  ]);
+  const id = string(rec.id, `${path}.id`);
+  if (!/^[^@\s]+@[^@\s]+$/.test(id))
+    fail(`${path}.id`, 'a versioned id such as "shelf@1"');
+  return {
+    id,
+    ...maybe("label", optional(rec, "label", path, string)),
+    ...maybe(
+      "connectors",
+      optional(rec, "connectors", path, (v, p) =>
+        array(v, p).map((c, i) => connectorDef(c, `${p}[${i}]`)),
+      ),
+    ),
+    ...maybe(
+      "envelope",
+      optional(rec, "envelope", path, (v, p) => ({
+        size: vec3(record(v, p, ["size"]).size, `${p}.size`, positive),
+      })),
+    ),
+    ...maybe(
+      "behaviours",
+      optional(rec, "behaviours", path, (v, p) =>
+        array(v, p).map((b, i) => behaviourSpec(b, `${p}[${i}]`)),
+      ),
+    ),
+  };
+}
+
+/** Reads a catalog from JSON data, or throws a `ParseError` saying what is wrong and where. */
+export function parseCatalog(value: unknown, path = "catalog"): Catalog {
+  const rec = record(value, path, ["name", "connectorKinds", "types"]);
+  const kinds = record(rec.connectorKinds, `${path}.connectorKinds`);
+  const connectorKinds: Record<string, ConnectorKind> = {};
+  for (const [name, kind] of Object.entries(kinds)) {
+    const p = `${path}.connectorKinds.${name}`;
+    const k = record(kind, p, ["matesWith"]);
+    connectorKinds[name] = {
+      matesWith: array(k.matesWith, `${p}.matesWith`).map((m, i) =>
+        string(m, `${p}.matesWith[${i}]`),
+      ),
+    };
+  }
+  return {
+    name: string(rec.name, `${path}.name`),
+    connectorKinds,
+    types: array(rec.types, `${path}.types`).map((t, i) =>
+      catalogType(t, `${path}.types[${i}]`),
+    ),
+  };
+}
+
+/** Reads a command from JSON data, or throws a `ParseError` saying what is wrong and where. */
+export function parseCommand(value: unknown, path = "command"): Command {
+  const rec = record(value, path);
+  const only = (...keys: string[]) => record(rec, path, ["type", ...keys]);
+  switch (rec.type) {
+    case "CreateEntity":
+      only("id", "label", "instanceOf", "transform");
+      return {
+        type: "CreateEntity",
+        id: string(rec.id, `${path}.id`),
+        ...maybe("label", optional(rec, "label", path, string)),
+        ...maybe("instanceOf", optional(rec, "instanceOf", path, string)),
+        ...maybe("transform", optional(rec, "transform", path, transform)),
+      };
+    case "AddToGroup":
+      only("group", "member");
+      return {
+        type: "AddToGroup",
+        group: string(rec.group, `${path}.group`),
+        member: string(rec.member, `${path}.member`),
+      };
+    case "Connect":
+      only("from", "to");
+      return {
+        type: "Connect",
+        from: connectorRef(rec.from, `${path}.from`),
+        to: connectorRef(rec.to, `${path}.to`),
+      };
+    case "InstallCatalog":
+      only("catalog");
+      return {
+        type: "InstallCatalog",
+        catalog: parseCatalog(rec.catalog, `${path}.catalog`),
+      };
+    case "AttachBehaviour":
+      only("entity", "behaviour");
+      return {
+        type: "AttachBehaviour",
+        entity: string(rec.entity, `${path}.entity`),
+        behaviour: behaviourSpec(rec.behaviour, `${path}.behaviour`),
+      };
+    case "DetachBehaviour":
+      only("entity", "behaviour");
+      return {
+        type: "DetachBehaviour",
+        entity: string(rec.entity, `${path}.entity`),
+        behaviour: string(rec.behaviour, `${path}.behaviour`),
+      };
+    default:
+      return fail(
+        `${path}.type`,
+        "one of CreateEntity, AddToGroup, Connect, InstallCatalog, AttachBehaviour, DetachBehaviour",
+      );
+  }
+}

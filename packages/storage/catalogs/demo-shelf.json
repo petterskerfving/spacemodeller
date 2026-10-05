@@ -1,0 +1,131 @@
+{
+  "name": "demo-shelf",
+  "connectorKinds": {
+    "hole": {
+      "matesWith": ["peg"]
+    },
+    "peg": {
+      "matesWith": ["hole"]
+    },
+    "ledge": {
+      "matesWith": ["seat"]
+    },
+    "seat": {
+      "matesWith": ["ledge"]
+    }
+  },
+  "types": [
+    {
+      "id": "side-panel@1",
+      "label": "Side panel",
+      "envelope": {
+        "size": [0.018, 0.8, 0.288]
+      },
+      "behaviours": [
+        {
+          "type": "connector-compatibility"
+        },
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "connectors": [
+        {
+          "name": "hole",
+          "kind": "hole",
+          "frame": {
+            "position": [0.018, 0, 0]
+          },
+          "grid": {
+            "pitch": 0.032,
+            "columns": 9,
+            "rows": 25
+          }
+        }
+      ]
+    },
+    {
+      "id": "shelf-pin@1",
+      "label": "Shelf pin",
+      "envelope": {
+        "size": [0.008, 0.004, 0.004]
+      },
+      "behaviours": [
+        {
+          "type": "connector-compatibility"
+        },
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "connectors": [
+        {
+          "name": "peg",
+          "kind": "peg",
+          "frame": {
+            "position": [0, 0.002, 0.002]
+          },
+          "required": true
+        },
+        {
+          "name": "ledge",
+          "kind": "ledge",
+          "frame": {
+            "position": [0.004, 0.004, 0.002]
+          }
+        }
+      ]
+    },
+    {
+      "id": "shelf@1",
+      "label": "Shelf",
+      "envelope": {
+        "size": [0.6, 0.018, 0.288]
+      },
+      "behaviours": [
+        {
+          "type": "connector-compatibility"
+        },
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "connectors": [
+        {
+          "name": "seat-left-front",
+          "kind": "seat",
+          "frame": {
+            "position": [0.004, 0, 0.064]
+          },
+          "required": true
+        },
+        {
+          "name": "seat-left-back",
+          "kind": "seat",
+          "frame": {
+            "position": [0.004, 0, 0.224]
+          },
+          "required": true
+        },
+        {
+          "name": "seat-right-front",
+          "kind": "seat",
+          "frame": {
+            "position": [0.596, 0, 0.064],
+            "yaw": 3.141592653589793
+          },
+          "required": true
+        },
+        {
+          "name": "seat-right-back",
+          "kind": "seat",
+          "frame": {
+            "position": [0.596, 0, 0.224],
+            "yaw": 3.141592653589793
+          },
+          "required": true
+        }
+      ]
+    }
+  ]
+}
