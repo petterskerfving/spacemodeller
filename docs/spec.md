@@ -383,6 +383,20 @@ storeys:
 
 Indicative commands: `apply`, `get <entity> -o text`, `diff`, `history`.
 
+#### Phase 1 CLI
+
+The first CLI works on local files, without a server or a declarative diff. It is run with `pnpm sm <command>` (TypeScript through `tsx`; packaging comes later).
+
+- **Model file.** One JSON file per model: `{ "version": 1, "catalogs": ["demo-shelf"], "commands": [ ... ] }`. Catalogs are named, and the CLI resolves the names against the catalogs in `packages/storage`. Commands are the intent commands in order, one per line. Loading installs the catalogs and replays the commands through the core, with behaviours. The file is a view that compiles to commands, as above; the resolved changes of the log are not stored in it.
+- **`new <model> [--catalog <name>]...`** creates an empty model file and refuses to overwrite one.
+- **`apply <model> <commands>`** adds the commands in a JSON file (a list, or `{ "commands": [...] }`) to a model. All of them go through the pipeline first; if any is rejected, nothing is written and each violation is reported with its command number.
+- **`get <model> [entity] [-o text|bom]`** describes the model, or one entity and what is in it. Without an entity it describes everything that is not inside a group.
+- **`history <model>`** lists the commands applied, including the catalog installs.
+- Exit codes: 0 on success, 1 for a failed operation, 2 for misuse of the command line.
+- `packages/cli/examples/shelving-unit.commands.json` builds the phase 1 shelving unit.
+
+The declarative `apply` of a YAML file, with `diff`, comes with the server in phase 2.
+
 ### Web app
 
 A React app with react-three-fiber for 3D and the core running in the browser for previews and optimistic updates.
@@ -487,14 +501,14 @@ Build in vertical slices; each phase ends with something usable and a clear exit
 5. **Users and sharing.** OIDC login, ownership, access entries, groups and roles, broadcast of commands to open viewers. Exit: two users in a group view and edit a shared model with different rights.
 6. **Native clients.** Generated SDKs and a first native viewer using glTF.
 
-The immediate next step is phase 1: scaffold the monorepo and the `core` package with tests.
+Phase 1 is built: the core, the storage domain with a demo catalog, and a CLI on local files, with tests and the end-to-end shelving story (`pnpm test:story`). The next step is phase 2.
 
 ## Open questions
 
 - [ ] Will users mainly model existing spaces they measure, or design new ones? This decides how central tolerances and dimension sources are.
 - [ ] How much construction detail is needed: single-thickness walls, or material layers, quantities and energy data?
 - [ ] Which real modular storage system should the first catalog describe?
-- [ ] What is the model file format for the CLI, and is it one file per model or per entity type?
+- [ ] What is the declarative model file format for the CLI (YAML, one file per model or per entity type)? Phase 1 uses a JSON file of commands, one per model.
 - [ ] When an edit splits or merges spaces, which space keeps its identity?
 - [ ] Should native clients embed the core for offline editing, or always rely on the server?
 - [ ] Fastify or Hono for the server?

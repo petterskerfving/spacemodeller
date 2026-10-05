@@ -15,5 +15,6 @@ Packages: `core`, `storage` (assembly domain), `cli`. More follow per the roadma
 ## Commands
 
 - `pnpm test` runs unit tests in all packages.
-- `pnpm test:story` runs the end-to-end story tests (phase 1 exit criterion; red until the core exists).
+- `pnpm test:story` runs the end-to-end story tests (the phase 1 exit criterion).
+- `pnpm sm <command>` runs the CLI (`new`, `apply`, `get`, `history`); see the spec.
 - `pnpm typecheck`, `pnpm lint`, `pnpm format`.

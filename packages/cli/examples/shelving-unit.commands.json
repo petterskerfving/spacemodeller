@@ -1,0 +1,227 @@
+[
+  { "type": "CreateEntity", "id": "unit", "label": "Bookcase" },
+  {
+    "type": "CreateEntity",
+    "id": "panel-left",
+    "instanceOf": "side-panel@1",
+    "transform": { "position": [0, 0, 0] }
+  },
+  {
+    "type": "CreateEntity",
+    "id": "panel-right",
+    "instanceOf": "side-panel@1",
+    "transform": { "position": [0.636, 0, 0.288], "yaw": 3.141592653589793 }
+  },
+  { "type": "AddToGroup", "group": "unit", "member": "panel-left" },
+  { "type": "AddToGroup", "group": "unit", "member": "panel-right" },
+  {
+    "type": "CreateEntity",
+    "id": "shelf-1-pin-left-front",
+    "instanceOf": "shelf-pin@1"
+  },
+  {
+    "type": "Connect",
+    "from": { "entity": "shelf-1-pin-left-front", "connector": "peg" },
+    "to": { "entity": "panel-left", "connector": "hole", "at": [2, 6] }
+  },
+  { "type": "AddToGroup", "group": "unit", "member": "shelf-1-pin-left-front" },
+  {
+    "type": "CreateEntity",
+    "id": "shelf-1-pin-left-back",
+    "instanceOf": "shelf-pin@1"
+  },
+  {
+    "type": "Connect",
+    "from": { "entity": "shelf-1-pin-left-back", "connector": "peg" },
+    "to": { "entity": "panel-left", "connector": "hole", "at": [7, 6] }
+  },
+  { "type": "AddToGroup", "group": "unit", "member": "shelf-1-pin-left-back" },
+  {
+    "type": "CreateEntity",
+    "id": "shelf-1-pin-right-front",
+    "instanceOf": "shelf-pin@1"
+  },
+  {
+    "type": "Connect",
+    "from": { "entity": "shelf-1-pin-right-front", "connector": "peg" },
+    "to": { "entity": "panel-right", "connector": "hole", "at": [7, 6] }
+  },
+  {
+    "type": "AddToGroup",
+    "group": "unit",
+    "member": "shelf-1-pin-right-front"
+  },
+  {
+    "type": "CreateEntity",
+    "id": "shelf-1-pin-right-back",
+    "instanceOf": "shelf-pin@1"
+  },
+  {
+    "type": "Connect",
+    "from": { "entity": "shelf-1-pin-right-back", "connector": "peg" },
+    "to": { "entity": "panel-right", "connector": "hole", "at": [2, 6] }
+  },
+  { "type": "AddToGroup", "group": "unit", "member": "shelf-1-pin-right-back" },
+  { "type": "CreateEntity", "id": "shelf-1", "instanceOf": "shelf@1" },
+  { "type": "AddToGroup", "group": "unit", "member": "shelf-1" },
+  {
+    "type": "Connect",
+    "from": { "entity": "shelf-1", "connector": "seat-left-front" },
+    "to": { "entity": "shelf-1-pin-left-front", "connector": "ledge" }
+  },
+  {
+    "type": "Connect",
+    "from": { "entity": "shelf-1", "connector": "seat-left-back" },
+    "to": { "entity": "shelf-1-pin-left-back", "connector": "ledge" }
+  },
+  {
+    "type": "Connect",
+    "from": { "entity": "shelf-1", "connector": "seat-right-front" },
+    "to": { "entity": "shelf-1-pin-right-front", "connector": "ledge" }
+  },
+  {
+    "type": "Connect",
+    "from": { "entity": "shelf-1", "connector": "seat-right-back" },
+    "to": { "entity": "shelf-1-pin-right-back", "connector": "ledge" }
+  },
+  {
+    "type": "CreateEntity",
+    "id": "shelf-2-pin-left-front",
+    "instanceOf": "shelf-pin@1"
+  },
+  {
+    "type": "Connect",
+    "from": { "entity": "shelf-2-pin-left-front", "connector": "peg" },
+    "to": { "entity": "panel-left", "connector": "hole", "at": [2, 12] }
+  },
+  { "type": "AddToGroup", "group": "unit", "member": "shelf-2-pin-left-front" },
+  {
+    "type": "CreateEntity",
+    "id": "shelf-2-pin-left-back",
+    "instanceOf": "shelf-pin@1"
+  },
+  {
+    "type": "Connect",
+    "from": { "entity": "shelf-2-pin-left-back", "connector": "peg" },
+    "to": { "entity": "panel-left", "connector": "hole", "at": [7, 12] }
+  },
+  { "type": "AddToGroup", "group": "unit", "member": "shelf-2-pin-left-back" },
+  {
+    "type": "CreateEntity",
+    "id": "shelf-2-pin-right-front",
+    "instanceOf": "shelf-pin@1"
+  },
+  {
+    "type": "Connect",
+    "from": { "entity": "shelf-2-pin-right-front", "connector": "peg" },
+    "to": { "entity": "panel-right", "connector": "hole", "at": [7, 12] }
+  },
+  {
+    "type": "AddToGroup",
+    "group": "unit",
+    "member": "shelf-2-pin-right-front"
+  },
+  {
+    "type": "CreateEntity",
+    "id": "shelf-2-pin-right-back",
+    "instanceOf": "shelf-pin@1"
+  },
+  {
+    "type": "Connect",
+    "from": { "entity": "shelf-2-pin-right-back", "connector": "peg" },
+    "to": { "entity": "panel-right", "connector": "hole", "at": [2, 12] }
+  },
+  { "type": "AddToGroup", "group": "unit", "member": "shelf-2-pin-right-back" },
+  { "type": "CreateEntity", "id": "shelf-2", "instanceOf": "shelf@1" },
+  { "type": "AddToGroup", "group": "unit", "member": "shelf-2" },
+  {
+    "type": "Connect",
+    "from": { "entity": "shelf-2", "connector": "seat-left-front" },
+    "to": { "entity": "shelf-2-pin-left-front", "connector": "ledge" }
+  },
+  {
+    "type": "Connect",
+    "from": { "entity": "shelf-2", "connector": "seat-left-back" },
+    "to": { "entity": "shelf-2-pin-left-back", "connector": "ledge" }
+  },
+  {
+    "type": "Connect",
+    "from": { "entity": "shelf-2", "connector": "seat-right-front" },
+    "to": { "entity": "shelf-2-pin-right-front", "connector": "ledge" }
+  },
+  {
+    "type": "Connect",
+    "from": { "entity": "shelf-2", "connector": "seat-right-back" },
+    "to": { "entity": "shelf-2-pin-right-back", "connector": "ledge" }
+  },
+  {
+    "type": "CreateEntity",
+    "id": "shelf-3-pin-left-front",
+    "instanceOf": "shelf-pin@1"
+  },
+  {
+    "type": "Connect",
+    "from": { "entity": "shelf-3-pin-left-front", "connector": "peg" },
+    "to": { "entity": "panel-left", "connector": "hole", "at": [2, 18] }
+  },
+  { "type": "AddToGroup", "group": "unit", "member": "shelf-3-pin-left-front" },
+  {
+    "type": "CreateEntity",
+    "id": "shelf-3-pin-left-back",
+    "instanceOf": "shelf-pin@1"
+  },
+  {
+    "type": "Connect",
+    "from": { "entity": "shelf-3-pin-left-back", "connector": "peg" },
+    "to": { "entity": "panel-left", "connector": "hole", "at": [7, 18] }
+  },
+  { "type": "AddToGroup", "group": "unit", "member": "shelf-3-pin-left-back" },
+  {
+    "type": "CreateEntity",
+    "id": "shelf-3-pin-right-front",
+    "instanceOf": "shelf-pin@1"
+  },
+  {
+    "type": "Connect",
+    "from": { "entity": "shelf-3-pin-right-front", "connector": "peg" },
+    "to": { "entity": "panel-right", "connector": "hole", "at": [7, 18] }
+  },
+  {
+    "type": "AddToGroup",
+    "group": "unit",
+    "member": "shelf-3-pin-right-front"
+  },
+  {
+    "type": "CreateEntity",
+    "id": "shelf-3-pin-right-back",
+    "instanceOf": "shelf-pin@1"
+  },
+  {
+    "type": "Connect",
+    "from": { "entity": "shelf-3-pin-right-back", "connector": "peg" },
+    "to": { "entity": "panel-right", "connector": "hole", "at": [2, 18] }
+  },
+  { "type": "AddToGroup", "group": "unit", "member": "shelf-3-pin-right-back" },
+  { "type": "CreateEntity", "id": "shelf-3", "instanceOf": "shelf@1" },
+  { "type": "AddToGroup", "group": "unit", "member": "shelf-3" },
+  {
+    "type": "Connect",
+    "from": { "entity": "shelf-3", "connector": "seat-left-front" },
+    "to": { "entity": "shelf-3-pin-left-front", "connector": "ledge" }
+  },
+  {
+    "type": "Connect",
+    "from": { "entity": "shelf-3", "connector": "seat-left-back" },
+    "to": { "entity": "shelf-3-pin-left-back", "connector": "ledge" }
+  },
+  {
+    "type": "Connect",
+    "from": { "entity": "shelf-3", "connector": "seat-right-front" },
+    "to": { "entity": "shelf-3-pin-right-front", "connector": "ledge" }
+  },
+  {
+    "type": "Connect",
+    "from": { "entity": "shelf-3", "connector": "seat-right-back" },
+    "to": { "entity": "shelf-3-pin-right-back", "connector": "ledge" }
+  }
+]

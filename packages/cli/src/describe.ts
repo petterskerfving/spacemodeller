@@ -1,0 +1,23 @@
+import type { Command, ConnectorRef } from "@space-model/core";
+
+function ref(r: ConnectorRef): string {
+  return `${r.entity}/${r.connector}${r.at ? ` [${r.at[0]}, ${r.at[1]}]` : ""}`;
+}
+
+/** A one-line description of a command, for history and error messages. */
+export function describeCommand(command: Command): string {
+  switch (command.type) {
+    case "CreateEntity":
+      return `CreateEntity ${command.id}${command.instanceOf ? ` (${command.instanceOf})` : ""}`;
+    case "AddToGroup":
+      return `AddToGroup ${command.member} -> ${command.group}`;
+    case "Connect":
+      return `Connect ${ref(command.from)} -> ${ref(command.to)}`;
+    case "InstallCatalog":
+      return `InstallCatalog ${command.catalog.name}`;
+    case "AttachBehaviour":
+      return `AttachBehaviour ${command.entity} ${command.behaviour.type}`;
+    case "DetachBehaviour":
+      return `DetachBehaviour ${command.entity} ${command.behaviour}`;
+  }
+}

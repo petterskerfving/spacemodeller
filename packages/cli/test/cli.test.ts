@@ -1,0 +1,264 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { run } from "../src/index.js";
+
+const example = fileURLToPath(
+  new URL("../examples/shelving-unit.commands.json", import.meta.url),
+);
+const mainTs = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "space-model-"));
+});
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function cli(...args: string[]) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = run(args, { out: (t) => out.push(t), err: (t) => err.push(t) });
+  return { code, out: out.join("\n"), err: err.join("\n") };
+}
+
+function write(name: string, content: unknown): string {
+  const path = join(dir, name);
+  writeFileSync(
+    path,
+    typeof content === "string" ? content : JSON.stringify(content),
+  );
+  return path;
+}
+
+function newUnit(): string {
+  const model = join(dir, "unit.json");
+  expect(cli("new", model, "--catalog", "demo-shelf").code).toBe(0);
+  const applied = cli("apply", model, example);
+  expect(applied.err).toBe("");
+  expect(applied.code).toBe(0);
+  return model;
+}
+
+describe("the shelving unit from the CLI", () => {
+  it("assembles, validates and describes the unit", () => {
+    const model = newUnit();
+
+    const text = cli("get", model);
+    expect(text.code).toBe(0);
+    expect(text.out).toContain("Bookcase (unit)");
+    expect(text.out).toContain(
+      "Contains: 12 × shelf-pin@1, 3 × shelf@1, 2 × side-panel@1",
+    );
+    expect(text.out).toContain("shelf-1: 0.194 m above the floor (shelf@1)");
+    expect(text.out).toContain("shelf-2: 0.386 m above the floor (shelf@1)");
+    expect(text.out).toContain("shelf-3: 0.578 m above the floor (shelf@1)");
+    expect(text.out.endsWith("Incomplete: nothing")).toBe(true);
+
+    expect(cli("get", model, "-o", "bom").out).toBe(
+      "12 × shelf-pin@1\n3 × shelf@1\n2 × side-panel@1",
+    );
+  });
+
+  it("describes one entity and what is in it", () => {
+    const model = newUnit();
+    expect(cli("get", model, "shelf-2").out).toBe(
+      "shelf-2: 0.386 m above the floor (shelf@1)\nIncomplete: nothing",
+    );
+    expect(cli("get", model, "shelf-2", "-o", "bom").out).toBe("1 × shelf@1");
+    const missing = cli("get", model, "ghost");
+    expect(missing.code).toBe(1);
+    expect(missing.err).toMatch(/no entity ghost/);
+  });
+
+  it("lists the history in order", () => {
+    const model = newUnit();
+    const lines = cli("history", model).out.split("\n");
+    expect(lines).toHaveLength(60);
+    expect(lines[0]).toBe(" 1  InstallCatalog demo-shelf");
+    expect(lines[1]).toBe(" 2  CreateEntity unit");
+    expect(lines.at(-1)).toBe(
+      "60  Connect shelf-3/seat-right-back -> shelf-3-pin-right-back/ledge",
+    );
+  });
+
+  it("stores the model as commands, one per line, and adds to it", () => {
+    const model = newUnit();
+    const lines = readFileSync(model, "utf8").split("\n");
+    expect(lines[0]).toBe("{");
+    expect(lines).toContain('  "catalogs": ["demo-shelf"],');
+    expect(lines).toContain(
+      '    {"type":"CreateEntity","id":"unit","label":"Bookcase"},',
+    );
+
+    const more = write("more.json", {
+      commands: [{ type: "CreateEntity", id: "note", label: "Note" }],
+    });
+    const applied = cli("apply", model, more);
+    expect(applied.out).toMatch(/Applied 1 commands .* \(60 in total\)/);
+    expect(cli("get", model).out).toContain("Note");
+  });
+});
+
+describe("new", () => {
+  it("creates an empty model and refuses to overwrite one", () => {
+    const model = join(dir, "m.json");
+    expect(cli("new", model).code).toBe(0);
+    expect(cli("get", model).out).toBe("(empty model)");
+    expect(cli("get", model, "-o", "bom").out).toBe("(no parts)");
+    expect(cli("history", model).out).toBe("");
+
+    const again = cli("new", model);
+    expect(again.code).toBe(1);
+    expect(again.err).toMatch(/already exists/);
+  });
+
+  it("rejects an unknown catalog without writing", () => {
+    const model = join(dir, "m.json");
+    const result = cli("new", model, "--catalog", "ikea");
+    expect(result.code).toBe(1);
+    expect(result.err).toMatch(/unknown catalog ikea \(known: demo-shelf\)/);
+    expect(cli("get", model).code).toBe(1); // no file
+  });
+});
+
+describe("apply", () => {
+  it("writes nothing if any command is rejected", () => {
+    const model = join(dir, "m.json");
+    cli("new", model, "--catalog", "demo-shelf");
+    const before = readFileSync(model, "utf8");
+    const commands = write("bad.json", [
+      { type: "CreateEntity", id: "a" },
+      { type: "CreateEntity", id: "a" },
+      { type: "CreateEntity", id: "b", instanceOf: "nothing@1" },
+    ]);
+
+    const result = cli("apply", model, commands);
+
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("command #2 (CreateEntity a): entity-exists");
+    expect(result.err).toContain(
+      "command #3 (CreateEntity b (nothing@1)): unknown-type",
+    );
+    expect(result.err).toContain("Nothing was written");
+    expect(readFileSync(model, "utf8")).toBe(before);
+  });
+
+  it("explains a rejected placement", () => {
+    const model = join(dir, "m.json");
+    cli("new", model, "--catalog", "demo-shelf");
+    const commands = write("c.json", [
+      {
+        type: "CreateEntity",
+        id: "p",
+        instanceOf: "side-panel@1",
+        transform: { position: [0, 0, 0] },
+      },
+      { type: "CreateEntity", id: "pin1", instanceOf: "shelf-pin@1" },
+      { type: "CreateEntity", id: "pin2", instanceOf: "shelf-pin@1" },
+      {
+        type: "Connect",
+        from: { entity: "pin1", connector: "peg" },
+        to: { entity: "p", connector: "hole", at: [2, 6] },
+      },
+      {
+        type: "Connect",
+        from: { entity: "pin2", connector: "peg" },
+        to: { entity: "p", connector: "hole", at: [2, 6] },
+      },
+    ]);
+    const result = cli("apply", model, commands);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain(
+      "command #5 (Connect pin2/peg -> p/hole [2, 6]): parts-overlap: pin2 overlaps pin1",
+    );
+  });
+
+  it("rejects malformed command files, naming where", () => {
+    const model = join(dir, "m.json");
+    cli("new", model);
+    const notJson = cli("apply", model, write("a.json", "{nope"));
+    expect(notJson.err).toMatch(/a\.json: not valid JSON/);
+    const notList = cli("apply", model, write("b.json", { things: [] }));
+    expect(notList.err).toMatch(/expected a list of commands/);
+    const badCommand = cli(
+      "apply",
+      model,
+      write("c.json", [{ type: "CreateEntity" }]),
+    );
+    expect(badCommand.code).toBe(1);
+    expect(badCommand.err).toMatch(
+      /c\.json: commands\[0\]\.id: expected a non-empty string/,
+    );
+    expect(cli("apply", model, join(dir, "missing.json")).err).toMatch(
+      /cannot read/,
+    );
+  });
+});
+
+describe("model files", () => {
+  it("reports a model file that is invalid or no longer replays", () => {
+    expect(cli("get", write("a.json", "nope")).err).toMatch(
+      /a\.json: not valid JSON/,
+    );
+    expect(
+      cli("get", write("b.json", { version: 2, catalogs: [], commands: [] }))
+        .err,
+    ).toMatch(/version: expected 1/);
+    expect(
+      cli(
+        "get",
+        write("c.json", { version: 1, catalogs: [], commands: [], extra: 1 }),
+      ).err,
+    ).toMatch(/unknown field extra/);
+    const broken = write("d.json", {
+      version: 1,
+      catalogs: [],
+      commands: [{ type: "CreateEntity", id: "a", instanceOf: "ghost@1" }],
+    });
+    const result = cli("get", broken);
+    expect(result.code).toBe(1);
+    expect(result.err).toMatch(
+      /command #1 \(CreateEntity a \(ghost@1\)\) is rejected: unknown-type/,
+    );
+  });
+});
+
+describe("usage", () => {
+  it("shows help, and exits with 2 for misuse", () => {
+    expect(cli("--help").out).toMatch(/^Usage: space-model/);
+    expect(cli("-h").code).toBe(0);
+    expect(cli().code).toBe(2);
+    expect(cli("frobnicate").code).toBe(2);
+    expect(cli("get").code).toBe(2);
+    expect(cli("get", "x", "-o", "pdf").code).toBe(2);
+    expect(cli("get", "x", "--nope").code).toBe(2);
+    expect(cli("get", "x", "-o").code).toBe(2);
+    expect(cli("apply", "only-one").code).toBe(2);
+  });
+});
+
+describe("as a program", () => {
+  it("runs from the command line", () => {
+    const model = join(dir, "m.json");
+    const sm = (...args: string[]) =>
+      spawnSync(process.execPath, ["--import", "tsx", mainTs, ...args], {
+        cwd: repoRoot,
+        encoding: "utf8",
+      });
+
+    expect(sm("new", model, "--catalog", "demo-shelf").status).toBe(0);
+    expect(sm("apply", model, example).status).toBe(0);
+    const text = sm("get", model);
+    expect(text.status).toBe(0);
+    expect(text.stdout).toContain("shelf-3: 0.578 m above the floor (shelf@1)");
+    const bad = sm("get", join(dir, "missing.json"));
+    expect(bad.status).toBe(1);
+    expect(bad.stderr).toMatch(/^error: cannot read/);
+  });
+});
