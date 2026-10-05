@@ -9,3 +9,6 @@ export { createEditor } from "./editor.js";
 export { applyChanges, emptyModel } from "./model.js";
 export { worldTransform } from "./placement.js";
 export { previewCommand } from "./preview.js";
+export { billOfMaterials } from "./projections/bill-of-materials.js";
+export { incomplete } from "./projections/incomplete.js";
+export { renderText } from "./projections/text.js";

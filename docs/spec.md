@@ -147,7 +147,8 @@ editor.log                       // accepted commands only: { seq, actor, comman
 { type: "DetachBehaviour", entity, behaviour }
 
 worldTransform(model, id)        // { position, yaw }
-billOfMaterials(model)           // { type, count }[], sorted by type id, groups excluded
+billOfMaterials(model, { root? }) // { type, count }[], sorted by type id, groups excluded
+incomplete(model, { root? })     // Gap[]: unplaced parts, unmated required connectors
 renderText(model, { root })      // string
 ```
 
@@ -169,6 +170,17 @@ Decisions:
 - **`snap-to-grid`** `{ pitch, axes? }` rounds the position of a created entity to the nearest grid line on the given axes (default `x` and `z`; a tie rounds up). It is applied through the type, since the entity does not exist yet.
 - **`connector-compatibility`** rejects a `Connect` (`connector-incompatible`) unless either connector's kind lists the other in `matesWith`. Without the behaviour any connectors mate.
 - **`no-overlap`** `{ margin? }` rejects (`parts-overlap`) a command that places or moves a part so that its envelope overlaps that of any other placed part. A command can move several parts at once, by placing a whole assembly through one mate; all of them are checked. Parts touching, or penetrating by less than 1 µm, do not overlap. `margin` (metres, default 0) is the clearance required. Envelopes are compared as oriented boxes in the horizontal plane plus a vertical interval. The check runs when any entity the command is about carries the behaviour, and it also treats parts without the behaviour as obstacles; it applies to every part the command moves, not only to those that carry it.
+- **Parts and scope.** A part is an entity with a type; groups and other entities without one are not parts. `billOfMaterials` and `incomplete` cover the whole model, or with `root` the group and everything in it, nested groups included, each entity once (groups that contain each other are fine). An unknown `root` throws.
+- **Incomplete is a status.** `incomplete` returns gaps of two kinds: a part that is `unplaced` (no path of mates to an anchored part), and a connector marked `required: true` in its type that has no mate (`unconnected`). `required` is not allowed on a lattice connector; `InstallCatalog` rejects it with `invalid-connector`.
+- **Text projection format.** An indented tree, then what is missing:
+  ```
+  Bookcase (unit)
+    Contains: 2 × side-panel@1, 3 × shelf@1, 12 × shelf-pin@1
+    shelf-1: 0.194 m above the floor (shelf@1)
+    ...
+  Incomplete: nothing
+  ```
+  A group (an entity without a type) shows `label (id)` or its id, and a `Contains:` line with its parts by type. A part shows `name: height (type)`, where name is its label or id, and height is the world y of its origin in metres above the floor (y = 0), or `not placed`. An entity already listed is shown again as `name (listed above)`. When something is missing, `Incomplete:` is followed by one `- name: reason` line per gap. An unknown root throws.
 - **Cost.** The solver re-walks the whole mate graph on every `Connect` and every `worldTransform` call. That is fine at phase 1 sizes; caching comes if profiling asks for it.
 - **Rotation** is yaw only for now. Full 3D rotation (quaternion) waits until a domain needs it.
 - **Text projection.** Phase 1 tests assert on substrings, not an exact format: label, part counts per type, shelf heights, and an `Incomplete:` line.

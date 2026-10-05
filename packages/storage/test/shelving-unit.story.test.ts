@@ -193,9 +193,9 @@ describe("assembling a shelving unit", () => {
     expect(text).toContain("2 × side-panel");
     expect(text).toContain("3 × shelf");
     expect(text).toContain("12 × shelf-pin");
-    expect(text).toContain("shelf-1: 0.194 m above the panel bottom");
-    expect(text).toContain("shelf-2: 0.386 m above the panel bottom");
-    expect(text).toContain("shelf-3: 0.578 m above the panel bottom");
+    expect(text).toContain("shelf-1: 0.194 m above the floor");
+    expect(text).toContain("shelf-2: 0.386 m above the floor");
+    expect(text).toContain("shelf-3: 0.578 m above the floor");
     expect(text).toContain("Incomplete: nothing");
   });
 });

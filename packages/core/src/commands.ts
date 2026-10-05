@@ -125,6 +125,16 @@ export function resolve(model: Model, command: Command): DispatchResult {
       }
       const seen = new Set<string>();
       for (const type of catalog.types) {
+        for (const def of type.connectors ?? []) {
+          if (def.required && def.grid) {
+            violations.push(
+              violation(
+                "invalid-connector",
+                `${type.id}: connector ${def.name} is a lattice and cannot be required`,
+              ),
+            );
+          }
+        }
         if (model.types.has(type.id) || seen.has(type.id)) {
           violations.push(
             violation("type-exists", `Type ${type.id} is already defined`),

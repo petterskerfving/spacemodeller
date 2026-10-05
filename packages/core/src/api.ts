@@ -1,6 +1,4 @@
 // Core API types, agreed in docs/spec.md ("Core API, phase 1").
-// Functions still declared here (billOfMaterials, renderText) have
-// no implementation yet; the story test in packages/storage fails until they exist.
 
 export type EntityId = string;
 /** A type at a version, such as "shelf@1". */
@@ -89,6 +87,11 @@ export interface ConnectorDef {
   /** Key of a connector kind in the catalog. */
   readonly kind: string;
   readonly frame: Transform;
+  /**
+   * A required connector counts as a gap, in the incomplete status, until it has a mate.
+   * Not allowed on a lattice.
+   */
+  readonly required?: boolean;
   /**
    * Makes this a lattice of connectors addressed by integer `at: [column, row]`
    * (0 <= column < columns, 0 <= row < rows). The connector at [column, row] sits at
@@ -199,12 +202,16 @@ export declare function worldTransform(
   id: EntityId,
 ): Required<Transform>;
 
-/** Counts physical parts by type, sorted by type id. Non-physical entities are excluded. */
-export declare function billOfMaterials(
-  model: Model,
-): { type: TypeRef; count: number }[];
+export interface BomLine {
+  type: TypeRef;
+  count: number;
+}
 
-export declare function renderText(
-  model: Model,
-  options: { root: EntityId },
-): string;
+/** Something still missing from a model. A computed status, never a violation. */
+export interface Gap {
+  entity: EntityId;
+  /** A part with no path to an anchored part, or a required connector with no mate. */
+  kind: "unplaced" | "unconnected";
+  /** For `unconnected`: the connector. */
+  connector?: string;
+}
