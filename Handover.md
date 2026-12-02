@@ -4,7 +4,7 @@
 
 ## Where things stand
 
-- Phase 1 (core, storage domain with the demo-shelf catalog, CLI on local files) is built and tested. The last recorded test runs, 5 Oct, all passed, including the end-to-end shelving story.
+- Phase 1 (core, storage domain with the demo-shelf catalog, CLI on local files) is built and tested. All tests passed on 2 Dec 2026, including the end-to-end shelving story.
 - Next is phase 2: server, Postgres, HTTP API with OpenAPI, and a read-only 3D viewer.
 - `docs/spec.md` is the source of truth; `CLAUDE.md` holds the ground rules for working with Claude in this repo.
 - The backlog lives in Trello: https://trello.com/b/cHFih5hK/space-modeller (private). It was imported from `docs/Space Modeller - backlog for Trello (2026-12-01).md` with Trello's AI, which grouped some lines into one card; the board is the live backlog and the file is not kept in sync.
