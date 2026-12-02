@@ -226,7 +226,7 @@ A named version, such as "sent to customer", is a tag on a log position. Design 
 | tags | Model id, sequence, name |
 | model\_references | Referencing model, referenced model, pinned version or latest |
 
-Writes carry the expected sequence number, so concurrent edits fail visibly instead of overwriting each other. Meshes and catalog assets live in object storage, referenced by content hash. The CLI's YAML file is an editable view that compiles to commands, not where a design is stored.
+Writes carry the expected sequence number, so concurrent edits fail visibly instead of overwriting each other. Meshes and catalog assets live in object storage, referenced by content hash. A declarative model file, when one comes, is an editable view that compiles to commands, not where a design is stored.
 
 ## Projections and interaction
 
@@ -368,7 +368,9 @@ All clients speak commands and queries through one HTTP API, described schema-fi
 
 ### CLI
 
-The CLI is declarative, in the style of kubectl. The user edits a model file, and the CLI diffs it against the stored model and turns the difference into commands. Because it includes the core, it validates and renders the text projection locally before sending anything; the server still revalidates every command. It talks to the API from the start, even a local dev server, so authentication later only adds a login command and a token.
+The CLI is imperative first: each invocation is one action against a stored model, like `git` against a repository. An action becomes one command in the pipeline and is accepted or rejected on the spot, with the violations. The stored command log is the state, so history and undo follow from it. Because the CLI includes the core, it validates and renders the text projection locally before sending anything; the server still revalidates every command. From phase 2 it talks to the API, even a local dev server, so authentication later only adds a login command and a token.
+
+Decided 2 Dec 2026: imperative actions come first because commands are already the core's unit of change, incremental authoring is one action at a time, and a rejected action has one clear reason. A declarative mode in the style of kubectl, where the user edits a description of the whole model and the CLI diffs it against the stored model and turns the difference into commands, is the intended direction once the imperative actions work, for bulk creation, review in pull requests and test fixtures. Both end in the same commands. A declarative file could look like this:
 
 ```yaml
 building: office-limhamn
@@ -382,13 +384,13 @@ storeys:
         connects_to: [hallway]
 ```
 
-Indicative commands: `apply`, `get <entity> -o text`, `diff`, `history`.
+Indicative actions: `new`, `create`, `connect`, `disconnect`, `move`, `delete`, `attach`, `detach`, `get <entity> -o text`, `history`, `undo`. A declarative mode would add `apply -f` and `diff`.
 
 #### Phase 1 CLI
 
 The first CLI works on local files, without a server or a declarative diff. It is run with `pnpm sm <command>` (TypeScript through `tsx`; packaging comes later).
 
-- **Model file.** One JSON file per model: `{ "version": 1, "catalogs": ["demo-shelf"], "commands": [ ... ] }`. Catalogs are named, and the CLI resolves the names against the catalogs in `packages/storage`. Commands are the intent commands in order, one per line. Loading installs the catalogs and replays the commands through the core, with behaviours. The file is a view that compiles to commands, as above; the resolved changes of the log are not stored in it.
+- **Model file.** One JSON file per model: `{ "version": 1, "catalogs": ["demo-shelf"], "commands": [ ... ] }`. Catalogs are named, and the CLI resolves the names against the catalogs in `packages/storage`. Commands are the intent commands in order, one per line. Loading installs the catalogs and replays the commands through the core, with behaviours. The file is the command log of the model, without the resolved changes; it is not meant to be edited by hand.
 - **`new <model> [--catalog <name>]...`** creates an empty model file and refuses to overwrite one.
 - **`apply <model> <commands>`** adds the commands in a JSON file (a list, or `{ "commands": [...] }`) to a model. All of them go through the pipeline first; if any is rejected, nothing is written and each violation is reported with its command number.
 - **`get <model> [entity] [-o text|bom]`** describes the model, or one entity and what is in it. Without an entity it describes everything that is not inside a group.
@@ -396,7 +398,7 @@ The first CLI works on local files, without a server or a declarative diff. It i
 - Exit codes: 0 on success, 1 for a failed operation, 2 for misuse of the command line.
 - `packages/cli/examples/shelving-unit.commands.json` builds the phase 1 shelving unit.
 
-The declarative `apply` of a YAML file, with `diff`, comes with the server in phase 2.
+In phase 2 the CLI gets one action per command (such as `sm create`, `sm connect`) against a model stored on the server. Removing and moving parts needs core commands that phase 1 lacks: `Disconnect`, `MoveEntity` and `DeleteEntity`. A declarative model file with `apply` and `diff` is deferred (see open questions).
 
 ### Web app
 
@@ -496,7 +498,7 @@ space-model/
 Build in vertical slices; each phase ends with something usable and a clear exit criterion.
 
 1. **Core and storage slice.** Entities, components, the three hierarchies, types, connectors and mates, the command pipeline with log, a behaviour registry with snap-to-grid, connector compatibility and no-overlap, the text and bill-of-materials projections, a small shelving catalog, and a CLI working on local files. Exit: a shelving unit is assembled, validated and described in text from the CLI, with tests.
-2. **Server and 3D viewer.** Postgres storage, the HTTP API with its OpenAPI spec, the CLI against the server, a read-only 3D viewer. Exit: the same unit is viewed in 3D in the browser.
+2. **Server and 3D viewer.** Postgres storage, the HTTP API with its OpenAPI spec, CLI actions against a model stored on the server, a read-only 3D viewer. Exit: the same unit is viewed in 3D in the browser.
 3. **Direct manipulation.** Picking, drag previews, optimistic commands with server confirmation, groups and composite types. Exit: a user drags a shelf to a new position and invalid placements show before drop.
 4. **Architecture domain.** Spaces with open boundaries, wall surfaces, walls and junctions, openings, connecting rooms, the 2D plan projection, placing storage against a wall. Exit: a user models one room from a corner, closes it, connects a second room and mounts a rail on a wall.
 5. **Users and sharing.** OIDC login, ownership, access entries, groups and roles, broadcast of commands to open viewers. Exit: two users in a group view and edit a shared model with different rights.
@@ -509,7 +511,7 @@ Phase 1 is built: the core, the storage domain with a demo catalog, and a CLI on
 - [ ] Will users mainly model existing spaces they measure, or design new ones? This decides how central tolerances and dimension sources are.
 - [ ] How much construction detail is needed: single-thickness walls, or material layers, quantities and energy data?
 - [ ] Which real modular storage system should the first catalog describe?
-- [ ] What is the declarative model file format for the CLI (YAML, one file per model or per entity type)? Phase 1 uses a JSON file of commands, one per model.
+- [ ] If a declarative mode comes, what is its model file format (YAML or JSON with a schema, one file per model or per entity type, generic or domain vocabulary)? Deferred on 2 Dec 2026: the CLI is imperative first, and phase 1 stores a JSON file of commands, one per model.
 - [ ] When an edit splits or merges spaces, which space keeps its identity?
 - [ ] What happens when an anchored part is moved after mates to other anchored parts exist, such as dragging one side panel of a unit that already has shelves? Reject it, move the mated parts with it, or let some mates slide? (Mate freedoms are not implemented; phase 3.)
 - [ ] Should native clients embed the core for offline editing, or always rely on the server?
