@@ -5,3 +5,6 @@ coverage
 .DS_Store
 .env
 .env.*
+
+# Third-party reference PDFs (fetch with docs/external-reference/*/fetch.sh)
+docs/external-reference/**/pdf/
