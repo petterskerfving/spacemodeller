@@ -64,6 +64,14 @@ export function resolve(model: Model, command: Command): DispatchResult {
         violations.push(
           violation("unknown-entity", `Group ${group} does not exist`, group),
         );
+      } else if (groupEntity.components.instanceOf !== undefined) {
+        violations.push(
+          violation(
+            "not-a-group",
+            `${group} is a part (${groupEntity.components.instanceOf}), not a group`,
+            group,
+          ),
+        );
       }
       if (!model.entities.has(member)) {
         violations.push(

@@ -187,6 +187,27 @@ describe("AddToGroup", () => {
     ]);
   });
 
+  it("rejects a part (an entity with a type) as the group, but accepts it as a member", () => {
+    const editor = createEditor({ actor: "test" });
+    editor.install(catalog);
+    editor.dispatch({ type: "CreateEntity", id: "unit" });
+    editor.dispatch({ type: "CreateEntity", id: "pin", instanceOf: "pin@1" });
+    editor.dispatch({ type: "CreateEntity", id: "other", instanceOf: "pin@1" });
+    const before = editor.model;
+
+    const violations = violationsOf(
+      editor.dispatch({ type: "AddToGroup", group: "pin", member: "other" }),
+    );
+
+    expect(violations).toEqual([
+      expect.objectContaining({ code: "not-a-group", entity: "pin" }),
+    ]);
+    expect(editor.model).toBe(before);
+    expect(
+      editor.dispatch({ type: "AddToGroup", group: "unit", member: "pin" }).ok,
+    ).toBe(true);
+  });
+
   it("rejects adding a group to itself and adding a member twice", () => {
     const editor = withGroup();
     expect(
