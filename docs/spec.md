@@ -517,3 +517,7 @@ Phase 1 is built: the core, the storage domain with a demo catalog, and a CLI on
 - [ ] Should native clients embed the core for offline editing, or always rely on the server?
 - [ ] Fastify or Hono for the server?
 - [ ] When does the model need full 3D rotation instead of yaw?
+- [ ] How are entity ids generated, and by whom? Today whoever writes a command chooses the id. The core cannot generate ids, because it must be deterministic, so clients must; candidates are unique sortable ids (ULID, UUID v7) with labels for people. Needed before the CLI and the browser both create entities in one model.
+- [ ] How do domains add their own component types? `Components` is a fixed list in `api.ts`, so a domain component such as wall thickness or door colour needs a change to the core.
+- [ ] Should mates and group members be stored as relations in the model instead of as components? Mates are written on both entities and must stay in agreement; members are stored on the group only.
+- [ ] Should a group be allowed to contain itself indirectly (A contains B, B contains A)? Today it is allowed; only direct self-membership is rejected.
