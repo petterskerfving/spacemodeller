@@ -19,3 +19,29 @@ Packages: `core`, `storage` (assembly domain), `cli`. More follow per the roadma
 - `pnpm test:story` runs the end-to-end story tests (the phase 1 exit criterion).
 - `pnpm sm <command>` runs the CLI (`new`, `apply`, `get`, `history`); see the spec.
 - `pnpm typecheck`, `pnpm lint`, `pnpm format`.
+
+## Working with Claude
+
+Chats are disposable; the repo and the board are the shared memory. Anything that should outlive a session goes into a file or a card, never only into a chat.
+
+| What | Where |
+| --- | --- |
+| Decisions and open questions | `docs/spec.md` |
+| How to work in this repo | this file |
+| Current state and what is next | `Handover.md` |
+| Backlog and status | Trello: https://trello.com/b/cHFih5hK/space-modeller |
+| Ideas not yet decided | a card in the Open questions list |
+
+### Starting a session
+
+- A session works on one card: one branch, one pull request. Name the card at the start.
+- When unsure of the state, catch up from `Handover.md`, the board and `git log` before changing anything.
+- Run `pnpm test` and `pnpm test:story` before the first change, so a later failure is known to be new.
+
+### Ending a session
+
+Before the session ends, or as part of the pull request:
+
+1. Write anything decided into `docs/spec.md`, and anything left undecided into its open questions.
+2. Update `Handover.md` if the state or the next step changed.
+3. Update the board: move the card being worked on (to Done once its pull request is merged), and comment on it with the pull request link. Ask before any other change to the board, such as creating, renaming or archiving cards.
