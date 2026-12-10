@@ -370,6 +370,44 @@ describe("the authoring session", () => {
       expect(result.violations[0]?.code).toBe("support-ambiguous");
     });
 
+    it("adds nothing when the first pin needs more than the clicked hole gives", () => {
+      // A pin with a second required peg 1 cm above the first, between two holes, and a
+      // shelf that needs only one pin: the pin in the clicked hole is the only support.
+      const catalog = {
+        ...demoShelfCatalog,
+        types: demoShelfCatalog.types.map((t) =>
+          t.id === "shelf-pin@1"
+            ? {
+                ...t,
+                connectors: [
+                  ...(t.connectors ?? []),
+                  {
+                    name: "peg-2",
+                    kind: "peg",
+                    frame: { position: [0, 0.012, 0.002] as const },
+                    required: true,
+                  },
+                ],
+              }
+            : t.id === "shelf@1"
+              ? {
+                  ...t,
+                  connectors: (t.connectors ?? []).map((c) =>
+                    c.name === "seat-left-front"
+                      ? c
+                      : { ...c, required: false },
+                  ),
+                }
+              : t,
+        ),
+      };
+      const s = start(catalog, seed, { group: "unit" });
+      const result = attach(s, "shelf@1", hole("panel-left", 2, 6));
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.violations[0]?.code).toBe("support-not-held");
+    });
+
     it("leaves a pin on its own: it needs a hole, which no part brings", () => {
       const s = ok(
         attach(startSession(), "shelf-pin@1", hole("panel-left", 2, 6)),

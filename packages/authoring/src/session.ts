@@ -225,6 +225,22 @@ function hold(attempt: Attempt, ref: ConnectorRef, what: string): Tried {
   };
 }
 
+/** Holds every required connector of the supporting part `sid` that is still open. */
+function holdAll(
+  attempt: Attempt,
+  sid: EntityId,
+  type: TypeRef,
+  what: string,
+): Tried {
+  for (const own of requiredConnectors(attempt.editor.model, type)) {
+    const ref = { entity: sid, connector: own.name };
+    if (isMated(attempt.editor.model, ref)) continue;
+    const held = hold(attempt, ref, what);
+    if (!held.ok) return held;
+  }
+  return { ok: true, attempt };
+}
+
 /**
  * Gives each required connector of `id` that is still open a new part of the one type
  * that can meet it, placed from `id`; each new part's own required connectors must then
@@ -261,12 +277,8 @@ function addSupports(attempt: Attempt, id: EntityId, type: TypeRef): Tried {
       },
     ]);
     if (!placed.ok) return placed;
-    for (const own of requiredConnectors(model(), support.type)) {
-      const ref = { entity: sid, connector: own.name };
-      if (isMated(model(), ref)) continue;
-      const held = hold(attempt, ref, `for ${id} ${def.name}`);
-      if (!held.ok) return held;
-    }
+    const held = holdAll(attempt, sid, support.type, `for ${id} ${def.name}`);
+    if (!held.ok) return held;
   }
   return { ok: true, attempt };
 }
@@ -318,7 +330,7 @@ export function attach(
         if (!first.ok) return first;
         const id = nextId(attempt.editor, type);
         attempt.created.unshift(id);
-        return send(attempt, [
+        const placed = send(attempt, [
           { type: "CreateEntity", id, instanceOf: type },
           {
             type: "Connect",
@@ -326,6 +338,9 @@ export function attach(
             to: { entity: sid, connector: support.connector },
           },
         ]);
+        if (!placed.ok) return placed;
+        // Like any supporting part, it must be held by everything it needs.
+        return holdAll(attempt, sid, support.type, `for ${id} ${required}`);
       });
     }
   }
