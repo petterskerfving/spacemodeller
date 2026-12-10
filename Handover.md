@@ -1,11 +1,13 @@
 # Handover
 
-2 Dec 2026 · state of Space Modeller before the Crisp course "Avancerad AI för produktägare & produktchefer" (Stockholm, 3–4 Dec).
+10 Dec 2026 · state of Space Modeller after the first web view (branch `feat/web-view`, to be reviewed on 11 Dec).
 
 ## Where things stand
 
 - Phase 1 (core, storage domain with the demo-shelf catalog, CLI on local files) is built and tested. All tests passed on 2 Dec 2026, including the end-to-end shelving story.
-- Next is phase 2: server, Postgres, HTTP API with OpenAPI, and a read-only 3D viewer.
+- A first web view, `packages/web`, builds the demo shelf in 3D in the browser on top of the unchanged core: a palette whose compatible connectors light up, snapping, a hover preview through the pipeline, bill of materials, incomplete list and undo. Decisions are in the spec under "First web view"; four questions it raised are at the end of the open questions (a dry-run check, connector positions, undo as a command, which way is the front of a part).
+- Material for the job application of 11 Dec: `README.md` (a draft for Petter to rewrite) and `docs/demo-shot-list.md` (a 90-second recording).
+- Next is phase 2: server, Postgres, HTTP API with OpenAPI. The web view is its first client.
 - `docs/spec.md` is the source of truth; `CLAUDE.md` holds the ground rules and the routine for starting and ending a session with Claude.
 - The backlog lives in Trello: https://trello.com/b/cHFih5hK/space-modeller (private). It was imported from `docs/Space Modeller - backlog for Trello (2026-12-01).md` with Trello's AI, which grouped some lines into one card; the board is the live backlog and the file is not kept in sync.
 
@@ -23,6 +25,8 @@ pnpm install
 pnpm test          # unit tests
 pnpm test:story    # phase 1 exit criterion
 pnpm sm get <model> -o text
+pnpm --filter @space-model/web dev   # the web view
+pnpm --filter @space-model/web build # static site in packages/web/dist
 ```
 
 ## Access

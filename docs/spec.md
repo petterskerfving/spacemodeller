@@ -405,6 +405,20 @@ In phase 2 the CLI gets one action per command (such as `sm create`, `sm connect
 
 A React app with react-three-fiber for 3D and the core running in the browser for previews and optimistic updates.
 
+#### First web view (10 Dec 2026)
+
+`packages/web` is a one-page builder for the demo shelf that runs the core in the browser, with no server and no saving. It comes before the rest of phase 2 to show that a view can be added without changing the core. It is run with `pnpm --filter @space-model/web dev`. Decisions, made on the day with the owner away and to be reviewed:
+
+- **3D, not isometric.** The spec already names react-three-fiber, and orbit, zoom and picking come with three.js, so 3D cost no more than an isometric drawing would have. Parts are drawn as boxes from their type's envelope, which is the bounding-box representation (R15). Parts smaller than 2 cm also get a marker sphere so that pins can be seen; that is presentation only.
+- **Starting scene.** The page starts with the first five commands of the CLI example: the `unit` group and two side panels anchored 0.6 m apart. A side panel has nowhere to attach by connectors, so the palette says so. Placing anchored parts by position comes with `MoveEntity` and drag in phase 3.
+- **A gesture is a few commands.** Attaching a part sends `CreateEntity`, then `Connect` from one of the new part's connectors to the clicked connector, then `AddToGroup` to `unit`. The view then offers each of the new part's open connectors to every open connector of other parts and keeps the mates the core accepts. A mate is accepted only where two frames already coincide, so this closes loops (the shelf lands on all four pins, or a new pin connects to a shelf seat waiting for it) and never moves anything. It is how the view snaps. Lattice connectors are not tried here, so a pin hung from a shelf seat would not find its hole.
+- **Which connector attaches.** A new part attaches with a connector it needs (`required`), or with any connector if it needs none, and never with a lattice connector, since it could not say which point. When several fit, the view tries each from the current state and keeps the attempt with the most mates. This is a view choice of gesture, not a model rule.
+- **Lit connectors are a hint; the core decides.** When a part is picked, open connectors on placed parts light up if the catalog lists their kind as compatible. Hovering one runs the whole gesture through the pipeline and draws the result as a ghost, or shows the core's violation. Clicking commits the same commands. The hint reads `matesWith` and the `mates` component itself, and the view repeats the lattice formula to draw connectors, because the core does not export either yet (see open questions).
+- **Orange spots complete something.** Among the lit spots, the view marks those where attaching would make more than one connection, such as the hole under a shelf seat that is waiting for a pin. It finds them by running the gesture through the pipeline for each candidate. With more than 24 spots it tries only those within 5 cm of a waiting connector, to stay fast: an open connector on another part that the new part could mate with and that is not itself a spot, such as a shelf seat for a pin. That distance only picks candidates and never decides; a shelf among many loose pins therefore gets no marks. Spots are drawn on top of the parts, so holes behind a shelf or on the far panel can be seen and picked without orbiting. A part that offers spots itself, such as the near panel, stops the pointer, so a click on it never reaches a hole on the panel behind. A press and release more than 4 pixels apart is an orbit, not a click. ⌘⇧Z does nothing, since there is no redo.
+- **Undo is replay.** The view keeps the gestures it sent. Undo drops the last one and rebuilds an editor from the catalog, the seed and the remaining gestures, through the pipeline. One undo takes back one gesture, however many commands it sent. Replay re-runs behaviours, which the spec otherwise avoids by replaying changes; here the commands were accepted moments ago by the same code, so the result is the same. A replay that is rejected throws, as that would be a bug.
+- **Ids** are the type id without its version and the lowest free number, such as `shelf-2`. After an undo the number is used again. This is good enough for one browser and no server (see the open question on ids).
+- **Scope** is the four points asked for: view, palette with lit connectors and snapping, bill of materials and incomplete list, undo. There is no saving, text view, delete or move.
+
 ### Native clients
 
 Client SDKs for Swift and Kotlin are generated from the OpenAPI spec. Native 3D views can load the glTF projection. For live previews during manipulation they either ask the server or, later, embed the core through a JavaScript runtime.
@@ -489,7 +503,7 @@ space-model/
     storage/     # assembly domain: parts, connectors, catalogs
     architecture/ # spaces, boundaries, walls, openings, slabs
     server/
-    web/
+    web/         # browser view; first version builds the demo shelf
     cli/
   openapi.yaml
 ```
@@ -505,7 +519,7 @@ Build in vertical slices; each phase ends with something usable and a clear exit
 5. **Users and sharing.** OIDC login, ownership, access entries, groups and roles, broadcast of commands to open viewers. Exit: two users in a group view and edit a shared model with different rights.
 6. **Native clients.** Generated SDKs and a first native viewer using glTF.
 
-Phase 1 is built: the core, the storage domain with a demo catalog, and a CLI on local files, with tests and the end-to-end shelving story (`pnpm test:story`). The next step is phase 2.
+Phase 1 is built: the core, the storage domain with a demo catalog, and a CLI on local files, with tests and the end-to-end shelving story (`pnpm test:story`). The next step is phase 2. Ahead of it, a first web view builds the demo shelf in 3D in the browser, with the core running locally and no server (see "First web view").
 
 ## Open questions
 
@@ -522,4 +536,8 @@ Phase 1 is built: the core, the storage domain with a demo catalog, and a CLI on
 - [ ] How do domains add their own component types? `Components` is a fixed list in `api.ts`, so a domain component such as wall thickness or door colour needs a change to the core.
 - [ ] Should mates and group members be stored as relations in the model instead of as components? Mates are written on both entities and must stay in agreement; members are stored on the group only.
 - [ ] Should a group be allowed to contain itself indirectly (A contains B, B contains A)? Today it is allowed; only direct self-membership is rejected.
+- [ ] Should the core let a client ask "would this command be accepted?" without applying it, such as `editor.check(command)` or an editor made from a model? The web view now tries a gesture by replaying the log into a scratch editor, which works at demo sizes but repeats work. The same function would let lit connectors show only where a part truly fits, not only where the kinds are compatible.
+- [ ] Should the core export where a connector is in the world (`connectorWorldFrame(model, ref)`) and which connectors are open? The web view repeats the lattice formula and reads `mates` itself to draw and light connectors. Both are small, but they are model knowledge living in a view.
+- [ ] Which way is the front of a part? In the demo shelf, lattice columns go back (+z) from the front, so a viewer standing in front looks along +z and sees +x on their left. `panel-left` (x = 0) therefore appears on the right. Either the demo's names or the front direction should change, and a convention for front, left and up belongs in the core's units section.
+- [ ] Should undo be a core command (such as `Undo` or `Revert { toSeq }`) recorded in the log, rather than each client replaying its own history? The web view replays; a server with a shared log will need one answer for all clients.
 - [ ] How do parts whose size depends on their neighbours work, such as walls bounded by the walls they meet and rails or shelves spanning between two supports? Options: continuous (a length parameter with limits, derived from mates; a violation when out of range), discrete (variants, changed by an explicit swap command, never silently), or both. A telescopic rail could be two parts with a sliding mate. The principle is to store relationships and derive geometry. This needs a step beyond tree placement plus loop checks, since a part held at both ends is a loop, and it is closely related to moving an anchored part after mates exist. Phases 3 and 4.
