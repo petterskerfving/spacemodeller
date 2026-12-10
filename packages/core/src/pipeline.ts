@@ -77,6 +77,16 @@ function affectedEntities(model: Model, command: Command): Entity[] {
       return existing(command.group, command.member);
     case "Connect":
       return existing(command.from.entity, command.to.entity);
+    case "SetContainer":
+      return existing(
+        command.entity,
+        ...(command.container === undefined ? [] : [command.container]),
+      );
+    case "SetParent":
+      return existing(
+        command.entity,
+        ...(command.parent === undefined ? [] : [command.parent]),
+      );
     case "AttachBehaviour":
     case "DetachBehaviour":
     case "DeleteEntity":

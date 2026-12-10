@@ -8,15 +8,16 @@
 - A first web view, `packages/web`, builds the demo shelf in 3D in the browser on top of the unchanged core: a palette whose compatible connectors light up, snapping, a hover preview through the pipeline, bill of materials, incomplete list and undo. Decisions are in the spec under "First web view"; four questions it raised are at the end of the open questions (a dry-run check, connector positions, undo as a command, which way is the front of a part).
 - Material for the job application of 11 Dec: `README.md` (a draft for Petter to rewrite) and `docs/demo-shot-list.md` (a 90-second recording).
 - A new package, `packages/authoring` (merged 10 Dec 2026, petterskerfving/spacemodeller#6), turns actions into core commands so clients share them: attach, delete, undo, ids, and supporting parts. The web view uses it; the CLI is meant to in phase 2. Adding a shelf now brings its four pins in one gesture, and deleting it takes them away; see "Authoring layer" and "Supporting parts come with the part" in the spec. An orange spot now means the action also completes a waiting connector already there (accepted by the owner).
+- All three hierarchies are now in the core (10 Dec 2026, branch `feat/spatial-hierarchies`): spatial containment and transform parenting join groups, with `SetContainer` and `SetParent`, and `container` and `parent` on `CreateEntity`. A child's transform is relative to its parent. See "Spatial containment and transform parenting" in the spec. No client uses them yet; the CLI takes them through `apply`.
 - Next is phase 2: server, Postgres, HTTP API with OpenAPI. The web view is its first client.
 - `docs/spec.md` is the source of truth; `CLAUDE.md` holds the ground rules and the routine for starting and ending a session with Claude.
 - The backlog lives in Trello: https://trello.com/b/cHFih5hK/space-modeller (private). It was imported from `docs/Space Modeller - backlog for Trello (2026-12-01).md` with Trello's AI, which grouped some lines into one card; the board is the live backlog and the file is not kept in sync.
 
 ## Known gaps
 
-- The spec's phase 1 roadmap lists the three hierarchies, but only logical membership (groups) is built. Spatial containment and transform parenting are a card in Now; the spec still needs updating to match.
 - The open question Fastify or Hono blocks the HTTP API card.
-- Four small findings from the review of the authoring layer are being fixed on a branch of their own: every command is logged with the actor "web"; a part can name its own type as its support; deleting a part can take a support another part still needs; the authoring tests import the demo catalog from `storage`. None can happen with the demo catalog.
+- The four findings from the review of the authoring layer were fixed and merged (petterskerfving/spacemodeller#8).
+- `pnpm lint` fails on `main` with an unused variable in `packages/web/src/session.test.ts`.
 - Phase 2's API must accept a batch of commands all or nothing, since one action can become several commands (see "Authoring layer").
 - Decided 2 Dec 2026: the CLI is imperative first (one action per command against a stored model). The declarative model file is deferred. Phase 2 needs the core commands Disconnect and MoveEntity; DeleteEntity was added on 10 Dec 2026, with select and Backspace in the web view.
 

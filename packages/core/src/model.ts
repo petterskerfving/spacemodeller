@@ -19,6 +19,14 @@ export function applyChanges(model: Model, changes: readonly Change[]): Model {
         });
         break;
       }
+      case "unset": {
+        const existing = entities.get(change.entity);
+        if (!existing) break;
+        const components = { ...existing.components };
+        for (const key of change.components) delete components[key];
+        entities.set(change.entity, { id: change.entity, components });
+        break;
+      }
       case "removed":
         entities.delete(change.entity);
         break;

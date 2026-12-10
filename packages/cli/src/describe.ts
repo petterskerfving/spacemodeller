@@ -11,6 +11,10 @@ export function describeCommand(command: Command): string {
       return `CreateEntity ${command.id}${command.instanceOf ? ` (${command.instanceOf})` : ""}`;
     case "AddToGroup":
       return `AddToGroup ${command.member} -> ${command.group}`;
+    case "SetContainer":
+      return `SetContainer ${command.entity} -> ${command.container ?? "(none)"}`;
+    case "SetParent":
+      return `SetParent ${command.entity} -> ${command.parent ?? "(none)"}`;
     case "Connect":
       return `Connect ${ref(command.from)} -> ${ref(command.to)}`;
     case "InstallCatalog":
