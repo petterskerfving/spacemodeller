@@ -173,8 +173,9 @@ export interface Support {
 /**
  * The types whose parts could meet the required connector `connector` of `type`: those
  * with a connector, not on a lattice, whose kind the catalog lists as compatible. A
- * shelf's seat is met by a shelf pin's ledge. Only the first such connector of each type
- * is named. Supporting parts are added only when exactly one type fits.
+ * shelf's seat is met by a shelf pin's ledge. `type` itself is left out: a part never
+ * brings a part of its own type as its support. Only the first such connector of each
+ * type is named. Supporting parts are added only when exactly one type fits.
  */
 export function supportsFor(
   model: Model,
@@ -188,6 +189,7 @@ export function supportsFor(
   const kinds = compatibleKinds(model, def.kind);
   const out: Support[] = [];
   for (const [id, candidate] of model.types) {
+    if (id === type) continue;
     const mating = (candidate.connectors ?? []).find(
       (c) => !c.grid && kinds.has(c.kind),
     );

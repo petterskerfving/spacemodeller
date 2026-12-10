@@ -5,7 +5,6 @@ import {
   incomplete,
   worldTransform,
 } from "@space-model/core";
-import { demoShelfCatalog } from "@space-model/storage";
 import { describe, expect, it } from "vitest";
 import {
   type AttachResult,
@@ -17,8 +16,10 @@ import {
   type Session,
   startSession as start,
   supportingParts,
+  supportsFor,
   undo,
 } from "../src/index.js";
+import { beamCatalog, shelfCatalog, stackCatalog } from "./catalogs.js";
 
 /** Two side panels standing 0.6 m apart, as in the CLI's shelving-unit example. */
 const seed: readonly Command[] = [
@@ -39,7 +40,8 @@ const seed: readonly Command[] = [
   { type: "AddToGroup", group: "unit", member: "panel-right" },
 ];
 
-const startSession = () => start(demoShelfCatalog, seed, { group: "unit" });
+const startSession = () =>
+  start(shelfCatalog, seed, { actor: "test", group: "unit" });
 
 /** Ids of the parts that are placed, in model order. */
 const placed = (s: Session) =>
@@ -353,13 +355,13 @@ describe("the authoring session", () => {
     });
 
     it("refuses when more than one type of pin could hold a seat", () => {
-      const pin = demoShelfCatalog.types.find((t) => t.id === "shelf-pin@1");
-      if (!pin) throw new Error("no pin in the demo catalog");
+      const pin = shelfCatalog.types.find((t) => t.id === "shelf-pin@1");
+      if (!pin) throw new Error("no pin in the catalog");
       const catalog = {
-        ...demoShelfCatalog,
-        types: [...demoShelfCatalog.types, { ...pin, id: "metal-pin@1" }],
+        ...shelfCatalog,
+        types: [...shelfCatalog.types, { ...pin, id: "metal-pin@1" }],
       };
-      const s = start(catalog, seed, { group: "unit" });
+      const s = start(catalog, seed, { actor: "test", group: "unit" });
       // The shelf cannot say which pin to bring, so it has no supported way to attach.
       expect(placesFor(s.editor.model, "shelf@1")).toEqual([]);
       // On a pin already there, the other seats still need a choice.
@@ -374,8 +376,8 @@ describe("the authoring session", () => {
       // A pin with a second required peg 1 cm above the first, between two holes, and a
       // shelf that needs only one pin: the pin in the clicked hole is the only support.
       const catalog = {
-        ...demoShelfCatalog,
-        types: demoShelfCatalog.types.map((t) =>
+        ...shelfCatalog,
+        types: shelfCatalog.types.map((t) =>
           t.id === "shelf-pin@1"
             ? {
                 ...t,
@@ -401,7 +403,7 @@ describe("the authoring session", () => {
               : t,
         ),
       };
-      const s = start(catalog, seed, { group: "unit" });
+      const s = start(catalog, seed, { actor: "test", group: "unit" });
       const result = attach(s, "shelf@1", hole("panel-left", 2, 6));
       expect(result.ok).toBe(false);
       if (result.ok) return;
@@ -439,5 +441,90 @@ describe("the authoring session", () => {
       const s = ok(attach(startSession(), "shelf@1", hole("panel-left", 2, 6)));
       expect(undo(s).editor.log).toEqual(startSession().editor.log);
     });
+  });
+});
+
+describe("the session's actor", () => {
+  it("logs every command as the actor the session was started with, after undo too", () => {
+    const s = start(shelfCatalog, seed, { actor: "cli", group: "unit" });
+    expect(s.actor).toBe("cli");
+    const one = ok(attach(s, "shelf@1", hole("panel-left", 2, 6)));
+    const deleted = ok(remove(one, "shelf-pin-1"));
+    for (const session of [s, one, deleted, undo(deleted)]) {
+      expect(session.editor.log.length).toBeGreaterThan(0);
+      expect(session.editor.log.every((e) => e.actor === "cli")).toBe(true);
+    }
+  });
+});
+
+describe("supporting types", () => {
+  it("never names the part's own type, even when it would fit", () => {
+    // A block's bottom fits another block's top, but a block is not a block's support.
+    const s = start(stackCatalog, [], { actor: "test" });
+    expect(supportsFor(s.editor.model, "block@1", "bottom")).toEqual([
+      { type: "base@1", connector: "top" },
+    ]);
+  });
+});
+
+describe("deleting a part whose support holds another part too", () => {
+  /** Two beams side by side: both rest on post-1, and each has a post of its own. */
+  const beams: readonly Command[] = [
+    {
+      type: "CreateEntity",
+      id: "post-1",
+      instanceOf: "post@1",
+      transform: { position: [0, 0, 0] },
+    },
+    { type: "CreateEntity", id: "beam-1", instanceOf: "beam@1" },
+    {
+      type: "Connect",
+      from: { entity: "beam-1", connector: "end-a" },
+      to: { entity: "post-1", connector: "top-a" },
+    },
+    { type: "CreateEntity", id: "post-2", instanceOf: "post@1" },
+    {
+      type: "Connect",
+      from: { entity: "post-2", connector: "top-a" },
+      to: { entity: "beam-1", connector: "end-b" },
+    },
+    { type: "CreateEntity", id: "beam-2", instanceOf: "beam@1" },
+    {
+      type: "Connect",
+      from: { entity: "beam-2", connector: "end-a" },
+      to: { entity: "post-1", connector: "top-b" },
+    },
+    { type: "CreateEntity", id: "post-3", instanceOf: "post@1" },
+    {
+      type: "Connect",
+      from: { entity: "post-3", connector: "top-a" },
+      to: { entity: "beam-2", connector: "end-b" },
+    },
+  ];
+
+  it("keeps the shared support and deletes only the beam's own", () => {
+    const s = start(beamCatalog, beams, { actor: "test" });
+    expect(incomplete(s.editor.model)).toEqual([]);
+    expect(supportingParts(s.editor.model, "beam-1")).toEqual(["post-2"]);
+
+    const result = remove(s, "beam-1");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.step.label).toBe("Delete beam beam-1 with 1 supporting part");
+    const left = result.session.editor.model.entities;
+    expect([...left.keys()].sort()).toEqual(["beam-2", "post-1", "post-3"]);
+    // Beam 2 still rests on both its posts.
+    expect(incomplete(result.session.editor.model)).toEqual([]);
+  });
+
+  it("deletes the shared support with the last part it holds", () => {
+    let s = start(beamCatalog, beams, { actor: "test" });
+    s = ok(remove(s, "beam-1"));
+    const result = remove(s, "beam-2");
+    expect(result.ok && result.step.commands).toEqual([
+      { type: "DeleteEntity", entity: "beam-2" },
+      { type: "DeleteEntity", entity: "post-1" },
+      { type: "DeleteEntity", entity: "post-3" },
+    ]);
   });
 });
