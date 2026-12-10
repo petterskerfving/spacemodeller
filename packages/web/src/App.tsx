@@ -11,7 +11,7 @@ import {
   attach,
   remove,
   snugSpots,
-  startSession,
+  startDemoSession,
   UNIT,
   undo,
 } from "./session.js";
@@ -31,7 +31,7 @@ function describeGap(gap: Gap): string {
 }
 
 export function App() {
-  const [session, setSession] = useState(startSession);
+  const [session, setSession] = useState(startDemoSession);
   const [selected, setSelected] = useState<TypeRef | undefined>();
   const [hovered, setHovered] = useState<Spot | undefined>();
   const [status, setStatus] = useState<Status>({

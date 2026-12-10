@@ -1,0 +1,261 @@
+import {
+  billOfMaterials,
+  type Command,
+  type ConnectorRef,
+  incomplete,
+  worldTransform,
+} from "@space-model/core";
+import { demoShelfCatalog } from "@space-model/storage";
+import { describe, expect, it } from "vitest";
+import {
+  attach,
+  placement,
+  placesFor,
+  remove,
+  type Session,
+  startSession as start,
+  undo,
+} from "../src/index.js";
+
+/** Two side panels standing 0.6 m apart, as in the CLI's shelving-unit example. */
+const seed: readonly Command[] = [
+  { type: "CreateEntity", id: "unit", label: "Bookcase" },
+  {
+    type: "CreateEntity",
+    id: "panel-left",
+    instanceOf: "side-panel@1",
+    transform: { position: [0, 0, 0] },
+  },
+  {
+    type: "CreateEntity",
+    id: "panel-right",
+    instanceOf: "side-panel@1",
+    transform: { position: [0.636, 0, 0.288], yaw: Math.PI },
+  },
+  { type: "AddToGroup", group: "unit", member: "panel-left" },
+  { type: "AddToGroup", group: "unit", member: "panel-right" },
+];
+
+const startSession = () => start(demoShelfCatalog, seed, { group: "unit" });
+
+/** Ids of the parts that are placed, in model order. */
+const placed = (s: Session) =>
+  [...s.editor.model.entities.keys()].filter(
+    (id) =>
+      s.editor.model.entities.get(id)?.components.instanceOf &&
+      placement(s.editor.model, id),
+  );
+
+const hole = (entity: string, column: number, row: number): ConnectorRef => ({
+  entity,
+  connector: "hole",
+  at: [column, row],
+});
+
+function ok(result: ReturnType<typeof attach>): Session {
+  if (!result.ok)
+    throw new Error(result.violations.map((v) => v.message).join("; "));
+  return result.session;
+}
+
+/** Four pins in row `row`: front and back on both panels (the right one is mirrored). */
+function pins(session: Session, row: number): Session {
+  let s = session;
+  for (const ref of [
+    hole("panel-left", 2, row),
+    hole("panel-left", 7, row),
+    hole("panel-right", 7, row),
+    hole("panel-right", 2, row),
+  ]) {
+    s = ok(attach(s, "shelf-pin@1", ref));
+  }
+  return s;
+}
+
+const ledge = (entity: string): ConnectorRef => ({
+  entity,
+  connector: "ledge",
+});
+
+describe("the authoring session", () => {
+  it("starts with the two side panels placed and nothing missing", () => {
+    const s = startSession();
+    expect(placed(s)).toEqual(["panel-left", "panel-right"]);
+    expect(incomplete(s.editor.model)).toEqual([]);
+    expect(s.steps).toEqual([]);
+  });
+
+  it("finds the open holes of both panels for a shelf pin, and no spot for a side panel", () => {
+    const s = startSession();
+    expect(placesFor(s.editor.model, "shelf-pin@1")).toHaveLength(2 * 9 * 25);
+    expect(placesFor(s.editor.model, "side-panel@1")).toEqual([]);
+    expect(placesFor(s.editor.model, "shelf@1")).toEqual([]); // no pins yet
+
+    const after = ok(attach(s, "shelf-pin@1", hole("panel-left", 2, 6)));
+    expect(placesFor(after.editor.model, "shelf-pin@1")).toHaveLength(
+      2 * 9 * 25 - 1,
+    );
+    const forShelf = placesFor(after.editor.model, "shelf@1");
+    expect(forShelf.map((p) => p.ref)).toEqual([ledge("shelf-pin-1")]);
+    // On top of the pin: 2 mm above the hole centre at row 6, 4 mm into the interior.
+    expect(forShelf[0]?.position[0]).toBeCloseTo(0.022, 6);
+    expect(forShelf[0]?.position[1]).toBeCloseTo(6 * 0.032 + 0.002, 6);
+    expect(forShelf[0]?.position[2]).toBeCloseTo(2 * 0.032, 6);
+  });
+
+  it("attaches a part only through a connector it needs", () => {
+    let s = startSession();
+    s = ok(attach(s, "shelf-pin@1", hole("panel-left", 2, 10)));
+    s = ok(attach(s, "shelf@1", ledge("shelf-pin-1")));
+    // The shelf's three open seats could take a pin's ledge, but a pin needs a hole.
+    const forPin = placesFor(s.editor.model, "shelf-pin@1");
+    expect(forPin.every((p) => p.ref.connector === "hole")).toBe(true);
+    expect(forPin).toHaveLength(2 * 9 * 25 - 1);
+  });
+
+  it("puts a pin in a hole with commands through the pipeline", () => {
+    const s = ok(
+      attach(startSession(), "shelf-pin@1", hole("panel-left", 2, 6)),
+    );
+    expect(s.steps).toHaveLength(1);
+    expect(s.steps[0]?.commands.map((c) => c.type)).toEqual([
+      "CreateEntity",
+      "Connect",
+      "AddToGroup",
+    ]);
+    expect(s.editor.log.at(-1)?.command.type).toBe("AddToGroup");
+  });
+
+  it("snaps a shelf onto all four pins from one click", () => {
+    const s = pins(startSession(), 6);
+    const result = attach(s, "shelf@1", ledge("shelf-pin-1"));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.mates).toBe(4);
+    const { position } = worldTransform(result.session.editor.model, "shelf-1");
+    expect(position[0]).toBeCloseTo(0.018, 6);
+    expect(position[1]).toBeCloseTo(6 * 0.032 + 0.002, 6);
+    expect(position[2]).toBeCloseTo(0, 6);
+    expect(incomplete(result.session.editor.model)).toEqual([]);
+    expect(billOfMaterials(result.session.editor.model)).toEqual([
+      { type: "shelf-pin@1", count: 4 },
+      { type: "shelf@1", count: 1 },
+      { type: "side-panel@1", count: 2 },
+    ]);
+  });
+
+  it("snaps from whichever pin is clicked, including a mirrored one", () => {
+    const s = pins(startSession(), 12);
+    const result = attach(s, "shelf@1", ledge("shelf-pin-3")); // right panel, front
+    expect(result.ok && result.mates).toBe(4);
+  });
+
+  it("rests a shelf on a single front pin between the panels, with three seats open", () => {
+    let s = ok(attach(startSession(), "shelf-pin@1", hole("panel-left", 2, 9)));
+    s = ok(attach(s, "shelf@1", ledge("shelf-pin-1")));
+    const { position } = worldTransform(s.editor.model, "shelf-1");
+    expect(position[0]).toBeCloseTo(0.018, 6);
+    expect(position[2]).toBeCloseTo(0, 6);
+    expect(incomplete(s.editor.model)).toHaveLength(3);
+  });
+
+  it("leaves seats open when pins are missing, and closes them when the pins arrive", () => {
+    let s = startSession();
+    s = ok(attach(s, "shelf-pin@1", hole("panel-left", 2, 10)));
+    s = ok(attach(s, "shelf-pin@1", hole("panel-left", 7, 10)));
+    s = ok(attach(s, "shelf@1", ledge("shelf-pin-1")));
+    expect(incomplete(s.editor.model).map((g) => g.connector)).toEqual([
+      "seat-right-front",
+      "seat-right-back",
+    ]);
+
+    // A pin in the right hole also meets the seat waiting above it: two mates.
+    const right = attach(s, "shelf-pin@1", hole("panel-right", 7, 10));
+    expect(right.ok && right.mates).toBe(2);
+    s = ok(right);
+    s = ok(attach(s, "shelf-pin@1", hole("panel-right", 2, 10)));
+    expect(incomplete(s.editor.model)).toEqual([]);
+  });
+
+  it("returns the core's violations and leaves the session as it was when nothing fits", () => {
+    let s = pins(startSession(), 6);
+    s = ok(attach(s, "shelf@1", ledge("shelf-pin-1")));
+    // A fifth pin in the same row: a shelf resting on it would overlap the first one.
+    s = ok(attach(s, "shelf-pin@1", hole("panel-left", 4, 6)));
+    const result = attach(s, "shelf@1", ledge("shelf-pin-5"));
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.violations[0]).toMatchObject({
+      code: "parts-overlap",
+      message: "shelf-2 overlaps shelf-1",
+    });
+    expect(s.editor.model.entities.has("shelf-2")).toBe(false);
+  });
+
+  it("undoes one gesture at a time, back to the starting scene", () => {
+    const start = startSession();
+    const one = ok(attach(start, "shelf-pin@1", hole("panel-left", 2, 6)));
+    const two = ok(attach(one, "shelf-pin@1", hole("panel-left", 7, 6)));
+
+    const back = undo(two);
+    expect(back.steps).toHaveLength(1);
+    expect(back.editor.model.entities.has("shelf-pin-2")).toBe(false);
+    expect(back.editor.log).toEqual(one.editor.log);
+
+    expect(undo(undo(back)).editor.log).toEqual(start.editor.log); // nothing more to undo
+  });
+
+  it("deletes a pin under a shelf: the shelf stays and its seat is reported open", () => {
+    let s = pins(startSession(), 6);
+    s = ok(attach(s, "shelf@1", ledge("shelf-pin-1")));
+    const before = worldTransform(s.editor.model, "shelf-1");
+
+    const result = remove(s, "shelf-pin-2");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const after = result.session;
+    expect(after.steps.at(-1)).toMatchObject({
+      seq: 6,
+      label: "Delete shelf pin shelf-pin-2",
+      commands: [{ type: "DeleteEntity", entity: "shelf-pin-2" }],
+    });
+    expect(worldTransform(after.editor.model, "shelf-1")).toEqual(before);
+    expect(incomplete(after.editor.model)).toEqual([
+      { entity: "shelf-1", kind: "unconnected", connector: "seat-left-back" },
+    ]);
+    // The hole is free again, and a new pin there completes the shelf.
+    const again = attach(after, "shelf-pin@1", hole("panel-left", 7, 6));
+    expect(again.ok && again.mates).toBe(2);
+    // The session it came from is unchanged.
+    expect(s.editor.model.entities.has("shelf-pin-2")).toBe(true);
+  });
+
+  it("deletes a panel: the pins on it stay, held by the shelf, and miss their holes", () => {
+    let s = pins(startSession(), 6);
+    s = ok(attach(s, "shelf@1", ledge("shelf-pin-1")));
+    const result = remove(s, "panel-left");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    // Nothing is unplaced: the left pins now hang from the shelf, which still rests on
+    // the right panel's pins. What is missing is the hole each left pin needs.
+    expect(incomplete(result.session.editor.model)).toEqual([
+      { entity: "shelf-pin-1", kind: "unconnected", connector: "peg" },
+      { entity: "shelf-pin-2", kind: "unconnected", connector: "peg" },
+    ]);
+    expect(placed(result.session)).toContain("shelf-1");
+  });
+
+  it("undoes a delete", () => {
+    const s = pins(startSession(), 6);
+    const deleted = remove(s, "shelf-pin-1");
+    if (!deleted.ok) throw new Error("expected delete to succeed");
+    expect(undo(deleted.session).editor.log).toEqual(s.editor.log);
+  });
+
+  it("returns the core's violation for an entity that does not exist", () => {
+    const result = remove(startSession(), "ghost");
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.violations[0]?.code).toBe("unknown-entity");
+  });
+});
