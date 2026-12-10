@@ -1,0 +1,195 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font:
+    14px / 1.45 system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif;
+  color: #222;
+  background: #fff;
+}
+
+.app {
+  display: grid;
+  grid-template-columns: 220px 1fr 280px;
+  height: 100%;
+}
+
+.palette,
+.panel {
+  padding: 16px;
+  overflow-y: auto;
+  background: #fafafa;
+}
+
+.palette {
+  border-right: 1px solid #e3e3e3;
+}
+
+.panel {
+  border-left: 1px solid #e3e3e3;
+}
+
+h1 {
+  font-size: 17px;
+  margin: 0 0 2px;
+}
+
+h2 {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #666;
+  margin: 20px 0 8px;
+}
+
+ul,
+ol {
+  margin: 0;
+  padding: 0;
+}
+
+.palette ul {
+  list-style: none;
+}
+
+.muted {
+  color: #777;
+  margin: 0;
+}
+
+.small {
+  font-size: 12px;
+}
+
+.palette > .small {
+  margin-top: 20px;
+}
+
+button {
+  font: inherit;
+  cursor: pointer;
+}
+
+.part {
+  display: grid;
+  grid-template-columns: 14px 1fr;
+  column-gap: 8px;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.part .small {
+  grid-column: 2;
+}
+
+.part:hover {
+  border-color: #aaa;
+}
+
+.part.selected {
+  border-color: #19a974;
+  box-shadow: 0 0 0 2px #19a97433;
+}
+
+.swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  margin-right: 8px;
+  border: 1px solid #0002;
+  vertical-align: -1px;
+}
+
+.part .swatch {
+  margin-right: 0;
+}
+
+.stage {
+  position: relative;
+  min-width: 0;
+}
+
+.status {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 16px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #ffffffe6;
+  border: 1px solid #ddd;
+}
+
+.status.ok {
+  border-color: #19a974;
+}
+
+.status.error {
+  border-color: #d64545;
+  color: #a32a2a;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+td {
+  padding: 4px 0;
+  border-bottom: 1px solid #eee;
+}
+
+td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.done {
+  color: #138a5e;
+  margin: 0;
+}
+
+.gaps {
+  list-style: none;
+  color: #a35a00;
+}
+
+.gaps li {
+  padding: 2px 0;
+}
+
+.steps {
+  margin: 10px 0 8px 18px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.panel button {
+  padding: 4px 14px;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.panel button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
