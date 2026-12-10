@@ -266,10 +266,16 @@ export function parseCommand(value: unknown, path = "command"): Command {
         entity: string(rec.entity, `${path}.entity`),
         behaviour: string(rec.behaviour, `${path}.behaviour`),
       };
+    case "DeleteEntity":
+      only("entity");
+      return {
+        type: "DeleteEntity",
+        entity: string(rec.entity, `${path}.entity`),
+      };
     default:
       return fail(
         `${path}.type`,
-        "one of CreateEntity, AddToGroup, Connect, InstallCatalog, AttachBehaviour, DetachBehaviour",
+        "one of CreateEntity, AddToGroup, Connect, InstallCatalog, AttachBehaviour, DetachBehaviour, DeleteEntity",
       );
   }
 }

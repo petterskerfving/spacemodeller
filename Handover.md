@@ -15,7 +15,7 @@
 
 - The spec's phase 1 roadmap lists the three hierarchies, but only logical membership (groups) is built. Spatial containment and transform parenting are a card in Now; the spec still needs updating to match.
 - The open question Fastify or Hono blocks the HTTP API card.
-- Decided 2 Dec 2026: the CLI is imperative first (one action per command against a stored model). The declarative model file is deferred. Phase 2 needs the core commands Disconnect, MoveEntity and DeleteEntity.
+- Decided 2 Dec 2026: the CLI is imperative first (one action per command against a stored model). The declarative model file is deferred. Phase 2 needs the core commands Disconnect and MoveEntity; DeleteEntity was added on 10 Dec 2026, with select and Backspace in the web view.
 
 ## How to run
 

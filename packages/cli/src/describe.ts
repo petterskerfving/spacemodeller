@@ -19,5 +19,7 @@ export function describeCommand(command: Command): string {
       return `AttachBehaviour ${command.entity} ${command.behaviour.type}`;
     case "DetachBehaviour":
       return `DetachBehaviour ${command.entity} ${command.behaviour}`;
+    case "DeleteEntity":
+      return `DeleteEntity ${command.entity}`;
   }
 }

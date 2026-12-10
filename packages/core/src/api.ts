@@ -120,7 +120,12 @@ export type Command =
   | { type: "InstallCatalog"; catalog: Catalog }
   /** Attaches a behaviour to an entity, replacing one of the same type (that configures it). */
   | { type: "AttachBehaviour"; entity: EntityId; behaviour: BehaviourSpec }
-  | { type: "DetachBehaviour"; entity: EntityId; behaviour: string };
+  | { type: "DetachBehaviour"; entity: EntityId; behaviour: string }
+  /**
+   * Removes an entity, its mates on both sides and its group memberships. Parts that
+   * rested on it stay where their other mates hold them, or become unplaced.
+   */
+  | { type: "DeleteEntity"; entity: EntityId };
 
 export interface Violation {
   code: string;
@@ -170,6 +175,8 @@ export interface Model {
 export type Change =
   /** Sets components on an entity, creating it if it does not exist. */
   | { kind: "set"; entity: EntityId; set: Readonly<Components> }
+  /** Removes an entity. */
+  | { kind: "removed"; entity: EntityId }
   | { kind: "type-added"; type: CatalogType }
   | { kind: "connector-kind-added"; name: string; definition: ConnectorKind };
 

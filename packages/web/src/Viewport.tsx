@@ -1,6 +1,7 @@
 import { Edges, Grid, OrbitControls } from "@react-three/drei";
 import { Canvas, type ThreeEvent } from "@react-three/fiber";
 import type { TypeRef } from "@space-model/core";
+import { useRef } from "react";
 import type { PartView, Spot } from "./scene.js";
 
 interface Props {
@@ -16,7 +17,14 @@ interface Props {
   highlight: string | undefined;
   onHover: (spot: Spot | undefined) => void;
   onPick: (spot: Spot) => void;
+  /** The selected part, drawn outlined. */
+  selected: string | undefined;
+  /** When given, clicking a part selects it, and clicking empty space clears it. */
+  onSelect: ((entity: string | undefined) => void) | undefined;
 }
+
+/** Pixels the pointer may move between press and release for a click to count. */
+const CLICK_SLOP = 4;
 
 /** Parts smaller than this (metres) get a marker, so they show at room scale. */
 const TINY = 0.02;
@@ -40,45 +48,62 @@ function hiddenBehind(e: ThreeEvent<PointerEvent | MouseEvent>, spot: Spot) {
   });
 }
 
+const SELECTED = "#2f6fdf";
+
 function Part({
   part,
   colour,
   ghost = false,
   lit = false,
+  selected = false,
   blocking = false,
+  onSelect,
 }: {
   part: PartView;
   colour: string;
   ghost?: boolean;
   lit?: boolean;
+  selected?: boolean;
   /** A part that offers spots itself hides other parts' spots behind it from the pointer. */
   blocking?: boolean;
+  onSelect?: ((entity: string) => void) | undefined;
 }) {
   const [x, y, z] = part.size;
+  // Pointer handling, shared by the box and, for tiny parts, the marker.
+  const pointer = onSelect
+    ? {
+        userData: blocking ? { surface: part.id } : {},
+        onClick: (e: ThreeEvent<MouseEvent>) => {
+          e.stopPropagation();
+          if (e.delta <= CLICK_SLOP) onSelect(part.id);
+        },
+      }
+    : blocking
+      ? { userData: { surface: part.id }, onPointerMove: noop }
+      : { raycast: () => null };
+  const glow = selected ? SELECTED : lit ? "#f5a623" : "#000000";
   return (
     <group position={[...part.position]} rotation={[0, part.yaw, 0]}>
-      <mesh
-        position={[x / 2, y / 2, z / 2]}
-        {...(blocking
-          ? { userData: { surface: part.id }, onPointerMove: noop }
-          : { raycast: () => null })}
-      >
+      <mesh position={[x / 2, y / 2, z / 2]} {...pointer}>
         <boxGeometry args={[x, y, z]} />
         <meshStandardMaterial
           color={colour}
           transparent={ghost}
           opacity={ghost ? 0.45 : 1}
-          emissive={lit ? "#f5a623" : "#000000"}
-          emissiveIntensity={lit ? 0.35 : 0}
+          emissive={glow}
+          emissiveIntensity={selected ? 0.45 : lit ? 0.35 : 0}
         />
-        <Edges color={ghost ? "#2f6fdf" : "#3a3a3a"} />
+        <Edges color={ghost || selected ? SELECTED : "#3a3a3a"} />
       </mesh>
       {Math.max(x, y, z) < TINY && (
-        // Presentation only: a marker so millimetre parts such as pins can be seen.
-        <mesh position={[x / 2, y / 2, z / 2]} raycast={() => null}>
+        // Presentation only: a marker so millimetre parts such as pins can be seen and picked.
+        <mesh
+          position={[x / 2, y / 2, z / 2]}
+          {...(onSelect ? pointer : { raycast: () => null })}
+        >
           <sphereGeometry args={[0.007, 16, 12]} />
           <meshStandardMaterial
-            color={lit ? "#f5a623" : "#4a5560"}
+            color={selected ? SELECTED : lit ? "#f5a623" : "#4a5560"}
             transparent={ghost}
             opacity={ghost ? 0.45 : 1}
           />
@@ -87,9 +112,6 @@ function Part({
     </group>
   );
 }
-
-/** Pixels the pointer may move between press and release for a click to count. */
-const CLICK_SLOP = 4;
 
 function SpotMarker({
   spot,
@@ -152,9 +174,21 @@ function SpotMarker({
 /** The 3D view: parts as boxes from their envelopes, and spots to click. */
 export function Viewport(props: Props) {
   const surfaces = new Set(props.spots.map((s) => s.ref.entity));
+  // Where the last press was, so a drag that orbits is not taken for a click on nothing.
+  const pressed = useRef<[number, number]>([0, 0]);
   return (
     <Canvas
       camera={{ position: [1.3, 1.0, -1.45], fov: 40, near: 0.01, far: 50 }}
+      onPointerDown={(e) => {
+        pressed.current = [e.clientX, e.clientY];
+      }}
+      onPointerMissed={(e) => {
+        // A click on empty space clears the selection; a drag that orbits does not.
+        const [x, y] = pressed.current;
+        const moved = Math.hypot(e.clientX - x, e.clientY - y);
+        if (e.type === "click" && moved <= CLICK_SLOP)
+          props.onSelect?.(undefined);
+      }}
     >
       <color attach="background" args={["#f4f4f2"]} />
       <ambientLight intensity={0.7} />
@@ -176,7 +210,9 @@ export function Viewport(props: Props) {
           part={p}
           colour={props.colourOf(p.type)}
           lit={p.id === props.highlight}
+          selected={p.id === props.selected}
           blocking={surfaces.has(p.id)}
+          onSelect={props.onSelect}
         />
       ))}
       {props.ghosts.map((p) => (
