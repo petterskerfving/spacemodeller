@@ -79,6 +79,7 @@ function affectedEntities(model: Model, command: Command): Entity[] {
       return existing(command.from.entity, command.to.entity);
     case "AttachBehaviour":
     case "DetachBehaviour":
+    case "DeleteEntity":
       return existing(command.entity);
     case "InstallCatalog":
       return [];

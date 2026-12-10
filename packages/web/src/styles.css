@@ -193,3 +193,21 @@ td.num {
   cursor: default;
   opacity: 0.5;
 }
+
+.panel .gaps button.gap {
+  display: block;
+  width: 100%;
+  padding: 2px 0;
+  border: none;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+
+.panel .gaps button.gap:hover {
+  text-decoration: underline;
+}
+
+.panel .gaps button.gap.chosen {
+  color: #2f6fdf;
+}

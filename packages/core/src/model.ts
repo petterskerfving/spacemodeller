@@ -19,6 +19,9 @@ export function applyChanges(model: Model, changes: readonly Change[]): Model {
         });
         break;
       }
+      case "removed":
+        entities.delete(change.entity);
+        break;
       case "type-added":
         types.set(change.type.id, change.type);
         break;

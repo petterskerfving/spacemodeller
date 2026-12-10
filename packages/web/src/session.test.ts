@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { parts, spots } from "./scene.js";
 import {
   attach,
+  remove,
   type Session,
   snugSpots,
   startSession,
@@ -205,5 +206,63 @@ describe("the web session", () => {
     expect(back.editor.log).toEqual(one.editor.log);
 
     expect(undo(undo(back)).editor.log).toEqual(start.editor.log); // nothing more to undo
+  });
+
+  it("deletes a pin under a shelf: the shelf stays and its seat is reported open", () => {
+    let s = pins(startSession(), 6);
+    s = ok(attach(s, "shelf@1", ledge("shelf-pin-1")));
+    const before = worldTransform(s.editor.model, "shelf-1");
+
+    const result = remove(s, "shelf-pin-2");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const after = result.session;
+    expect(after.steps.at(-1)).toMatchObject({
+      seq: 6,
+      label: "Delete shelf pin shelf-pin-2",
+      commands: [{ type: "DeleteEntity", entity: "shelf-pin-2" }],
+    });
+    expect(worldTransform(after.editor.model, "shelf-1")).toEqual(before);
+    expect(incomplete(after.editor.model)).toEqual([
+      { entity: "shelf-1", kind: "unconnected", connector: "seat-left-back" },
+    ]);
+    // The hole is free again, and is where a new pin would complete the shelf.
+    const forPin = spots(after.editor.model, "shelf-pin@1");
+    expect(snugSpots(after, "shelf-pin@1", forPin)).toEqual(
+      new Set(["panel-left/hole/7,6"]),
+    );
+    // The session it came from is unchanged.
+    expect(s.editor.model.entities.has("shelf-pin-2")).toBe(true);
+  });
+
+  it("deletes a panel: the pins on it stay, held by the shelf, and miss their holes", () => {
+    let s = pins(startSession(), 6);
+    s = ok(attach(s, "shelf@1", ledge("shelf-pin-1")));
+    const result = remove(s, "panel-left");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    // Nothing is unplaced: the left pins now hang from the shelf, which still rests on
+    // the right panel's pins. What is missing is the hole each left pin needs.
+    expect(incomplete(result.session.editor.model)).toEqual([
+      { entity: "shelf-pin-1", kind: "unconnected", connector: "peg" },
+      { entity: "shelf-pin-2", kind: "unconnected", connector: "peg" },
+    ]);
+    expect(parts(result.session.editor.model).map((p) => p.id)).toContain(
+      "shelf-1",
+    );
+  });
+
+  it("undoes a delete", () => {
+    const s = pins(startSession(), 6);
+    const deleted = remove(s, "shelf-pin-1");
+    if (!deleted.ok) throw new Error("expected delete to succeed");
+    expect(undo(deleted.session).editor.log).toEqual(s.editor.log);
+  });
+
+  it("returns the core's violation for an entity that does not exist", () => {
+    const result = remove(startSession(), "ghost");
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.violations[0]?.code).toBe("unknown-entity");
   });
 });

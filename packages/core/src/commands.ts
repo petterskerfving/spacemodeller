@@ -169,6 +169,37 @@ export function resolve(model: Model, command: Command): DispatchResult {
     case "Connect":
       return resolveConnect(model, command);
 
+    case "DeleteEntity": {
+      const id = command.entity;
+      if (!model.entities.has(id)) {
+        return {
+          ok: false,
+          violations: [
+            violation("unknown-entity", `Entity ${id} does not exist`, id),
+          ],
+        };
+      }
+      // Other entities stop referring to it: their mates with it, and group membership.
+      const changes: Change[] = [];
+      for (const [otherId, other] of model.entities) {
+        if (otherId === id) continue;
+        const set: Components = {};
+        const mates = other.components.mates;
+        if (mates?.some((m) => m.other.entity === id)) {
+          set.mates = mates.filter((m) => m.other.entity !== id);
+        }
+        const members = other.components.members;
+        if (members?.includes(id)) {
+          set.members = members.filter((m) => m !== id);
+        }
+        if (Object.keys(set).length > 0) {
+          changes.push({ kind: "set", entity: otherId, set });
+        }
+      }
+      changes.push({ kind: "removed", entity: id });
+      return { ok: true, changes };
+    }
+
     case "AttachBehaviour": {
       const entity = model.entities.get(command.entity);
       if (!entity) {

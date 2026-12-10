@@ -24,6 +24,8 @@ import {
 
 /** One user gesture, such as "attach a shelf", and the commands it became. */
 export interface Step {
+  /** Position in the session, from 1; unique even when steps name the same entity. */
+  readonly seq: number;
   readonly label: string;
   readonly entity: EntityId;
   readonly commands: readonly Command[];
@@ -217,6 +219,7 @@ export function attach(
     };
   }
   const step: Step = {
+    seq: session.steps.length + 1,
     label: `Attach ${label.toLowerCase()} ${id}`,
     entity: id,
     commands: best.commands,
@@ -230,6 +233,37 @@ export function attach(
     },
     step,
     mates: matesOf(best.editor, id),
+  };
+}
+
+export type RemoveResult =
+  | { ok: true; session: Session; step: Step }
+  | { ok: false; violations: readonly Violation[] };
+
+/**
+ * Deletes an entity with one `DeleteEntity` command. Parts that rested on it stay where
+ * their other mates hold them, or become unplaced; the incomplete status says which.
+ */
+export function remove(session: Session, entity: EntityId): RemoveResult {
+  // A fresh editor, so the session's own editor is never changed in place.
+  const editor = replay(session.catalog, session.seed, session.steps);
+  const typeRef = editor.model.entities.get(entity)?.components.instanceOf;
+  const what = typeRef
+    ? (editor.model.types.get(typeRef)?.label ?? typeRef).toLowerCase()
+    : "group";
+  const command: Command = { type: "DeleteEntity", entity };
+  const result = editor.dispatch(command);
+  if (!result.ok) return result;
+  const step: Step = {
+    seq: session.steps.length + 1,
+    label: `Delete ${what} ${entity}`,
+    entity,
+    commands: [command],
+  };
+  return {
+    ok: true,
+    session: { ...session, steps: [...session.steps, step], editor },
+    step,
   };
 }
 

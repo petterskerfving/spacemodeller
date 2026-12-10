@@ -9,6 +9,7 @@ import { parts, type Spot, spots } from "./scene.js";
 import {
   type AttachResult,
   attach,
+  remove,
   snugSpots,
   startSession,
   UNIT,
@@ -38,6 +39,8 @@ export function App() {
     text: "Pick a part on the left. The places it fits light up.",
   });
   const [highlight, setHighlight] = useState<string | undefined>();
+  // A part chosen in the scene, to delete. Only while no palette part is picked.
+  const [chosen, setChosen] = useState<string | undefined>();
 
   const model = session.editor.model;
   const types = session.catalog.types;
@@ -125,8 +128,41 @@ export function App() {
     setSession(undo(session));
     setHovered(undefined);
     setHighlight(undefined);
+    setChosen(undefined);
     setStatus({ tone: "info", text: `Undid: ${last.label}.` });
   }, [session]);
+
+  const choose = useCallback(
+    (entity: string | undefined) => {
+      setChosen(entity);
+      if (entity === undefined) return;
+      const type = model.entities.get(entity)?.components.instanceOf;
+      setStatus({
+        tone: "info",
+        text: `Selected ${entity}${type ? ` (${labelOf(type)})` : ""}. Backspace deletes it; Esc lets go.`,
+      });
+    },
+    [model, labelOf],
+  );
+
+  const deleteChosen = useCallback(() => {
+    if (!chosen) return;
+    const result = remove(session, chosen);
+    if (!result.ok) {
+      setStatus({
+        tone: "error",
+        text: `Rejected by the core: ${result.violations[0]?.message ?? ""}`,
+      });
+      return;
+    }
+    setSession(result.session);
+    setChosen(undefined);
+    setHighlight(undefined);
+    setStatus({
+      tone: "ok",
+      text: `Deleted ${chosen}. Anything that rested on it stays; see Incomplete.`,
+    });
+  }, [chosen, session]);
 
   // The pointer cursor follows the app's idea of the hovered spot, so it resets on undo.
   useEffect(() => {
@@ -143,15 +179,19 @@ export function App() {
       ) {
         e.preventDefault();
         undoLast();
+      } else if (e.key === "Backspace" || e.key === "Delete") {
+        e.preventDefault();
+        deleteChosen();
       } else if (e.key === "Escape") {
         setSelected(undefined);
         setHovered(undefined);
+        setChosen(undefined);
         setStatus({ tone: "info", text: "Part put down." });
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undoLast]);
+  }, [undoLast, deleteChosen]);
 
   return (
     <div className="app">
@@ -171,6 +211,7 @@ export function App() {
                     const picking = t.id !== selected;
                     setSelected(picking ? t.id : undefined);
                     setHovered(undefined);
+                    setChosen(undefined);
                     setStatus({
                       tone: "info",
                       text: !picking
@@ -197,8 +238,10 @@ export function App() {
           })}
         </ul>
         <p className="muted small">
-          Orange spots also complete something already there. Drag to orbit,
-          scroll to zoom. Esc puts the part down, ⌘Z / Ctrl+Z undoes.
+          Orange spots also complete something already there. With no part
+          picked, click a part in the scene and press Backspace to delete it.
+          Drag to orbit, scroll to zoom. Esc puts the part down, ⌘Z / Ctrl+Z
+          undoes.
         </p>
       </aside>
 
@@ -213,6 +256,8 @@ export function App() {
           highlight={highlight}
           onHover={setHovered}
           onPick={pick}
+          selected={chosen}
+          onSelect={selected ? undefined : choose}
         />
         <div className={`status ${shownStatus.tone}`}>{shownStatus.text}</div>
       </main>
@@ -246,7 +291,17 @@ export function App() {
             <ul className="gaps">
               {gaps.map((g) => (
                 <li key={`${g.entity}/${g.connector ?? ""}`}>
-                  {describeGap(g)}
+                  {/* Selects the part, so one that is not placed (and not drawn) can be deleted. */}
+                  <button
+                    type="button"
+                    className={g.entity === chosen ? "gap chosen" : "gap"}
+                    onClick={() => {
+                      setSelected(undefined);
+                      choose(g.entity);
+                    }}
+                  >
+                    {describeGap(g)}
+                  </button>
                 </li>
               ))}
             </ul>
@@ -264,7 +319,7 @@ export function App() {
           </button>
           <ol className="steps">
             {session.steps.map((s) => (
-              <li key={s.entity}>{s.label}</li>
+              <li key={s.seq}>{s.label}</li>
             ))}
           </ol>
           <p className="muted small">
