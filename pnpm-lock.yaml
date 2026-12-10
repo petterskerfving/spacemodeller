@@ -29,10 +29,6 @@ importers:
       '@space-model/core':
         specifier: workspace:*
         version: link:../core
-    devDependencies:
-      '@space-model/storage':
-        specifier: workspace:*
-        version: link:../storage
 
   packages/cli:
     dependencies:

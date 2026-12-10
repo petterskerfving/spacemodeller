@@ -49,7 +49,10 @@ export const demoSeed: readonly Command[] = [
 
 /** The demo shelf: its catalog and the two panels; new parts join the unit. */
 export function startDemoSession(): Session {
-  return startSession(demoShelfCatalog, demoSeed, { group: UNIT });
+  return startSession(demoShelfCatalog, demoSeed, {
+    actor: "web",
+    group: UNIT,
+  });
 }
 
 /** Spots further than this (metres) from a waiting connector are not tried by `snugSpots`. */

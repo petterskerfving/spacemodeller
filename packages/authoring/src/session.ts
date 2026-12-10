@@ -45,6 +45,8 @@ export interface Session {
   readonly steps: readonly Step[];
   /** The group new parts join, if any. */
   readonly group?: EntityId;
+  /** Who the session's commands are logged as, such as "web" or "cli". */
+  readonly actor: string;
   readonly editor: Editor;
 }
 
@@ -52,13 +54,18 @@ export type AttachResult =
   | { ok: true; session: Session; step: Step; mates: number }
   | { ok: false; violations: readonly Violation[] };
 
-/** Builds an editor by sending the catalog, the seed and every step through the pipeline. */
+/** What a session is replayed from, besides its steps. */
+type Scene = Pick<Session, "catalog" | "seed" | "actor">;
+
+/**
+ * Builds an editor by sending the catalog, the seed and every step through the
+ * pipeline, logged as the session's actor.
+ */
 function replay(
-  catalog: Catalog,
-  seed: readonly Command[],
+  { catalog, seed, actor }: Scene,
   steps: readonly Step[],
 ): Editor {
-  const editor = createEditor({ actor: "web" });
+  const editor = createEditor({ actor });
   const commands: Command[] = [
     { type: "InstallCatalog", catalog },
     ...seed,
@@ -76,16 +83,20 @@ function replay(
   return editor;
 }
 
-/** A session on `catalog`, starting from the `seed` commands; new parts join `group`. */
+/**
+ * A session on `catalog`, starting from the `seed` commands. Its commands are logged as
+ * `actor` (the client, such as "web"); new parts join `group`.
+ */
 export function startSession(
   catalog: Catalog,
-  seed: readonly Command[] = [],
-  options: { group?: EntityId } = {},
+  seed: readonly Command[],
+  options: { actor: string; group?: EntityId },
 ): Session {
-  const editor = replay(catalog, seed, []);
-  return options.group === undefined
-    ? { catalog, seed, steps: [], editor }
-    : { catalog, seed, steps: [], group: options.group, editor };
+  const { actor, group } = options;
+  const editor = replay({ catalog, seed, actor }, []);
+  return group === undefined
+    ? { catalog, seed, steps: [], actor, editor }
+    : { catalog, seed, steps: [], group, actor, editor };
 }
 
 /** Takes back the last gesture by replaying the ones before it. */
@@ -95,7 +106,7 @@ export function undo(session: Session): Session {
   return {
     ...session,
     steps,
-    editor: replay(session.catalog, session.seed, steps),
+    editor: replay(session, steps),
   };
 }
 
@@ -352,7 +363,7 @@ export function attach(
   for (const way of ways) {
     // Each attempt starts from the current state; an accepted mate cannot be taken back.
     const attempt: Attempt = {
-      editor: replay(session.catalog, session.seed, session.steps),
+      editor: replay(session, session.steps),
       commands: [],
       created: [],
     };
@@ -417,9 +428,27 @@ function withSupports(count: number): string {
   return ` with ${count} supporting part${count === 1 ? "" : "s"}`;
 }
 
+/** True when `part` meets a required connector of a part other than `except`. */
+function holdsAnother(model: Model, part: EntityId, except: EntityId): boolean {
+  return (model.entities.get(part)?.components.mates ?? []).some(
+    ({ other }) => {
+      if (other.entity === except) return false;
+      const otherType = model.entities.get(other.entity)?.components.instanceOf;
+      return (
+        otherType !== undefined &&
+        requiredConnectors(model, otherType).some(
+          (c) => c.name === other.connector,
+        )
+      );
+    },
+  );
+}
+
 /**
  * The parts that support `entity`: those mated to its required connectors whose type is
- * the one type that supports that connector. Derived from mates; nothing is stored.
+ * the one type that supports that connector, and that hold no required connector of any
+ * other part (a pin under two shelves supports neither alone). Derived from mates;
+ * nothing is stored.
  */
 export function supportingParts(model: Model, entity: EntityId): EntityId[] {
   const type = model.entities.get(entity)?.components.instanceOf;
@@ -433,7 +462,11 @@ export function supportingParts(model: Model, entity: EntityId): EntityId[] {
       if (mate.connector !== def.name) continue;
       const other = mate.other.entity;
       const otherType = model.entities.get(other)?.components.instanceOf;
-      if (otherType === supports[0]?.type && !out.includes(other)) {
+      if (
+        otherType === supports[0]?.type &&
+        !out.includes(other) &&
+        !holdsAnother(model, other, entity)
+      ) {
         out.push(other);
       }
     }
@@ -452,7 +485,7 @@ export type RemoveResult =
  */
 export function remove(session: Session, entity: EntityId): RemoveResult {
   // A fresh editor, so the session's own editor is never changed in place.
-  const editor = replay(session.catalog, session.seed, session.steps);
+  const editor = replay(session, session.steps);
   const typeRef = editor.model.entities.get(entity)?.components.instanceOf;
   const what = typeRef ? labelOf(editor, typeRef) : "group";
   const supports = supportingParts(editor.model, entity);
