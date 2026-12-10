@@ -11,10 +11,21 @@ import {
   createEditor,
   type Editor,
   type EntityId,
+  type Model,
   type TypeRef,
   type Violation,
 } from "@space-model/core";
-import { attachingConnectors, isMated } from "./connectors.js";
+import {
+  attachingConnectors,
+  compatibleKinds,
+  connectorPosition,
+  distance,
+  isMated,
+  openConnectors,
+  requiredConnectors,
+  supportedAttachments,
+  supportsFor,
+} from "./connectors.js";
 
 /** One action, such as "attach a shelf", and the commands it became. */
 export interface Step {
@@ -22,6 +33,8 @@ export interface Step {
   readonly seq: number;
   readonly label: string;
   readonly entity: EntityId;
+  /** Entities the step made, the attached part first, then its supporting parts. */
+  readonly created: readonly EntityId[];
   readonly commands: readonly Command[];
 }
 
@@ -133,65 +146,243 @@ function closeLoops(editor: Editor, id: EntityId, type: TypeRef): Command[] {
   return sent;
 }
 
+/** One way of attaching, tried on its own editor: the commands it sent and what it made. */
+interface Attempt {
+  readonly editor: Editor;
+  readonly commands: Command[];
+  /** New entities, the attached part first. */
+  readonly created: EntityId[];
+}
+
+type Tried =
+  | { ok: true; attempt: Attempt }
+  | { ok: false; violations: readonly Violation[]; progress: number };
+
+/** Sends commands in order until one is rejected. */
+function send(attempt: Attempt, commands: readonly Command[]): Tried {
+  for (const command of commands) {
+    const result = attempt.editor.dispatch(command);
+    if (!result.ok) {
+      return {
+        ok: false,
+        violations: result.violations,
+        progress: attempt.commands.length,
+      };
+    }
+    attempt.commands.push(command);
+  }
+  return { ok: true, attempt };
+}
+
+function create(attempt: Attempt, type: TypeRef): EntityId {
+  const id = nextId(attempt.editor, type);
+  attempt.created.push(id);
+  return id;
+}
+
+function labelOf(editor: Editor, type: TypeRef): string {
+  return (editor.model.types.get(type)?.label ?? type).toLowerCase();
+}
+
+/** Within this distance (metres) a connector is tried as the one under a supporting part. */
+const UNDER = 1e-3;
+
 /**
- * Attaches a new part of `type` at `target`, a connector on a part already placed.
- * Tries each of the part's connectors against the target and keeps the attempt that
- * ends up with the most mates; the core rejects connectors that do not fit. If every
- * attempt is rejected, the session is unchanged and the core's violations are returned.
+ * Mates a connector of a supporting part with an open connector already there, lattice
+ * points included: the nearest ones first, and the core decides. Parts made in this
+ * attempt are left out, since supporting parts never bring parts of their own.
+ */
+function hold(attempt: Attempt, ref: ConnectorRef, what: string): Tried {
+  const model = attempt.editor.model;
+  const position = connectorPosition(model, ref);
+  const def = model.types
+    .get(model.entities.get(ref.entity)?.components.instanceOf ?? "")
+    ?.connectors?.find((c) => c.name === ref.connector);
+  let violations: readonly Violation[] | undefined;
+  if (position && def) {
+    const kinds = compatibleKinds(model, def.kind);
+    const near = openConnectors(model, (k) => kinds.has(k))
+      .filter((o) => !attempt.created.includes(o.ref.entity))
+      .map((o) => ({ o, d: distance(o.position, position) }))
+      .filter(({ d }) => d < UNDER)
+      .sort((a, b) => a.d - b.d);
+    for (const { o } of near) {
+      const tried = send(attempt, [{ type: "Connect", from: ref, to: o.ref }]);
+      if (tried.ok) return tried;
+      violations ??= tried.violations;
+    }
+  }
+  return {
+    ok: false,
+    progress: attempt.commands.length,
+    violations: violations ?? [
+      {
+        code: "support-not-held",
+        message: `${ref.entity} (${what}) has nothing to put its ${ref.connector} in`,
+        entity: ref.entity,
+      },
+    ],
+  };
+}
+
+/**
+ * Gives each required connector of `id` that is still open a new part of the one type
+ * that can meet it, placed from `id`; each new part's own required connectors must then
+ * mate with parts already there. All or nothing: the first that fails fails the attempt.
+ */
+function addSupports(attempt: Attempt, id: EntityId, type: TypeRef): Tried {
+  const model = () => attempt.editor.model;
+  for (const def of requiredConnectors(model(), type)) {
+    const at = { entity: id, connector: def.name };
+    if (isMated(model(), at)) continue;
+    const supports = supportsFor(model(), type, def.name);
+    const support = supports[0];
+    if (!support) continue;
+    if (supports.length > 1) {
+      return {
+        ok: false,
+        progress: attempt.commands.length,
+        violations: [
+          {
+            code: "support-ambiguous",
+            message: `${id}: ${def.name} could be met by ${supports.map((s) => s.type).join(" or ")}; choose one and attach it first`,
+            entity: id,
+          },
+        ],
+      };
+    }
+    const sid = create(attempt, support.type);
+    const placed = send(attempt, [
+      { type: "CreateEntity", id: sid, instanceOf: support.type },
+      {
+        type: "Connect",
+        from: { entity: sid, connector: support.connector },
+        to: at,
+      },
+    ]);
+    if (!placed.ok) return placed;
+    for (const own of requiredConnectors(model(), support.type)) {
+      const ref = { entity: sid, connector: own.name };
+      if (isMated(model(), ref)) continue;
+      const held = hold(attempt, ref, `for ${id} ${def.name}`);
+      if (!held.ok) return held;
+    }
+  }
+  return { ok: true, attempt };
+}
+
+/**
+ * Attaches a new part of `type` at `target`, a connector on a part already placed, with
+ * the supporting parts it needs (see the spec, "Supporting parts come with the part").
+ * The part attaches by one of its own connectors, or through a new supporting part put
+ * at `target` (a shelf through a pin in a hole). Each way is tried from the current
+ * state; the one that ends with the most mates on the part is kept, and the core rejects
+ * what does not fit. If every way is rejected, the session is unchanged and the
+ * violations of the way that got furthest are returned.
  */
 export function attach(
   session: Session,
   type: TypeRef,
   target: ConnectorRef,
 ): AttachResult {
-  const id = nextId(session.editor, type);
-  const label = session.editor.model.types.get(type)?.label ?? type;
-  let best: { editor: Editor; commands: Command[] } | undefined;
-  let violations: readonly Violation[] = [];
-
+  const model = session.editor.model;
+  const label = labelOf(session.editor, type);
   const group = session.group;
-  const connectors = attachingConnectors(session.editor.model, type);
-  for (const { name: connector } of connectors) {
+
+  // Each way, as the commands that put the part (and maybe one support) in place.
+  const ways: ((attempt: Attempt) => Tried)[] = [];
+  for (const { name } of attachingConnectors(model, type)) {
+    ways.push((attempt) => {
+      const id = create(attempt, type);
+      return send(attempt, [
+        { type: "CreateEntity", id, instanceOf: type },
+        { type: "Connect", from: { entity: id, connector: name }, to: target },
+      ]);
+    });
+  }
+  for (const { required, support, attachWith } of supportedAttachments(
+    model,
+    type,
+  )) {
+    for (const { name } of attachWith) {
+      ways.push((attempt) => {
+        const sid = create(attempt, support.type);
+        const first = send(attempt, [
+          { type: "CreateEntity", id: sid, instanceOf: support.type },
+          {
+            type: "Connect",
+            from: { entity: sid, connector: name },
+            to: target,
+          },
+        ]);
+        if (!first.ok) return first;
+        const id = nextId(attempt.editor, type);
+        attempt.created.unshift(id);
+        return send(attempt, [
+          { type: "CreateEntity", id, instanceOf: type },
+          {
+            type: "Connect",
+            from: { entity: id, connector: required },
+            to: { entity: sid, connector: support.connector },
+          },
+        ]);
+      });
+    }
+  }
+
+  let best: Attempt | undefined;
+  let failed:
+    | { violations: readonly Violation[]; progress: number }
+    | undefined;
+  for (const way of ways) {
     // Each attempt starts from the current state; an accepted mate cannot be taken back.
-    const editor = replay(session.catalog, session.seed, session.steps);
-    const commands: Command[] = [
-      { type: "CreateEntity", id, instanceOf: type },
-      { type: "Connect", from: { entity: id, connector }, to: target },
-    ];
-    const rejected = commands.map((c) => editor.dispatch(c)).find((r) => !r.ok);
-    if (rejected && !rejected.ok) {
-      // Report the first attempt: the part's first connector is the natural one.
-      if (violations.length === 0) violations = rejected.violations;
+    const attempt: Attempt = {
+      editor: replay(session.catalog, session.seed, session.steps),
+      commands: [],
+      created: [],
+    };
+    let tried = way(attempt);
+    const id = attempt.created[0];
+    if (tried.ok && id !== undefined) {
+      attempt.commands.push(...closeLoops(attempt.editor, id, type));
+      tried = addSupports(attempt, id, type);
+    }
+    if (!tried.ok) {
+      if (!failed || tried.progress > failed.progress) failed = tried;
       continue;
     }
-    commands.push(...closeLoops(editor, id, type));
-    if (group !== undefined && editor.model.entities.has(group)) {
-      const join: Command = { type: "AddToGroup", group, member: id };
-      if (editor.dispatch(join).ok) commands.push(join);
+    if (group !== undefined && attempt.editor.model.entities.has(group)) {
+      for (const member of attempt.created) {
+        send(attempt, [{ type: "AddToGroup", group, member }]);
+      }
     }
-    if (!best || matesOf(editor, id) > matesOf(best.editor, id)) {
-      best = { editor, commands };
+    if (
+      !best ||
+      matesOf(attempt.editor, id ?? "") >
+        matesOf(best.editor, best.created[0] ?? "")
+    ) {
+      best = attempt;
     }
   }
 
-  if (!best) {
+  const id = best?.created[0];
+  if (!best || id === undefined) {
     return {
       ok: false,
-      violations:
-        violations.length > 0
-          ? violations
-          : [
-              {
-                code: "no-connector",
-                message: `${label} has no connector to attach with`,
-              },
-            ],
+      violations: failed?.violations ?? [
+        {
+          code: "no-connector",
+          message: `${label[0]?.toUpperCase()}${label.slice(1)} has no connector to attach with`,
+        },
+      ],
     };
   }
+  const supports = best.created.length - 1;
   const step: Step = {
     seq: session.steps.length + 1,
-    label: `Attach ${label.toLowerCase()} ${id}`,
+    label: `Attach ${label} ${id}${withSupports(supports)}`,
     entity: id,
+    created: best.created,
     commands: best.commands,
   };
   return {
@@ -206,29 +397,64 @@ export function attach(
   };
 }
 
+function withSupports(count: number): string {
+  if (count === 0) return "";
+  return ` with ${count} supporting part${count === 1 ? "" : "s"}`;
+}
+
+/**
+ * The parts that support `entity`: those mated to its required connectors whose type is
+ * the one type that supports that connector. Derived from mates; nothing is stored.
+ */
+export function supportingParts(model: Model, entity: EntityId): EntityId[] {
+  const type = model.entities.get(entity)?.components.instanceOf;
+  if (!type) return [];
+  const mates = model.entities.get(entity)?.components.mates ?? [];
+  const out: EntityId[] = [];
+  for (const def of requiredConnectors(model, type)) {
+    const supports = supportsFor(model, type, def.name);
+    if (supports.length !== 1) continue;
+    for (const mate of mates) {
+      if (mate.connector !== def.name) continue;
+      const other = mate.other.entity;
+      const otherType = model.entities.get(other)?.components.instanceOf;
+      if (otherType === supports[0]?.type && !out.includes(other)) {
+        out.push(other);
+      }
+    }
+  }
+  return out;
+}
+
 export type RemoveResult =
   | { ok: true; session: Session; step: Step }
   | { ok: false; violations: readonly Violation[] };
 
 /**
- * Deletes an entity with one `DeleteEntity` command. Parts that rested on it stay where
- * their other mates hold them, or become unplaced; the incomplete status says which.
+ * Deletes an entity and the parts that support it, one `DeleteEntity` each, as one step.
+ * Other parts that rested on them stay where their other mates hold them, or become
+ * unplaced; the incomplete status says which.
  */
 export function remove(session: Session, entity: EntityId): RemoveResult {
   // A fresh editor, so the session's own editor is never changed in place.
   const editor = replay(session.catalog, session.seed, session.steps);
   const typeRef = editor.model.entities.get(entity)?.components.instanceOf;
-  const what = typeRef
-    ? (editor.model.types.get(typeRef)?.label ?? typeRef).toLowerCase()
-    : "group";
-  const command: Command = { type: "DeleteEntity", entity };
-  const result = editor.dispatch(command);
-  if (!result.ok) return result;
+  const what = typeRef ? labelOf(editor, typeRef) : "group";
+  const supports = supportingParts(editor.model, entity);
+  const commands: Command[] = [entity, ...supports].map((e) => ({
+    type: "DeleteEntity",
+    entity: e,
+  }));
+  for (const command of commands) {
+    const result = editor.dispatch(command);
+    if (!result.ok) return result;
+  }
   const step: Step = {
     seq: session.steps.length + 1,
-    label: `Delete ${what} ${entity}`,
+    label: `Delete ${what} ${entity}${withSupports(supports.length)}`,
     entity,
-    commands: [command],
+    created: [],
+    commands,
   };
   return {
     ok: true,

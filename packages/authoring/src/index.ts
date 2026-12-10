@@ -9,6 +9,9 @@ export {
   type Place,
   placement,
   placesFor,
+  type Support,
+  supportedAttachments,
+  supportsFor,
 } from "./connectors.js";
 export {
   type AttachResult,
@@ -19,5 +22,6 @@ export {
   type Session,
   type Step,
   startSession,
+  supportingParts,
   undo,
 } from "./session.js";

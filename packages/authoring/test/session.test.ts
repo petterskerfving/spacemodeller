@@ -8,12 +8,15 @@ import {
 import { demoShelfCatalog } from "@space-model/storage";
 import { describe, expect, it } from "vitest";
 import {
+  type AttachResult,
   attach,
   placement,
   placesFor,
+  type RemoveResult,
   remove,
   type Session,
   startSession as start,
+  supportingParts,
   undo,
 } from "../src/index.js";
 
@@ -52,7 +55,7 @@ const hole = (entity: string, column: number, row: number): ConnectorRef => ({
   at: [column, row],
 });
 
-function ok(result: ReturnType<typeof attach>): Session {
+function ok(result: AttachResult | RemoveResult): Session {
   if (!result.ok)
     throw new Error(result.violations.map((v) => v.message).join("; "));
   return result.session;
@@ -77,6 +80,14 @@ const ledge = (entity: string): ConnectorRef => ({
   connector: "ledge",
 });
 
+/** What a connector of an entity is mated with, as a connector reference. */
+function mateOf(s: Session, entity: string, connector: string) {
+  const mate = s.editor.model.entities
+    .get(entity)
+    ?.components.mates?.find((m) => m.connector === connector);
+  return mate?.other;
+}
+
 describe("the authoring session", () => {
   it("starts with the two side panels placed and nothing missing", () => {
     const s = startSession();
@@ -89,28 +100,33 @@ describe("the authoring session", () => {
     const s = startSession();
     expect(placesFor(s.editor.model, "shelf-pin@1")).toHaveLength(2 * 9 * 25);
     expect(placesFor(s.editor.model, "side-panel@1")).toEqual([]);
-    expect(placesFor(s.editor.model, "shelf@1")).toEqual([]); // no pins yet
+    // A shelf can go where its pins can: in any hole.
+    expect(placesFor(s.editor.model, "shelf@1")).toHaveLength(2 * 9 * 25);
 
     const after = ok(attach(s, "shelf-pin@1", hole("panel-left", 2, 6)));
     expect(placesFor(after.editor.model, "shelf-pin@1")).toHaveLength(
       2 * 9 * 25 - 1,
     );
     const forShelf = placesFor(after.editor.model, "shelf@1");
-    expect(forShelf.map((p) => p.ref)).toEqual([ledge("shelf-pin-1")]);
+    expect(forShelf.map((p) => p.ref)).toContainEqual(ledge("shelf-pin-1"));
+    const onPin = forShelf.find((p) => p.ref.connector === "ledge");
+    expect(forShelf).toHaveLength(2 * 9 * 25 - 1 + 1);
     // On top of the pin: 2 mm above the hole centre at row 6, 4 mm into the interior.
-    expect(forShelf[0]?.position[0]).toBeCloseTo(0.022, 6);
-    expect(forShelf[0]?.position[1]).toBeCloseTo(6 * 0.032 + 0.002, 6);
-    expect(forShelf[0]?.position[2]).toBeCloseTo(2 * 0.032, 6);
+    expect(onPin?.position[0]).toBeCloseTo(0.022, 6);
+    expect(onPin?.position[1]).toBeCloseTo(6 * 0.032 + 0.002, 6);
+    expect(onPin?.position[2]).toBeCloseTo(2 * 0.032, 6);
   });
 
   it("attaches a part only through a connector it needs", () => {
     let s = startSession();
     s = ok(attach(s, "shelf-pin@1", hole("panel-left", 2, 10)));
+    s = ok(attach(s, "shelf-pin@1", hole("panel-left", 7, 10)));
     s = ok(attach(s, "shelf@1", ledge("shelf-pin-1")));
-    // The shelf's three open seats could take a pin's ledge, but a pin needs a hole.
+    s = ok(remove(s, "shelf-pin-2"));
+    // The shelf's open seat could take a pin's ledge, but a pin needs a hole.
     const forPin = placesFor(s.editor.model, "shelf-pin@1");
     expect(forPin.every((p) => p.ref.connector === "hole")).toBe(true);
-    expect(forPin).toHaveLength(2 * 9 * 25 - 1);
+    expect(forPin).toHaveLength(2 * 9 * 25 - 3);
   });
 
   it("puts a pin in a hole with commands through the pipeline", () => {
@@ -150,30 +166,37 @@ describe("the authoring session", () => {
     expect(result.ok && result.mates).toBe(4);
   });
 
-  it("rests a shelf on a single front pin between the panels, with three seats open", () => {
+  it("brings the missing pins when a shelf goes onto one pin", () => {
     let s = ok(attach(startSession(), "shelf-pin@1", hole("panel-left", 2, 9)));
-    s = ok(attach(s, "shelf@1", ledge("shelf-pin-1")));
-    const { position } = worldTransform(s.editor.model, "shelf-1");
-    expect(position[0]).toBeCloseTo(0.018, 6);
-    expect(position[2]).toBeCloseTo(0, 6);
-    expect(incomplete(s.editor.model)).toHaveLength(3);
+    const result = attach(s, "shelf@1", ledge("shelf-pin-1"));
+    expect(result.ok && result.mates).toBe(4);
+    s = ok(result);
+    expect(s.steps.at(-1)?.created).toEqual([
+      "shelf-1",
+      "shelf-pin-2",
+      "shelf-pin-3",
+      "shelf-pin-4",
+    ]);
+    expect(incomplete(s.editor.model)).toEqual([]);
+    // The new pins are in the holes under the shelf's other seats.
+    expect(mateOf(s, "shelf-pin-2", "peg")).toEqual(hole("panel-left", 7, 9));
+    expect(mateOf(s, "shelf-pin-3", "peg")).toEqual(hole("panel-right", 7, 9));
+    expect(mateOf(s, "shelf-pin-4", "peg")).toEqual(hole("panel-right", 2, 9));
   });
 
-  it("leaves seats open when pins are missing, and closes them when the pins arrive", () => {
+  it("uses pins already there and brings only the missing ones", () => {
     let s = startSession();
     s = ok(attach(s, "shelf-pin@1", hole("panel-left", 2, 10)));
     s = ok(attach(s, "shelf-pin@1", hole("panel-left", 7, 10)));
     s = ok(attach(s, "shelf@1", ledge("shelf-pin-1")));
-    expect(incomplete(s.editor.model).map((g) => g.connector)).toEqual([
-      "seat-right-front",
-      "seat-right-back",
+    expect(s.steps.at(-1)?.created).toEqual([
+      "shelf-1",
+      "shelf-pin-3",
+      "shelf-pin-4",
     ]);
-
-    // A pin in the right hole also meets the seat waiting above it: two mates.
-    const right = attach(s, "shelf-pin@1", hole("panel-right", 7, 10));
-    expect(right.ok && right.mates).toBe(2);
-    s = ok(right);
-    s = ok(attach(s, "shelf-pin@1", hole("panel-right", 2, 10)));
+    expect(s.steps.at(-1)?.label).toBe(
+      "Attach shelf shelf-1 with 2 supporting parts",
+    );
     expect(incomplete(s.editor.model)).toEqual([]);
   });
 
@@ -257,5 +280,126 @@ describe("the authoring session", () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.violations[0]?.code).toBe("unknown-entity");
+  });
+
+  describe("a shelf with its pins", () => {
+    it("adds a shelf and its four pins from one click on a hole", () => {
+      const result = attach(
+        startSession(),
+        "shelf@1",
+        hole("panel-left", 2, 6),
+      );
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const s = result.session;
+      expect(result.mates).toBe(4);
+      expect(s.steps).toHaveLength(1);
+      expect(s.steps[0]).toMatchObject({
+        entity: "shelf-1",
+        label: "Attach shelf shelf-1 with 4 supporting parts",
+        created: [
+          "shelf-1",
+          "shelf-pin-1",
+          "shelf-pin-2",
+          "shelf-pin-3",
+          "shelf-pin-4",
+        ],
+      });
+      // The same place as a shelf put on four pins by hand.
+      const by = pins(startSession(), 6);
+      const byHand = ok(attach(by, "shelf@1", ledge("shelf-pin-1")));
+      expect(worldTransform(s.editor.model, "shelf-1")).toEqual(
+        worldTransform(byHand.editor.model, "shelf-1"),
+      );
+      expect(mateOf(s, "shelf-pin-1", "peg")).toEqual(hole("panel-left", 2, 6));
+      expect(incomplete(s.editor.model)).toEqual([]);
+      expect(billOfMaterials(s.editor.model, { root: "unit" })).toEqual([
+        { type: "shelf-pin@1", count: 4 },
+        { type: "shelf@1", count: 1 },
+        { type: "side-panel@1", count: 2 },
+      ]);
+      // Every command went through the pipeline (the counts above are of the unit, so
+      // every new part joined it).
+      const commands = s.steps[0]?.commands ?? [];
+      expect(
+        s.editor.log.slice(-commands.length).map((e) => e.command),
+      ).toEqual(commands);
+    });
+
+    it("works from any of the four holes, on either panel", () => {
+      for (const ref of [
+        hole("panel-left", 7, 6),
+        hole("panel-right", 2, 6),
+        hole("panel-right", 7, 6),
+      ]) {
+        const result = attach(startSession(), "shelf@1", ref);
+        expect(result.ok && result.mates).toBe(4);
+        if (!result.ok) continue;
+        expect(incomplete(result.session.editor.model)).toEqual([]);
+      }
+    });
+
+    it("adds nothing when a pin finds no hole", () => {
+      // Without the right panel, the pins on the right have nothing to go into.
+      const s = ok(remove(startSession(), "panel-right"));
+      const result = attach(s, "shelf@1", hole("panel-left", 2, 6));
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.violations[0]?.code).toBe("support-not-held");
+      expect(result.violations[0]?.message).toMatch(
+        /has nothing to put its peg in/,
+      );
+      expect(s.editor.model.entities.has("shelf-1")).toBe(false);
+    });
+
+    it("refuses when more than one type of pin could hold a seat", () => {
+      const pin = demoShelfCatalog.types.find((t) => t.id === "shelf-pin@1");
+      if (!pin) throw new Error("no pin in the demo catalog");
+      const catalog = {
+        ...demoShelfCatalog,
+        types: [...demoShelfCatalog.types, { ...pin, id: "metal-pin@1" }],
+      };
+      const s = start(catalog, seed, { group: "unit" });
+      // The shelf cannot say which pin to bring, so it has no supported way to attach.
+      expect(placesFor(s.editor.model, "shelf@1")).toEqual([]);
+      // On a pin already there, the other seats still need a choice.
+      const one = ok(attach(s, "shelf-pin@1", hole("panel-left", 2, 6)));
+      const result = attach(one, "shelf@1", ledge("shelf-pin-1"));
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.violations[0]?.code).toBe("support-ambiguous");
+    });
+
+    it("leaves a pin on its own: it needs a hole, which no part brings", () => {
+      const s = ok(
+        attach(startSession(), "shelf-pin@1", hole("panel-left", 2, 6)),
+      );
+      expect(s.steps[0]?.created).toEqual(["shelf-pin-1"]);
+    });
+
+    it("deletes a shelf with its pins as one step, and undoes it", () => {
+      const s = ok(attach(startSession(), "shelf@1", hole("panel-left", 2, 6)));
+      expect(supportingParts(s.editor.model, "shelf-1").sort()).toEqual([
+        "shelf-pin-1",
+        "shelf-pin-2",
+        "shelf-pin-3",
+        "shelf-pin-4",
+      ]);
+      const result = remove(s, "shelf-1");
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.step.label).toBe(
+        "Delete shelf shelf-1 with 4 supporting parts",
+      );
+      expect(result.step.commands).toHaveLength(5);
+      expect(placed(result.session)).toEqual(["panel-left", "panel-right"]);
+      expect(incomplete(result.session.editor.model)).toEqual([]);
+      expect(undo(result.session).editor.log).toEqual(s.editor.log);
+    });
+
+    it("undoes a shelf with its pins in one step", () => {
+      const s = ok(attach(startSession(), "shelf@1", hole("panel-left", 2, 6)));
+      expect(undo(s).editor.log).toEqual(startSession().editor.log);
+    });
   });
 });

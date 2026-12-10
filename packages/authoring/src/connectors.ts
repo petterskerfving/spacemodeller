@@ -164,14 +164,87 @@ export function openConnectors(
   return out;
 }
 
+/** A type that can support a required connector, and its connector that mates with it. */
+export interface Support {
+  readonly type: TypeRef;
+  readonly connector: string;
+}
+
+/**
+ * The types whose parts could meet the required connector `connector` of `type`: those
+ * with a connector, not on a lattice, whose kind the catalog lists as compatible. A
+ * shelf's seat is met by a shelf pin's ledge. Only the first such connector of each type
+ * is named. Supporting parts are added only when exactly one type fits.
+ */
+export function supportsFor(
+  model: Model,
+  type: TypeRef,
+  connector: string,
+): Support[] {
+  const def = model.types
+    .get(type)
+    ?.connectors?.find((c) => c.name === connector && c.required && !c.grid);
+  if (!def) return [];
+  const kinds = compatibleKinds(model, def.kind);
+  const out: Support[] = [];
+  for (const [id, candidate] of model.types) {
+    const mating = (candidate.connectors ?? []).find(
+      (c) => !c.grid && kinds.has(c.kind),
+    );
+    if (mating) out.push({ type: id, connector: mating.name });
+  }
+  return out;
+}
+
+/** The required connectors of `type` that are not on a lattice. */
+export function requiredConnectors(
+  model: Model,
+  type: TypeRef,
+): ConnectorDef[] {
+  return (model.types.get(type)?.connectors ?? []).filter(
+    (c) => c.required && !c.grid,
+  );
+}
+
+/**
+ * The ways a new part of `type` can be attached through a supporting part: the required
+ * connector of the part, the one type that supports it, and the connectors that support
+ * attaches with (not the one that meets the part). A shelf attaches through a pin's peg.
+ */
+export function supportedAttachments(
+  model: Model,
+  type: TypeRef,
+): { required: string; support: Support; attachWith: ConnectorDef[] }[] {
+  const out: {
+    required: string;
+    support: Support;
+    attachWith: ConnectorDef[];
+  }[] = [];
+  for (const def of requiredConnectors(model, type)) {
+    const supports = supportsFor(model, type, def.name);
+    const support = supports[0];
+    if (supports.length !== 1 || !support) continue;
+    const attachWith = attachingConnectors(model, support.type).filter(
+      (c) => c.name !== support.connector,
+    );
+    out.push({ required: def.name, support, attachWith });
+  }
+  return out;
+}
+
 /**
  * Where a new part of `type` could go: open connectors on placed parts whose kind the
- * catalog lists as compatible with one of the connectors it attaches with. A hint only;
- * attaching there sends commands, and the core decides.
+ * catalog lists as compatible with one of the connectors it attaches with, or with one
+ * its supporting parts attach with (a shelf can go where its pins could: in a hole). A
+ * hint only; attaching there sends commands, and the core decides.
  */
 export function placesFor(model: Model, type: TypeRef): Place[] {
   const wanted = new Set<string>();
-  for (const def of attachingConnectors(model, type)) {
+  const attachWith = [
+    ...attachingConnectors(model, type),
+    ...supportedAttachments(model, type).flatMap((a) => a.attachWith),
+  ];
+  for (const def of attachWith) {
     for (const k of compatibleKinds(model, def.kind)) wanted.add(k);
   }
   return openConnectors(model, (kind) => wanted.has(kind));

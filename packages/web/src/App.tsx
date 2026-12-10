@@ -24,6 +24,12 @@ interface Status {
   text: string;
 }
 
+/** ", bringing 4 supporting parts", or nothing. */
+function bringing(count: number): string {
+  if (count === 0) return "";
+  return `, bringing ${count} supporting part${count === 1 ? "" : "s"}`;
+}
+
 function describeGap(gap: Gap): string {
   return gap.kind === "unplaced"
     ? `${gap.entity} is not placed`
@@ -77,9 +83,9 @@ export function App() {
   );
   const ghosts = useMemo(() => {
     if (!preview?.ok) return [];
-    return parts(preview.session.editor.model).filter(
-      (p) => p.id === preview.step.entity,
-    );
+    // The part and the supporting parts it brings.
+    const created = new Set(preview.step.created);
+    return parts(preview.session.editor.model).filter((p) => created.has(p.id));
   }, [preview]);
 
   // While a spot is hovered, the status says what the core would make of it.
@@ -88,7 +94,7 @@ export function App() {
       ? preview.ok
         ? {
             tone: "info",
-            text: `${labelOf(selected)} snaps here with ${preview.mates} connection${preview.mates === 1 ? "" : "s"}.`,
+            text: `${labelOf(selected)} snaps here with ${preview.mates} connection${preview.mates === 1 ? "" : "s"}${bringing(preview.step.created.length - 1)}.`,
           }
         : {
             tone: "error",
@@ -116,7 +122,7 @@ export function App() {
       setHighlight(result.step.entity);
       setStatus({
         tone: "ok",
-        text: `Attached ${result.step.entity} with ${result.mates} connection${result.mates === 1 ? "" : "s"} (${result.step.commands.length} commands).`,
+        text: `Attached ${result.step.entity} with ${result.mates} connection${result.mates === 1 ? "" : "s"}${bringing(result.step.created.length - 1)} (${result.step.commands.length} commands).`,
       });
     },
     [selected, preview, hovered, session],
@@ -160,7 +166,7 @@ export function App() {
     setHighlight(undefined);
     setStatus({
       tone: "ok",
-      text: `Deleted ${chosen}. Anything that rested on it stays; see Incomplete.`,
+      text: `${result.step.label}. Anything else that rested on it stays; see Incomplete.`,
     });
   }, [chosen, session]);
 

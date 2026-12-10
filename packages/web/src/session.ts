@@ -2,12 +2,14 @@
 // fits. How an action becomes commands lives in @space-model/authoring.
 
 import {
+  type AttachResult,
   attach,
   distance,
   kindsMatingWith,
   openConnectors,
   type Session,
   startSession,
+  supportedAttachments,
 } from "@space-model/authoring";
 import type { Command, TypeRef } from "@space-model/core";
 import { demoShelfCatalog } from "@space-model/storage";
@@ -52,43 +54,76 @@ export function startDemoSession(): Session {
 
 /** Spots further than this (metres) from a waiting connector are not tried by `snugSpots`. */
 const NEAR = 0.05;
-/** With this many spots or fewer, `snugSpots` tries them all. */
+/** With this many spots or fewer of one sort, `snugSpots` tries them all. */
 const FEW = 24;
 
 /**
- * The spots where a new part of `type` would make more than one connection, so that it
- * also completes something already there, such as the hole under a waiting shelf seat.
- * Each candidate is tried through the pipeline with `attach`, so the core decides.
- * Trying every spot would be slow with many of them, so beyond `FEW` only spots near a
- * waiting connector are tried: an open connector the new part could mate with that is
- * not itself a spot. Proximity is a shortcut, never a verdict; a part whose other
- * connectors only mate with spots (a shelf among many loose pins) then gets no marks.
+ * True when the step also mated with a connector already there and waiting, besides
+ * `target`: one not on a lattice, such as a shelf seat or a pin's ledge. Lattice points
+ * (holes) never wait for anything, and the new part's own supporting parts do not count.
+ */
+function completes(
+  result: AttachResult,
+  target: Spot["ref"],
+): result is Extract<AttachResult, { ok: true }> {
+  if (!result.ok) return false;
+  const created = new Set(result.step.created);
+  const model = result.session.editor.model;
+  return result.step.created.some((id) =>
+    (model.entities.get(id)?.components.mates ?? []).some(
+      ({ other }) =>
+        !created.has(other.entity) &&
+        other.at === undefined &&
+        !(
+          other.entity === target.entity && other.connector === target.connector
+        ),
+    ),
+  );
+}
+
+/**
+ * The spots where a new part of `type` would also complete something already there,
+ * such as the hole under a waiting shelf seat, or a pin under a shelf that already rests
+ * on three. Each candidate is tried through the pipeline with `attach`, so the core
+ * decides. Trying every spot would be slow with many of them, so plain connectors and
+ * lattice points are counted apart, and beyond `FEW` of a sort only spots near a waiting
+ * connector are tried: an open connector the new part or its supporting parts could
+ * mate with that is not itself a spot. Proximity is a shortcut, never a verdict; a
+ * shelf among many loose pins then gets no marks.
  */
 export function snugSpots(
   session: Session,
   type: TypeRef,
   spots: readonly Spot[],
 ): Set<string> {
-  let candidates: readonly Spot[] = spots;
-  if (spots.length > FEW) {
-    const model = session.editor.model;
-    const kinds = kindsMatingWith(model, type);
-    const isSpot = new Set(spots.map((s) => s.key));
-    const waiting = openConnectors(model, (k) => kinds.has(k)).filter(
+  const model = session.editor.model;
+  const kinds = kindsMatingWith(model, type);
+  for (const { support } of supportedAttachments(model, type)) {
+    for (const k of kindsMatingWith(model, support.type)) kinds.add(k);
+  }
+  const isSpot = new Set(spots.map((s) => s.key));
+  let waiting: Spot[] | undefined;
+  const near = (group: readonly Spot[]): readonly Spot[] => {
+    if (group.length <= FEW) return group;
+    waiting ??= openConnectors(model, (k) => kinds.has(k)).filter(
       (o) => !isSpot.has(o.key),
     );
-    candidates = spots.filter((s) =>
-      waiting.some(
+    const found = waiting;
+    return group.filter((s) =>
+      found.some(
         (o) =>
           o.ref.entity !== s.ref.entity &&
           distance(o.position, s.position) < NEAR,
       ),
     );
-  }
+  };
+  const candidates = [
+    ...near(spots.filter((s) => s.ref.at === undefined)),
+    ...near(spots.filter((s) => s.ref.at !== undefined)),
+  ];
   const out = new Set<string>();
   for (const spot of candidates) {
-    const result = attach(session, type, spot.ref);
-    if (result.ok && result.mates > 1) out.add(spot.key);
+    if (completes(attach(session, type, spot.ref), spot.ref)) out.add(spot.key);
   }
   return out;
 }
