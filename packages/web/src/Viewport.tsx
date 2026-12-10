@@ -1,12 +1,13 @@
 import { Edges, Grid, OrbitControls } from "@react-three/drei";
-import { Canvas } from "@react-three/fiber";
+import { Canvas, type ThreeEvent } from "@react-three/fiber";
 import type { TypeRef } from "@space-model/core";
-import { useState } from "react";
 import type { PartView, Spot } from "./scene.js";
 
 interface Props {
   parts: readonly PartView[];
   spots: readonly Spot[];
+  /** The key of the spot under the pointer, as the app knows it. */
+  hovered: string | undefined;
   /** Keys of spots where the part would make more than one connection. */
   snug: ReadonlySet<string>;
   colourOf: (type: TypeRef) => string;
@@ -20,21 +21,48 @@ interface Props {
 /** Parts smaller than this (metres) get a marker, so they show at room scale. */
 const TINY = 0.02;
 
+/** Lets the pointer see a part, so `hiddenBehind` can tell what is in front of a spot. */
+function noop() {}
+
+/**
+ * True when a part that offers spots of its own is between the pointer and this spot,
+ * and is not the part the spot belongs to. A panel seen from outside does not hide its
+ * own holes, but the near panel hides the far panel's holes behind it.
+ */
+function hiddenBehind(e: ThreeEvent<PointerEvent | MouseEvent>, spot: Spot) {
+  return e.intersections.some((i) => {
+    const surface = i.object.userData.surface as string | undefined;
+    return (
+      surface !== undefined &&
+      surface !== spot.ref.entity &&
+      i.distance < e.distance
+    );
+  });
+}
+
 function Part({
   part,
   colour,
   ghost = false,
   lit = false,
+  blocking = false,
 }: {
   part: PartView;
   colour: string;
   ghost?: boolean;
   lit?: boolean;
+  /** A part that offers spots itself hides other parts' spots behind it from the pointer. */
+  blocking?: boolean;
 }) {
   const [x, y, z] = part.size;
   return (
     <group position={[...part.position]} rotation={[0, part.yaw, 0]}>
-      <mesh position={[x / 2, y / 2, z / 2]} raycast={() => null}>
+      <mesh
+        position={[x / 2, y / 2, z / 2]}
+        {...(blocking
+          ? { userData: { surface: part.id }, onPointerMove: noop }
+          : { raycast: () => null })}
+      >
         <boxGeometry args={[x, y, z]} />
         <meshStandardMaterial
           color={colour}
@@ -60,37 +88,43 @@ function Part({
   );
 }
 
+/** Pixels the pointer may move between press and release for a click to count. */
+const CLICK_SLOP = 4;
+
 function SpotMarker({
   spot,
   snug,
+  hovered,
   onHover,
   onPick,
 }: {
   spot: Spot;
   snug: boolean;
+  hovered: boolean;
   onHover: Props["onHover"];
   onPick: Props["onPick"];
 }) {
-  const [hovered, setHovered] = useState(false);
   return (
     <group position={[...spot.position]}>
       {/* The pointer target: invisible and just under half the 32 mm hole pitch. */}
       {/* biome-ignore lint/a11y/noStaticElementInteractions: a three.js object, not a DOM element; pointer events come from raycasting */}
       <mesh
-        onPointerOver={(e) => {
-          e.stopPropagation();
-          setHovered(true);
-          onHover(spot);
-          document.body.style.cursor = "pointer";
+        onPointerMove={(e) => {
+          if (hiddenBehind(e, spot)) {
+            if (hovered) onHover(undefined);
+            return;
+          }
+          e.stopPropagation(); // spots further back do not get it
+          if (!hovered) onHover(spot);
         }}
         onPointerOut={() => {
-          setHovered(false);
-          onHover(undefined);
-          document.body.style.cursor = "";
+          if (hovered) onHover(undefined);
         }}
         onClick={(e) => {
+          if (hiddenBehind(e, spot)) return;
           e.stopPropagation();
-          document.body.style.cursor = "";
+          // A drag that orbits the camera is not a click, even if it ends where it began.
+          if (e.delta > CLICK_SLOP) return;
           onPick(spot);
         }}
       >
@@ -117,6 +151,7 @@ function SpotMarker({
 
 /** The 3D view: parts as boxes from their envelopes, and spots to click. */
 export function Viewport(props: Props) {
+  const surfaces = new Set(props.spots.map((s) => s.ref.entity));
   return (
     <Canvas
       camera={{ position: [1.3, 1.0, -1.45], fov: 40, near: 0.01, far: 50 }}
@@ -141,6 +176,7 @@ export function Viewport(props: Props) {
           part={p}
           colour={props.colourOf(p.type)}
           lit={p.id === props.highlight}
+          blocking={surfaces.has(p.id)}
         />
       ))}
       {props.ghosts.map((p) => (
@@ -156,6 +192,7 @@ export function Viewport(props: Props) {
           key={s.key}
           spot={s}
           snug={props.snug.has(s.key)}
+          hovered={props.hovered === s.key}
           onHover={props.onHover}
           onPick={props.onPick}
         />

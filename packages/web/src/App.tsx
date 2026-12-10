@@ -128,13 +128,25 @@ export function App() {
     setStatus({ tone: "info", text: `Undid: ${last.label}.` });
   }, [session]);
 
+  // The pointer cursor follows the app's idea of the hovered spot, so it resets on undo.
+  useEffect(() => {
+    document.body.style.cursor = hovered ? "pointer" : "";
+  }, [hovered]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+      // Shift is redo by habit; there is no redo, so it must not undo either.
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        !e.shiftKey &&
+        e.key.toLowerCase() === "z"
+      ) {
         e.preventDefault();
         undoLast();
       } else if (e.key === "Escape") {
         setSelected(undefined);
+        setHovered(undefined);
+        setStatus({ tone: "info", text: "Part put down." });
       }
     };
     window.addEventListener("keydown", onKey);
@@ -194,6 +206,7 @@ export function App() {
         <Viewport
           parts={drawn}
           spots={shown}
+          hovered={hovered?.key}
           snug={snug}
           ghosts={ghosts}
           colourOf={colourOf}

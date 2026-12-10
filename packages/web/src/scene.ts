@@ -98,6 +98,15 @@ function compatibleKinds(model: Model, kind: string): Set<string> {
   return out;
 }
 
+/** Connector kinds that any connector of `type` can mate with, as the catalog declares them. */
+export function kindsMatingWith(model: Model, type: TypeRef): Set<string> {
+  const out = new Set<string>();
+  for (const def of model.types.get(type)?.connectors ?? []) {
+    for (const k of compatibleKinds(model, def.kind)) out.add(k);
+  }
+  return out;
+}
+
 /**
  * The connectors a new part attaches with: those it needs (marked required in its type),
  * or all of them if it needs none. Lattice connectors are left out, since a new part

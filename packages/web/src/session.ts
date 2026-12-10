@@ -17,6 +17,7 @@ import { demoShelfCatalog } from "@space-model/storage";
 import {
   attachingConnectors,
   distance,
+  kindsMatingWith,
   openConnectors,
   type Spot,
 } from "./scene.js";
@@ -232,7 +233,7 @@ export function attach(
   };
 }
 
-/** Spots further than this (metres) from any open connector are not tried by `snugSpots`. */
+/** Spots further than this (metres) from a waiting connector are not tried by `snugSpots`. */
 const NEAR = 0.05;
 /** With this many spots or fewer, `snugSpots` tries them all. */
 const FEW = 24;
@@ -241,25 +242,32 @@ const FEW = 24;
  * The spots where a new part of `type` would make more than one connection, so that it
  * also completes something already there, such as the hole under a waiting shelf seat.
  * Each candidate is tried through the pipeline with `attach`, so the core decides.
- * Trying all 450 holes would be slow, so with many spots only those near an open
- * connector of another part are tried; that proximity is a shortcut, never a verdict.
+ * Trying every spot would be slow with many of them, so beyond `FEW` only spots near a
+ * waiting connector are tried: an open connector the new part could mate with that is
+ * not itself a spot. Proximity is a shortcut, never a verdict; a part whose other
+ * connectors only mate with spots (a shelf among many loose pins) then gets no marks.
  */
 export function snugSpots(
   session: Session,
   type: TypeRef,
   spots: readonly Spot[],
 ): Set<string> {
-  const open = openConnectors(session.editor.model);
-  const candidates =
-    spots.length <= FEW
-      ? spots
-      : spots.filter((s) =>
-          open.some(
-            (o) =>
-              o.ref.entity !== s.ref.entity &&
-              distance(o.position, s.position) < NEAR,
-          ),
-        );
+  let candidates: readonly Spot[] = spots;
+  if (spots.length > FEW) {
+    const model = session.editor.model;
+    const kinds = kindsMatingWith(model, type);
+    const isSpot = new Set(spots.map((s) => s.key));
+    const waiting = openConnectors(model, (k) => kinds.has(k)).filter(
+      (o) => !isSpot.has(o.key),
+    );
+    candidates = spots.filter((s) =>
+      waiting.some(
+        (o) =>
+          o.ref.entity !== s.ref.entity &&
+          distance(o.position, s.position) < NEAR,
+      ),
+    );
+  }
   const out = new Set<string>();
   for (const spot of candidates) {
     const result = attach(session, type, spot.ref);

@@ -5,7 +5,7 @@
 ## Where things stand
 
 - Phase 1 (core, storage domain with the demo-shelf catalog, CLI on local files) is built and tested. All tests passed on 2 Dec 2026, including the end-to-end shelving story.
-- A first web view, `packages/web`, builds the demo shelf in 3D in the browser on top of the unchanged core: a palette whose compatible connectors light up, snapping, a hover preview through the pipeline, bill of materials, incomplete list and undo. Decisions are in the spec under "First web view"; three questions it raised for the core are at the end of the open questions.
+- A first web view, `packages/web`, builds the demo shelf in 3D in the browser on top of the unchanged core: a palette whose compatible connectors light up, snapping, a hover preview through the pipeline, bill of materials, incomplete list and undo. Decisions are in the spec under "First web view"; four questions it raised are at the end of the open questions (a dry-run check, connector positions, undo as a command, which way is the front of a part).
 - Material for the job application of 11 Dec: `README.md` (a draft for Petter to rewrite) and `docs/demo-shot-list.md` (a 90-second recording).
 - Next is phase 2: server, Postgres, HTTP API with OpenAPI. The web view is its first client.
 - `docs/spec.md` is the source of truth; `CLAUDE.md` holds the ground rules and the routine for starting and ending a session with Claude.

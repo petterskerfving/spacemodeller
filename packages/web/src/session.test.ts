@@ -169,6 +169,16 @@ describe("the web session", () => {
     ).toBe(0);
   });
 
+  it("stays quick with many loose pins: only spots near a waiting connector are tried", () => {
+    let s = startSession();
+    for (const row of [2, 5, 8, 11, 14, 17, 20]) s = pins(s, row); // 28 pins, no shelves
+    const forShelf = spots(s.editor.model, "shelf@1");
+    expect(forShelf).toHaveLength(28);
+    const started = performance.now();
+    expect(snugSpots(s, "shelf@1", forShelf).size).toBe(0);
+    expect(performance.now() - started).toBeLessThan(200);
+  });
+
   it("returns the core's violations and leaves the session as it was when nothing fits", () => {
     let s = pins(startSession(), 6);
     s = ok(attach(s, "shelf@1", ledge("shelf-pin-1")));
