@@ -237,6 +237,8 @@ describe("command log", () => {
     expect(editor.log[0]).toEqual({
       seq: 1,
       actor: "petter",
+      action: 1,
+      label: "CreateEntity",
       command: create,
       changes: [{ kind: "set", entity: "a", set: { label: "A" } }],
     });
@@ -290,5 +292,190 @@ describe("fork", () => {
     again.dispatch({ type: "CreateEntity", id: "d" });
     expect(fork.model.entities.has("d")).toBe(false);
     expect(again.model.entities.has("b")).toBe(true);
+  });
+});
+
+describe("actions", () => {
+  it("logs an action's commands as consecutive entries with one number and label", () => {
+    const editor = editorWithCatalog();
+    const result = editor.dispatchAction({
+      label: "Add a and b",
+      commands: [
+        { type: "CreateEntity", id: "a" },
+        { type: "CreateEntity", id: "b" },
+      ],
+    });
+    expect(result.ok).toBe(true);
+    expect(editor.log.map((e) => [e.seq, e.action, e.label])).toEqual([
+      [1, 1, "InstallCatalog"],
+      [2, 2, "Add a and b"],
+      [3, 2, "Add a and b"],
+    ]);
+  });
+
+  it("accepts all of an action or none of it", () => {
+    const editor = editorWithCatalog();
+    const before = editor.model;
+    const result = editor.dispatchAction({
+      label: "Add a twice",
+      commands: [
+        { type: "CreateEntity", id: "a" },
+        { type: "CreateEntity", id: "a" },
+      ],
+    });
+    expect(result.ok).toBe(false);
+    expect(editor.model).toBe(before);
+    expect(editor.log).toHaveLength(1);
+  });
+
+  it("logs an action as the actor it names, as a server acting for a client", () => {
+    const editor = editorWithCatalog();
+    editor.dispatchAction({
+      label: "Add a",
+      actor: "web-1",
+      commands: [{ type: "CreateEntity", id: "a" }],
+    });
+    expect(editor.log.at(-1)?.actor).toBe("web-1");
+  });
+});
+
+describe("undo and redo", () => {
+  /** An editor with a part, moved once, as two actions after the catalog. */
+  function moved() {
+    const editor = editorWithCatalog();
+    editor.dispatchAction({
+      label: "Add a",
+      commands: [
+        {
+          type: "CreateEntity",
+          id: "a",
+          instanceOf: "panel@1",
+          transform: { position: [0, 0, 0] },
+        },
+        { type: "CreateEntity", id: "b", label: "B" },
+      ],
+    });
+    editor.dispatchAction({
+      label: "Move a",
+      commands: [
+        {
+          type: "MoveEntity",
+          entity: "a",
+          transform: { position: [1, 0, 0] },
+        },
+      ],
+    });
+    return editor;
+  }
+
+  it("takes back the last action as a whole, and logs that as an action", () => {
+    const editor = moved();
+    expect(editor.history).toEqual({ undo: "Move a" });
+
+    expect(editor.undo().ok).toBe(true);
+    expect(editor.model.entities.get("a")?.components.transform).toEqual({
+      position: [0, 0, 0],
+    });
+    expect(editor.log.at(-1)).toMatchObject({
+      action: 4,
+      label: "Undo Move a",
+      command: { type: "Undo" },
+    });
+    expect(editor.history).toEqual({ undo: "Add a", redo: "Move a" });
+
+    // The whole action: both entities it created go.
+    expect(editor.undo().ok).toBe(true);
+    expect(editor.model.entities.size).toBe(0);
+    expect(editor.history).toEqual({ redo: "Add a" });
+  });
+
+  it("does again what was taken back, until something new is done", () => {
+    const editor = moved();
+    const end = editor.model;
+    editor.undo();
+    editor.undo();
+    expect(editor.redo().ok).toBe(true);
+    expect(editor.model.entities.get("b")?.components.label).toBe("B");
+    expect(editor.redo().ok).toBe(true);
+    expect(editor.model).toEqual(end);
+    expect(editor.history).toEqual({ undo: "Move a" });
+
+    editor.undo();
+    editor.dispatch({ type: "CreateEntity", id: "c" });
+    expect(editor.history).toEqual({ undo: "CreateEntity" });
+    expect(editor.redo().ok).toBe(false);
+  });
+
+  it("removes components an undone action added, and restores ones it removed", () => {
+    const editor = moved();
+    editor.dispatchAction({
+      label: "Group b",
+      commands: [
+        { type: "CreateEntity", id: "g" },
+        { type: "AddToGroup", group: "g", member: "a" },
+        { type: "DeleteEntity", entity: "b" },
+      ],
+    });
+    const after = editor.model;
+    editor.undo();
+    expect(editor.model.entities.has("g")).toBe(false);
+    expect(editor.model.entities.get("b")?.components).toEqual({ label: "B" });
+    editor.redo();
+    expect(editor.model).toEqual(after);
+  });
+
+  it("refuses to undo installing a catalog, or with nothing done", () => {
+    const editor = editorWithCatalog();
+    expect(editor.history).toEqual({});
+    expect(violationsOf(editor.undo()).map((v) => v.code)).toEqual([
+      "not-undoable",
+    ]);
+    expect(violationsOf(editor.redo()).map((v) => v.code)).toEqual([
+      "nothing-to-redo",
+    ]);
+    expect(
+      violationsOf(createEditor({ actor: "t" }).undo()).map((v) => v.code),
+    ).toEqual(["nothing-to-undo"]);
+  });
+
+  it("replays undo and redo from their stored changes like any entry", () => {
+    const editor = moved();
+    editor.undo();
+    editor.undo();
+    editor.redo();
+    const replayed = editor.log.reduce(
+      (m, entry) => applyChanges(m, entry.changes),
+      emptyModel(),
+    );
+    expect(replayed).toEqual(editor.model);
+  });
+});
+
+describe("follow", () => {
+  it("takes in entries accepted elsewhere, without running behaviours", () => {
+    const server = editorWithCatalog();
+    const client = createEditor({ actor: "client" });
+    expect(client.follow(server.log).ok).toBe(true);
+
+    server.dispatchAction({
+      label: "Add a",
+      actor: "other",
+      commands: [{ type: "CreateEntity", id: "a", instanceOf: "panel@1" }],
+    });
+    expect(client.follow(server.log.slice(client.log.length)).ok).toBe(true);
+    expect(client.log).toEqual(server.log);
+    expect(client.model).toEqual(server.model);
+
+    // Undo is worked out from the followed log too.
+    expect(client.history).toEqual({ undo: "Add a" });
+  });
+
+  it("refuses entries that do not continue its log, and changes nothing", () => {
+    const server = editorWithCatalog();
+    server.dispatch({ type: "CreateEntity", id: "a" });
+    const client = createEditor({ actor: "client" });
+    const result = client.follow(server.log.slice(1));
+    expect(violationsOf(result).map((v) => v.code)).toEqual(["log-mismatch"]);
+    expect(client.log).toHaveLength(0);
   });
 });
