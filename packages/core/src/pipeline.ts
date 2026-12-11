@@ -5,11 +5,13 @@ import type {
   Command,
   Entity,
   Model,
+  Transform,
   Violation,
 } from "./api.js";
 import { resolve } from "./commands.js";
 import { descendants } from "./hierarchies.js";
 import { applyChanges } from "./model.js";
+import { solve } from "./placement.js";
 
 export type Registry = ReadonlyMap<string, Behaviour>;
 
@@ -57,6 +59,34 @@ function isViolation(x: Attached | Violation): x is Violation {
   return "code" in x;
 }
 
+/**
+ * The entity and every other entity whose placement would change if it had `transform`:
+ * what hangs off it by mates or as children. Unplaced entities that become placed count.
+ */
+function movedBy(model: Model, id: string, transform: Transform): string[] {
+  if (!model.entities.has(id)) return [id];
+  const before = solve(model).placements;
+  const after = solve(
+    applyChanges(model, [{ kind: "set", entity: id, set: { transform } }]),
+  ).placements;
+  const moved = [...after]
+    .filter(([other, now]) => {
+      const was = before.get(other);
+      return (
+        other !== id &&
+        (!was ||
+          Math.hypot(
+            now.position[0] - was.position[0],
+            now.position[1] - was.position[1],
+            now.position[2] - was.position[2],
+          ) > 1e-9 ||
+          Math.abs(now.yaw - was.yaw) > 1e-9)
+      );
+    })
+    .map(([other]) => other);
+  return [id, ...moved];
+}
+
 /** The given entities, each followed by everything that moves with it, each once. */
 function withDescendants(model: Model, ...ids: string[]): string[] {
   return [...new Set(ids.flatMap((id) => [id, ...descendants(model, id)]))];
@@ -87,6 +117,10 @@ function affectedEntities(model: Model, command: Command): Entity[] {
       return existing(
         ...withDescendants(model, command.from.entity, command.to.entity),
       );
+    case "Disconnect":
+      return existing(command.from.entity, command.to.entity);
+    case "MoveEntity":
+      return existing(...movedBy(model, command.entity, command.transform));
     case "SetContainer":
       return existing(
         command.entity,
@@ -145,6 +179,24 @@ function dedupe(violations: Violation[]): Violation[] {
   });
 }
 
+type Plan = { entity: Entity; attached: Attached[] }[];
+
+/** The entities a command is about, each with its behaviours, or why those are invalid. */
+function planFor(
+  model: Model,
+  registry: Registry,
+  command: Command,
+): { ok: true; plan: Plan } | { ok: false; violations: Violation[] } {
+  const plan: Plan = [];
+  for (const entity of affectedEntities(model, command)) {
+    const attached = behavioursOf(model, registry, entity);
+    if (attached.some(isViolation))
+      return { ok: false, violations: attached as Violation[] };
+    plan.push({ entity, attached: attached as Attached[] });
+  }
+  return { ok: true, plan };
+}
+
 /**
  * The command pipeline on a model, without authorisation or logging (the editor does
  * those): behaviours adjust the command, it is validated, applied, and behaviours react
@@ -165,23 +217,23 @@ export function execute(
   const problems = specProblems(registry, command);
   if (problems.length > 0) return { ok: false, violations: problems };
 
-  const affected = affectedEntities(model, command);
-  const plan: { entity: Entity; attached: Attached[] }[] = [];
-  for (const entity of affected) {
-    const attached = behavioursOf(model, registry, entity);
-    if (attached.some(isViolation))
-      return { ok: false, violations: attached as Violation[] };
-    plan.push({ entity, attached: attached as Attached[] });
-  }
+  const first = planFor(model, registry, command);
+  if (!first.ok) return first;
 
   // Behaviours adjust the command.
   let adjusted = command;
-  for (const { entity, attached } of plan) {
+  for (const { entity, attached } of first.plan) {
     for (const { behaviour, params } of attached) {
       if (behaviour.adjust)
         adjusted = behaviour.adjust(adjusted, entity, model, params);
     }
   }
+
+  // An adjusted move may carry other parts than the one sent, so those are judged.
+  const planned =
+    adjusted === command ? first : planFor(model, registry, adjusted);
+  if (!planned.ok) return planned;
+  const plan = planned.plan;
 
   // Validate against the schema first, then against behaviours.
   const resolved = resolve(model, adjusted);

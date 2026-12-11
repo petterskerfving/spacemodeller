@@ -11,6 +11,10 @@ export function describeCommand(command: Command): string {
       return `CreateEntity ${command.id}${command.instanceOf ? ` (${command.instanceOf})` : ""}`;
     case "AddToGroup":
       return `AddToGroup ${command.member} -> ${command.group}`;
+    case "Disconnect":
+      return `Disconnect ${ref(command.from)} -> ${ref(command.to)}`;
+    case "MoveEntity":
+      return `MoveEntity ${command.entity} to [${command.transform.position.join(", ")}]${command.transform.yaw ? ` yaw ${command.transform.yaw}` : ""}`;
     case "SetContainer":
       return `SetContainer ${command.entity} -> ${command.container ?? "(none)"}`;
     case "SetParent": {

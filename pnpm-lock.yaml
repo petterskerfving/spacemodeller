@@ -32,6 +32,9 @@ importers:
 
   packages/cli:
     dependencies:
+      '@space-model/authoring':
+        specifier: workspace:*
+        version: link:../authoring
       '@space-model/core':
         specifier: workspace:*
         version: link:../core

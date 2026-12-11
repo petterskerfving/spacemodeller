@@ -11,6 +11,7 @@ import { applyChanges } from "./model.js";
 import { solve } from "./placement.js";
 
 type Connect = Extract<Command, { type: "Connect" }>;
+type Disconnect = Extract<Command, { type: "Disconnect" }>;
 
 function mateOf(mine: ConnectorRef, other: ConnectorRef): Mate {
   return mine.at
@@ -95,4 +96,51 @@ export function resolveConnect(
 
 function sameAt(a: Mate, b: Mate): boolean {
   return a.at?.[0] === b.at?.[0] && a.at?.[1] === b.at?.[1];
+}
+
+/** Validates a Disconnect and resolves it to the mates removed from both entities. */
+export function resolveDisconnect(
+  model: Model,
+  { from, to }: Disconnect,
+): DispatchResult {
+  const violations: Violation[] = [];
+  for (const r of [from, to]) {
+    const found = lookupConnector(model, r);
+    if (!found.ok) violations.push(found.violation);
+  }
+  if (violations.length > 0) return { ok: false, violations };
+
+  const isMate = (mine: ConnectorRef, other: ConnectorRef) => (m: Mate) =>
+    m.connector === mine.connector &&
+    sameAt(m, mateOf(mine, other)) &&
+    sameRef(m.other, other);
+  const fromMates = model.entities.get(from.entity)?.components.mates ?? [];
+  const toMates = model.entities.get(to.entity)?.components.mates ?? [];
+  if (!fromMates.some(isMate(from, to))) {
+    return {
+      ok: false,
+      violations: [
+        {
+          code: "not-connected",
+          message: `${refLabel(from)} is not connected to ${refLabel(to)}`,
+          entity: from.entity,
+        },
+      ],
+    };
+  }
+  return {
+    ok: true,
+    changes: [
+      {
+        kind: "set",
+        entity: from.entity,
+        set: { mates: fromMates.filter((m) => !isMate(from, to)(m)) },
+      },
+      {
+        kind: "set",
+        entity: to.entity,
+        set: { mates: toMates.filter((m) => !isMate(to, from)(m)) },
+      },
+    ],
+  };
 }

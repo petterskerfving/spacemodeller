@@ -234,9 +234,8 @@ describe("transform parenting", () => {
 
     // Moving the table within the set leaves the chairs where they are.
     editor.dispatch({
-      type: "SetParent",
+      type: "MoveEntity",
       entity: "table",
-      parent: "set",
       transform: { position: [0, 0, 1] },
     });
     near(worldTransform(editor.model, "table").position, [3, 0, 3]);
@@ -244,7 +243,7 @@ describe("transform parenting", () => {
 
     // Moving the set moves every piece and keeps their relation to it.
     editor.dispatch({
-      type: "SetParent",
+      type: "MoveEntity",
       entity: "set",
       transform: { position: [0, 0, 0] },
     });
@@ -262,7 +261,7 @@ describe("transform parenting", () => {
         parent: "set",
         transform: { position: [1, 0, 0] },
       },
-      { type: "SetParent", entity: "set", transform: { position: [5, 0, 0] } },
+      { type: "MoveEntity", entity: "set", transform: { position: [5, 0, 0] } },
     );
     near(worldTransform(editor.model, "chair").position, [6, 0, 0]);
   });
@@ -611,7 +610,7 @@ describe("parts that move with their parent", () => {
     expect(
       codes(
         editor.dispatch({
-          type: "SetParent",
+          type: "MoveEntity",
           entity: "set",
           transform: { position: [4.5, 0, 0] },
         }),
@@ -619,7 +618,7 @@ describe("parts that move with their parent", () => {
     ).toEqual(["parts-overlap"]);
     expect(
       editor.dispatch({
-        type: "SetParent",
+        type: "MoveEntity",
         entity: "set",
         transform: { position: [3, 0, 0] },
       }).ok,

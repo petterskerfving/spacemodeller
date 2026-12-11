@@ -168,12 +168,12 @@ export function resolveSetParent(
   if (!current) {
     return fail("unknown-entity", `Entity ${entity} does not exist`, entity);
   }
-  if (
-    parent === undefined &&
-    transform === undefined &&
-    current.components.parent === undefined
-  ) {
-    return fail("no-parent", `${entity} has no parent to leave`, entity);
+  if (parent === undefined && current.components.parent === undefined) {
+    return fail(
+      "no-parent",
+      `${entity} has no parent to leave; to move it, use MoveEntity`,
+      entity,
+    );
   }
   if (parent !== undefined) {
     if (!model.entities.has(parent)) {
@@ -277,4 +277,42 @@ export function releaseLinks(model: Model, id: EntityId): Change[] {
     }
   }
   return changes;
+}
+
+/** Sets an entity's transform, relative to its parent or the world; what hangs off it follows. */
+export function resolveMoveEntity(
+  model: Model,
+  { entity, transform }: Extract<Command, { type: "MoveEntity" }>,
+): DispatchResult {
+  const current = model.entities.get(entity);
+  if (!current) {
+    return fail("unknown-entity", `Entity ${entity} does not exist`, entity);
+  }
+  const { parent, transform: stored } = current.components;
+  if (
+    parent === undefined &&
+    stored === undefined &&
+    solve(model).placements.has(entity)
+  ) {
+    // A position of its own would anchor it in the world, and it would stop following
+    // what holds it. It moves through its assembly, or after Disconnect.
+    return fail(
+      "placed-by-mates",
+      `${entity} is held in place by its mates and has no position of its own; move it through its assembly, or disconnect it first`,
+      entity,
+    );
+  }
+  const changes: Change[] = [{ kind: "set", entity, set: { transform } }];
+  const { inconsistencies } = solve(applyChanges(model, changes));
+  if (inconsistencies.length > 0) {
+    return {
+      ok: false,
+      violations: inconsistencies.map((i) => ({
+        code: "mate-loop-inconsistent",
+        message: i.message,
+        entity,
+      })),
+    };
+  }
+  return { ok: true, changes };
 }

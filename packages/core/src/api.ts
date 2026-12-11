@@ -134,6 +134,13 @@ export type Command =
     }
   /** `from` is the part being placed; `to` is the side already in place. */
   | { type: "Connect"; from: ConnectorRef; to: ConnectorRef }
+  /** Removes the mate between two connectors, given in either order. */
+  | { type: "Disconnect"; from: ConnectorRef; to: ConnectorRef }
+  /**
+   * Gives an entity a new transform: relative to its parent if it has one, otherwise in the
+   * world. Everything placed from it follows.
+   */
+  | { type: "MoveEntity"; entity: EntityId; transform: Transform }
   /** Makes a catalog's types and connector kinds available to the model. */
   | { type: "InstallCatalog"; catalog: Catalog }
   /** Attaches a behaviour to an entity, replacing one of the same type (that configures it). */

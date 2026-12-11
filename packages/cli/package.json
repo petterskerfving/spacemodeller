@@ -11,6 +11,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@space-model/authoring": "workspace:*",
     "@space-model/core": "workspace:*",
     "@space-model/storage": "workspace:*"
   }
