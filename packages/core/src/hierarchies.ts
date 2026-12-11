@@ -35,6 +35,30 @@ export function children(model: Model, id: EntityId): EntityId[] {
   return linked(model, id, "parent");
 }
 
+/**
+ * Everything that moves with an entity: its children, theirs, and so on, each once, in
+ * model order per level. Unknown ids give nothing.
+ */
+export function descendants(model: Model, id: EntityId): EntityId[] {
+  const byParent = new Map<EntityId, EntityId[]>();
+  for (const e of model.entities.values()) {
+    const parent = e.components.parent;
+    if (parent !== undefined)
+      byParent.set(parent, [...(byParent.get(parent) ?? []), e.id]);
+  }
+  const found: EntityId[] = [];
+  const seen = new Set<EntityId>([id]);
+  for (let i = -1; i < found.length; i++) {
+    const at = i < 0 ? id : (found[i] as EntityId);
+    for (const child of byParent.get(at) ?? []) {
+      if (seen.has(child)) continue;
+      seen.add(child);
+      found.push(child);
+    }
+  }
+  return found;
+}
+
 function known(model: Model, id: EntityId) {
   const entity = model.entities.get(id);
   if (!entity) throw new Error(`Unknown entity ${id}`);
@@ -79,7 +103,16 @@ export function createLinkViolations(
   const violations: Violation[] = [];
   for (const link of ["container", "parent"] as const) {
     const target = command[link];
-    if (target !== undefined && !model.entities.has(target)) {
+    if (target === command.id) {
+      violations.push({
+        code: `${link}-cycle`,
+        message:
+          link === "container"
+            ? `${command.id} cannot be in itself`
+            : `${command.id} cannot move with itself`,
+        entity: command.id,
+      });
+    } else if (target !== undefined && !model.entities.has(target)) {
       violations.push({
         code: "unknown-entity",
         message: `${link === "container" ? "Container" : "Parent"} ${target} does not exist`,

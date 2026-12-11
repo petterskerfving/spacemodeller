@@ -555,3 +555,126 @@ describe("hierarchy commands as data", () => {
     });
   });
 });
+
+describe("parts that move with their parent", () => {
+  // A crate that must not overlap anything.
+  const crates: Catalog = {
+    name: "crates",
+    connectorKinds: { rest: { matesWith: ["rest"] } },
+    types: [
+      {
+        id: "crate@1",
+        envelope: { size: [1, 1, 1] },
+        behaviours: [{ type: "no-overlap" }],
+        connectors: [
+          { name: "top", kind: "rest", frame: { position: [0, 1, 0] } },
+          { name: "bottom", kind: "rest", frame: { position: [0, 0, 0] } },
+        ],
+      },
+      {
+        id: "tray@1",
+        connectors: [
+          { name: "top", kind: "rest", frame: { position: [0, 1, 0] } },
+          { name: "bottom", kind: "rest", frame: { position: [0, 0, 0] } },
+        ],
+      },
+    ],
+  };
+
+  function cratesWith(...commands: Command[]) {
+    const editor = createEditor({ actor: "test" });
+    expect(editor.install(crates).ok).toBe(true);
+    for (const command of commands) {
+      const result = editor.dispatch(command);
+      if (!result.ok) throw new Error(JSON.stringify(result.violations));
+    }
+    return editor;
+  }
+
+  it("are checked for overlap when the parent is moved", () => {
+    const editor = cratesWith(
+      {
+        type: "CreateEntity",
+        id: "wall",
+        instanceOf: "crate@1",
+        transform: { position: [5, 0, 0] },
+      },
+      { type: "CreateEntity", id: "set", transform: { position: [0, 0, 0] } },
+      {
+        type: "CreateEntity",
+        id: "box",
+        instanceOf: "crate@1",
+        parent: "set",
+        transform: { position: [0, 0, 0] },
+      },
+    );
+    expect(
+      codes(
+        editor.dispatch({
+          type: "SetParent",
+          entity: "set",
+          transform: { position: [4.5, 0, 0] },
+        }),
+      ),
+    ).toEqual(["parts-overlap"]);
+    expect(
+      editor.dispatch({
+        type: "SetParent",
+        entity: "set",
+        transform: { position: [3, 0, 0] },
+      }).ok,
+    ).toBe(true);
+  });
+
+  it("are checked for overlap when a mate places their parent", () => {
+    // Trays carry no behaviours, so only the crate riding on one judges overlap.
+    const editor = cratesWith(
+      {
+        type: "CreateEntity",
+        id: "base",
+        instanceOf: "tray@1",
+        transform: { position: [0, 0, 0] },
+      },
+      {
+        type: "CreateEntity",
+        id: "wall",
+        instanceOf: "crate@1",
+        transform: { position: [0, 1, 1.5] },
+      },
+      { type: "CreateEntity", id: "tray", instanceOf: "tray@1" },
+      {
+        type: "CreateEntity",
+        id: "box",
+        instanceOf: "crate@1",
+        parent: "tray",
+        transform: { position: [0, 0, 1] },
+      },
+    );
+    expect(
+      codes(
+        editor.dispatch({
+          type: "Connect",
+          from: { entity: "tray", connector: "bottom" },
+          to: { entity: "base", connector: "top" },
+        }),
+      ),
+    ).toEqual(["parts-overlap"]);
+  });
+
+  it("rejects a self-link on creation as a loop", () => {
+    const editor = cratesWith();
+    expect(
+      codes(editor.dispatch({ type: "CreateEntity", id: "k", container: "k" })),
+    ).toEqual(["container-cycle"]);
+    expect(
+      codes(
+        editor.dispatch({
+          type: "CreateEntity",
+          id: "k",
+          parent: "k",
+          transform: { position: [0, 0, 0] },
+        }),
+      ),
+    ).toEqual(["parent-cycle"]);
+  });
+});
