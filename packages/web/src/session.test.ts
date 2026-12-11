@@ -2,7 +2,13 @@ import {
   placement,
   startSession as startAuthoring,
 } from "@space-model/authoring";
-import { type ConnectorRef, incomplete } from "@space-model/core";
+import {
+  type Catalog,
+  type Command,
+  type ConnectorDef,
+  type ConnectorRef,
+  incomplete,
+} from "@space-model/core";
 import { demoShelfCatalog } from "@space-model/storage";
 import { describe, expect, it } from "vitest";
 import { parts, shifted, spots } from "./scene.js";
@@ -245,5 +251,49 @@ describe("dragging in the web view", () => {
         expect(v).toBeCloseTo(real[i]?.position[k] ?? Number.NaN, 9);
       });
     }
+  });
+});
+
+describe("dragging reads the catalog, not the demo's numbers", () => {
+  /**
+   * The demo catalog with holes 10 cm apart, 3 columns by 8 rows, and the shelf's seats
+   * moved over columns 0 and 2 (0 and 0.2 m back) so its pins still find holes.
+   */
+  const coarse: Catalog = {
+    ...demoShelfCatalog,
+    name: "demo-shelf-10cm",
+    types: demoShelfCatalog.types.map((t) => ({
+      ...t,
+      connectors: (t.connectors ?? []).map((c): ConnectorDef => {
+        if (c.grid) return { ...c, grid: { pitch: 0.1, columns: 3, rows: 8 } };
+        if (t.id !== "shelf@1") return c;
+        const [x, y] = c.frame.position;
+        const z = c.name.endsWith("front") ? 0 : 0.2;
+        return { ...c, frame: { ...c.frame, position: [x, y, z] } };
+      }),
+    })),
+  };
+  // The right panel mirrored as in the demo, and shifted so its holes line up.
+  const seed: Command[] = demoSeed.map((c) =>
+    c.type === "CreateEntity" && c.id === "panel-right"
+      ? { ...c, transform: { position: [0.636, 0, 0.2], yaw: Math.PI } }
+      : c,
+  );
+
+  it("steps 10 cm at a time and stops at the top of an 8-row panel", () => {
+    const start = startAuthoring(coarse, seed, {
+      actor: "test",
+      group: "unit",
+    });
+    const s = ok(attach(start, "shelf@1", hole("panel-left", 0, 3)));
+    const axis = dragAxis(s.editor.model, "shelf-1");
+    expect(axis).toEqual({ along: "rows", pitch: 0.1, down: -3, up: 4 });
+    if (!axis) return;
+    // Half a metre up would be five rows; four are left, and the core accepts them.
+    const offset = snapDrag(axis, [0, 0.5, 0]);
+    expect(offset[1]).toBeCloseTo(0.4, 9);
+    const moved = ok(nudge(s, "shelf-1", offset));
+    expect(rows(moved, "shelf-1")).toEqual([7, 7, 7, 7]);
+    expect(incomplete(moved.editor.model)).toEqual([]);
   });
 });
