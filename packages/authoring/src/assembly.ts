@@ -39,8 +39,10 @@ function send(editor: Editor, commands: readonly Command[]): Commands {
 
 /**
  * Puts `member` in the assembly `group`: a member of the group and its child, keeping
- * where it is in the world. Sends the commands to `editor`. A part already in an assembly
- * (one with a parent) is refused until parts can be taken out of a group.
+ * where it is in the world. Sends the commands to `editor`, which is left part-way on
+ * failure (a member of the group but not its child, if `SetParent` is rejected), so use a
+ * scratch editor. A part already in an assembly (one with a parent) is refused until parts
+ * can be taken out of a group.
  */
 export function addToAssemblyOn(
   editor: Editor,

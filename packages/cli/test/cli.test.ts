@@ -413,6 +413,33 @@ describe("edit actions", () => {
     );
   });
 
+  it("keeps the way a part held by mates faces when moving it", () => {
+    const model = join(dir, "flat.json");
+    cli("new", model, "--catalog", "demo-shelf");
+    const flat = (
+      JSON.parse(readFileSync(example, "utf8")) as Record<string, unknown>[]
+    )
+      .filter((c) => c.type !== "SetParent")
+      .map(({ parent: _parent, ...c }) => c);
+    expect(cli("apply", model, write("flat.commands.json", flat)).code).toBe(0);
+    // A pin in the right panel faces the other way (yaw pi). One row up, no --yaw.
+    const pin = "shelf-1-pin-right-front";
+    const at = worldTransform(loadModel(model).model, pin);
+    expect(Math.abs(at.yaw)).toBeCloseTo(Math.PI, 9);
+    const result = cli(
+      "move",
+      model,
+      pin,
+      "--to",
+      `${at.position[0]},${at.position[1] + 0.032},${at.position[2]}`,
+    );
+    expect(result.err).toBe("");
+    const peg = loadModel(model)
+      .model.entities.get(pin)
+      ?.components.mates?.find((m) => m.connector === "peg");
+    expect(peg?.other.at?.[1]).toBe(7);
+  });
+
   it("reports misuse", () => {
     const model = newUnit();
     expect(cli("move", model, "panel-left").code).toBe(2);

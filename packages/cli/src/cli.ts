@@ -5,9 +5,11 @@ import {
   type Command,
   type ConnectorRef,
   type Editor,
+  type Model,
   ParseError,
   parseCommand,
   renderText,
+  worldTransform,
 } from "@space-model/core";
 import { describeCommand } from "./describe.js";
 import { CliError } from "./errors.js";
@@ -213,6 +215,21 @@ function connectorRef(text: string): ConnectorRef {
     : { entity, connector, at: [Number(column), Number(row)] };
 }
 
+/**
+ * The yaw an entity has now, in the frame `--to` is given in: relative to its parent if it
+ * has one, otherwise in the world, where a part held by mates faces whichever way they
+ * turn it. 0 for an entity that is not placed.
+ */
+function currentYaw(model: Model, entity: string): number {
+  const components = model.entities.get(entity)?.components;
+  if (components?.parent !== undefined) return components.transform?.yaw ?? 0;
+  try {
+    return worldTransform(model, entity).yaw;
+  } catch {
+    return 0;
+  }
+}
+
 function move(args: Args, io: Io): void {
   const usage = "move <model> <entity> --to x,y,z [--yaw r]";
   expectArgs(args.positional.slice(1), 2, 2, usage);
@@ -229,11 +246,9 @@ function move(args: Args, io: Io): void {
     number,
   ];
   const { file, editor } = load(path);
-  // Without --yaw the entity keeps the way it faces. Only entities with a transform of
-  // their own can be moved (the core refuses parts held by mates), so the stored yaw is it.
   const yaw =
     args.yaw === undefined
-      ? (editor.model.entities.get(entity)?.components.transform?.yaw ?? 0)
+      ? currentYaw(editor.model, entity)
       : number(args.yaw, "--yaw");
   // The authoring move: what moves is taken off what stays, and pins are plugged in
   // where they land. It is worked out on a scratch copy, then committed.

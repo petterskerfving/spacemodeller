@@ -385,13 +385,6 @@ export function attach(
         send(attempt, [{ type: "AddToGroup", group, member }]);
       }
     }
-    if (id !== undefined) {
-      const parented = parentParts(attempt, group);
-      if (!parented.ok) {
-        if (!failed || parented.progress > failed.progress) failed = parented;
-        continue;
-      }
-    }
     if (
       !best ||
       matesOf(attempt.editor, id ?? "") >
@@ -413,6 +406,9 @@ export function attach(
       ],
     };
   }
+  // Parent links only for the attempt kept, since every attempt costs a pipeline run.
+  const parented = parentParts(best, group);
+  if (!parented.ok) return { ok: false, violations: parented.violations };
   const supports = best.created.length - 1;
   const step: Step = {
     seq: session.steps.length + 1,
