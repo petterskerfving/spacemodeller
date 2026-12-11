@@ -194,21 +194,42 @@ export function assemblyOf(
  * parts on a lattice, such as a side panel or a pin.
  */
 export function rowPitch(model: Model, entity: EntityId): number | undefined {
+  return rowRange(model, entity)?.pitch;
+}
+
+/**
+ * The hole rows a part can move through: the lattice's row pitch, and how many rows it
+ * can go down (`down`, zero or less) and up (`up`, zero or more) before one of its
+ * supporting parts would run off the end of the lattice it sits in. Undefined as for
+ * `rowPitch`. Like the view's drawing of connectors, this reads the lattice itself, and
+ * takes rows to run up the world, as they do on the demo's upright panels.
+ */
+export function rowRange(
+  model: Model,
+  entity: EntityId,
+): { pitch: number; down: number; up: number } | undefined {
   const moving = subtree(model, entity);
+  let found: { pitch: number; down: number; up: number } | undefined;
   for (const id of moving) {
     if (id === entity) continue;
     for (const { other } of model.entities.get(id)?.components.mates ?? []) {
       if (other.at === undefined || moving.has(other.entity)) continue;
       const type = model.entities.get(other.entity)?.components.instanceOf;
-      const def = type
+      const grid = type
         ? model.types
             .get(type)
-            ?.connectors?.find((c) => c.name === other.connector)
+            ?.connectors?.find((c) => c.name === other.connector)?.grid
         : undefined;
-      if (def?.grid) return def.grid.pitch;
+      if (!grid) continue;
+      const row = other.at[1];
+      found = {
+        pitch: found?.pitch ?? grid.pitch,
+        down: Math.max(found?.down ?? -Infinity, -row),
+        up: Math.min(found?.up ?? Infinity, grid.rows - 1 - row),
+      };
     }
   }
-  return undefined;
+  return found;
 }
 
 /** Turns `v` by `yaw` about the vertical axis, as the core turns a part's frame. */
@@ -262,9 +283,17 @@ export function nudge(
 /** How far a dragged assembly moves along the floor in one step (metres). */
 export const DRAG_FLOOR_STEP = 0.01;
 
-/** How an entity can be dragged: along hole rows by `pitch`, or along the floor by `step`. */
+/**
+ * How an entity can be dragged: along hole rows by `pitch`, from `down` rows below where
+ * it is to `up` rows above, or along the floor by `step`.
+ */
 export type DragAxis =
-  | { readonly along: "rows"; readonly pitch: number }
+  | {
+      readonly along: "rows";
+      readonly pitch: number;
+      readonly down: number;
+      readonly up: number;
+    }
   | { readonly along: "floor"; readonly step: number };
 
 /**
@@ -281,19 +310,26 @@ export function dragAxis(model: Model, entity: EntityId): DragAxis | undefined {
       ? undefined
       : { along: "floor", step: DRAG_FLOOR_STEP };
   }
-  const pitch = rowPitch(model, entity);
-  return pitch === undefined ? undefined : { along: "rows", pitch };
+  const range = rowRange(model, entity);
+  return range === undefined ? undefined : { along: "rows", ...range };
 }
 
 /**
  * Where a drag lands: the pointer's offset in the world, `raw`, snapped to whole hole
- * rows (vertical only) or to whole floor steps (horizontal only). The snapped offset is
- * what is tried with `nudge`, so pointer moves within one step try nothing new.
+ * rows (vertical only) or to whole floor steps (horizontal only). Rows stop at the ends
+ * of the lattice, so a shelf dragged past the top or bottom of its panels stays at the
+ * last row it can reach instead of hanging in the air (decided with the owner, 11 Dec
+ * 2026). The snapped offset is what is tried with `nudge`, so pointer moves within one
+ * step try nothing new.
  */
 export function snapDrag(axis: DragAxis, raw: Vec3): Vec3 {
   // `+ 0` turns -0 into 0, so an offset that rounds to nothing compares equal to none.
   if (axis.along === "rows") {
-    return [0, Math.round(raw[1] / axis.pitch) * axis.pitch + 0, 0];
+    const rows = Math.min(
+      axis.up,
+      Math.max(axis.down, Math.round(raw[1] / axis.pitch)),
+    );
+    return [0, rows * axis.pitch + 0, 0];
   }
   const s = axis.step;
   return [Math.round(raw[0] / s) * s + 0, 0, Math.round(raw[2] / s) * s + 0];
