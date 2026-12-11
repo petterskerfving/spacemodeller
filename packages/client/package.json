@@ -1,0 +1,21 @@
+{
+  "name": "@space-model/client",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run --passWithNoTests",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@space-model/authoring": "workspace:*",
+    "@space-model/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@space-model/server": "workspace:*",
+    "@space-model/storage": "workspace:*"
+  }
+}

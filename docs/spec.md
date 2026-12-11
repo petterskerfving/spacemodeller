@@ -196,7 +196,7 @@ Decisions:
     ...
   Incomplete: nothing
   ```
-  A group (an entity without a type) shows `label (id)` or its id, and a `Contains:` line with its parts by type. A part shows `name: height (type)`, where name is its label or id, and height is the world y of its origin in metres above the floor (y = 0), or `not placed`. An entity already listed is shown again as `name (listed above)`. When something is missing, `Incomplete:` is followed by one `- name: reason` line per gap. An unknown root throws.
+  A group (an entity without a type) shows `label (id)` or its id, and a `Contains:` line with its parts by type. A part shows `name: height (type)`, where name is `label (id)` for a part with a label (since 11 Dec 2026, so ids such as ULIDs can be read off the text) or its id, and height is the world y of its origin in metres above the floor (y = 0), or `not placed`. An entity already listed is shown again as `name (listed above)`. When something is missing, `Incomplete:` is followed by one `- name: reason` line per gap. An unknown root throws.
 - **Cost.** The solver re-walks the whole mate graph on every `Connect` and every `worldTransform` call. That is fine at phase 1 sizes; caching comes if profiling asks for it.
 - **Rotation** is yaw only for now. Full 3D rotation (quaternion) waits until a domain needs it.
 - **Text projection.** Phase 1 tests assert on substrings, not an exact format: label, part counts per type, shelf heights, and an `Incomplete:` line.
@@ -472,6 +472,19 @@ The first CLI works on local files, without a server or a declarative diff. It i
 
 In phase 2 the CLI gets one action per command (such as `sm create`, `sm connect`) against a model stored on the server, with the expected-sequence check on writes. A declarative model file with `apply` and `diff` is deferred (see open questions).
 
+#### CLI against the server (11 Dec 2026)
+
+Decided with the owner on the "Add server-backed CLI model actions" card:
+
+- **Both targets; a flag decides.** With `--server <url>` (or `SM_SERVER`), `<model>` is a model name on that server; without, it is a path to a local model file as before. Local files stay for tests, examples and work without a server.
+- **Actions.** Every existing action (`new`, `apply`, `get`, `history`, `move`, `disconnect`, `delete`) works on both targets, and three are added: `attach <model> <type> <target>` on both, which adds a part with its supporting parts through the authoring layer's `attach`, and `undo` and `redo` on the server only, which take back or do again the last action on the model, whoever made it. Single commands such as `CreateEntity` and `Connect` stay possible through `apply`.
+- **No undo on local files.** A local model file holds only the commands, without the log's actions and labels, so `undo` and `redo` are refused there (exit 2). The file format is unchanged.
+- **Through the authoring layer, as one action.** On the server, each invocation follows the model's log, works its action out in an authoring session with the actor `cli`, and sends it as one labelled action built on the log it followed, as the web view does (see "Model server"). A stale write is taken in and worked out once more; undo and redo are not redone.
+- **Ids and labels.** On the server, new entities get ULIDs and labels such as "Shelf 2", as from the web view, so the CLI and the browser never pick the same id. Wherever an action takes an entity, it accepts its id or its label (case ignored); a label that names more than one entity is refused with the candidates. A type is named the same way (`shelf@1` or `shelf`). `get` shows labels next to ids. On a local file new entities keep readable ids (`shelf-4`).
+- **Starting a model on the server** installs its catalogs as the model's first action, "Set the scene"; at least one `--catalog` is needed, and a name already taken is refused.
+- **History on the server** groups the commands by action, each headed by its label and actor, such as `Attach Shelf 1 with 4 supporting parts (cli)`. On a local file it lists the commands as before.
+- **One client for the server.** How a client opens a shared model, sends an action built on the log it followed, redoes it once when stale, and sends undo and redo lives in `packages/client` (`@space-model/client`), used by the web view and the CLI. It depends on the core and the authoring layer, never on a domain. The web view adds its event stream on top. The ULID maker is in the core as a pure function of a time and random bytes, which each client supplies.
+
 ### Model server (11 Dec 2026)
 
 `packages/server` is the first slice of phase 2, built on the "Two browsers edit one model" card with the owner's choices: a Hono server that keeps each model's log and broadcasts it, so two browsers edit one model. It has no login yet. It is run with `pnpm server` (port 8787, or `PORT`).
@@ -612,7 +625,7 @@ Build in vertical slices; each phase ends with something usable and a clear exit
 5. **Users and sharing.** OIDC login, ownership, access entries, groups and roles, broadcast of commands to open viewers. Exit: two users in a group view and edit a shared model with different rights.
 6. **Native clients.** Generated SDKs and a first native viewer using glTF.
 
-Phase 1 is built: the core, the storage domain with a demo catalog, and a CLI on local files, with tests and the end-to-end shelving story (`pnpm test:story`). The next step is phase 2. Ahead of it, a first web view builds the demo shelf in 3D in the browser, with the core running locally and no server (see "First web view"). Its drag (11 Dec 2026) meets phase 3's exit locally: a shelf is dragged to a new position and invalid placements show before the drop. Server confirmation of optimistic commands is still phase 3. A first slice of phase 2 and of phase 5's broadcast is built (11 Dec 2026): a server keeps each model's log, two browsers edit one model and see each other's actions, and undo is the core's (see "Model server"). The CLI does not use the server yet, and there is no login.
+Phase 1 is built: the core, the storage domain with a demo catalog, and a CLI on local files, with tests and the end-to-end shelving story (`pnpm test:story`). The next step is phase 2. Ahead of it, a first web view builds the demo shelf in 3D in the browser, with the core running locally and no server (see "First web view"). Its drag (11 Dec 2026) meets phase 3's exit locally: a shelf is dragged to a new position and invalid placements show before the drop. Server confirmation of optimistic commands is still phase 3. A first slice of phase 2 and of phase 5's broadcast is built (11 Dec 2026): a server keeps each model's log, two browsers edit one model and see each other's actions, and undo is the core's (see "Model server"). The CLI works on models on the server too (see "CLI against the server"). There is no login yet.
 
 ## Open questions
 

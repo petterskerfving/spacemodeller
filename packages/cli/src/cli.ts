@@ -1,10 +1,16 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { moveOn, supportingParts } from "@space-model/authoring";
+import { readFileSync } from "node:fs";
+import {
+  type ActionResult,
+  attach as attachPart,
+  move as moveEntity,
+  remove as removeEntity,
+  type Session,
+} from "@space-model/authoring";
 import {
   billOfMaterials,
   type Command,
-  type ConnectorRef,
   type Editor,
+  type LogEntry,
   type Model,
   ParseError,
   parseCommand,
@@ -12,36 +18,54 @@ import {
   worldTransform,
 } from "@space-model/core";
 import { describeCommand } from "./describe.js";
+import {
+  parseConnector,
+  resolveConnector,
+  resolveEntity,
+  resolveType,
+} from "./entities.js";
 import { CliError } from "./errors.js";
 import {
-  formatModelFile,
-  lookupCatalog,
-  type ModelFile,
-  parseModelFile,
-  replay,
-} from "./model-file.js";
+  type Done,
+  failed,
+  fileTarget,
+  serverTarget,
+  type Target,
+} from "./target.js";
 
 export interface Io {
   out(text: string): void;
   err(text: string): void;
 }
 
+/** Environment the CLI reads: `SM_SERVER`, the server to use when no --server is given. */
+export type Env = Readonly<Record<string, string | undefined>>;
+
 const USAGE = `Usage: space-model <command> [options]
 
 Commands:
-  new <model> [--catalog <name>]...   Create an empty model file
+  new <model> [--catalog <name>]...   Create an empty model
   apply <model> <commands>            Add the commands in a JSON file to a model
   get <model> [entity] [-o text|bom]  Describe a model, or one entity and what is in it
   history <model>                     List the commands applied, in order
+  attach <model> <type> <target>      Add a part of a type at a connector, written
+                                      entity/connector[@column,row], with the parts
+                                      that support it (such as a shelf's pins)
   move <model> <entity> --to x,y,z [--yaw r]
                                       Move an entity and what is in it (relative to its
                                       parent, if any); pins are plugged in where they land
   disconnect <model> <a> <b>          Remove the mate between two connectors,
                                       each written entity/connector[@column,row]
   delete <model> <entity>             Delete an entity and the parts that support it
+  undo <model>                        Take back the last action on the model (server only)
+  redo <model>                        Do again the last action taken back (server only)
 
-A model is a JSON file of catalog names and commands. Nothing is written if any
-command of an action or an apply is rejected.`;
+Options:
+  --server <url>   Work on a model on this server, by name; SM_SERVER sets a default.
+                   Without it, <model> is a local model file.
+
+An entity is named by its id or its label. A model file is a JSON file of catalog names
+and commands. Nothing is written if any command of an action or an apply is rejected.`;
 
 interface Args {
   positional: string[];
@@ -49,6 +73,7 @@ interface Args {
   catalogs: string[];
   to: string | undefined;
   yaw: string | undefined;
+  server: string | undefined;
   help: boolean;
 }
 
@@ -59,6 +84,7 @@ function parseArgs(args: string[]): Args {
     catalogs: [],
     to: undefined,
     yaw: undefined,
+    server: undefined,
     help: false,
   };
   for (let i = 0; i < args.length; i++) {
@@ -73,24 +99,12 @@ function parseArgs(args: string[]): Args {
     else if (arg === "--catalog") parsed.catalogs.push(value());
     else if (arg === "--to") parsed.to = value();
     else if (arg === "--yaw") parsed.yaw = value();
+    else if (arg === "--server") parsed.server = value();
     else if (arg.startsWith("-"))
       throw new CliError(`unknown option ${arg}`, 2);
     else parsed.positional.push(arg);
   }
   return parsed;
-}
-
-function read(path: string): string {
-  try {
-    return readFileSync(path, "utf8");
-  } catch (error) {
-    throw new CliError(`cannot read ${path}: ${(error as Error).message}`);
-  }
-}
-
-function load(path: string): { file: ModelFile; editor: Editor } {
-  const file = parseModelFile(read(path), path);
-  return { file, editor: replay(file, path) };
 }
 
 function expectArgs(
@@ -104,13 +118,27 @@ function expectArgs(
   }
 }
 
+/** The model named on the command line: a model on the server, or a local file. */
+function targetOf(args: Args, env: Env): Target {
+  const name = args.positional[1] as string;
+  const server = args.server ?? env.SM_SERVER;
+  return server === undefined || server === ""
+    ? fileTarget(name)
+    : serverTarget(server, name);
+}
+
 /** The commands in a file: a list, or an object with a `commands` list. */
 function readCommands(path: string): Command[] {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    throw new CliError(`cannot read ${path}: ${(error as Error).message}`);
+  }
   let data: unknown;
   try {
-    data = JSON.parse(read(path));
+    data = JSON.parse(text);
   } catch (error) {
-    if (error instanceof CliError) throw error;
     throw new CliError(`${path}: not valid JSON (${(error as Error).message})`);
   }
   const list = Array.isArray(data)
@@ -127,37 +155,58 @@ function readCommands(path: string): Command[] {
   }
 }
 
-function newModel(args: Args, io: Io): void {
-  expectArgs(
-    args.positional.slice(1),
-    1,
-    1,
-    "new <model> [--catalog <name>]...",
-  );
-  const path = args.positional[1] as string;
-  if (existsSync(path)) throw new CliError(`${path} already exists`);
-  for (const name of args.catalogs) lookupCatalog(name);
-  writeFileSync(
-    path,
-    formatModelFile({ version: 1, catalogs: args.catalogs, commands: [] }),
-  );
-  io.out(`Created ${path}`);
+/** Throws the violations of a failed action; says when it was worked out again. */
+function kept(
+  done: Done,
+  target: Target,
+  io: Io,
+  what?: string,
+): Extract<Done, { ok: true }> {
+  if (!done.ok) throw failed(done.violations, target.where, what);
+  if (done.redone) {
+    io.err(
+      "note: the model changed meanwhile; the action was worked out again on it",
+    );
+  }
+  return done;
+}
+
+/** Commands as one action labelled `label`, all or nothing, with the core's violations. */
+function asAction(
+  session: Session,
+  label: string,
+  commands: readonly Command[],
+): ActionResult {
+  const editor = session.editor.fork();
+  const result = editor.dispatchAction({ label, commands });
+  if (!result.ok) return result;
+  const step = {
+    seq: session.steps.length + 1,
+    label,
+    entity: "",
+    created: [],
+    commands,
+  };
+  return {
+    ok: true,
+    session: { ...session, editor, steps: [...session.steps, step] },
+    step,
+  };
 }
 
 /**
- * Sends commands through the model's pipeline and appends them to the file, or writes
- * nothing and reports every violation if any is rejected. Returns the new command count.
+ * Every command of a file that is rejected, with its number. Each is tried in turn on a
+ * fork; a rejected command leaves the model as it was, so the rest are judged against it.
  */
-function commit(
-  path: string,
-  file: ModelFile,
-  editor: Editor,
+function problemsOf(
+  session: Session,
   commands: readonly Command[],
   source: string,
-): number {
+): string[] {
+  const trial = session.editor.fork();
   const problems: string[] = [];
   commands.forEach((command, i) => {
-    const result = editor.dispatch(command);
+    const result = trial.dispatch(command);
     if (!result.ok) {
       for (const v of result.violations) {
         problems.push(
@@ -166,24 +215,39 @@ function commit(
       }
     }
   });
-  if (problems.length > 0) {
-    // A rejected command leaves the model unchanged, so the rest are judged against it.
-    throw new CliError(
-      `${problems.join("\n")}\nNothing was written to ${path}.`,
-    );
-  }
-  const updated = { ...file, commands: [...file.commands, ...commands] };
-  writeFileSync(path, formatModelFile(updated));
-  return updated.commands.length;
+  return problems;
 }
 
-function apply(args: Args, io: Io): void {
+async function newModel(args: Args, env: Env, io: Io): Promise<void> {
+  expectArgs(
+    args.positional.slice(1),
+    1,
+    1,
+    "new <model> [--catalog <name>]...",
+  );
+  const target = targetOf(args, env);
+  await target.create(args.catalogs);
+  io.out(`Created ${target.where}`);
+}
+
+async function apply(args: Args, env: Env, io: Io): Promise<void> {
   expectArgs(args.positional.slice(1), 2, 2, "apply <model> <commands>");
-  const [, path, commandsPath] = args.positional as [string, string, string];
-  const { file, editor } = load(path);
+  const commandsPath = args.positional[2] as string;
+  const target = targetOf(args, env);
   const commands = readCommands(commandsPath);
-  const total = commit(path, file, editor, commands, commandsPath);
-  io.out(`Applied ${commands.length} commands to ${path} (${total} in total).`);
+  const done = await target.perform((s) => {
+    const problems = problemsOf(s, commands, commandsPath);
+    if (problems.length > 0) {
+      throw new CliError(
+        `${problems.join("\n")}\nNothing was written to ${target.where}.`,
+      );
+    }
+    return asAction(s, `Apply ${commandsPath}`, commands);
+  });
+  const { editor } = kept(done, target, io);
+  io.out(
+    `Applied ${commands.length} commands to ${target.where} (${editor.log.length} entries in its log).`,
+  );
 }
 
 function number(text: string, what: string): number {
@@ -192,27 +256,6 @@ function number(text: string, what: string): number {
     throw new CliError(`${what}: expected a number, got ${text}`, 2);
   }
   return value;
-}
-
-/** `entity/connector` or `entity/connector@column,row`. */
-function connectorRef(text: string): ConnectorRef {
-  const match = /^([^/@]+)\/([^/@]+)(?:@(-?\d+),(-?\d+))?$/.exec(text);
-  if (!match) {
-    throw new CliError(
-      `${text}: expected entity/connector or entity/connector@column,row`,
-      2,
-    );
-  }
-  const [, entity, connector, column, row] = match as unknown as [
-    string,
-    string,
-    string,
-    string | undefined,
-    string | undefined,
-  ];
-  return column === undefined || row === undefined
-    ? { entity, connector }
-    : { entity, connector, at: [Number(column), Number(row)] };
 }
 
 /**
@@ -230,12 +273,48 @@ function currentYaw(model: Model, entity: string): number {
   }
 }
 
-function move(args: Args, io: Io): void {
+/** What people call an entity: its label, or its id. */
+function called(model: Model, id: string): string {
+  return model.entities.get(id)?.components.label ?? id;
+}
+
+async function attach(args: Args, env: Env, io: Io): Promise<void> {
+  expectArgs(args.positional.slice(1), 3, 3, "attach <model> <type> <target>");
+  const [, , typeName, targetText] = args.positional as [
+    string,
+    string,
+    string,
+    string,
+  ];
+  const at = parseConnector(targetText);
+  const target = targetOf(args, env);
+  const done = kept(
+    await target.perform((s) =>
+      attachPart(
+        s,
+        resolveType(s.editor.model, typeName),
+        resolveConnector(s.editor.model, at),
+      ),
+    ),
+    target,
+    io,
+    `attach ${typeName}`,
+  );
+  const [part, ...supports] = done.step.created;
+  const model = done.editor.model;
+  const name = part === undefined ? typeName : called(model, part);
+  const id = part !== undefined && name !== part ? ` (${part})` : "";
+  io.out(
+    `Attached ${name}${id} at ${targetText}${supports.length > 0 ? ` with ${supports.length} supporting parts` : ""} in ${target.where}.`,
+  );
+}
+
+async function move(args: Args, env: Env, io: Io): Promise<void> {
   const usage = "move <model> <entity> --to x,y,z [--yaw r]";
   expectArgs(args.positional.slice(1), 2, 2, usage);
   if (args.to === undefined)
     throw new CliError(`usage: space-model ${usage}`, 2);
-  const [, path, entity] = args.positional as [string, string, string];
+  const name = args.positional[2] as string;
   const parts = args.to.split(",");
   if (parts.length !== 3) {
     throw new CliError(`--to: expected x,y,z, got ${args.to}`, 2);
@@ -245,80 +324,98 @@ function move(args: Args, io: Io): void {
     number,
     number,
   ];
-  const { file, editor } = load(path);
-  const yaw =
-    args.yaw === undefined
-      ? currentYaw(editor.model, entity)
-      : number(args.yaw, "--yaw");
+  const yawGiven =
+    args.yaw === undefined ? undefined : number(args.yaw, "--yaw");
+  const target = targetOf(args, env);
   // The authoring move: what moves is taken off what stays, and pins are plugged in
-  // where they land. It is worked out on a scratch copy, then committed.
-  const scratch = load(path).editor;
-  const moved = moveOn(
-    scratch,
-    entity,
-    yaw === 0 ? { position } : { position, yaw },
+  // where they land.
+  kept(
+    await target.perform((s) => {
+      const entity = resolveEntity(s.editor.model, name);
+      const yaw = yawGiven ?? currentYaw(s.editor.model, entity);
+      return moveEntity(
+        s,
+        entity,
+        yaw === 0 ? { position } : { position, yaw },
+      );
+    }),
+    target,
+    io,
+    `move ${name}`,
   );
-  if (!moved.ok) {
-    throw new CliError(
-      `${moved.violations.map((v) => `move ${entity}: ${v.code}: ${v.message}`).join("\n")}\nNothing was written to ${path}.`,
-    );
-  }
-  commit(path, file, editor, moved.commands, "move");
-  io.out(`Moved ${entity} to [${position.join(", ")}] in ${path}.`);
+  io.out(`Moved ${name} to [${position.join(", ")}] in ${target.where}.`);
 }
 
-function disconnect(args: Args, io: Io): void {
+async function disconnect(args: Args, env: Env, io: Io): Promise<void> {
   expectArgs(args.positional.slice(1), 3, 3, "disconnect <model> <a> <b>");
-  const [, path, a, b] = args.positional as [string, string, string, string];
-  const command: Command = {
-    type: "Disconnect",
-    from: connectorRef(a),
-    to: connectorRef(b),
-  };
-  const { file, editor } = load(path);
-  commit(path, file, editor, [command], "disconnect");
-  io.out(`Disconnected ${a} from ${b} in ${path}.`);
+  const [, , a, b] = args.positional as [string, string, string, string];
+  const from = parseConnector(a);
+  const to = parseConnector(b);
+  const target = targetOf(args, env);
+  kept(
+    await target.perform((s) => {
+      const model = s.editor.model;
+      const command: Command = {
+        type: "Disconnect",
+        from: resolveConnector(model, from),
+        to: resolveConnector(model, to),
+      };
+      return asAction(s, `Disconnect ${a} from ${b}`, [command]);
+    }),
+    target,
+    io,
+    "disconnect",
+  );
+  io.out(`Disconnected ${a} from ${b} in ${target.where}.`);
 }
 
-function remove(args: Args, io: Io): void {
+async function remove(args: Args, env: Env, io: Io): Promise<void> {
   expectArgs(args.positional.slice(1), 2, 2, "delete <model> <entity>");
-  const [, path, entity] = args.positional as [string, string, string];
-  const { file, editor } = load(path);
-  if (!editor.model.entities.has(entity)) {
-    throw new CliError(`${path}: no entity ${entity}`);
-  }
-  // As in the web view, the parts that support it go with it.
-  const supports = supportingParts(editor.model, entity);
-  const commands: Command[] = [entity, ...supports].map((e) => ({
-    type: "DeleteEntity",
-    entity: e,
-  }));
-  commit(path, file, editor, commands, "delete");
+  const name = args.positional[2] as string;
+  const target = targetOf(args, env);
+  let deleted: string[] = [];
+  kept(
+    await target.perform((s) => {
+      const entity = resolveEntity(s.editor.model, name);
+      const result = removeEntity(s, entity);
+      if (result.ok) deleted = result.step.commands.map(deletedEntity);
+      return result;
+    }),
+    target,
+    io,
+    "delete",
+  );
+  const [, ...supports] = deleted;
   io.out(
-    `Deleted ${entity}${supports.length > 0 ? ` and ${supports.join(", ")}` : ""} from ${path}.`,
+    `Deleted ${name}${supports.length > 0 ? ` and ${supports.join(", ")}` : ""} from ${target.where}.`,
   );
 }
 
-function get(args: Args, io: Io): void {
+function deletedEntity(command: Command): string {
+  return command.type === "DeleteEntity" ? command.entity : "";
+}
+
+async function get(args: Args, env: Env, io: Io): Promise<void> {
   expectArgs(
     args.positional.slice(1),
     1,
     2,
     "get <model> [entity] [-o text|bom]",
   );
-  const [, path, entity] = args.positional as [
-    string,
-    string,
-    string | undefined,
-  ];
+  const name = args.positional[2];
   const format = args.output ?? "text";
   if (format !== "text" && format !== "bom") {
     throw new CliError(`unknown output format ${format} (use text or bom)`, 2);
   }
-  const { editor } = load(path);
-  const model = editor.model;
-  if (entity !== undefined && !model.entities.has(entity)) {
-    throw new CliError(`${path}: no entity ${entity}`);
+  const target = targetOf(args, env);
+  const model = (await target.load()).model;
+  let entity: string | undefined;
+  try {
+    entity = name === undefined ? undefined : resolveEntity(model, name);
+  } catch (error) {
+    if (error instanceof CliError)
+      throw new CliError(`${target.where}: ${error.message}`);
+    throw error;
   }
 
   if (format === "bom") {
@@ -349,19 +446,52 @@ function get(args: Args, io: Io): void {
   );
 }
 
-function history(args: Args, io: Io): void {
+/**
+ * Every command in order. On the server, where the log keeps actions, each action is a
+ * heading with its label and who did it, and its commands follow, indented.
+ */
+async function history(args: Args, env: Env, io: Io): Promise<void> {
   expectArgs(args.positional.slice(1), 1, 1, "history <model>");
-  const { editor } = load(args.positional[1] as string);
+  const target = targetOf(args, env);
+  const editor: Editor = await target.load();
   const width = String(editor.log.length).length;
+  const line = (entry: LogEntry, indent: string) =>
+    `${indent}${String(entry.seq).padStart(width)}  ${describeCommand(entry.command)}`;
+  let action: number | undefined;
   for (const entry of editor.log) {
-    io.out(
-      `${String(entry.seq).padStart(width)}  ${describeCommand(entry.command)}`,
-    );
+    if (!target.server) {
+      io.out(line(entry, ""));
+      continue;
+    }
+    if (entry.action !== action) {
+      action = entry.action;
+      io.out(`${entry.label} (${entry.actor})`);
+    }
+    io.out(line(entry, "  "));
   }
 }
 
-/** Runs the CLI. Returns the exit code: 0 on success, 1 on a failed operation, 2 on misuse. */
-export function run(argv: string[], io: Io): number {
+async function travel(
+  args: Args,
+  env: Env,
+  io: Io,
+  history: "undo" | "redo",
+): Promise<void> {
+  expectArgs(args.positional.slice(1), 1, 1, `${history} <model>`);
+  const target = targetOf(args, env);
+  const done = kept(await target.travel(history), target, io, history);
+  io.out(`${done.step.label} in ${target.where}.`);
+}
+
+/**
+ * Runs the CLI. Resolves to the exit code: 0 on success, 1 on a failed operation, 2 on
+ * misuse.
+ */
+export async function run(
+  argv: string[],
+  io: Io,
+  env: Env = process.env,
+): Promise<number> {
   try {
     const args = parseArgs(argv);
     const command = args.positional[0];
@@ -377,25 +507,32 @@ export function run(argv: string[], io: Io): number {
     }
     switch (command) {
       case "new":
-        newModel(args, io);
+        await newModel(args, env, io);
         break;
       case "apply":
-        apply(args, io);
+        await apply(args, env, io);
         break;
       case "get":
-        get(args, io);
+        await get(args, env, io);
         break;
       case "history":
-        history(args, io);
+        await history(args, env, io);
+        break;
+      case "attach":
+        await attach(args, env, io);
         break;
       case "move":
-        move(args, io);
+        await move(args, env, io);
         break;
       case "disconnect":
-        disconnect(args, io);
+        await disconnect(args, env, io);
         break;
       case "delete":
-        remove(args, io);
+        await remove(args, env, io);
+        break;
+      case "undo":
+      case "redo":
+        await travel(args, env, io, command);
         break;
       default:
         throw new CliError(`unknown command ${command}\n\n${USAGE}`, 2);

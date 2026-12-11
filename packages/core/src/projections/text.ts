@@ -26,6 +26,11 @@ export function renderText(model: Model, options: { root: EntityId }): string {
   const listed = new Set<EntityId>();
 
   const name = (id: EntityId) => model.entities.get(id)?.components.label ?? id;
+  /** The label and the id, as a heading: "Shelf 2 (01J…)", or the id alone. */
+  const heading = (id: EntityId) => {
+    const label = model.entities.get(id)?.components.label;
+    return label === undefined ? id : `${label} (${id})`;
+  };
 
   const render = (id: EntityId, depth: number) => {
     const entity = model.entities.get(id);
@@ -37,9 +42,9 @@ export function renderText(model: Model, options: { root: EntityId }): string {
     }
     listed.add(id);
 
-    const { instanceOf, label, members = [] } = entity.components;
+    const { instanceOf, members = [] } = entity.components;
     if (instanceOf === undefined) {
-      lines.push(`${indent}${label === undefined ? id : `${label} (${id})`}`);
+      lines.push(`${indent}${heading(id)}`);
       const parts = billOfMaterials(model, { root: id });
       const summary = parts.map((p) => `${p.count} × ${p.type}`).join(", ");
       lines.push(
@@ -50,7 +55,7 @@ export function renderText(model: Model, options: { root: EntityId }): string {
       const where = placement
         ? `${metres(placement.position[1])} m above the floor`
         : "not placed";
-      lines.push(`${indent}${name(id)}: ${where} (${instanceOf})`);
+      lines.push(`${indent}${heading(id)}: ${where} (${instanceOf})`);
     }
     for (const member of members) render(member, depth + 1);
   };

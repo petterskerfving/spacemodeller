@@ -23,10 +23,14 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function cli(...args: string[]) {
+async function cli(...args: string[]) {
   const out: string[] = [];
   const err: string[] = [];
-  const code = run(args, { out: (t) => out.push(t), err: (t) => err.push(t) });
+  const code = await run(
+    args,
+    { out: (t) => out.push(t), err: (t) => err.push(t) },
+    {},
+  );
   return { code, out: out.join("\n"), err: err.join("\n") };
 }
 
@@ -44,20 +48,20 @@ function loadModel(path: string) {
   return replay(parseModelFile(readFileSync(path, "utf8"), path), path);
 }
 
-function newUnit(): string {
+async function newUnit(): Promise<string> {
   const model = join(dir, "unit.json");
-  expect(cli("new", model, "--catalog", "demo-shelf").code).toBe(0);
-  const applied = cli("apply", model, example);
+  expect((await cli("new", model, "--catalog", "demo-shelf")).code).toBe(0);
+  const applied = await cli("apply", model, example);
   expect(applied.err).toBe("");
   expect(applied.code).toBe(0);
   return model;
 }
 
 describe("the shelving unit from the CLI", () => {
-  it("assembles, validates and describes the unit", () => {
-    const model = newUnit();
+  it("assembles, validates and describes the unit", async () => {
+    const model = await newUnit();
 
-    const text = cli("get", model);
+    const text = await cli("get", model);
     expect(text.code).toBe(0);
     expect(text.out).toContain("Bookcase (unit)");
     expect(text.out).toContain(
@@ -68,25 +72,27 @@ describe("the shelving unit from the CLI", () => {
     expect(text.out).toContain("shelf-3: 0.578 m above the floor (shelf@1)");
     expect(text.out.endsWith("Incomplete: nothing")).toBe(true);
 
-    expect(cli("get", model, "-o", "bom").out).toBe(
+    expect((await cli("get", model, "-o", "bom")).out).toBe(
       "12 × shelf-pin@1\n3 × shelf@1\n2 × side-panel@1",
     );
   });
 
-  it("describes one entity and what is in it", () => {
-    const model = newUnit();
-    expect(cli("get", model, "shelf-2").out).toBe(
+  it("describes one entity and what is in it", async () => {
+    const model = await newUnit();
+    expect((await cli("get", model, "shelf-2")).out).toBe(
       "shelf-2: 0.386 m above the floor (shelf@1)\nIncomplete: nothing",
     );
-    expect(cli("get", model, "shelf-2", "-o", "bom").out).toBe("1 × shelf@1");
-    const missing = cli("get", model, "ghost");
+    expect((await cli("get", model, "shelf-2", "-o", "bom")).out).toBe(
+      "1 × shelf@1",
+    );
+    const missing = await cli("get", model, "ghost");
     expect(missing.code).toBe(1);
     expect(missing.err).toMatch(/no entity ghost/);
   });
 
-  it("lists the history in order", () => {
-    const model = newUnit();
-    const lines = cli("history", model).out.split("\n");
+  it("lists the history in order", async () => {
+    const model = await newUnit();
+    const lines = (await cli("history", model)).out.split("\n");
     expect(lines).toHaveLength(75);
     expect(lines[0]).toBe(" 1  InstallCatalog demo-shelf");
     expect(lines[1]).toBe(" 2  CreateEntity unit");
@@ -95,8 +101,8 @@ describe("the shelving unit from the CLI", () => {
     );
   });
 
-  it("stores the model as commands, one per line, and adds to it", () => {
-    const model = newUnit();
+  it("stores the model as commands, one per line, and adds to it", async () => {
+    const model = await newUnit();
     const lines = readFileSync(model, "utf8").split("\n");
     expect(lines[0]).toBe("{");
     expect(lines).toContain('  "catalogs": ["demo-shelf"],');
@@ -107,38 +113,40 @@ describe("the shelving unit from the CLI", () => {
     const more = write("more.json", {
       commands: [{ type: "CreateEntity", id: "note", label: "Note" }],
     });
-    const applied = cli("apply", model, more);
-    expect(applied.out).toMatch(/Applied 1 commands .* \(75 in total\)/);
-    expect(cli("get", model).out).toContain("Note");
+    const applied = await cli("apply", model, more);
+    expect(applied.out).toMatch(
+      /Applied 1 commands .* \(76 entries in its log\)/,
+    );
+    expect((await cli("get", model)).out).toContain("Note");
   });
 });
 
 describe("new", () => {
-  it("creates an empty model and refuses to overwrite one", () => {
+  it("creates an empty model and refuses to overwrite one", async () => {
     const model = join(dir, "m.json");
-    expect(cli("new", model).code).toBe(0);
-    expect(cli("get", model).out).toBe("(empty model)");
-    expect(cli("get", model, "-o", "bom").out).toBe("(no parts)");
-    expect(cli("history", model).out).toBe("");
+    expect((await cli("new", model)).code).toBe(0);
+    expect((await cli("get", model)).out).toBe("(empty model)");
+    expect((await cli("get", model, "-o", "bom")).out).toBe("(no parts)");
+    expect((await cli("history", model)).out).toBe("");
 
-    const again = cli("new", model);
+    const again = await cli("new", model);
     expect(again.code).toBe(1);
     expect(again.err).toMatch(/already exists/);
   });
 
-  it("rejects an unknown catalog without writing", () => {
+  it("rejects an unknown catalog without writing", async () => {
     const model = join(dir, "m.json");
-    const result = cli("new", model, "--catalog", "ikea");
+    const result = await cli("new", model, "--catalog", "ikea");
     expect(result.code).toBe(1);
     expect(result.err).toMatch(/unknown catalog ikea \(known: demo-shelf\)/);
-    expect(cli("get", model).code).toBe(1); // no file
+    expect((await cli("get", model)).code).toBe(1); // no file
   });
 });
 
 describe("apply", () => {
-  it("writes nothing if any command is rejected", () => {
+  it("writes nothing if any command is rejected", async () => {
     const model = join(dir, "m.json");
-    cli("new", model, "--catalog", "demo-shelf");
+    await cli("new", model, "--catalog", "demo-shelf");
     const before = readFileSync(model, "utf8");
     const commands = write("bad.json", [
       { type: "CreateEntity", id: "a" },
@@ -146,7 +154,7 @@ describe("apply", () => {
       { type: "CreateEntity", id: "b", instanceOf: "nothing@1" },
     ]);
 
-    const result = cli("apply", model, commands);
+    const result = await cli("apply", model, commands);
 
     expect(result.code).toBe(1);
     expect(result.err).toContain("command #2 (CreateEntity a): entity-exists");
@@ -157,9 +165,9 @@ describe("apply", () => {
     expect(readFileSync(model, "utf8")).toBe(before);
   });
 
-  it("explains a rejected placement", () => {
+  it("explains a rejected placement", async () => {
     const model = join(dir, "m.json");
-    cli("new", model, "--catalog", "demo-shelf");
+    await cli("new", model, "--catalog", "demo-shelf");
     const commands = write("c.json", [
       {
         type: "CreateEntity",
@@ -180,21 +188,21 @@ describe("apply", () => {
         to: { entity: "p", connector: "hole", at: [2, 6] },
       },
     ]);
-    const result = cli("apply", model, commands);
+    const result = await cli("apply", model, commands);
     expect(result.code).toBe(1);
     expect(result.err).toContain(
       "command #5 (Connect pin2/peg -> p/hole [2, 6]): parts-overlap: pin2 overlaps pin1",
     );
   });
 
-  it("rejects malformed command files, naming where", () => {
+  it("rejects malformed command files, naming where", async () => {
     const model = join(dir, "m.json");
-    cli("new", model);
-    const notJson = cli("apply", model, write("a.json", "{nope"));
+    await cli("new", model);
+    const notJson = await cli("apply", model, write("a.json", "{nope"));
     expect(notJson.err).toMatch(/a\.json: not valid JSON/);
-    const notList = cli("apply", model, write("b.json", { things: [] }));
+    const notList = await cli("apply", model, write("b.json", { things: [] }));
     expect(notList.err).toMatch(/expected a list of commands/);
-    const badCommand = cli(
+    const badCommand = await cli(
       "apply",
       model,
       write("c.json", [{ type: "CreateEntity" }]),
@@ -203,25 +211,31 @@ describe("apply", () => {
     expect(badCommand.err).toMatch(
       /c\.json: commands\[0\]\.id: expected a non-empty string/,
     );
-    expect(cli("apply", model, join(dir, "missing.json")).err).toMatch(
+    expect((await cli("apply", model, join(dir, "missing.json"))).err).toMatch(
       /cannot read/,
     );
   });
 });
 
 describe("model files", () => {
-  it("reports a model file that is invalid or no longer replays", () => {
-    expect(cli("get", write("a.json", "nope")).err).toMatch(
+  it("reports a model file that is invalid or no longer replays", async () => {
+    expect((await cli("get", write("a.json", "nope"))).err).toMatch(
       /a\.json: not valid JSON/,
     );
     expect(
-      cli("get", write("b.json", { version: 2, catalogs: [], commands: [] }))
-        .err,
+      (
+        await cli(
+          "get",
+          write("b.json", { version: 2, catalogs: [], commands: [] }),
+        )
+      ).err,
     ).toMatch(/version: expected 1/);
     expect(
-      cli(
-        "get",
-        write("c.json", { version: 1, catalogs: [], commands: [], extra: 1 }),
+      (
+        await cli(
+          "get",
+          write("c.json", { version: 1, catalogs: [], commands: [], extra: 1 }),
+        )
       ).err,
     ).toMatch(/unknown field extra/);
     const broken = write("d.json", {
@@ -229,7 +243,7 @@ describe("model files", () => {
       catalogs: [],
       commands: [{ type: "CreateEntity", id: "a", instanceOf: "ghost@1" }],
     });
-    const result = cli("get", broken);
+    const result = await cli("get", broken);
     expect(result.code).toBe(1);
     expect(result.err).toMatch(
       /command #1 \(CreateEntity a \(ghost@1\)\) is rejected: unknown-type/,
@@ -238,21 +252,21 @@ describe("model files", () => {
 });
 
 describe("usage", () => {
-  it("shows help, and exits with 2 for misuse", () => {
-    expect(cli("--help").out).toMatch(/^Usage: space-model/);
-    expect(cli("-h").code).toBe(0);
-    expect(cli().code).toBe(2);
-    expect(cli("frobnicate").code).toBe(2);
-    expect(cli("get").code).toBe(2);
-    expect(cli("get", "x", "-o", "pdf").code).toBe(2);
-    expect(cli("get", "x", "--nope").code).toBe(2);
-    expect(cli("get", "x", "-o").code).toBe(2);
-    expect(cli("apply", "only-one").code).toBe(2);
+  it("shows help, and exits with 2 for misuse", async () => {
+    expect((await cli("--help")).out).toMatch(/^Usage: space-model/);
+    expect((await cli("-h")).code).toBe(0);
+    expect((await cli()).code).toBe(2);
+    expect((await cli("frobnicate")).code).toBe(2);
+    expect((await cli("get")).code).toBe(2);
+    expect((await cli("get", "x", "-o", "pdf")).code).toBe(2);
+    expect((await cli("get", "x", "--nope")).code).toBe(2);
+    expect((await cli("get", "x", "-o")).code).toBe(2);
+    expect((await cli("apply", "only-one")).code).toBe(2);
   });
 });
 
 describe("as a program", () => {
-  it("runs from the command line", () => {
+  it("runs from the command line", async () => {
     const model = join(dir, "m.json");
     const sm = (...args: string[]) =>
       spawnSync(process.execPath, ["--import", "tsx", mainTs, ...args], {
@@ -272,7 +286,7 @@ describe("as a program", () => {
 });
 
 describe("history lines", () => {
-  it("tells a SetParent move from leaving a parent", () => {
+  it("tells a SetParent move from leaving a parent", async () => {
     expect(describeCommand({ type: "SetParent", entity: "set" })).toBe(
       "SetParent set -> (none)",
     );
@@ -294,28 +308,32 @@ describe("history lines", () => {
 });
 
 describe("edit actions", () => {
-  it("deletes a shelf with its pins", () => {
-    const model = newUnit();
-    const result = cli("delete", model, "shelf-1");
+  it("deletes a shelf with its pins", async () => {
+    const model = await newUnit();
+    const result = await cli("delete", model, "shelf-1");
     expect(result.err).toBe("");
     expect(result.out).toContain("Deleted shelf-1 and shelf-1-pin-");
-    expect(cli("get", model).out).toContain(
+    expect((await cli("get", model)).out).toContain(
       "Contains: 8 × shelf-pin@1, 2 × shelf@1, 2 × side-panel@1",
     );
-    expect(cli("history", model).out).toContain("DeleteEntity shelf-1-pin-");
+    expect((await cli("history", model)).out).toContain(
+      "DeleteEntity shelf-1-pin-",
+    );
   });
 
-  it("disconnects connectors, lattice positions included", () => {
-    const model = newUnit();
+  it("disconnects connectors, lattice positions included", async () => {
+    const model = await newUnit();
     expect(
-      cli(
-        "disconnect",
-        model,
-        "shelf-1/seat-left-front",
-        "shelf-1-pin-left-front/ledge",
+      (
+        await cli(
+          "disconnect",
+          model,
+          "shelf-1/seat-left-front",
+          "shelf-1-pin-left-front/ledge",
+        )
       ).code,
     ).toBe(0);
-    const peg = cli(
+    const peg = await cli(
       "disconnect",
       model,
       "panel-left/hole@2,6",
@@ -323,14 +341,14 @@ describe("edit actions", () => {
     );
     expect(peg.err).toBe("");
     // The pin still moves with its shelf, so it stays placed, with its peg open.
-    expect(cli("get", model).out).toContain(
+    expect((await cli("get", model)).out).toContain(
       "shelf-1-pin-left-front: connector peg is not connected",
     );
-    expect(cli("history", model).out).toContain(
+    expect((await cli("history", model)).out).toContain(
       "Disconnect panel-left/hole [2, 6] -> shelf-1-pin-left-front/peg",
     );
 
-    const again = cli(
+    const again = await cli(
       "disconnect",
       model,
       "panel-left/hole@2,6",
@@ -340,10 +358,10 @@ describe("edit actions", () => {
     expect(again.err).toContain("not-connected");
   });
 
-  it("moves a part, keeping the way it faces unless told", () => {
+  it("moves a part, keeping the way it faces unless told", async () => {
     const model = join(dir, "m.json");
-    cli("new", model, "--catalog", "demo-shelf");
-    cli(
+    await cli("new", model, "--catalog", "demo-shelf");
+    await cli(
       "apply",
       model,
       write("c.json", [
@@ -355,24 +373,28 @@ describe("edit actions", () => {
         },
       ]),
     );
-    expect(cli("move", model, "p", "--to", "1,0,2").code).toBe(0);
-    expect(cli("history", model).out).toContain(
+    expect((await cli("move", model, "p", "--to", "1,0,2")).code).toBe(0);
+    expect((await cli("history", model)).out).toContain(
       "MoveEntity p to [1, 0, 2] yaw 1",
     );
-    expect(cli("move", model, "p", "--to", "1,0,2", "--yaw", "0").code).toBe(0);
-    expect(cli("history", model).out.trim().split("\n").at(-1)).toMatch(
+    expect(
+      (await cli("move", model, "p", "--to", "1,0,2", "--yaw", "0")).code,
+    ).toBe(0);
+    expect((await cli("history", model)).out.trim().split("\n").at(-1)).toMatch(
       /MoveEntity p to \[1, 0, 2\]$/,
     );
   });
 
-  it("moves the whole unit, or a shelf within it with its pins", () => {
-    const model = newUnit();
-    expect(cli("move", model, "unit", "--to", "1,0,0").code).toBe(0);
-    expect(cli("get", model).out).toContain("shelf-1: 0.194 m above the floor");
+  it("moves the whole unit, or a shelf within it with its pins", async () => {
+    const model = await newUnit();
+    expect((await cli("move", model, "unit", "--to", "1,0,0")).code).toBe(0);
+    expect((await cli("get", model)).out).toContain(
+      "shelf-1: 0.194 m above the floor",
+    );
 
     const at = worldTransform(loadModel(model).model, "shelf-1");
     // Three rows up, relative to the unit, which is now at x = 1.
-    const up = cli(
+    const up = await cli(
       "move",
       model,
       "shelf-1",
@@ -380,19 +402,19 @@ describe("edit actions", () => {
       `${at.position[0] - 1},${at.position[1] + 0.096},${at.position[2]}`,
     );
     expect(up.err).toBe("");
-    const text = cli("get", model).out;
+    const text = (await cli("get", model)).out;
     expect(text).toContain("shelf-1: 0.290 m above the floor");
     expect(text).toContain("Incomplete: nothing");
-    expect(cli("history", model).out).toContain(
+    expect((await cli("history", model)).out).toContain(
       "Disconnect shelf-1-pin-left-front/peg -> panel-left/hole [2, 6]",
     );
   });
 
-  it("refuses to put a shelf between hole rows, and writes nothing", () => {
-    const model = newUnit();
+  it("refuses to put a shelf between hole rows, and writes nothing", async () => {
+    const model = await newUnit();
     const before = readFileSync(model, "utf8");
     const at = worldTransform(loadModel(model).model, "shelf-1");
-    const result = cli(
+    const result = await cli(
       "move",
       model,
       "shelf-1",
@@ -405,28 +427,32 @@ describe("edit actions", () => {
     expect(readFileSync(model, "utf8")).toBe(before);
   });
 
-  it("takes one side panel off on purpose, leaving the pins open", () => {
-    const model = newUnit();
-    expect(cli("move", model, "panel-right", "--to", "1,0,0.288").code).toBe(0);
-    expect(cli("get", model).out).toContain(
+  it("takes one side panel off on purpose, leaving the pins open", async () => {
+    const model = await newUnit();
+    expect(
+      (await cli("move", model, "panel-right", "--to", "1,0,0.288")).code,
+    ).toBe(0);
+    expect((await cli("get", model)).out).toContain(
       "shelf-1-pin-right-front: connector peg is not connected",
     );
   });
 
-  it("keeps the way a part held by mates faces when moving it", () => {
+  it("keeps the way a part held by mates faces when moving it", async () => {
     const model = join(dir, "flat.json");
-    cli("new", model, "--catalog", "demo-shelf");
+    await cli("new", model, "--catalog", "demo-shelf");
     const flat = (
       JSON.parse(readFileSync(example, "utf8")) as Record<string, unknown>[]
     )
       .filter((c) => c.type !== "SetParent")
       .map(({ parent: _parent, ...c }) => c);
-    expect(cli("apply", model, write("flat.commands.json", flat)).code).toBe(0);
+    expect(
+      (await cli("apply", model, write("flat.commands.json", flat))).code,
+    ).toBe(0);
     // A pin in the right panel faces the other way (yaw pi). One row up, no --yaw.
     const pin = "shelf-1-pin-right-front";
     const at = worldTransform(loadModel(model).model, pin);
     expect(Math.abs(at.yaw)).toBeCloseTo(Math.PI, 9);
-    const result = cli(
+    const result = await cli(
       "move",
       model,
       pin,
@@ -440,29 +466,37 @@ describe("edit actions", () => {
     expect(peg?.other.at?.[1]).toBe(7);
   });
 
-  it("reports misuse", () => {
-    const model = newUnit();
-    expect(cli("move", model, "panel-left").code).toBe(2);
-    expect(cli("move", model, "panel-left", "--to", "1,2").code).toBe(2);
-    expect(cli("move", model, "panel-left", "--to", "1,x,2").code).toBe(2);
-    expect(cli("disconnect", model, "panel-left", "shelf-1/seat").code).toBe(2);
-    expect(cli("delete", model, "ghost").code).toBe(1);
-    expect(cli("get", model, "--to", "1,2,3").code).toBe(2);
-    expect(cli("delete", model, "shelf-1", "--yaw", "1").code).toBe(2);
+  it("reports misuse", async () => {
+    const model = await newUnit();
+    expect((await cli("move", model, "panel-left")).code).toBe(2);
+    expect((await cli("move", model, "panel-left", "--to", "1,2")).code).toBe(
+      2,
+    );
+    expect((await cli("move", model, "panel-left", "--to", "1,x,2")).code).toBe(
+      2,
+    );
+    expect(
+      (await cli("disconnect", model, "panel-left", "shelf-1/seat")).code,
+    ).toBe(2);
+    expect((await cli("delete", model, "ghost")).code).toBe(1);
+    expect((await cli("get", model, "--to", "1,2,3")).code).toBe(2);
+    expect((await cli("delete", model, "shelf-1", "--yaw", "1")).code).toBe(2);
   });
 
-  it("moves a shelf held only by its pins only onto free pins", () => {
+  it("moves a shelf held only by its pins only onto free pins", async () => {
     const model = join(dir, "flat.json");
-    cli("new", model, "--catalog", "demo-shelf");
+    await cli("new", model, "--catalog", "demo-shelf");
     // The example without parents, as in phase 1: the shelf has no position of its own.
     const flat = (
       JSON.parse(readFileSync(example, "utf8")) as Record<string, unknown>[]
     )
       .filter((c) => c.type !== "SetParent")
       .map(({ parent: _parent, ...c }) => c);
-    expect(cli("apply", model, write("flat.commands.json", flat)).code).toBe(0);
+    expect(
+      (await cli("apply", model, write("flat.commands.json", flat))).code,
+    ).toBe(0);
     // Taken off its pins, it has to land on others; there are none in mid-air.
-    const result = cli("move", model, "shelf-1", "--to", "0,0.5,-2");
+    const result = await cli("move", model, "shelf-1", "--to", "0,0.5,-2");
     expect(result.code).toBe(1);
     expect(result.err).toContain("support-not-held");
   });
