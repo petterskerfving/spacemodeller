@@ -13,9 +13,12 @@ import {
   addToAssembly,
   attach,
   move,
+  type RemoveResult,
+  remove,
   type Session,
   startSession,
   supportingParts,
+  undo,
 } from "../src/index.js";
 import { beamCatalog, shelfCatalog } from "./catalogs.js";
 
@@ -47,7 +50,22 @@ const seed: readonly Command[] = [
 
 const PITCH = 0.032;
 
-function ok(result: ActionResult | AttachResult): Session {
+/**
+ * The model rebuilt from the session's steps alone: an empty step is put on top and
+ * undone, which replays every real step from the seed.
+ */
+function rebuilt(session: Session): Model {
+  const empty = {
+    seq: session.steps.length + 1,
+    label: "",
+    entity: "",
+    created: [],
+    commands: [],
+  };
+  return undo({ ...session, steps: [...session.steps, empty] }).editor.model;
+}
+
+function ok(result: ActionResult | AttachResult | RemoveResult): Session {
   if (!result.ok) throw new Error(JSON.stringify(result.violations));
   return result.session;
 }
@@ -274,6 +292,11 @@ describe("add to assembly", () => {
     );
   });
 
+  it("records every command it sends in its step", () => {
+    const s = wardrobe();
+    expect(rebuilt(s)).toEqual(s.editor.model);
+  });
+
   it("refuses a part already in an assembly", () => {
     const s = wardrobe();
     const result = addToAssembly(s, "frame-1", "frame-2-panel");
@@ -307,5 +330,18 @@ describe("actions work on a fork", () => {
     ).toBe(false);
     expect(session.editor.model).toBe(model);
     expect(session.editor.log).toBe(log);
+  });
+
+  it("record every command they send, so the steps rebuild the model", () => {
+    // Actions build on the session's editor, so a command sent but not recorded in its
+    // step would only show at undo. Replaying the steps must give the same model.
+    let s = withShelf().session;
+    expect(rebuilt(s)).toEqual(s.editor.model);
+    s = ok(attach(s, "shelf@1", hole("panel-left", 2, 12)));
+    expect(rebuilt(s)).toEqual(s.editor.model);
+    s = ok(move(s, "unit", { position: [1, 0, 0.5] }));
+    expect(rebuilt(s)).toEqual(s.editor.model);
+    s = ok(remove(s, "shelf-1"));
+    expect(rebuilt(s)).toEqual(s.editor.model);
   });
 });
