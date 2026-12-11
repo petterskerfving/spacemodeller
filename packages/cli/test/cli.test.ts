@@ -272,6 +272,8 @@ describe("as a program", () => {
       spawnSync(process.execPath, ["--import", "tsx", mainTs, ...args], {
         cwd: repoRoot,
         encoding: "utf8",
+        // Local files, whatever server the shell names.
+        env: { ...process.env, SM_SERVER: "" },
       });
 
     expect(sm("new", model, "--catalog", "demo-shelf").status).toBe(0);

@@ -39,6 +39,20 @@ export type Sent =
   | { kind: "accepted" | "stale"; entries: readonly LogEntry[] }
   | { kind: "rejected"; violations: readonly Violation[] };
 
+/** Lower-case letters, digits and dashes, as the server takes for a model's name. */
+export const MODEL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+/** The server answered, but not with what was asked: its status and what it said. */
+export class ServerError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ServerError";
+  }
+}
+
 /** The address of the model, or of `path` under it. */
 export const url = (remote: Remote, path = "") =>
   `${(remote.server ?? "").replace(/\/+$/, "")}/api/models/${encodeURIComponent(remote.model)}${path}`;
@@ -80,21 +94,36 @@ export async function send(
   };
 }
 
-/** The model's whole log, or undefined if the server has no such model. */
+/**
+ * The model's whole log, or undefined if the server has no such model. Throws a
+ * `ServerError` when the server answers with another error, with what it said, and
+ * fetch's own error when the server cannot be reached.
+ */
 export async function fetchLog(
   remote: Remote,
 ): Promise<LogEntry[] | undefined> {
   const res = await fetch(url(remote));
   if (res.status === 404) return undefined;
-  if (!res.ok) throw new Error(`The server answered ${res.status}`);
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new ServerError(
+      res.status,
+      data.error ?? `The server answered ${res.status}`,
+    );
+  }
   return ((await res.json()) as { entries: LogEntry[] }).entries;
 }
 
-/** An editor following `entries`, as `actor`; throws if they do not follow. */
+/** An editor following `entries`, as `actor`; throws, with every reason, if they do not follow. */
 export function follow(actor: string, entries: readonly LogEntry[]): Editor {
   const editor = createEditor({ actor });
   const followed = editor.follow(entries);
-  if (!followed.ok) throw new Error(followed.violations[0]?.message);
+  if (!followed.ok) {
+    const why = followed.violations.map((v) => `${v.code}: ${v.message}`);
+    throw new Error(
+      `The model's log does not replay: ${why.join("; ") || "no reason given"}`,
+    );
+  }
   return editor;
 }
 
@@ -199,7 +228,7 @@ export async function perform(
     if (next === undefined) {
       return {
         ok: false,
-        violations: failure("Lost track of the model; load it again"),
+        violations: failure("Lost track of the model; reload it to carry on"),
         session: newest(),
       };
     }

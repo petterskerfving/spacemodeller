@@ -61,9 +61,6 @@ importers:
       '@space-model/server':
         specifier: workspace:*
         version: link:../server
-      '@space-model/storage':
-        specifier: workspace:*
-        version: link:../storage
 
   packages/core: {}
 

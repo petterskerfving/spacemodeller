@@ -14,8 +14,10 @@ import {
 import {
   fetchLog,
   follow,
+  MODEL_NAME,
   perform,
   type Remote,
+  ServerError,
   start,
   travel,
 } from "@space-model/client";
@@ -152,6 +154,12 @@ function unreachable(remote: Remote, error: unknown): CliError {
  * batch built on it. New entities get ULIDs and labels, as from the web view.
  */
 export function serverTarget(server: string, model: string): Target {
+  if (!MODEL_NAME.test(model)) {
+    throw new CliError(
+      `${model}: a model on the server is named with a-z, 0-9 and - (up to 64)`,
+      2,
+    );
+  }
   const remote: Remote = { server, model, actor: ACTOR };
   const where = `${model} on ${server}`;
   const load = async (): Promise<Editor> => {
@@ -159,10 +167,19 @@ export function serverTarget(server: string, model: string): Target {
     try {
       entries = await fetchLog(remote);
     } catch (error) {
+      if (error instanceof ServerError) {
+        throw new CliError(
+          `${where}: the server answered ${error.status}: ${error.message}`,
+        );
+      }
       throw unreachable(remote, error);
     }
     if (entries === undefined) throw new CliError(`no model ${where}`);
-    return follow(ACTOR, entries);
+    try {
+      return follow(ACTOR, entries);
+    } catch (error) {
+      throw new CliError(`${where}: ${(error as Error).message}`);
+    }
   };
   return {
     where,

@@ -165,6 +165,47 @@ describe("the CLI against the server", () => {
     expect((await sm("history", "unit")).out).toBe(before);
   });
 
+  it("refuses a name the server would not take, before asking it", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const result = await sm("get", "unit.json");
+    expect(result.code).toBe(2);
+    expect(result.err).toMatch(/named with a-z, 0-9 and -/);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("passes on what the server says when it answers with an error", async () => {
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ error: "the disk is full" }, { status: 500 }),
+    );
+    const result = await sm("get", "unit");
+    expect(result.code).toBe(1);
+    expect(result.err).toBe(
+      "error: unit on http://models.test: the server answered 500: the disk is full",
+    );
+  });
+
+  it("names entities by labels with slashes in connectors", async () => {
+    await newUnit();
+    const label = join(dir, "label.json");
+    writeFileSync(
+      label,
+      JSON.stringify([
+        { type: "CreateEntity", id: "side", label: "Panel 1/2" },
+      ]),
+    );
+    await sm("apply", "unit", label);
+    const result = await sm(
+      "disconnect",
+      "unit",
+      "Panel 1/2/hole@2,6",
+      "shelf-1-pin-left-front/peg",
+    );
+    // Found by its label: the core then says that entity, an untyped one, has no hole.
+    expect(result.err).toContain("side has no connector hole");
+    expect(result.err).not.toContain("expected entity/connector");
+  });
+
   it("takes the server from SM_SERVER", async () => {
     const env = { SM_SERVER: SERVER };
     expect((await cli(env, "new", "m", "--catalog", "demo-shelf")).code).toBe(

@@ -15,7 +15,6 @@
     "@space-model/core": "workspace:*"
   },
   "devDependencies": {
-    "@space-model/server": "workspace:*",
-    "@space-model/storage": "workspace:*"
+    "@space-model/server": "workspace:*"
   }
 }

@@ -39,10 +39,12 @@ export function resolveType(model: Model, name: string): TypeRef {
 
 /**
  * `entity/connector` or `entity/connector@column,row`, as written; the entity is still
- * a name, resolved against a model by `resolveConnector`.
+ * a name, resolved against a model by `resolveConnector`. Connector names hold no `/` or
+ * `@`, so the entity is everything before the last `/`, and a label such as
+ * "Panel 1/2" can be written.
  */
 export function parseConnector(text: string): ConnectorRef {
-  const match = /^([^/@]+)\/([^/@]+)(?:@(-?\d+),(-?\d+))?$/.exec(text);
+  const match = /^(.+)\/([^/@]+)(?:@(-?\d+),(-?\d+))?$/.exec(text);
   if (!match) {
     throw new CliError(
       `${text}: expected entity/connector or entity/connector@column,row`,
