@@ -8,3 +8,6 @@ coverage
 
 # Third-party reference PDFs (fetch with docs/external-reference/*/fetch.sh)
 docs/external-reference/**/pdf/
+
+# Models stored by the dev server
+packages/server/data/

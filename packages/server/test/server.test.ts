@@ -1,0 +1,247 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type Catalog,
+  type Command,
+  createEditor,
+  type LogEntry,
+} from "@space-model/core";
+import { afterEach, describe, expect, it } from "vitest";
+import { createApp, createHub, fileStore, memoryStore } from "../src/index.js";
+
+const catalog: Catalog = {
+  name: "test",
+  connectorKinds: {},
+  types: [{ id: "box@1", label: "Box", envelope: { size: [1, 1, 1] } }],
+};
+
+const scene = {
+  label: "Set the scene",
+  commands: [{ type: "InstallCatalog", catalog }] as Command[],
+};
+
+const box = (id: string, x = 0): Command => ({
+  type: "CreateEntity",
+  id,
+  instanceOf: "box@1",
+  transform: { position: [x, 0, 0] },
+});
+
+function server() {
+  return createApp(createHub(memoryStore()));
+}
+
+type App = ReturnType<typeof server>;
+
+async function post(app: App, body: unknown, model = "demo") {
+  const res = await app.request(`/api/models/${model}/actions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return {
+    status: res.status,
+    body: (await res.json()) as Record<string, unknown>,
+  };
+}
+
+async function started(): Promise<App> {
+  const app = server();
+  const res = await post(app, { after: 0, actor: "web-a", ...scene });
+  expect(res.status).toBe(200);
+  return app;
+}
+
+async function log(app: App, model = "demo"): Promise<LogEntry[]> {
+  const res = await app.request(`/api/models/${model}`);
+  return ((await res.json()) as { entries: LogEntry[] }).entries;
+}
+
+describe("shared models over HTTP", () => {
+  it("starts a model with its first action, and serves the log to follow", async () => {
+    const app = await started();
+    const res = await post(app, {
+      after: 1,
+      actor: "web-b",
+      label: "Add a box",
+      commands: [box("a")],
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.entries).toMatchObject([
+      { seq: 2, action: 2, actor: "web-b", label: "Add a box" },
+    ]);
+
+    // A client following the log gets the server's model and log exactly.
+    const client = createEditor({ actor: "web-c" });
+    expect(client.follow(await log(app)).ok).toBe(true);
+    expect(client.model.entities.has("a")).toBe(true);
+    expect(client.log.map((e) => e.actor)).toEqual(["web-a", "web-b"]);
+  });
+
+  it("refuses a write built on an older log, and returns what the client missed", async () => {
+    const app = await started();
+    await post(app, {
+      after: 1,
+      actor: "web-a",
+      label: "Add a",
+      commands: [box("a")],
+    });
+    const res = await post(app, {
+      after: 1,
+      actor: "web-b",
+      label: "Add b",
+      commands: [box("b", 3)],
+    });
+    expect(res.status).toBe(409);
+    expect(res.body.entries).toMatchObject([{ seq: 2, label: "Add a" }]);
+    expect(await log(app)).toHaveLength(2);
+  });
+
+  it("lets one of two writes on the same log through when they arrive together", async () => {
+    const app = await started();
+    const [a, b] = await Promise.all([
+      post(app, {
+        after: 1,
+        actor: "web-a",
+        label: "Add a",
+        commands: [box("a")],
+      }),
+      post(app, {
+        after: 1,
+        actor: "web-b",
+        label: "Add b",
+        commands: [box("b", 3)],
+      }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    expect(await log(app)).toHaveLength(2);
+  });
+
+  it("returns the core's violations and writes nothing when an action is rejected", async () => {
+    const app = await started();
+    const res = await post(app, {
+      after: 1,
+      actor: "web-a",
+      label: "Add a twice",
+      commands: [box("a"), box("a")],
+    });
+    expect(res.status).toBe(422);
+    expect(res.body.violations).toMatchObject([{ code: "entity-exists" }]);
+    expect(await log(app)).toHaveLength(1);
+  });
+
+  it("undoes and redoes the last action on the model, whoever did it", async () => {
+    const app = await started();
+    await post(app, {
+      after: 1,
+      actor: "web-a",
+      label: "Add a",
+      commands: [box("a")],
+    });
+    const undone = await post(app, {
+      after: 2,
+      actor: "web-b",
+      history: "undo",
+    });
+    expect(undone.status).toBe(200);
+    expect(undone.body.entries).toMatchObject([
+      { actor: "web-b", label: "Undo Add a", command: { type: "Undo" } },
+    ]);
+    const redone = await post(app, {
+      after: 3,
+      actor: "web-a",
+      history: "redo",
+    });
+    expect(redone.body.entries).toMatchObject([{ label: "Redo Add a" }]);
+    const nothing = await post(app, {
+      after: 4,
+      actor: "web-a",
+      history: "redo",
+    });
+    expect(nothing.status).toBe(422);
+    expect(nothing.body.violations).toMatchObject([
+      { code: "nothing-to-redo" },
+    ]);
+  });
+
+  it("answers 404 for a model that does not exist, unless a write starts it", async () => {
+    const app = server();
+    expect((await app.request("/api/models/none")).status).toBe(404);
+    const res = await post(app, { after: 3, actor: "web-a", ...scene }, "none");
+    expect(res.status).toBe(404);
+  });
+
+  it("answers 400 for a bad name, a bad body or a command that does not parse", async () => {
+    const app = await started();
+    expect((await app.request("/api/models/Bad_Name")).status).toBe(400);
+    const cases: unknown[] = [
+      [],
+      { after: -1, actor: "a", label: "x", commands: [box("a")] },
+      { after: 1, actor: "", label: "x", commands: [box("a")] },
+      { after: 1, actor: "a", label: "", commands: [box("a")] },
+      { after: 1, actor: "a", label: "x", commands: [] },
+      { after: 1, actor: "a", label: "x", commands: [{ type: "Explode" }] },
+      { after: 1, actor: "a", history: "sideways" },
+    ];
+    for (const body of cases) {
+      expect((await post(app, body)).status).toBe(400);
+    }
+    expect(await log(app)).toHaveLength(1);
+  });
+});
+
+describe("listening for changes", () => {
+  it("streams the entries after the client's position, then every accepted write", async () => {
+    const app = await started();
+    const res = await app.request("/api/models/demo/events?after=0");
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+    const reader = res.body?.getReader();
+    if (!reader) throw new Error("no stream");
+    const decoder = new TextDecoder();
+    const next = async () => decoder.decode((await reader.read()).value);
+
+    expect(await next()).toContain('"label":"Set the scene"');
+    await post(app, {
+      after: 1,
+      actor: "web-b",
+      label: "Add a",
+      commands: [box("a")],
+    });
+    const event = await next();
+    expect(event).toContain("event: entries");
+    expect(event).toContain("id: 2");
+    expect(event).toContain('"label":"Add a"');
+    await reader.cancel();
+  });
+});
+
+describe("storing logs in files", () => {
+  let dir: string | undefined;
+  afterEach(async () => {
+    if (dir) await rm(dir, { recursive: true, force: true });
+  });
+
+  it("keeps a model's log across restarts", async () => {
+    dir = await mkdtemp(join(tmpdir(), "sm-server-"));
+    const first = createApp(createHub(fileStore(dir)));
+    await post(first, { after: 0, actor: "web-a", ...scene });
+    await post(first, {
+      after: 1,
+      actor: "web-a",
+      label: "Add a",
+      commands: [box("a")],
+    });
+
+    const second = createApp(createHub(fileStore(dir)));
+    const entries = await log(second);
+    expect(entries.map((e) => e.label)).toEqual(["Set the scene", "Add a"]);
+    // And it carries on from there.
+    const res = await post(second, {
+      after: 2,
+      actor: "web-b",
+      history: "undo",
+    });
+    expect(res.status).toBe(200);
+  });
+});
