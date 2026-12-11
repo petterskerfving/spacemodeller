@@ -8,6 +8,7 @@ import {
   distance,
   kindsMatingWith,
   move,
+  type NewId,
   openConnectors,
   placement,
   type Session,
@@ -16,6 +17,7 @@ import {
 } from "@space-model/authoring";
 import type {
   Command,
+  Editor,
   EntityId,
   Model,
   TypeRef,
@@ -29,6 +31,7 @@ export {
   type AttachResult,
   attach,
   type RemoveResult,
+  redo,
   remove,
   type Session,
   type Step,
@@ -67,11 +70,18 @@ export const demoSeed: readonly Command[] = [
   { type: "AddToGroup", group: UNIT, member: "panel-right" },
 ];
 
-/** The demo shelf: its catalog and the two panels; new parts join the unit. */
-export function startDemoSession(): Session {
+/**
+ * The demo shelf: its catalog and the two panels; new parts join the unit. For a shared
+ * model, `editor` follows the server's log, and `newId` gives new parts their ids.
+ */
+export function startDemoSession(
+  options: { actor?: string; editor?: Editor; newId?: NewId } = {},
+): Session {
   return startSession(demoShelfCatalog, demoSeed, {
-    actor: "web",
+    actor: options.actor ?? "web",
     group: UNIT,
+    ...(options.editor === undefined ? {} : { editor: options.editor }),
+    ...(options.newId === undefined ? {} : { newId: options.newId }),
   });
 }
 
