@@ -7,10 +7,11 @@ import type {
   Model,
   Violation,
 } from "./api.js";
-import { resolveConnect } from "./connect.js";
+import { resolveConnect, resolveDisconnect } from "./connect.js";
 import {
   createLinkViolations,
   releaseLinks,
+  resolveMoveEntity,
   resolveSetContainer,
   resolveSetParent,
 } from "./hierarchies.js";
@@ -177,6 +178,12 @@ export function resolve(model: Model, command: Command): DispatchResult {
 
     case "Connect":
       return resolveConnect(model, command);
+
+    case "Disconnect":
+      return resolveDisconnect(model, command);
+
+    case "MoveEntity":
+      return resolveMoveEntity(model, command);
 
     case "SetContainer":
       return resolveSetContainer(model, command);

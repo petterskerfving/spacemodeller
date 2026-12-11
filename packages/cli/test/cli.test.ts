@@ -285,3 +285,94 @@ describe("history lines", () => {
     ).toBe("SetContainer chair -> kitchen");
   });
 });
+
+describe("edit actions", () => {
+  it("deletes a shelf with its pins", () => {
+    const model = newUnit();
+    const result = cli("delete", model, "shelf-1");
+    expect(result.err).toBe("");
+    expect(result.out).toContain("Deleted shelf-1 and shelf-1-pin-");
+    expect(cli("get", model).out).toContain(
+      "Contains: 8 × shelf-pin@1, 2 × shelf@1, 2 × side-panel@1",
+    );
+    expect(cli("history", model).out).toContain("DeleteEntity shelf-1-pin-");
+  });
+
+  it("disconnects connectors, lattice positions included", () => {
+    const model = newUnit();
+    expect(
+      cli(
+        "disconnect",
+        model,
+        "shelf-1/seat-left-front",
+        "shelf-1-pin-left-front/ledge",
+      ).code,
+    ).toBe(0);
+    const peg = cli(
+      "disconnect",
+      model,
+      "panel-left/hole@2,6",
+      "shelf-1-pin-left-front/peg",
+    );
+    expect(peg.err).toBe("");
+    expect(cli("get", model).out).toContain(
+      "shelf-1-pin-left-front: not placed",
+    );
+    expect(cli("history", model).out).toContain(
+      "Disconnect panel-left/hole [2, 6] -> shelf-1-pin-left-front/peg",
+    );
+
+    const again = cli(
+      "disconnect",
+      model,
+      "panel-left/hole@2,6",
+      "shelf-1-pin-left-front/peg",
+    );
+    expect(again.code).toBe(1);
+    expect(again.err).toContain("not-connected");
+  });
+
+  it("moves a part, keeping the way it faces unless told", () => {
+    const model = join(dir, "m.json");
+    cli("new", model, "--catalog", "demo-shelf");
+    cli(
+      "apply",
+      model,
+      write("c.json", [
+        {
+          type: "CreateEntity",
+          id: "p",
+          instanceOf: "side-panel@1",
+          transform: { position: [0, 0, 0], yaw: 1 },
+        },
+      ]),
+    );
+    expect(cli("move", model, "p", "--to", "1,0,2").code).toBe(0);
+    expect(cli("history", model).out).toContain(
+      "MoveEntity p to [1, 0, 2] yaw 1",
+    );
+    expect(cli("move", model, "p", "--to", "1,0,2", "--yaw", "0").code).toBe(0);
+    expect(cli("history", model).out.trim().split("\n").at(-1)).toMatch(
+      /MoveEntity p to \[1, 0, 2\]$/,
+    );
+  });
+
+  it("refuses a move that would pull the unit apart, and writes nothing", () => {
+    const model = newUnit();
+    const before = readFileSync(model, "utf8");
+    const result = cli("move", model, "panel-right", "--to", "1,0,0.288");
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("mate-loop-inconsistent");
+    expect(result.err).toContain("Nothing was written");
+    expect(readFileSync(model, "utf8")).toBe(before);
+  });
+
+  it("reports misuse", () => {
+    const model = newUnit();
+    expect(cli("move", model, "panel-left").code).toBe(2);
+    expect(cli("move", model, "panel-left", "--to", "1,2").code).toBe(2);
+    expect(cli("move", model, "panel-left", "--to", "1,x,2").code).toBe(2);
+    expect(cli("disconnect", model, "panel-left", "shelf-1/seat").code).toBe(2);
+    expect(cli("delete", model, "ghost").code).toBe(1);
+  });
+});

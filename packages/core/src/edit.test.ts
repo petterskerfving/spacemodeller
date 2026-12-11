@@ -1,0 +1,373 @@
+import { describe, expect, it } from "vitest";
+import {
+  applyChanges,
+  type Catalog,
+  type Command,
+  createEditor,
+  type DispatchResult,
+  emptyModel,
+  incomplete,
+  parseCommand,
+  worldTransform,
+} from "./index.js";
+
+// Posts that a beam rests on, and a plate with a peg lattice.
+const catalog: Catalog = {
+  name: "test",
+  connectorKinds: {
+    rest: { matesWith: ["rest"] },
+    peg: { matesWith: ["hole"] },
+    hole: { matesWith: ["peg"] },
+  },
+  types: [
+    {
+      id: "post@1",
+      envelope: { size: [0.1, 1, 0.1] },
+      connectors: [
+        { name: "top", kind: "rest", frame: { position: [0, 1, 0] } },
+      ],
+    },
+    {
+      id: "beam@1",
+      envelope: { size: [1, 0.1, 0.1] },
+      behaviours: [{ type: "no-overlap" }],
+      connectors: [
+        {
+          name: "left",
+          kind: "rest",
+          frame: { position: [0, 0, 0] },
+          required: true,
+        },
+        { name: "right", kind: "rest", frame: { position: [1, 0, 0] } },
+      ],
+    },
+    {
+      id: "plate@1",
+      connectors: [
+        {
+          name: "holes",
+          kind: "hole",
+          frame: { position: [0, 0, 0] },
+          grid: { pitch: 0.1, columns: 3, rows: 3 },
+        },
+      ],
+    },
+    {
+      id: "pin@1",
+      connectors: [
+        { name: "peg", kind: "peg", frame: { position: [0, 0, 0] } },
+      ],
+    },
+  ],
+};
+
+function editorWith(...commands: Command[]) {
+  const editor = createEditor({ actor: "test" });
+  expect(editor.install(catalog).ok).toBe(true);
+  for (const command of commands) {
+    const result = editor.dispatch(command);
+    if (!result.ok) throw new Error(JSON.stringify(result.violations));
+  }
+  return editor;
+}
+
+function codes(result: DispatchResult) {
+  return result.ok ? [] : [...new Set(result.violations.map((v) => v.code))];
+}
+
+function near(actual: readonly number[], expected: readonly number[]) {
+  actual.forEach((v, i) => {
+    expect(v).toBeCloseTo(expected[i] as number, 9);
+  });
+}
+
+const beamOnPost: Command[] = [
+  {
+    type: "CreateEntity",
+    id: "post",
+    instanceOf: "post@1",
+    transform: { position: [0, 0, 0] },
+  },
+  { type: "CreateEntity", id: "beam", instanceOf: "beam@1" },
+  {
+    type: "Connect",
+    from: { entity: "beam", connector: "left" },
+    to: { entity: "post", connector: "top" },
+  },
+];
+
+const leftMate = {
+  from: { entity: "beam", connector: "left" },
+  to: { entity: "post", connector: "top" },
+};
+
+describe("Disconnect", () => {
+  it("removes the mate from both parts, in either order", () => {
+    for (const [from, to] of [
+      [leftMate.from, leftMate.to],
+      [leftMate.to, leftMate.from],
+    ]) {
+      const editor = editorWith(...beamOnPost);
+      const result = editor.dispatch({
+        type: "Disconnect",
+        from,
+        to,
+      } as Command);
+      expect(result.ok).toBe(true);
+      expect(editor.model.entities.get("beam")?.components.mates).toEqual([]);
+      expect(editor.model.entities.get("post")?.components.mates).toEqual([]);
+    }
+  });
+
+  it("leaves a part nothing holds unplaced, with its connector open", () => {
+    const editor = editorWith(...beamOnPost, {
+      type: "Disconnect",
+      ...leftMate,
+    });
+    expect(() => worldTransform(editor.model, "beam")).toThrow("not placed");
+    expect(incomplete(editor.model)).toEqual([
+      { entity: "beam", kind: "unplaced" },
+      { entity: "beam", kind: "unconnected", connector: "left" },
+    ]);
+  });
+
+  it("removes one lattice position and keeps the others", () => {
+    const pin = (id: string, at: [number, number]): Command[] => [
+      { type: "CreateEntity", id, instanceOf: "pin@1" },
+      {
+        type: "Connect",
+        from: { entity: id, connector: "peg" },
+        to: { entity: "plate", connector: "holes", at },
+      },
+    ];
+    const editor = editorWith(
+      {
+        type: "CreateEntity",
+        id: "plate",
+        instanceOf: "plate@1",
+        transform: { position: [0, 0, 0] },
+      },
+      ...pin("a", [0, 0]),
+      ...pin("b", [1, 0]),
+    );
+    expect(
+      codes(
+        editor.dispatch({
+          type: "Disconnect",
+          from: { entity: "a", connector: "peg" },
+          to: { entity: "plate", connector: "holes", at: [1, 0] },
+        }),
+      ),
+    ).toEqual(["not-connected"]);
+    expect(
+      editor.dispatch({
+        type: "Disconnect",
+        from: { entity: "plate", connector: "holes", at: [0, 0] },
+        to: { entity: "a", connector: "peg" },
+      }).ok,
+    ).toBe(true);
+    expect(editor.model.entities.get("plate")?.components.mates).toEqual([
+      {
+        connector: "holes",
+        at: [1, 0],
+        other: { entity: "b", connector: "peg" },
+      },
+    ]);
+  });
+
+  it("rejects what is not there", () => {
+    const editor = editorWith(...beamOnPost);
+    expect(
+      codes(
+        editor.dispatch({
+          type: "Disconnect",
+          from: { entity: "beam", connector: "right" },
+          to: { entity: "post", connector: "top" },
+        }),
+      ),
+    ).toEqual(["not-connected"]);
+    expect(
+      codes(
+        editor.dispatch({
+          type: "Disconnect",
+          from: { entity: "ghost", connector: "left" },
+          to: { entity: "post", connector: "nope" },
+        }),
+      ),
+    ).toEqual(["unknown-entity", "unknown-connector"]);
+  });
+});
+
+describe("MoveEntity", () => {
+  it("moves an anchored part and what its mates hold", () => {
+    const editor = editorWith(...beamOnPost, {
+      type: "MoveEntity",
+      entity: "post",
+      transform: { position: [2, 0, 0], yaw: Math.PI / 2 },
+    });
+    near(worldTransform(editor.model, "post").position, [2, 0, 0]);
+    near(worldTransform(editor.model, "beam").position, [2, 1, 0]);
+    expect(worldTransform(editor.model, "beam").yaw).toBeCloseTo(
+      Math.PI / 2,
+      9,
+    );
+  });
+
+  it("moves a child relative to its parent", () => {
+    const editor = editorWith(
+      { type: "CreateEntity", id: "set", transform: { position: [1, 0, 0] } },
+      {
+        type: "CreateEntity",
+        id: "post",
+        instanceOf: "post@1",
+        parent: "set",
+        transform: { position: [0, 0, 0] },
+      },
+      {
+        type: "MoveEntity",
+        entity: "post",
+        transform: { position: [0, 0, 2] },
+      },
+    );
+    near(worldTransform(editor.model, "post").position, [1, 0, 2]);
+    expect(editor.model.entities.get("post")?.components.parent).toBe("set");
+  });
+
+  it("places a part that was not placed", () => {
+    const editor = editorWith(
+      { type: "CreateEntity", id: "post", instanceOf: "post@1" },
+      {
+        type: "MoveEntity",
+        entity: "post",
+        transform: { position: [0, 0, 3] },
+      },
+    );
+    near(worldTransform(editor.model, "post").position, [0, 0, 3]);
+  });
+
+  it("is rejected when it would break a mate to another anchored part", () => {
+    const editor = editorWith(
+      ...beamOnPost,
+      {
+        type: "CreateEntity",
+        id: "post-2",
+        instanceOf: "post@1",
+        transform: { position: [1, 0, 0] },
+      },
+      {
+        type: "Connect",
+        from: { entity: "beam", connector: "right" },
+        to: { entity: "post-2", connector: "top" },
+      },
+    );
+    const result = editor.dispatch({
+      type: "MoveEntity",
+      entity: "post-2",
+      transform: { position: [1.5, 0, 0] },
+    });
+    expect(codes(result)).toEqual(["mate-loop-inconsistent"]);
+    // A part held by mates can only go where its mates already put it.
+    expect(
+      codes(
+        editor.dispatch({
+          type: "MoveEntity",
+          entity: "beam",
+          transform: { position: [0, 2, 0] },
+        }),
+      ),
+    ).toEqual(["mate-loop-inconsistent"]);
+    expect(
+      editor.dispatch({
+        type: "MoveEntity",
+        entity: "beam",
+        transform: { position: [0, 1, 0] },
+      }).ok,
+    ).toBe(true);
+  });
+
+  it("checks overlap for the parts it carries along", () => {
+    // The post has no behaviours; the beam it carries has no-overlap.
+    const editor = editorWith(...beamOnPost, {
+      type: "CreateEntity",
+      id: "wall",
+      instanceOf: "beam@1",
+      transform: { position: [5, 1, 0] },
+    });
+    expect(
+      codes(
+        editor.dispatch({
+          type: "MoveEntity",
+          entity: "post",
+          transform: { position: [4.5, 0, 0] },
+        }),
+      ),
+    ).toEqual(["parts-overlap"]);
+  });
+
+  it("rejects an unknown entity", () => {
+    const editor = editorWith();
+    expect(
+      codes(
+        editor.dispatch({
+          type: "MoveEntity",
+          entity: "ghost",
+          transform: { position: [0, 0, 0] },
+        }),
+      ),
+    ).toEqual(["unknown-entity"]);
+  });
+
+  it("is the only way to move: SetParent with only a transform is refused", () => {
+    const editor = editorWith(...beamOnPost);
+    expect(
+      codes(
+        editor.dispatch({
+          type: "SetParent",
+          entity: "post",
+          transform: { position: [1, 0, 0] },
+        }),
+      ),
+    ).toEqual(["no-parent"]);
+  });
+});
+
+describe("edit commands as data", () => {
+  it("parse", () => {
+    expect(parseCommand({ type: "Disconnect", ...leftMate })).toEqual({
+      type: "Disconnect",
+      ...leftMate,
+    });
+    expect(
+      parseCommand({
+        type: "MoveEntity",
+        entity: "post",
+        transform: { position: [1, 2, 3], yaw: 1 },
+      }),
+    ).toEqual({
+      type: "MoveEntity",
+      entity: "post",
+      transform: { position: [1, 2, 3], yaw: 1 },
+    });
+    expect(() => parseCommand({ type: "MoveEntity", entity: "post" })).toThrow(
+      "transform",
+    );
+  });
+
+  it("replay from their changes", () => {
+    const editor = editorWith(
+      ...beamOnPost,
+      {
+        type: "MoveEntity",
+        entity: "post",
+        transform: { position: [2, 0, 0] },
+      },
+      { type: "Disconnect", ...leftMate },
+    );
+    const log = JSON.parse(JSON.stringify(editor.log)) as typeof editor.log;
+    const replayed = log.reduce(
+      (m, entry) => applyChanges(m, entry.changes),
+      emptyModel(),
+    );
+    expect(replayed.entities).toEqual(editor.model.entities);
+  });
+});

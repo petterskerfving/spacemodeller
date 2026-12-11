@@ -168,12 +168,12 @@ export function resolveSetParent(
   if (!current) {
     return fail("unknown-entity", `Entity ${entity} does not exist`, entity);
   }
-  if (
-    parent === undefined &&
-    transform === undefined &&
-    current.components.parent === undefined
-  ) {
-    return fail("no-parent", `${entity} has no parent to leave`, entity);
+  if (parent === undefined && current.components.parent === undefined) {
+    return fail(
+      "no-parent",
+      `${entity} has no parent to leave; to move it, use MoveEntity`,
+      entity,
+    );
   }
   if (parent !== undefined) {
     if (!model.entities.has(parent)) {
@@ -277,4 +277,27 @@ export function releaseLinks(model: Model, id: EntityId): Change[] {
     }
   }
   return changes;
+}
+
+/** Sets an entity's transform, relative to its parent or the world; what hangs off it follows. */
+export function resolveMoveEntity(
+  model: Model,
+  { entity, transform }: Extract<Command, { type: "MoveEntity" }>,
+): DispatchResult {
+  if (!model.entities.has(entity)) {
+    return fail("unknown-entity", `Entity ${entity} does not exist`, entity);
+  }
+  const changes: Change[] = [{ kind: "set", entity, set: { transform } }];
+  const { inconsistencies } = solve(applyChanges(model, changes));
+  if (inconsistencies.length > 0) {
+    return {
+      ok: false,
+      violations: inconsistencies.map((i) => ({
+        code: "mate-loop-inconsistent",
+        message: i.message,
+        entity,
+      })),
+    };
+  }
+  return { ok: true, changes };
 }

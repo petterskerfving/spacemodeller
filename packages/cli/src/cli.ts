@@ -1,7 +1,9 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { supportingParts } from "@space-model/authoring";
 import {
   billOfMaterials,
   type Command,
+  type ConnectorRef,
   type Editor,
   ParseError,
   parseCommand,
@@ -29,14 +31,21 @@ Commands:
   apply <model> <commands>            Add the commands in a JSON file to a model
   get <model> [entity] [-o text|bom]  Describe a model, or one entity and what is in it
   history <model>                     List the commands applied, in order
+  move <model> <entity> --to x,y,z [--yaw r]
+                                      Move an entity (relative to its parent, if any)
+  disconnect <model> <a> <b>          Remove the mate between two connectors,
+                                      each written entity/connector[@column,row]
+  delete <model> <entity>             Delete an entity and the parts that support it
 
 A model is a JSON file of catalog names and commands. Nothing is written if any
-command in an apply is rejected.`;
+command of an action or an apply is rejected.`;
 
 interface Args {
   positional: string[];
   output: string | undefined;
   catalogs: string[];
+  to: string | undefined;
+  yaw: string | undefined;
   help: boolean;
 }
 
@@ -45,6 +54,8 @@ function parseArgs(args: string[]): Args {
     positional: [],
     output: undefined,
     catalogs: [],
+    to: undefined,
+    yaw: undefined,
     help: false,
   };
   for (let i = 0; i < args.length; i++) {
@@ -57,6 +68,8 @@ function parseArgs(args: string[]): Args {
     if (arg === "-h" || arg === "--help") parsed.help = true;
     else if (arg === "-o" || arg === "--output") parsed.output = value();
     else if (arg === "--catalog") parsed.catalogs.push(value());
+    else if (arg === "--to") parsed.to = value();
+    else if (arg === "--yaw") parsed.yaw = value();
     else if (arg.startsWith("-"))
       throw new CliError(`unknown option ${arg}`, 2);
     else parsed.positional.push(arg);
@@ -128,19 +141,24 @@ function newModel(args: Args, io: Io): void {
   io.out(`Created ${path}`);
 }
 
-function apply(args: Args, io: Io): void {
-  expectArgs(args.positional.slice(1), 2, 2, "apply <model> <commands>");
-  const [, path, commandsPath] = args.positional as [string, string, string];
-  const { file, editor } = load(path);
-  const commands = readCommands(commandsPath);
-
+/**
+ * Sends commands through the model's pipeline and appends them to the file, or writes
+ * nothing and reports every violation if any is rejected. Returns the new command count.
+ */
+function commit(
+  path: string,
+  file: ModelFile,
+  editor: Editor,
+  commands: readonly Command[],
+  source: string,
+): number {
   const problems: string[] = [];
   commands.forEach((command, i) => {
     const result = editor.dispatch(command);
     if (!result.ok) {
       for (const v of result.violations) {
         problems.push(
-          `${commandsPath}: command #${i + 1} (${describeCommand(command)}): ${v.code}: ${v.message}`,
+          `${source}: command #${i + 1} (${describeCommand(command)}): ${v.code}: ${v.message}`,
         );
       }
     }
@@ -151,11 +169,108 @@ function apply(args: Args, io: Io): void {
       `${problems.join("\n")}\nNothing was written to ${path}.`,
     );
   }
-
   const updated = { ...file, commands: [...file.commands, ...commands] };
   writeFileSync(path, formatModelFile(updated));
+  return updated.commands.length;
+}
+
+function apply(args: Args, io: Io): void {
+  expectArgs(args.positional.slice(1), 2, 2, "apply <model> <commands>");
+  const [, path, commandsPath] = args.positional as [string, string, string];
+  const { file, editor } = load(path);
+  const commands = readCommands(commandsPath);
+  const total = commit(path, file, editor, commands, commandsPath);
+  io.out(`Applied ${commands.length} commands to ${path} (${total} in total).`);
+}
+
+function number(text: string, what: string): number {
+  const value = Number(text);
+  if (text.trim() === "" || !Number.isFinite(value)) {
+    throw new CliError(`${what}: expected a number, got ${text}`, 2);
+  }
+  return value;
+}
+
+/** `entity/connector` or `entity/connector@column,row`. */
+function connectorRef(text: string): ConnectorRef {
+  const match = /^([^/@]+)\/([^/@]+)(?:@(-?\d+),(-?\d+))?$/.exec(text);
+  if (!match) {
+    throw new CliError(
+      `${text}: expected entity/connector or entity/connector@column,row`,
+      2,
+    );
+  }
+  const [, entity, connector, column, row] = match as unknown as [
+    string,
+    string,
+    string,
+    string | undefined,
+    string | undefined,
+  ];
+  return column === undefined || row === undefined
+    ? { entity, connector }
+    : { entity, connector, at: [Number(column), Number(row)] };
+}
+
+function move(args: Args, io: Io): void {
+  const usage = "move <model> <entity> --to x,y,z [--yaw r]";
+  expectArgs(args.positional.slice(1), 2, 2, usage);
+  if (args.to === undefined)
+    throw new CliError(`usage: space-model ${usage}`, 2);
+  const [, path, entity] = args.positional as [string, string, string];
+  const parts = args.to.split(",");
+  if (parts.length !== 3) {
+    throw new CliError(`--to: expected x,y,z, got ${args.to}`, 2);
+  }
+  const position = parts.map((p) => number(p, "--to")) as [
+    number,
+    number,
+    number,
+  ];
+  const { file, editor } = load(path);
+  // Without --yaw the entity keeps the way it faces.
+  const yaw =
+    args.yaw === undefined
+      ? (editor.model.entities.get(entity)?.components.transform?.yaw ?? 0)
+      : number(args.yaw, "--yaw");
+  const command: Command = {
+    type: "MoveEntity",
+    entity,
+    transform: yaw === 0 ? { position } : { position, yaw },
+  };
+  commit(path, file, editor, [command], "move");
+  io.out(`Moved ${entity} to [${position.join(", ")}] in ${path}.`);
+}
+
+function disconnect(args: Args, io: Io): void {
+  expectArgs(args.positional.slice(1), 3, 3, "disconnect <model> <a> <b>");
+  const [, path, a, b] = args.positional as [string, string, string, string];
+  const command: Command = {
+    type: "Disconnect",
+    from: connectorRef(a),
+    to: connectorRef(b),
+  };
+  const { file, editor } = load(path);
+  commit(path, file, editor, [command], "disconnect");
+  io.out(`Disconnected ${a} from ${b} in ${path}.`);
+}
+
+function remove(args: Args, io: Io): void {
+  expectArgs(args.positional.slice(1), 2, 2, "delete <model> <entity>");
+  const [, path, entity] = args.positional as [string, string, string];
+  const { file, editor } = load(path);
+  if (!editor.model.entities.has(entity)) {
+    throw new CliError(`${path}: no entity ${entity}`);
+  }
+  // As in the web view, the parts that support it go with it.
+  const supports = supportingParts(editor.model, entity);
+  const commands: Command[] = [entity, ...supports].map((e) => ({
+    type: "DeleteEntity",
+    entity: e,
+  }));
+  commit(path, file, editor, commands, "delete");
   io.out(
-    `Applied ${commands.length} commands to ${path} (${updated.commands.length} in total).`,
+    `Deleted ${entity}${supports.length > 0 ? ` and ${supports.join(", ")}` : ""} from ${path}.`,
   );
 }
 
@@ -241,6 +356,15 @@ export function run(argv: string[], io: Io): number {
         break;
       case "history":
         history(args, io);
+        break;
+      case "move":
+        move(args, io);
+        break;
+      case "disconnect":
+        disconnect(args, io);
+        break;
+      case "delete":
+        remove(args, io);
         break;
       default:
         throw new CliError(`unknown command ${command}\n\n${USAGE}`, 2);

@@ -263,6 +263,20 @@ export function parseCommand(value: unknown, path = "command"): Command {
         from: connectorRef(rec.from, `${path}.from`),
         to: connectorRef(rec.to, `${path}.to`),
       };
+    case "Disconnect":
+      only("from", "to");
+      return {
+        type: "Disconnect",
+        from: connectorRef(rec.from, `${path}.from`),
+        to: connectorRef(rec.to, `${path}.to`),
+      };
+    case "MoveEntity":
+      only("entity", "transform");
+      return {
+        type: "MoveEntity",
+        entity: string(rec.entity, `${path}.entity`),
+        transform: transform(rec.transform, `${path}.transform`),
+      };
     case "InstallCatalog":
       only("catalog");
       return {
@@ -292,7 +306,7 @@ export function parseCommand(value: unknown, path = "command"): Command {
     default:
       return fail(
         `${path}.type`,
-        "one of CreateEntity, AddToGroup, SetContainer, SetParent, Connect, InstallCatalog, AttachBehaviour, DetachBehaviour, DeleteEntity",
+        "one of CreateEntity, AddToGroup, SetContainer, SetParent, Connect, Disconnect, MoveEntity, InstallCatalog, AttachBehaviour, DetachBehaviour, DeleteEntity",
       );
   }
 }

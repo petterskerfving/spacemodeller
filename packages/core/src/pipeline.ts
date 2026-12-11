@@ -5,11 +5,13 @@ import type {
   Command,
   Entity,
   Model,
+  Transform,
   Violation,
 } from "./api.js";
 import { resolve } from "./commands.js";
 import { descendants } from "./hierarchies.js";
 import { applyChanges } from "./model.js";
+import { solve } from "./placement.js";
 
 export type Registry = ReadonlyMap<string, Behaviour>;
 
@@ -57,6 +59,34 @@ function isViolation(x: Attached | Violation): x is Violation {
   return "code" in x;
 }
 
+/**
+ * The entity and every other entity whose placement would change if it had `transform`:
+ * what hangs off it by mates or as children. Unplaced entities that become placed count.
+ */
+function movedBy(model: Model, id: string, transform: Transform): string[] {
+  if (!model.entities.has(id)) return [id];
+  const before = solve(model).placements;
+  const after = solve(
+    applyChanges(model, [{ kind: "set", entity: id, set: { transform } }]),
+  ).placements;
+  const moved = [...after]
+    .filter(([other, now]) => {
+      const was = before.get(other);
+      return (
+        other !== id &&
+        (!was ||
+          Math.hypot(
+            now.position[0] - was.position[0],
+            now.position[1] - was.position[1],
+            now.position[2] - was.position[2],
+          ) > 1e-9 ||
+          Math.abs(now.yaw - was.yaw) > 1e-9)
+      );
+    })
+    .map(([other]) => other);
+  return [id, ...moved];
+}
+
 /** The given entities, each followed by everything that moves with it, each once. */
 function withDescendants(model: Model, ...ids: string[]): string[] {
   return [...new Set(ids.flatMap((id) => [id, ...descendants(model, id)]))];
@@ -87,6 +117,10 @@ function affectedEntities(model: Model, command: Command): Entity[] {
       return existing(
         ...withDescendants(model, command.from.entity, command.to.entity),
       );
+    case "Disconnect":
+      return existing(command.from.entity, command.to.entity);
+    case "MoveEntity":
+      return existing(...movedBy(model, command.entity, command.transform));
     case "SetContainer":
       return existing(
         command.entity,
