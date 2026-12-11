@@ -41,15 +41,28 @@ export interface Step {
   readonly commands: readonly Command[];
 }
 
+/**
+ * Where ids for new entities come from. The client gives it, since making unique ids
+ * needs a clock or randomness, which actions must not use; tests give one that counts.
+ */
+export type NewId = (type: TypeRef) => EntityId;
+
 export interface Session {
   readonly catalog: Catalog;
   /** Commands that set the scene; they are not undoable. */
   readonly seed: readonly Command[];
+  /** The actions this session sent, in order; undo and redo leave them as they are. */
   readonly steps: readonly Step[];
   /** The group new parts join, if any. */
   readonly group?: EntityId;
   /** Who the session's commands are logged as, such as "web" or "cli". */
   readonly actor: string;
+  /**
+   * Ids for new entities. Without it they are the type and the lowest free number, such
+   * as "shelf-2", fine for one client. With it, each new part also gets a label such as
+   * "Shelf 2" for people, since its id (a ULID, say) means nothing to them.
+   */
+  readonly newId?: NewId;
   readonly editor: Editor;
 }
 
@@ -57,60 +70,104 @@ export type AttachResult =
   | { ok: true; session: Session; step: Step; mates: number }
   | { ok: false; violations: readonly Violation[] };
 
-/** What a session is replayed from, besides its steps. */
-type Scene = Pick<Session, "catalog" | "seed" | "actor">;
+/** The label of the action that installs the catalog and sets the scene. */
+export const SCENE_LABEL = "Set the scene";
 
 /**
- * Builds an editor by sending the catalog, the seed and every step through the
- * pipeline, logged as the session's actor.
+ * The catalog and the seed as one action, which cannot be undone, since it installs
+ * types. A client that starts a shared model sends it as the model's first action.
  */
-function replay(
-  { catalog, seed, actor }: Scene,
-  steps: readonly Step[],
-): Editor {
-  const editor = createEditor({ actor });
-  const commands: Command[] = [
-    { type: "InstallCatalog", catalog },
-    ...seed,
-    ...steps.flatMap((s) => s.commands),
-  ];
-  for (const command of commands) {
-    const result = editor.dispatch(command);
-    if (!result.ok) {
-      // Steps were accepted once; the core is deterministic, so this is a bug.
-      throw new Error(
-        `Replay rejected ${command.type}: ${result.violations.map((v) => v.message).join("; ")}`,
-      );
-    }
-  }
-  return editor;
+export function sceneAction(
+  catalog: Catalog,
+  seed: readonly Command[],
+): { label: string; commands: Command[] } {
+  return {
+    label: SCENE_LABEL,
+    commands: [{ type: "InstallCatalog", catalog }, ...seed],
+  };
 }
 
 /**
- * A session on `catalog`, starting from the `seed` commands. Its commands are logged as
- * `actor` (the client, such as "web"); new parts join `group`.
+ * A session on `catalog`, starting from the `seed` commands, or on `editor` when given,
+ * such as one following a shared model's log. Its commands are logged as `actor` (the
+ * client, such as "web"); new parts join `group` and get ids from `newId`.
  */
 export function startSession(
   catalog: Catalog,
   seed: readonly Command[],
-  options: { actor: string; group?: EntityId },
+  options: { actor: string; group?: EntityId; newId?: NewId; editor?: Editor },
 ): Session {
-  const { actor, group } = options;
-  const editor = replay({ catalog, seed, actor }, []);
-  return group === undefined
-    ? { catalog, seed, steps: [], actor, editor }
-    : { catalog, seed, steps: [], group, actor, editor };
+  const { actor, group, newId } = options;
+  let editor = options.editor;
+  if (editor === undefined) {
+    editor = createEditor({ actor });
+    const result = editor.dispatchAction(sceneAction(catalog, seed));
+    if (!result.ok) {
+      throw new Error(
+        `The scene is rejected: ${result.violations.map((v) => v.message).join("; ")}`,
+      );
+    }
+  }
+  return {
+    catalog,
+    seed,
+    steps: [],
+    actor,
+    editor,
+    ...(group === undefined ? {} : { group }),
+    ...(newId === undefined ? {} : { newId }),
+  };
 }
 
-/** Takes back the last gesture by replaying the ones before it. */
+/** Takes back the last action on the model, through the core; unchanged if none. */
 export function undo(session: Session): Session {
-  if (session.steps.length === 0) return session;
-  const steps = session.steps.slice(0, -1);
-  return {
-    ...session,
-    steps,
-    editor: replay(session, steps),
-  };
+  const editor = session.editor.fork();
+  return editor.undo().ok ? { ...session, editor } : session;
+}
+
+/** Does again the last action taken back, through the core; unchanged if none. */
+export function redo(session: Session): Session {
+  const editor = session.editor.fork();
+  return editor.redo().ok ? { ...session, editor } : session;
+}
+
+/**
+ * The session after `step`: its commands sent again as one action, from the session's
+ * editor, so the log holds the step as one action and undo takes it back whole. Each
+ * action works out its commands on a fork one at a time, so this is one more pipeline
+ * run, of the commands kept only.
+ */
+function record(session: Session, step: Step): Session {
+  const editor = session.editor.fork();
+  const result = editor.dispatchAction({
+    label: step.label,
+    commands: step.commands,
+  });
+  if (!result.ok) {
+    // The same commands were accepted from the same state; the core is deterministic.
+    throw new Error(
+      `${step.label} is rejected when recorded: ${result.violations.map((v) => v.message).join("; ")}`,
+    );
+  }
+  return { ...session, steps: [...session.steps, step], editor };
+}
+
+/** How people know an entity: its label, or its id. */
+function called(model: Model, id: EntityId): string {
+  return model.entities.get(id)?.components.label ?? id;
+}
+
+/** "Shelf 2": the type's label and the lowest number no part of that type has as label. */
+function freeLabel(model: Model, type: TypeRef): string {
+  const base = model.types.get(type)?.label ?? type.split("@")[0] ?? type;
+  const taken = new Set<string>();
+  for (const e of model.entities.values()) {
+    if (e.components.instanceOf === type && e.components.label)
+      taken.add(e.components.label);
+  }
+  for (let n = 1; ; n++) {
+    if (!taken.has(`${base} ${n}`)) return `${base} ${n}`;
+  }
 }
 
 /** A fresh id such as "shelf-3": the type id without its version, and a number. */
@@ -163,6 +220,7 @@ function closeLoops(editor: Editor, id: EntityId, type: TypeRef): Command[] {
 /** One way of attaching, tried on its own editor: the commands it sent and what it made. */
 interface Attempt {
   readonly editor: Editor;
+  readonly newId?: NewId | undefined;
   readonly commands: Command[];
   /** New entities, the attached part first. */
   readonly created: EntityId[];
@@ -188,10 +246,27 @@ function send(attempt: Attempt, commands: readonly Command[]): Tried {
   return { ok: true, attempt };
 }
 
+/** A new id for a part of `type`, from the session's source or the next free one. */
+function freshId(attempt: Attempt, type: TypeRef): EntityId {
+  return attempt.newId ? attempt.newId(type) : nextId(attempt.editor, type);
+}
+
 function create(attempt: Attempt, type: TypeRef): EntityId {
-  const id = nextId(attempt.editor, type);
+  const id = freshId(attempt, type);
   attempt.created.push(id);
   return id;
+}
+
+/** The command creating a new part, labelled for people when ids come from the client. */
+function creating(attempt: Attempt, id: EntityId, type: TypeRef): Command {
+  return attempt.newId
+    ? {
+        type: "CreateEntity",
+        id,
+        instanceOf: type,
+        label: freeLabel(attempt.editor.model, type),
+      }
+    : { type: "CreateEntity", id, instanceOf: type };
 }
 
 function labelOf(editor: Editor, type: TypeRef): string {
@@ -283,7 +358,7 @@ function addSupports(attempt: Attempt, id: EntityId, type: TypeRef): Tried {
     }
     const sid = create(attempt, support.type);
     const placed = send(attempt, [
-      { type: "CreateEntity", id: sid, instanceOf: support.type },
+      creating(attempt, sid, support.type),
       {
         type: "Connect",
         from: { entity: sid, connector: support.connector },
@@ -321,7 +396,7 @@ export function attach(
     ways.push((attempt) => {
       const id = create(attempt, type);
       return send(attempt, [
-        { type: "CreateEntity", id, instanceOf: type },
+        creating(attempt, id, type),
         { type: "Connect", from: { entity: id, connector: name }, to: target },
       ]);
     });
@@ -334,7 +409,7 @@ export function attach(
       ways.push((attempt) => {
         const sid = create(attempt, support.type);
         const first = send(attempt, [
-          { type: "CreateEntity", id: sid, instanceOf: support.type },
+          creating(attempt, sid, support.type),
           {
             type: "Connect",
             from: { entity: sid, connector: name },
@@ -342,10 +417,10 @@ export function attach(
           },
         ]);
         if (!first.ok) return first;
-        const id = nextId(attempt.editor, type);
+        const id = freshId(attempt, type);
         attempt.created.unshift(id);
         const placed = send(attempt, [
-          { type: "CreateEntity", id, instanceOf: type },
+          creating(attempt, id, type),
           {
             type: "Connect",
             from: { entity: id, connector: required },
@@ -368,6 +443,7 @@ export function attach(
     // accepted mate cannot be taken back.
     const attempt: Attempt = {
       editor: session.editor.fork(),
+      newId: session.newId,
       commands: [],
       created: [],
     };
@@ -411,20 +487,17 @@ export function attach(
   const parented = parentParts(best, group);
   if (!parented.ok) return { ok: false, violations: parented.violations };
   const supports = best.created.length - 1;
+  const name = best.editor.model.entities.get(id)?.components.label;
   const step: Step = {
     seq: session.steps.length + 1,
-    label: `Attach ${label} ${id}${withSupports(supports)}`,
+    label: `Attach ${name ?? `${label} ${id}`}${withSupports(supports)}`,
     entity: id,
     created: best.created,
     commands: best.commands,
   };
   return {
     ok: true,
-    session: {
-      ...session,
-      steps: [...session.steps, step],
-      editor: best.editor,
-    },
+    session: record(session, step),
     step,
     mates: matesOf(best.editor, id),
   };
@@ -533,18 +606,15 @@ export function remove(session: Session, entity: EntityId): RemoveResult {
     const result = editor.dispatch(command);
     if (!result.ok) return result;
   }
+  const name = session.editor.model.entities.get(entity)?.components.label;
   const step: Step = {
     seq: session.steps.length + 1,
-    label: `Delete ${what} ${entity}${withSupports(supports.length)}`,
+    label: `Delete ${name ?? `${what} ${entity}`}${withSupports(supports.length)}`,
     entity,
     created: [],
     commands,
   };
-  return {
-    ok: true,
-    session: { ...session, steps: [...session.steps, step], editor },
-    step,
-  };
+  return { ok: true, session: record(session, step), step };
 }
 
 export type ActionResult =
@@ -554,7 +624,6 @@ export type ActionResult =
 /** Records an action tried on a fresh editor as the session's next step. */
 function asStep(
   session: Session,
-  editor: Editor,
   result: Commands,
   label: string,
   entity: EntityId,
@@ -567,11 +636,7 @@ function asStep(
     created: [],
     commands: result.commands,
   };
-  return {
-    ok: true,
-    session: { ...session, steps: [...session.steps, step], editor },
-    step,
-  };
+  return { ok: true, session: record(session, step), step };
 }
 
 /** Puts `member` in the assembly `group`, as one step (see `addToAssemblyOn`). */
@@ -583,9 +648,8 @@ export function addToAssembly(
   const editor = session.editor.fork();
   return asStep(
     session,
-    editor,
     addToAssemblyOn(editor, group, member),
-    `Add ${member} to ${group}`,
+    `Add ${called(editor.model, member)} to ${called(editor.model, group)}`,
     member,
   );
 }
@@ -599,9 +663,8 @@ export function move(
   const editor = session.editor.fork();
   return asStep(
     session,
-    editor,
     moveOn(editor, entity, transform),
-    `Move ${entity}`,
+    `Move ${called(editor.model, entity)}`,
     entity,
   );
 }

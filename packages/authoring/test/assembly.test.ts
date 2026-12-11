@@ -18,7 +18,6 @@ import {
   type Session,
   startSession,
   supportingParts,
-  undo,
 } from "../src/index.js";
 import { beamCatalog, shelfCatalog } from "./catalogs.js";
 
@@ -51,18 +50,21 @@ const seed: readonly Command[] = [
 const PITCH = 0.032;
 
 /**
- * The model rebuilt from the session's steps alone: an empty step is put on top and
- * undone, which replays every real step from the seed.
+ * The model rebuilt from the session's steps alone: a new session from the same scene,
+ * with each step's commands sent again as one action.
  */
 function rebuilt(session: Session): Model {
-  const empty = {
-    seq: session.steps.length + 1,
-    label: "",
-    entity: "",
-    created: [],
-    commands: [],
-  };
-  return undo({ ...session, steps: [...session.steps, empty] }).editor.model;
+  const fresh = startSession(session.catalog, session.seed, {
+    actor: session.actor,
+  });
+  for (const step of session.steps) {
+    const result = fresh.editor.dispatchAction({
+      label: step.label,
+      commands: step.commands,
+    });
+    if (!result.ok) throw new Error(JSON.stringify(result.violations));
+  }
+  return fresh.editor.model;
 }
 
 function ok(result: ActionResult | AttachResult | RemoveResult): Session {
