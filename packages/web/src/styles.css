@@ -211,3 +211,24 @@ td.num {
 .panel .gaps button.gap.chosen {
   color: #2f6fdf;
 }
+
+/* Shared models: the line naming the model, the undo/redo pair, the opening screen. */
+.shared {
+  margin: 0 0 12px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #e8f0fd;
+  color: #1d4f9f;
+}
+.history {
+  display: flex;
+  gap: 8px;
+}
+.loading {
+  padding: 40px;
+  font-size: 15px;
+  color: #555;
+}
+.loading.error {
+  color: #b42318;
+}

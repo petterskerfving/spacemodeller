@@ -12,6 +12,7 @@ import {
   placement,
   placesFor,
   type RemoveResult,
+  redo,
   remove,
   type Session,
   startSession as start,
@@ -217,17 +218,44 @@ describe("the authoring session", () => {
     expect(s.editor.model.entities.has("shelf-2")).toBe(false);
   });
 
-  it("undoes one gesture at a time, back to the starting scene", () => {
+  it("records each gesture as one action in the log", () => {
+    const s = ok(attach(startSession(), "shelf@1", hole("panel-left", 2, 6)));
+    const actions = new Set(s.editor.log.map((e) => e.label));
+    expect([...actions]).toEqual([
+      "Set the scene",
+      "Attach shelf shelf-1 with 4 supporting parts",
+    ]);
+    expect(s.editor.history).toEqual({
+      undo: "Attach shelf shelf-1 with 4 supporting parts",
+    });
+  });
+
+  it("undoes one gesture at a time through the core, back to the starting scene", () => {
     const start = startSession();
     const one = ok(attach(start, "shelf-pin@1", hole("panel-left", 2, 6)));
     const two = ok(attach(one, "shelf-pin@1", hole("panel-left", 7, 6)));
 
     const back = undo(two);
-    expect(back.steps).toHaveLength(1);
     expect(back.editor.model.entities.has("shelf-pin-2")).toBe(false);
-    expect(back.editor.log).toEqual(one.editor.log);
+    expect(back.editor.model).toEqual(one.editor.model);
+    expect(back.editor.log.at(-1)?.label).toBe(
+      "Undo Attach shelf pin shelf-pin-2",
+    );
 
-    expect(undo(undo(back)).editor.log).toEqual(start.editor.log); // nothing more to undo
+    const first = undo(back);
+    expect(first.editor.model).toEqual(start.editor.model);
+    // The scene itself is not undone.
+    expect(undo(first)).toBe(first);
+  });
+
+  it("redoes what was undone, until a new gesture", () => {
+    const one = ok(
+      attach(startSession(), "shelf-pin@1", hole("panel-left", 2, 6)),
+    );
+    const back = undo(one);
+    expect(redo(back).editor.model).toEqual(one.editor.model);
+    const other = ok(attach(back, "shelf-pin@1", hole("panel-left", 7, 6)));
+    expect(redo(other)).toBe(other);
   });
 
   it("deletes a pin under a shelf: the shelf stays and its seat is reported open", () => {
@@ -274,7 +302,7 @@ describe("the authoring session", () => {
     const s = pins(startSession(), 6);
     const deleted = remove(s, "shelf-pin-1");
     if (!deleted.ok) throw new Error("expected delete to succeed");
-    expect(undo(deleted.session).editor.log).toEqual(s.editor.log);
+    expect(undo(deleted.session).editor.model).toEqual(s.editor.model);
   });
 
   it("returns the core's violation for an entity that does not exist", () => {
@@ -434,12 +462,12 @@ describe("the authoring session", () => {
       expect(result.step.commands).toHaveLength(5);
       expect(placed(result.session)).toEqual(["panel-left", "panel-right"]);
       expect(incomplete(result.session.editor.model)).toEqual([]);
-      expect(undo(result.session).editor.log).toEqual(s.editor.log);
+      expect(undo(result.session).editor.model).toEqual(s.editor.model);
     });
 
     it("undoes a shelf with its pins in one step", () => {
       const s = ok(attach(startSession(), "shelf@1", hole("panel-left", 2, 6)));
-      expect(undo(s).editor.log).toEqual(startSession().editor.log);
+      expect(undo(s).editor.model).toEqual(startSession().editor.model);
     });
   });
 });
@@ -526,5 +554,39 @@ describe("deleting a part whose support holds another part too", () => {
       { type: "DeleteEntity", entity: "post-1" },
       { type: "DeleteEntity", entity: "post-3" },
     ]);
+  });
+});
+
+describe("ids from the client", () => {
+  it("uses the session's id source, and labels new parts for people", () => {
+    let n = 0;
+    const s0 = start(shelfCatalog, seed, {
+      actor: "web",
+      group: "unit",
+      newId: () => `id-${++n}`,
+    });
+    const first = attach(s0, "shelf@1", hole("panel-left", 2, 6));
+    if (!first.ok) throw new Error(JSON.stringify(first.violations));
+    const model = first.session.editor.model;
+    expect(first.step.entity).toMatch(/^id-\d+$/);
+    expect(model.entities.get(first.step.entity)?.components.label).toBe(
+      "Shelf 1",
+    );
+    expect(
+      [...model.entities.values()]
+        .filter((e) => e.components.instanceOf === "shelf-pin@1")
+        .map((e) => e.components.label)
+        .sort(),
+    ).toEqual(["Shelf pin 1", "Shelf pin 2", "Shelf pin 3", "Shelf pin 4"]);
+    expect(first.session.editor.log.at(-1)?.label).toBe(
+      "Attach Shelf 1 with 4 supporting parts",
+    );
+    // A second shelf takes the next free label.
+    const second = attach(first.session, "shelf@1", hole("panel-left", 2, 12));
+    if (!second.ok) throw new Error(JSON.stringify(second.violations));
+    expect(
+      second.session.editor.model.entities.get(second.step.entity)?.components
+        .label,
+    ).toBe("Shelf 2");
   });
 });

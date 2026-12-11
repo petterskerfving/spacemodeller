@@ -11,7 +11,9 @@
     "typecheck": "pnpm -r typecheck",
     "lint": "biome check .",
     "format": "biome format --write .",
-    "sm": "tsx packages/cli/src/main.ts"
+    "sm": "tsx packages/cli/src/main.ts",
+    "server": "pnpm --filter @space-model/server dev",
+    "start": "pnpm --filter @space-model/web build && pnpm --filter @space-model/server start"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.15",

@@ -216,12 +216,34 @@ export type Change =
   | { kind: "type-added"; type: CatalogType }
   | { kind: "connector-kind-added"; name: string; definition: ConnectorKind };
 
+/**
+ * Takes back the last action on the model, or does again the last one taken back. Not a
+ * `Command`: they are worked out from the log, never by behaviours, and sent with
+ * `editor.undo()` and `editor.redo()`. In the log they are actions like any other.
+ */
+export type HistoryCommand = { type: "Undo" } | { type: "Redo" };
+
+/**
+ * One thing a user did, such as "Move shelf-1": the commands it became, accepted or
+ * rejected as a whole, and the label people see for it in history and undo.
+ */
+export interface Action {
+  readonly label: string;
+  readonly commands: readonly Command[];
+  /** Who did it, when the editor acts for someone else, as a server does. */
+  readonly actor?: string;
+}
+
 export interface LogEntry {
   /** Starts at 1. */
   seq: number;
   actor: string;
+  /** The action this entry belongs to, numbered from 1; its entries are consecutive. */
+  action: number;
+  /** The action's label, the same on all its entries. */
+  label: string;
   /** The intent as sent. */
-  command: Command;
+  command: Command | HistoryCommand;
   /** The resolved effect. */
   changes: readonly Change[];
 }
@@ -233,7 +255,30 @@ export type DispatchResult =
 export interface Editor {
   /** Dispatches an `InstallCatalog` command. */
   install(catalog: Catalog): DispatchResult;
+  /** One command as an action of its own, labelled with the command's type. */
   dispatch(command: Command): DispatchResult;
+  /**
+   * The action's commands in order, all or nothing: if any is rejected, nothing changes
+   * and its violations are returned. Accepted, each command is one log entry, and all of
+   * them carry the action's number and label.
+   */
+  dispatchAction(action: Action): DispatchResult;
+  /**
+   * Takes back the last action on the model, whoever did it, by restoring what it
+   * changed; logged as an action of its own (`nothing-to-undo`, or `not-undoable` for an
+   * action that installed types).
+   */
+  undo(options?: { actor?: string }): DispatchResult;
+  /** Does again the last action taken back, if nothing new was done since (`nothing-to-redo`). */
+  redo(options?: { actor?: string }): DispatchResult;
+  /** The labels of what `undo` and `redo` would take back or do again, if anything. */
+  readonly history: { readonly undo?: string; readonly redo?: string };
+  /**
+   * Appends entries accepted elsewhere, such as by a server, applying their stored
+   * changes without running behaviours. They must continue this log: the next `seq` and
+   * action numbers (`log-mismatch`).
+   */
+  follow(entries: readonly LogEntry[]): DispatchResult;
   /** Replaced, never mutated: a rejected command leaves it identical. */
   readonly model: Model;
   /** Accepted commands only. */

@@ -1,12 +1,15 @@
-import type { Command, ConnectorRef } from "@space-model/core";
+import type { Command, ConnectorRef, HistoryCommand } from "@space-model/core";
 
 function ref(r: ConnectorRef): string {
   return `${r.entity}/${r.connector}${r.at ? ` [${r.at[0]}, ${r.at[1]}]` : ""}`;
 }
 
 /** A one-line description of a command, for history and error messages. */
-export function describeCommand(command: Command): string {
+export function describeCommand(command: Command | HistoryCommand): string {
   switch (command.type) {
+    case "Undo":
+    case "Redo":
+      return command.type;
     case "CreateEntity":
       return `CreateEntity ${command.id}${command.instanceOf ? ` (${command.instanceOf})` : ""}`;
     case "AddToGroup":

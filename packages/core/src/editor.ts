@@ -1,13 +1,17 @@
 import type {
+  Action,
   Behaviour,
+  Change,
   Command,
   DispatchResult,
   Editor,
+  HistoryCommand,
   LogEntry,
   Model,
 } from "./api.js";
 import { builtInBehaviours } from "./behaviours/index.js";
-import { emptyModel } from "./model.js";
+import { historyOf, installsTypes, restore } from "./history.js";
+import { applyChanges, emptyModel } from "./model.js";
 import { execute } from "./pipeline.js";
 
 /**
@@ -28,6 +32,10 @@ export function createEditor(options: {
   return editorFrom(options.actor, registry, emptyModel(), []);
 }
 
+function refuse(code: string, message: string): DispatchResult {
+  return { ok: false, violations: [{ code, message }] };
+}
+
 /** An editor over `model` and `log`; `fork` makes another from where this one is. */
 function editorFrom(
   actor: string,
@@ -38,28 +46,114 @@ function editorFrom(
   let model = start;
   let log = startLog;
 
-  function dispatch(command: Command): DispatchResult {
-    // Authorise: a pass-through until authentication exists.
-    // Adjust, validate, apply and react: see `execute`.
-    const result = execute(model, registry, command);
-    if (!result.ok) return result;
-    model = result.model;
-    // Append to the log: the intent as sent and its resolved changes.
+  /** Appends one action's entries, numbered after the last action in the log. */
+  function append(
+    who: string,
+    label: string,
+    steps: readonly {
+      command: Command | HistoryCommand;
+      changes: readonly Change[];
+    }[],
+  ) {
+    const action = (log.at(-1)?.action ?? 0) + 1;
     log = [
       ...log,
-      {
-        seq: log.length + 1,
-        actor,
-        command,
-        changes: result.changes,
-      },
+      ...steps.map((step, i) => ({
+        seq: log.length + 1 + i,
+        actor: who,
+        action,
+        label,
+        command: step.command,
+        changes: step.changes,
+      })),
     ];
-    return { ok: true, changes: result.changes };
+  }
+
+  function dispatchAction(action: Action): DispatchResult {
+    // Authorise: a pass-through until authentication exists.
+    // Adjust, validate, apply and react, command by command: see `execute`. The model
+    // is kept only if every command is accepted.
+    let working = model;
+    const steps: { command: Command; changes: readonly Change[] }[] = [];
+    for (const command of action.commands) {
+      const result = execute(working, registry, command);
+      if (!result.ok) return result;
+      working = result.model;
+      steps.push({ command, changes: result.changes });
+    }
+    model = working;
+    // Append to the log: the intent as sent and its resolved changes.
+    append(action.actor ?? actor, action.label, steps);
+    return { ok: true, changes: steps.flatMap((s) => s.changes) };
+  }
+
+  /** Restores the state before an action (undo) or after it (redo), as an action. */
+  function travel(
+    command: HistoryCommand,
+    who: string | undefined,
+  ): DispatchResult {
+    const { done, undone } = historyOf(log);
+    const target = command.type === "Undo" ? done.at(-1) : undone.at(-1);
+    if (!target) {
+      return command.type === "Undo"
+        ? refuse("nothing-to-undo", "There is nothing to undo")
+        : refuse("nothing-to-redo", "There is nothing to redo");
+    }
+    if (installsTypes(log.slice(target.at))) {
+      return refuse(
+        "not-undoable",
+        `${target.label} installed types, which cannot be taken back`,
+      );
+    }
+    const changes = restore(log, target.at, model);
+    model = applyChanges(model, changes);
+    const verb = command.type === "Undo" ? "Undo" : "Redo";
+    append(who ?? actor, `${verb} ${target.label}`, [{ command, changes }]);
+    return { ok: true, changes };
+  }
+
+  function follow(entries: readonly LogEntry[]): DispatchResult {
+    let next = model;
+    let seq = log.length;
+    let action = log.at(-1)?.action ?? 0;
+    for (const entry of entries) {
+      const sameAction = entry.action === action;
+      if (
+        entry.seq !== seq + 1 ||
+        !(sameAction || entry.action === action + 1)
+      ) {
+        return refuse(
+          "log-mismatch",
+          `Entry ${entry.seq} (action ${entry.action}) does not follow entry ${seq} (action ${action})`,
+        );
+      }
+      seq = entry.seq;
+      action = entry.action;
+      next = applyChanges(next, entry.changes);
+    }
+    model = next;
+    log = [...log, ...entries];
+    return { ok: true, changes: entries.flatMap((e) => e.changes) };
   }
 
   return {
     install: (catalog) => dispatch({ type: "InstallCatalog", catalog }),
     dispatch,
+    dispatchAction,
+    undo: (options) => travel({ type: "Undo" }, options?.actor),
+    redo: (options) => travel({ type: "Redo" }, options?.actor),
+    get history() {
+      const { done, undone } = historyOf(log);
+      const top = done.at(-1);
+      const undo =
+        top && !installsTypes(log.slice(top.at)) ? top.label : undefined;
+      const redo = undone.at(-1)?.label;
+      return {
+        ...(undo === undefined ? {} : { undo }),
+        ...(redo === undefined ? {} : { redo }),
+      };
+    },
+    follow,
     get model() {
       return model;
     },
@@ -68,4 +162,8 @@ function editorFrom(
     },
     fork: () => editorFrom(actor, registry, model, log),
   };
+
+  function dispatch(command: Command): DispatchResult {
+    return dispatchAction({ label: command.type, commands: [command] });
+  }
 }

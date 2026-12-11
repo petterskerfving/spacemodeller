@@ -5,8 +5,19 @@ import {
   type TypeRef,
   type Vec3,
 } from "@space-model/core";
+import { demoShelfCatalog } from "@space-model/storage";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Camera, Vector3 } from "three";
+import { ulid } from "./ids.js";
+import {
+  catchUp,
+  type Intent,
+  listen,
+  open,
+  perform,
+  type Remote,
+  travel,
+} from "./remote.js";
 import { parts, type Spot, shifted, spots } from "./scene.js";
 import {
   type ActionResult,
@@ -14,8 +25,10 @@ import {
   assemblyOf,
   attach,
   type DragAxis,
+  demoSeed,
   dragAxis,
   nudge,
+  redo,
   remove,
   rowPitch,
   type Session,
@@ -117,8 +130,90 @@ function describeGap(gap: Gap): string {
     : `${gap.entity}: ${gap.connector} not connected`;
 }
 
+/** Model names the server accepts: lower-case letters, digits and dashes. */
+const MODEL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+/**
+ * The shared model named in the address (`?model=kitchen`), and this tab's name in its
+ * log, kept for the tab's life. Undefined for the local demo.
+ */
+function remoteFromLocation(): Remote | undefined {
+  const model = new URLSearchParams(window.location.search).get("model");
+  if (model === null || !MODEL_NAME.test(model)) return undefined;
+  let actor = sessionStorage.getItem("sm-actor");
+  if (actor === null) {
+    actor = `web-${ulid().slice(-4).toLowerCase()}`;
+    sessionStorage.setItem("sm-actor", actor);
+  }
+  return { model, actor };
+}
+
+/**
+ * The local demo, or a shared model from the server: opened by following its log, and
+ * started with the demo scene if it does not exist yet.
+ */
 export function App() {
-  const [session, setSession] = useState(startDemoSession);
+  const remote = useMemo(remoteFromLocation, []);
+  const [opened, setOpened] = useState<Session | Error | undefined>(() =>
+    remote ? undefined : startDemoSession(),
+  );
+  useEffect(() => {
+    if (!remote) return;
+    let current = true;
+    open(remote, demoShelfCatalog, demoSeed).then(
+      (editor) => {
+        if (current)
+          setOpened(
+            startDemoSession({
+              actor: remote.actor,
+              editor,
+              newId: () => ulid(),
+            }),
+          );
+      },
+      (error: Error) => {
+        if (current) setOpened(error);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [remote]);
+  if (opened instanceof Error) {
+    return (
+      <div className="loading error">
+        Could not open the shared model {remote?.model}: {opened.message}. Is
+        the server running (pnpm server)?
+      </div>
+    );
+  }
+  if (opened === undefined) {
+    return <div className="loading">Opening {remote?.model}…</div>;
+  }
+  return <Builder initial={opened} remote={remote} />;
+}
+
+/** A status line for something the core or the server refused. */
+function refusal(
+  prefix: string,
+  violations: readonly { message: string }[],
+): Status {
+  return { tone: "error", text: `${prefix}: ${violations[0]?.message ?? ""}` };
+}
+
+/** Added to a status when others wrote first and the action was worked out again. */
+const REDONE =
+  " Others had changed the model first; it was worked out again from there.";
+
+function Builder({
+  initial,
+  remote,
+}: {
+  initial: Session;
+  /** The shared model, or undefined for the local demo. */
+  remote: Remote | undefined;
+}) {
+  const [session, setSession] = useState(initial);
   const [selected, setSelected] = useState<TypeRef | undefined>();
   const [hovered, setHovered] = useState<Spot | undefined>();
   const [status, setStatus] = useState<Status>({
@@ -166,6 +261,73 @@ export function App() {
     (type: TypeRef) => model.types.get(type)?.label ?? type,
     [model],
   );
+  /** How people know an entity: its label (such as "Shelf 2"), or its id. */
+  const nameOf = useCallback(
+    (id: string, s: Session = latest.current) =>
+      s.editor.model.entities.get(id)?.components.label ?? id,
+    [],
+  );
+
+  // In a shared model one action is sent at a time; input meanwhile is ignored.
+  const busy = useRef(false);
+  const [saving, setSaving] = useState(false);
+  /**
+   * Carries out a user action. Locally, `done` (worked out already, as a hover preview
+   * is) or the intent is committed. Shared, the intent is sent to the server, worked out
+   * again if others wrote first (see `perform`), and the session follows what was
+   * accepted. `report` says what happened; a refusal is reported with `refused`.
+   */
+  const act = useCallback(
+    async (
+      intent: Intent,
+      done: ReturnType<Intent> | undefined,
+      refused: string,
+      report: (
+        result: Extract<ReturnType<Intent>, { ok: true }>,
+        redone: boolean,
+      ) => void,
+    ) => {
+      if (!remote) {
+        const result = done ?? intent(latest.current);
+        if (!result.ok) {
+          setStatus(refusal(refused, result.violations));
+          return;
+        }
+        commit(result.session);
+        report(result, false);
+        return;
+      }
+      if (busy.current) return;
+      busy.current = true;
+      setSaving(true);
+      try {
+        const performed = await perform(remote, () => latest.current, intent);
+        commit(performed.session);
+        if (!performed.ok) setStatus(refusal(refused, performed.violations));
+        else report(performed.result, performed.redone);
+      } finally {
+        busy.current = false;
+        setSaving(false);
+      }
+    },
+    [remote, commit],
+  );
+
+  // A shared model: take in what others send, as it is accepted.
+  useEffect(() => {
+    if (!remote) return;
+    return listen(remote, latest.current.editor.log.length, (entries) => {
+      const next = catchUp(latest.current, entries);
+      if (next === undefined) {
+        setStatus({
+          tone: "error",
+          text: "Lost track of the shared model; reload the page.",
+        });
+      } else if (next !== latest.current) {
+        commit(next);
+      }
+    });
+  }, [remote, commit]);
 
   const drawn = useMemo(() => parts(model), [model]);
   // The chosen part or assembly with everything that moves with it, drawn outlined.
@@ -187,6 +349,16 @@ export function App() {
     [session, selected, shown],
   );
   const bom = useMemo(() => billOfMaterials(model, { root: UNIT }), [model]);
+  // The actions in the log, one line each, and what undo and redo would act on.
+  const actions = useMemo(() => {
+    const out: { action: number; label: string; actor: string }[] = [];
+    for (const e of session.editor.log) {
+      if (out.at(-1)?.action !== e.action)
+        out.push({ action: e.action, label: e.label, actor: e.actor });
+    }
+    return out;
+  }, [session]);
+  const history = session.editor.history;
   const gaps = useMemo(() => incomplete(model, { root: UNIT }), [model]);
 
   // Hovering a spot asks the core what attaching there would do. Nothing is committed.
@@ -248,41 +420,87 @@ export function App() {
   const pick = useCallback(
     (spot: Spot) => {
       if (!selected) return;
+      const type = selected;
       const base = latest.current;
-      const result =
+      const done =
         preview && hovered?.key === spot.key && base === session
           ? preview
-          : attach(base, selected, spot.ref);
-      if (!result.ok) {
-        setStatus({
-          tone: "error",
-          text: `Rejected by the core: ${result.violations[0]?.message ?? ""}`,
-        });
-        return;
-      }
-      commit(result.session);
-      hold.current = undefined;
-      setHovered(undefined);
-      setHighlight(result.step.entity);
-      setStatus({
-        tone: "ok",
-        text: `Attached ${result.step.entity} with ${result.mates} connection${result.mates === 1 ? "" : "s"}${bringing(result.step.created.length - 1)} (${result.step.commands.length} commands).`,
-      });
+          : undefined;
+      void act(
+        (s) => attach(s, type, spot.ref),
+        done,
+        "Rejected by the core",
+        (result, redone) => {
+          hold.current = undefined;
+          setHovered(undefined);
+          setHighlight(result.step.entity);
+          const mates = "mates" in result ? result.mates : 0;
+          setStatus({
+            tone: "ok",
+            text: `Attached ${nameOf(result.step.entity, result.session)} with ${mates} connection${mates === 1 ? "" : "s"}${bringing(result.step.created.length - 1)} (${result.step.commands.length} commands).${redone ? REDONE : ""}`,
+          });
+        },
+      );
     },
-    [selected, preview, hovered, session, commit],
+    [selected, preview, hovered, session, act, nameOf],
   );
 
-  const undoLast = useCallback(() => {
-    const current = latest.current;
-    const last = current.steps.at(-1);
-    if (!last) return;
-    commit(undo(current));
-    hold.current = undefined;
-    setHovered(undefined);
-    setHighlight(undefined);
-    setChosen(undefined);
-    setStatus({ tone: "info", text: `Undid: ${last.label}.` });
-  }, [commit]);
+  /**
+   * Undo or redo through the core: the last action on the model, whoever did it, or the
+   * last one taken back. Shared, through the server, and not retried if others wrote
+   * first (see `travel`).
+   */
+  const travelHistory = useCallback(
+    async (which: "undo" | "redo") => {
+      const current = latest.current;
+      const label = current.editor.history[which];
+      if (label === undefined || busy.current) return;
+      let next: Session;
+      if (remote) {
+        busy.current = true;
+        setSaving(true);
+        try {
+          const result = await travel(remote, current, which);
+          commit(result.session);
+          if (!result.ok) {
+            setStatus(
+              refusal(
+                `Not ${which === "undo" ? "undone" : "redone"}`,
+                result.violations,
+              ),
+            );
+            return;
+          }
+          next = result.session;
+        } finally {
+          busy.current = false;
+          setSaving(false);
+        }
+      } else {
+        next = which === "undo" ? undo(current) : redo(current);
+        commit(next);
+      }
+      hold.current = undefined;
+      setHovered(undefined);
+      setHighlight(undefined);
+      setChosen((c) =>
+        c !== undefined && next.editor.model.entities.has(c) ? c : undefined,
+      );
+      setStatus({
+        tone: "info",
+        text: `${which === "undo" ? "Undid" : "Redid"}: ${label}.`,
+      });
+    },
+    [remote, commit],
+  );
+  const undoLast = useCallback(
+    () => void travelHistory("undo"),
+    [travelHistory],
+  );
+  const redoLast = useCallback(
+    () => void travelHistory("redo"),
+    [travelHistory],
+  );
 
   const choose = useCallback(
     (entity: string | undefined) => {
@@ -294,7 +512,7 @@ export function App() {
       if (e?.components.members !== undefined) {
         setStatus({
           tone: "info",
-          text: `Selected ${e.components.label ?? entity} (${entity}) and all its parts. Drag it along the floor, or use the arrow keys: ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; Esc lets go.`,
+          text: `Selected ${e.components.label ?? entity} and all its parts. Drag it along the floor, or use the arrow keys: ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; Esc lets go.`,
         });
         return;
       }
@@ -305,7 +523,7 @@ export function App() {
           : ` Drag it, or press ↑/↓, to move it along the hole rows (${Math.round(pitch * 1000)} mm each).`;
       setStatus({
         tone: "info",
-        text: `Selected ${entity}${type ? ` (${labelOf(type)})` : ""}.${moves} Backspace deletes it; double-click selects its unit; Esc lets go.`,
+        text: `Selected ${e?.components.label ?? entity}${type ? ` (${labelOf(type)})` : ""}.${moves} Backspace deletes it; double-click selects its unit; Esc lets go.`,
       });
     },
     [model, labelOf],
@@ -359,21 +577,39 @@ export function App() {
         if (pitch === undefined) {
           setStatus({
             tone: "info",
-            text: `${chosen} is not moved with the arrow keys. Double-click it to select its unit, and move that.`,
+            text: `${nameOf(chosen)} is not moved with the arrow keys. Double-click it to select its unit, and move that.`,
           });
           return;
         }
         if (key !== "ArrowUp" && key !== "ArrowDown") {
           setStatus({
             tone: "info",
-            text: `${chosen} moves up and down along the holes. Double-click it to select its unit, and move that.`,
+            text: `${nameOf(chosen)} moves up and down along the holes. Double-click it to select its unit, and move that.`,
           });
           return;
         }
         by = [0, key === "ArrowUp" ? pitch : -pitch, 0];
       }
-      // A held key keeps adding to one move from where the hold began; a new press starts
-      // a new step.
+      const axis = dragAxis(model, chosen);
+      const entity = chosen;
+      if (remote) {
+        // Shared: each press is an action of its own, sent from the newest state.
+        void act(
+          (s) => nudge(s, entity, by),
+          undefined,
+          "Won't move",
+          (result, redone) => {
+            setHighlight(undefined);
+            const status = movedStatus(entity, axis, by, result);
+            setStatus(
+              redone ? { ...status, text: status.text + REDONE } : status,
+            );
+          },
+        );
+        return;
+      }
+      // Locally, a held key keeps adding to one move from where the hold began; a new
+      // press starts a new step.
       const held =
         repeat && hold.current?.entity === chosen ? hold.current : undefined;
       const base = held?.base ?? current;
@@ -385,18 +621,15 @@ export function App() {
       ];
       const result = nudge(base, chosen, total);
       if (!result.ok) {
-        setStatus({
-          tone: "error",
-          text: `Won't move: ${result.violations[0]?.message ?? ""}`,
-        });
+        setStatus(refusal("Won't move", result.violations));
         return;
       }
       hold.current = { entity: chosen, base, total };
       commit(result.session);
       setHighlight(undefined);
-      setStatus(movedStatus(chosen, dragAxis(model, chosen), total, result));
+      setStatus(movedStatus(chosen, axis, total, result));
     },
-    [chosen, commit],
+    [chosen, commit, remote, act, nameOf],
   );
 
   // Dragging the chosen part or assembly: each new snapped offset is tried through the
@@ -441,12 +674,19 @@ export function App() {
       });
       return;
     }
-    // The session may have changed under the drag only by its own previews, so the base
-    // is still the latest one committed.
-    commit(d.result.session);
-    setHighlight(undefined);
-    setStatus(movedStatus(d.entity, d.axis, d.offset, d.result));
-  }, [commit, setDrag]);
+    // Locally the session changed under the drag only by its own previews, so the base
+    // is still the latest one committed. Shared, the move is sent from the newest state.
+    void act(
+      (s) => nudge(s, d.entity, d.offset),
+      remote ? undefined : d.result,
+      "Not moved",
+      (result, redone) => {
+        setHighlight(undefined);
+        const status = movedStatus(d.entity, d.axis, d.offset, result);
+        setStatus(redone ? { ...status, text: status.text + REDONE } : status);
+      },
+    );
+  }, [setDrag, act, remote]);
   const dragProps = useMemo(
     () =>
       chosenAxis
@@ -472,23 +712,22 @@ export function App() {
       });
       return;
     }
-    const result = remove(latest.current, chosen);
-    if (!result.ok) {
-      setStatus({
-        tone: "error",
-        text: `Rejected by the core: ${result.violations[0]?.message ?? ""}`,
-      });
-      return;
-    }
-    commit(result.session);
-    hold.current = undefined;
-    setChosen(undefined);
-    setHighlight(undefined);
-    setStatus({
-      tone: "ok",
-      text: `${result.step.label}. Anything else that rested on it stays; see Incomplete.`,
-    });
-  }, [chosen, model, commit]);
+    const entity = chosen;
+    void act(
+      (s) => remove(s, entity),
+      undefined,
+      "Rejected by the core",
+      (result, redone) => {
+        hold.current = undefined;
+        setChosen(undefined);
+        setHighlight(undefined);
+        setStatus({
+          tone: "ok",
+          text: `${result.step.label}. Anything else that rested on it stays; see Incomplete.${redone ? REDONE : ""}`,
+        });
+      },
+    );
+  }, [chosen, model, act]);
 
   // The pointer cursor follows the app's idea of the hovered spot, so it resets on undo.
   useEffect(() => {
@@ -502,14 +741,10 @@ export function App() {
         e.preventDefault();
         return;
       }
-      // Shift is redo by habit; there is no redo, so it must not undo either.
-      if (
-        (e.metaKey || e.ctrlKey) &&
-        !e.shiftKey &&
-        e.key.toLowerCase() === "z"
-      ) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
-        undoLast();
+        if (e.shiftKey) redoLast();
+        else undoLast();
       } else if (e.key.startsWith("Arrow") && chosen && !selected) {
         e.preventDefault();
         moveChosen(e.key, e.shiftKey, e.repeat);
@@ -528,13 +763,24 @@ export function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undoLast, deleteChosen, moveChosen, chosen, selected, setDrag]);
+  }, [undoLast, redoLast, deleteChosen, moveChosen, chosen, selected, setDrag]);
 
   return (
     <div className="app">
       <aside className="palette">
         <h1>Space Modeller</h1>
         <p className="muted">Catalogue: {session.catalog.name}</p>
+        {remote ? (
+          <p className="shared small">
+            Shared model <strong>{remote.model}</strong>; you are {remote.actor}
+            .{saving ? " Saving…" : ""}
+          </p>
+        ) : (
+          <p className="muted small">
+            Local demo. Add <code>?model=name</code> to the address to share a
+            model through the server.
+          </p>
+        )}
         <h2>Parts</h2>
         <ul>
           {types.map((t) => {
@@ -653,21 +899,40 @@ export function App() {
 
         <section>
           <h2>Steps</h2>
-          <button
-            type="button"
-            onClick={undoLast}
-            disabled={session.steps.length === 0}
-          >
-            Undo
-          </button>
+          <div className="history">
+            <button
+              type="button"
+              onClick={undoLast}
+              disabled={history.undo === undefined || saving}
+              title={history.undo ? `Undo ${history.undo}` : undefined}
+            >
+              Undo
+            </button>
+            <button
+              type="button"
+              onClick={redoLast}
+              disabled={history.redo === undefined || saving}
+              title={history.redo ? `Redo ${history.redo}` : undefined}
+            >
+              Redo
+            </button>
+          </div>
           <ol className="steps">
-            {session.steps.map((s) => (
-              <li key={s.seq}>{s.label}</li>
+            {actions.map((a) => (
+              <li key={a.action}>
+                {a.label}
+                {remote && (
+                  <span className="muted small">
+                    {" "}
+                    · {a.actor === remote.actor ? "you" : a.actor}
+                  </span>
+                )}
+              </li>
             ))}
           </ol>
           <p className="muted small">
-            {session.editor.log.length} commands in the log, all through the
-            core's pipeline.
+            {session.editor.log.length} commands in {actions.length} actions in
+            the log, all through the core's pipeline.
           </p>
         </section>
       </aside>

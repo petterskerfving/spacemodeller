@@ -1,6 +1,6 @@
 # Handover
 
-11 Dec 2026 · state of Space Modeller after the first web view, delete, the authoring layer with supporting parts, and the three hierarchies, all merged into `main`.
+11 Dec 2026 · state of Space Modeller after the first web view, the authoring layer, assemblies, drag, and two browsers sharing a model through a server.
 
 ## Where things stand
 
@@ -12,7 +12,8 @@
 - `Disconnect` and `MoveEntity` are in the core (11 Dec 2026, petterskerfving/spacemodeller#11), with `sm move`, `sm disconnect` and `sm delete` on the local CLI. `SetParent` no longer moves things. Assemblies are built (11 Dec 2026, on the "Assemblies" card): a unit is the parent of its parts, a shelf's pins are its children, and `sm move` moves the unit, or a shelf within it with its pins plugged into the holes where they land. The CLI example and the web view build the bookcase as an assembly; see "Assemblies" in the spec. The web view moves things too (11 Dec 2026, "Move in the web view" card): ↑/↓ moves a selected shelf one hole row with its pins, double-click selects the unit and the arrow keys move it along the floor; see "Move" under "First web view". It was added ahead of phase 2 as the main moment of the demo for the job application.
 - The core can fork an editor (`editor.fork()`, 11 Dec 2026, "Fork an editor" card), and the authoring actions start from a fork instead of replaying the log. With six shelves, attach (run for every hover preview) went from 241 ms to 31 ms and move from 32 ms to 6 ms; in the browser each hover stalled about 480 ms more before. About 55 ms per hover remain with or without the fork, probably drawing the scene; not yet looked into. Undo still replays.
 - Drag in the web view (11 Dec 2026, "Phase 3 exit: validate while dragging" card): press on the selection and drag. A shelf snaps to hole rows, a unit slides along the floor in 1 cm steps, a blue or red ghost shows before the drop whether the core accepts it, and the drop is one undo step. See "Drag" under "First web view". Measured in the browser pane: a row change costs under 4 ms of script, and the main thread stays idle. The slow frames there (about 70 ms apart even when idle) come from the pane's frame pacing, not the app, which probably also explains the 55 ms per hover noted earlier. To be confirmed in a normal browser.
-- Next, agreed with the owner on 11 Dec 2026: two browsers editing one model, as a slice through phase 2 (server keeping the log, batches all or nothing, a stale write fails visibly) and the broadcast part of phase 5, without login. Decided 11 Dec 2026: Hono for the server, and undo and redo in the core, one user action at a time, with the client sending each action's commands as one labelled batch. Entity ids: ULIDs made by each client, passed into the authoring session as its id source (decided the same day). Still open: how undo works when several users write one log (see the open questions in the spec); it is needed before shared undo, not before the server work starts.
+- Two browsers edit one model (11 Dec 2026, "Two browsers edit one model" card, branch `feat/two-browsers`). The core's log is divided into labelled actions, and the core does undo and redo: the last action on the model, whoever made it, by appending entries that restore the state. A new package, `packages/server` (Hono), keeps each model's log in a JSON-lines file and broadcasts accepted actions with server-sent events. It knows no catalogs. The web view opens a shared model with `?model=<name>`: the first browser starts it with the demo scene, every user action is sent as one labelled batch, and a write built on an old log is taken in and worked out once more. New parts get ULIDs and labels such as "Shelf 2". Tested in two tabs of the browser pane: an attach in one showed in the other, and undo in the second took back the first one's shelf in both. See "Model server", "Shared model" and the core API notes in the spec.
+- Not done on that card: optimistic updates (the view waits for the server, which is quick locally), the CLI against the server, login, and per-user undo (still an open question in the spec). A model left in `packages/server/data` survives restarts; delete its file to start over.
 - `docs/spec.md` is the source of truth; `CLAUDE.md` holds the ground rules and the routine for starting and ending a session with Claude.
 - The backlog lives in Trello: https://trello.com/b/cHFih5hK/space-modeller (private). It was imported from `docs/Space Modeller - backlog for Trello (2026-12-01).md` with Trello's AI, which grouped some lines into one card; the board is the live backlog and the file is not kept in sync.
 
@@ -31,6 +32,8 @@ pnpm test          # unit tests
 pnpm test:story    # phase 1 exit criterion
 pnpm sm get <model> -o text
 pnpm --filter @space-model/web dev   # the web view (actions come from packages/authoring)
+pnpm server                          # the model server on :8787, for the Vite dev server's /?model=demo
+pnpm start                           # builds the web view; one server on :8787 gives page and API
 pnpm --filter @space-model/web build # static site in packages/web/dist
 ```
 
