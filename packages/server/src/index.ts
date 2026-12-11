@@ -1,4 +1,4 @@
-export { createApp } from "./app.js";
+export { type AppOptions, createApp } from "./app.js";
 export {
   createHub,
   type Hub,

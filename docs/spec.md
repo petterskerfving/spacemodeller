@@ -465,6 +465,8 @@ In phase 2 the CLI gets one action per command (such as `sm create`, `sm connect
 
 `packages/server` is the first slice of phase 2, built on the "Two browsers edit one model" card with the owner's choices: a Hono server that keeps each model's log and broadcasts it, so two browsers edit one model. It has no login yet. It is run with `pnpm server` (port 8787, or `PORT`).
 
+- **One server gives the page and the API** (decided with the owner 11 Dec 2026). Besides `/api`, the server serves the built web view (`packages/web/dist`, or `SM_SITE`) at its root, if it has been built, so one process on one port is enough: `pnpm start` builds the web view and starts the server, and the page is at `/?model=<name>`. Paths under `/api` never fall through to files. In development the Vite dev server serves the page instead and passes `/api` on to the server.
+
 - **The server knows no domain.** It runs the core, with no catalog or domain package: a model starts with whatever the first client sends, and every action is checked by the core against the types already in the model.
 - **Storage is a file per model**, `<name>.jsonl` with one log entry per line, in `packages/server/data` (git-ignored) or `SM_DATA`. A model is loaded by following its stored log. Snapshots wait until loading gets slow.
 - **Model names** are 1 to 64 lower-case letters, digits and dashes, starting with a letter or digit.

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -243,5 +243,53 @@ describe("storing logs in files", () => {
       history: "undo",
     });
     expect(res.status).toBe(200);
+  });
+});
+
+describe("serving the web view", () => {
+  let dir: string | undefined;
+  afterEach(async () => {
+    if (dir) await rm(dir, { recursive: true, force: true });
+  });
+
+  async function site(): Promise<string> {
+    dir = await mkdtemp(join(tmpdir(), "sm-site-"));
+    await writeFile(
+      join(dir, "index.html"),
+      "<!doctype html><title>page</title>",
+    );
+    await mkdir(join(dir, "assets"));
+    await writeFile(join(dir, "assets", "app.js"), "console.log(1)");
+    return dir;
+  }
+
+  it("serves the page and its files beside the API", async () => {
+    const app = createApp(createHub(memoryStore()), { site: await site() });
+    const page = await app.request("/?model=demo");
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-type")).toContain("text/html");
+    expect(await page.text()).toContain("<title>page</title>");
+    const script = await app.request("/assets/app.js");
+    expect(script.headers.get("content-type")).toContain("javascript");
+
+    await app.request("/api/models/demo/actions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ after: 0, actor: "web-a", ...scene }),
+    });
+    expect((await app.request("/api/models/demo")).status).toBe(200);
+  });
+
+  it("answers an unknown API path with a JSON 404, never a file", async () => {
+    const app = createApp(createHub(memoryStore()), { site: await site() });
+    const res = await app.request("/api/nothing");
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "not found" });
+    expect((await app.request("/missing.js")).status).toBe(404);
+  });
+
+  it("serves no files when it is given no site", async () => {
+    const app = createApp(createHub(memoryStore()));
+    expect((await app.request("/")).status).toBe(404);
   });
 });

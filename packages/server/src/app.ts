@@ -2,6 +2,7 @@
 // and listen for what others send. It knows no catalogs or domains: the first action of
 // a model installs its catalog like any command.
 
+import { serveStatic } from "@hono/node-server/serve-static";
 import { type Command, ParseError, parseCommand } from "@space-model/core";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -44,7 +45,16 @@ function readSubmission(body: unknown): Submission {
   return { after, actor, label, commands: parsed };
 }
 
-export function createApp(hub: Hub): Hono {
+/** What the server serves besides the API. */
+export interface AppOptions {
+  /**
+   * A folder of static files, such as the built web view (`packages/web/dist`), served
+   * at the root so one server gives both the page and the API it talks to.
+   */
+  site?: string;
+}
+
+export function createApp(hub: Hub, options: AppOptions = {}): Hono {
   const app = new Hono();
 
   app.use("/api/models/:name/*", async (c, next) => {
@@ -123,6 +133,12 @@ export function createApp(hub: Hub): Hono {
       stop();
     });
   });
+
+  if (options.site !== undefined) {
+    // Anything not under /api is a file of the site; /api never falls through to it.
+    app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
+    app.use("*", serveStatic({ root: options.site }));
+  }
 
   return app;
 }

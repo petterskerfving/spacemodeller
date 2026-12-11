@@ -32,7 +32,8 @@ pnpm test          # unit tests
 pnpm test:story    # phase 1 exit criterion
 pnpm sm get <model> -o text
 pnpm --filter @space-model/web dev   # the web view (actions come from packages/authoring)
-pnpm server                          # the model server on :8787; then open the web view at /?model=demo
+pnpm server                          # the model server on :8787, for the Vite dev server's /?model=demo
+pnpm start                           # builds the web view; one server on :8787 gives page and API
 pnpm --filter @space-model/web build # static site in packages/web/dist
 ```
 
