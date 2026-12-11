@@ -8,6 +8,12 @@ import type {
   Violation,
 } from "./api.js";
 import { resolveConnect } from "./connect.js";
+import {
+  createLinkViolations,
+  releaseLinks,
+  resolveSetContainer,
+  resolveSetParent,
+} from "./hierarchies.js";
 
 function violation(
   code: string,
@@ -47,12 +53,15 @@ export function resolve(model: Model, command: Command): DispatchResult {
           ),
         );
       }
+      violations.push(...createLinkViolations(model, command));
       if (violations.length > 0) return { ok: false, violations };
 
       const set: Components = {};
       if (command.label !== undefined) set.label = command.label;
       if (command.instanceOf !== undefined) set.instanceOf = command.instanceOf;
       if (command.transform !== undefined) set.transform = command.transform;
+      if (command.container !== undefined) set.container = command.container;
+      if (command.parent !== undefined) set.parent = command.parent;
       return { ok: true, changes: [{ kind: "set", entity: command.id, set }] };
     }
 
@@ -169,6 +178,12 @@ export function resolve(model: Model, command: Command): DispatchResult {
     case "Connect":
       return resolveConnect(model, command);
 
+    case "SetContainer":
+      return resolveSetContainer(model, command);
+
+    case "SetParent":
+      return resolveSetParent(model, command);
+
     case "DeleteEntity": {
       const id = command.entity;
       if (!model.entities.has(id)) {
@@ -179,8 +194,9 @@ export function resolve(model: Model, command: Command): DispatchResult {
           ],
         };
       }
-      // Other entities stop referring to it: their mates with it, and group membership.
-      const changes: Change[] = [];
+      // Other entities stop referring to it: their mates with it, group membership,
+      // containment and transform parenting.
+      const changes: Change[] = releaseLinks(model, id);
       for (const [otherId, other] of model.entities) {
         if (otherId === id) continue;
         const set: Components = {};

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describeCommand } from "../src/describe.js";
 import { run } from "../src/index.js";
 
 const example = fileURLToPath(
@@ -260,5 +261,27 @@ describe("as a program", () => {
     const bad = sm("get", join(dir, "missing.json"));
     expect(bad.status).toBe(1);
     expect(bad.stderr).toMatch(/^error: cannot read/);
+  });
+});
+
+describe("history lines", () => {
+  it("tells a SetParent move from leaving a parent", () => {
+    expect(describeCommand({ type: "SetParent", entity: "set" })).toBe(
+      "SetParent set -> (none)",
+    );
+    expect(
+      describeCommand({
+        type: "SetParent",
+        entity: "set",
+        transform: { position: [5, 0, 0], yaw: 0.5 },
+      }),
+    ).toBe("SetParent set -> (none) at [5, 0, 0] yaw 0.5");
+    expect(
+      describeCommand({
+        type: "SetContainer",
+        entity: "chair",
+        container: "kitchen",
+      }),
+    ).toBe("SetContainer chair -> kitchen");
   });
 });

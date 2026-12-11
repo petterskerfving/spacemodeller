@@ -21,8 +21,6 @@ export const POSITION_TOLERANCE = 1e-4;
 export const ANGLE_TOLERANCE = 1e-6;
 
 export interface Inconsistency {
-  a: ConnectorRef;
-  b: ConnectorRef;
   message: string;
 }
 
@@ -47,7 +45,8 @@ function distance(a: Vec3, b: Vec3): number {
   return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 }
 
-function worldFrame(placement: Frame, local: Frame): Frame {
+/** A frame given relative to `placement`, expressed in the world. */
+export function worldFrame(placement: Frame, local: Frame): Frame {
   return {
     position: add(placement.position, rotateY(local.position, placement.yaw)),
     yaw: placement.yaw + local.yaw,
@@ -73,10 +72,36 @@ function connectorFrame(model: Model, r: ConnectorRef): Frame | undefined {
   return found.ok ? localFrame(found.def, r.at) : undefined;
 }
 
+/** `world` expressed relative to `placement`: the inverse of `worldFrame`. */
+export function relativeFrame(placement: Frame, world: Frame): Frame {
+  return {
+    position: rotateY(
+      [
+        world.position[0] - placement.position[0],
+        world.position[1] - placement.position[1],
+        world.position[2] - placement.position[2],
+      ],
+      -placement.yaw,
+    ),
+    yaw: normalizeYaw(world.yaw - placement.yaw),
+  };
+}
+
+/** How far apart two placements are, or undefined when they agree within tolerance. */
+function disagreement(a: Frame, b: Frame): string | undefined {
+  const gap = distance(a.position, b.position);
+  const turn = Math.abs(normalizeYaw(a.yaw - b.yaw));
+  return gap > POSITION_TOLERANCE || turn > ANGLE_TOLERANCE
+    ? `${gap.toFixed(4)} m and ${turn.toFixed(4)} rad off`
+    : undefined;
+}
+
 /**
- * Walks the mate graph from every anchored entity (one with an explicit transform) and
- * places what it reaches. Mates that reach an already placed entity are loop closures;
- * those that disagree beyond the tolerance are reported. Pure.
+ * Walks the mate graph and transform parent links from every anchored entity (one with an
+ * explicit transform and no parent) and places what it reaches. A child is placed from its
+ * parent by its transform, never the other way round. Mates or parent links that reach an
+ * already placed entity close a loop; those that disagree beyond the tolerance are
+ * reported. Pure.
  */
 export function solve(model: Model): Solution {
   const placements = new Map<EntityId, Frame>();
@@ -84,9 +109,14 @@ export function solve(model: Model): Solution {
   const inconsistencies: Inconsistency[] = [];
   const reported = new Set<string>();
   const queue: EntityId[] = [];
+  const children = new Map<EntityId, EntityId[]>();
 
   for (const entity of model.entities.values()) {
-    const transform = entity.components.transform;
+    const { transform, parent } = entity.components;
+    if (parent !== undefined) {
+      children.set(parent, [...(children.get(parent) ?? []), entity.id]);
+      continue;
+    }
     if (transform) {
       placements.set(entity.id, {
         position: transform.position,
@@ -125,13 +155,9 @@ export function solve(model: Model): Solution {
         continue;
       }
 
-      const gap = distance(existing.position, expected.position);
-      const turn = Math.abs(normalizeYaw(existing.yaw - expected.yaw));
+      const off = disagreement(existing, expected);
       const key = [refLabel(mine), refLabel(theirs)].sort().join(" | ");
-      if (
-        (gap > POSITION_TOLERANCE || turn > ANGLE_TOLERANCE) &&
-        !reported.has(key)
-      ) {
+      if (off && !reported.has(key)) {
         reported.add(key);
         const first = anchors.get(next) as EntityId;
         const second = anchors.get(theirs.entity) as EntityId;
@@ -140,9 +166,29 @@ export function solve(model: Model): Solution {
             ? `Both are placed from ${first}, whose mates form a loop that does not close.`
             : `They are placed from different anchored parts, ${first} and ${second}: check where those are placed.`;
         inconsistencies.push({
-          a: mine,
-          b: theirs,
-          message: `${refLabel(mine)} and ${refLabel(theirs)} do not meet: ${gap.toFixed(4)} m and ${turn.toFixed(4)} rad off. ${where}`,
+          message: `${refLabel(mine)} and ${refLabel(theirs)} do not meet: ${off}. ${where}`,
+        });
+      }
+    }
+
+    for (const child of children.get(next) ?? []) {
+      const local = model.entities.get(child)?.components.transform;
+      if (!local) continue;
+      const expected = worldFrame(placement, {
+        position: local.position,
+        yaw: local.yaw ?? 0,
+      });
+      const existing = placements.get(child);
+      if (!existing) {
+        placements.set(child, { ...expected, yaw: normalizeYaw(expected.yaw) });
+        anchors.set(child, anchors.get(next) as EntityId);
+        queue.push(child);
+        continue;
+      }
+      const off = disagreement(existing, expected);
+      if (off) {
+        inconsistencies.push({
+          message: `${child} is not where its transform relative to its parent ${next} puts it: ${off}. Its mates place it from ${anchors.get(child)}.`,
         });
       }
     }

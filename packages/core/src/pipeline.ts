@@ -8,6 +8,7 @@ import type {
   Violation,
 } from "./api.js";
 import { resolve } from "./commands.js";
+import { descendants } from "./hierarchies.js";
 import { applyChanges } from "./model.js";
 
 export type Registry = ReadonlyMap<string, Behaviour>;
@@ -56,6 +57,11 @@ function isViolation(x: Attached | Violation): x is Violation {
   return "code" in x;
 }
 
+/** The given entities, each followed by everything that moves with it, each once. */
+function withDescendants(model: Model, ...ids: string[]): string[] {
+  return [...new Set(ids.flatMap((id) => [id, ...descendants(model, id)]))];
+}
+
 /** The entities a command is about. A created entity is represented by what it will be. */
 function affectedEntities(model: Model, command: Command): Entity[] {
   const existing = (...ids: string[]) =>
@@ -75,8 +81,22 @@ function affectedEntities(model: Model, command: Command): Entity[] {
       ];
     case "AddToGroup":
       return existing(command.group, command.member);
+    // Parts that move with the ones a command places or moves are affected too, so
+    // behaviours such as no-overlap judge them.
     case "Connect":
-      return existing(command.from.entity, command.to.entity);
+      return existing(
+        ...withDescendants(model, command.from.entity, command.to.entity),
+      );
+    case "SetContainer":
+      return existing(
+        command.entity,
+        ...(command.container === undefined ? [] : [command.container]),
+      );
+    case "SetParent":
+      return existing(
+        ...withDescendants(model, command.entity),
+        ...(command.parent === undefined ? [] : [command.parent]),
+      );
     case "AttachBehaviour":
     case "DetachBehaviour":
     case "DeleteEntity":

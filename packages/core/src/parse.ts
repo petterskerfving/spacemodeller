@@ -224,12 +224,29 @@ export function parseCommand(value: unknown, path = "command"): Command {
   const only = (...keys: string[]) => record(rec, path, ["type", ...keys]);
   switch (rec.type) {
     case "CreateEntity":
-      only("id", "label", "instanceOf", "transform");
+      only("id", "label", "instanceOf", "transform", "container", "parent");
       return {
         type: "CreateEntity",
         id: string(rec.id, `${path}.id`),
         ...maybe("label", optional(rec, "label", path, string)),
         ...maybe("instanceOf", optional(rec, "instanceOf", path, string)),
+        ...maybe("transform", optional(rec, "transform", path, transform)),
+        ...maybe("container", optional(rec, "container", path, string)),
+        ...maybe("parent", optional(rec, "parent", path, string)),
+      };
+    case "SetContainer":
+      only("entity", "container");
+      return {
+        type: "SetContainer",
+        entity: string(rec.entity, `${path}.entity`),
+        ...maybe("container", optional(rec, "container", path, string)),
+      };
+    case "SetParent":
+      only("entity", "parent", "transform");
+      return {
+        type: "SetParent",
+        entity: string(rec.entity, `${path}.entity`),
+        ...maybe("parent", optional(rec, "parent", path, string)),
         ...maybe("transform", optional(rec, "transform", path, transform)),
       };
     case "AddToGroup":
@@ -275,7 +292,7 @@ export function parseCommand(value: unknown, path = "command"): Command {
     default:
       return fail(
         `${path}.type`,
-        "one of CreateEntity, AddToGroup, Connect, InstallCatalog, AttachBehaviour, DetachBehaviour, DeleteEntity",
+        "one of CreateEntity, AddToGroup, SetContainer, SetParent, Connect, InstallCatalog, AttachBehaviour, DetachBehaviour, DeleteEntity",
       );
   }
 }

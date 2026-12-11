@@ -111,9 +111,27 @@ export type Command =
       id: EntityId;
       label?: string;
       instanceOf?: TypeRef;
+      /** Relative to `parent` when one is given, which then requires it. */
       transform?: Transform;
+      /** The entity it is spatially in. */
+      container?: EntityId;
+      /** The entity it moves with. */
+      parent?: EntityId;
     }
   | { type: "AddToGroup"; group: EntityId; member: EntityId }
+  /** Puts an entity in a container, or takes it out of its container when omitted. */
+  | { type: "SetContainer"; entity: EntityId; container?: EntityId }
+  /**
+   * Gives an entity a transform parent, or makes it independent when omitted. `transform`
+   * is its new transform relative to the parent (or the world); without it the entity
+   * keeps its world position.
+   */
+  | {
+      type: "SetParent";
+      entity: EntityId;
+      parent?: EntityId;
+      transform?: Transform;
+    }
   /** `from` is the part being placed; `to` is the side already in place. */
   | { type: "Connect"; from: ConnectorRef; to: ConnectorRef }
   /** Makes a catalog's types and connector kinds available to the model. */
@@ -136,7 +154,12 @@ export interface Violation {
 /** What an entity is follows from its components. */
 export interface Components {
   label?: string;
+  /** Relative to `parent` if there is one, otherwise to the world (an anchored entity). */
   transform?: Transform;
+  /** Spatial containment: the one entity this one is in, such as a space or storey. */
+  container?: EntityId;
+  /** Transform parenting: the one entity this one moves with. */
+  parent?: EntityId;
   /** The type this entity is an instance of. */
   instanceOf?: TypeRef;
   /** Logical membership: the entities in this group. */
@@ -175,6 +198,12 @@ export interface Model {
 export type Change =
   /** Sets components on an entity, creating it if it does not exist. */
   | { kind: "set"; entity: EntityId; set: Readonly<Components> }
+  /** Removes components from an entity. */
+  | {
+      kind: "unset";
+      entity: EntityId;
+      components: readonly (keyof Components)[];
+    }
   /** Removes an entity. */
   | { kind: "removed"; entity: EntityId }
   | { kind: "type-added"; type: CatalogType }
