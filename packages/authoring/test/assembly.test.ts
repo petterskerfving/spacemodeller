@@ -285,3 +285,27 @@ describe("add to assembly", () => {
     ]);
   });
 });
+
+describe("actions work on a fork", () => {
+  it("never change the session they start from, accepted or not", () => {
+    const { session, shelf } = withShelf();
+    const model = session.editor.model;
+    const log = session.editor.log;
+    const local = model.entities.get(shelf)?.components.transform;
+    if (!local) throw new Error("the shelf has no transform");
+    ok(move(session, "unit", { position: [1, 0, 0] }));
+    ok(attach(session, "shelf@1", hole("panel-left", 2, 12)));
+    expect(
+      move(session, shelf, {
+        position: [
+          local.position[0],
+          local.position[1] + PITCH / 2,
+          local.position[2],
+        ],
+        yaw: local.yaw ?? 0,
+      }).ok,
+    ).toBe(false);
+    expect(session.editor.model).toBe(model);
+    expect(session.editor.log).toBe(log);
+  });
+});

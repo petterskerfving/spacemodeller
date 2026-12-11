@@ -238,6 +238,13 @@ export interface Editor {
   readonly model: Model;
   /** Accepted commands only. */
   readonly log: readonly LogEntry[];
+  /**
+   * A new editor that starts from this one's model and log, with the same actor and
+   * behaviours, and goes its own way: what is dispatched to one never reaches the other.
+   * Cheap, since models are replaced, never mutated. For trying commands without
+   * applying them, such as the attempts of an authoring action or a preview.
+   */
+  fork(): Editor;
 }
 
 export declare function worldTransform(
