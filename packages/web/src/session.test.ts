@@ -1,5 +1,9 @@
-import { placement } from "@space-model/authoring";
+import {
+  placement,
+  startSession as startAuthoring,
+} from "@space-model/authoring";
 import { type ConnectorRef, incomplete } from "@space-model/core";
+import { demoShelfCatalog } from "@space-model/storage";
 import { describe, expect, it } from "vitest";
 import { spots } from "./scene.js";
 import {
@@ -7,6 +11,7 @@ import {
   type AttachResult,
   assemblyOf,
   attach,
+  demoSeed,
   nudge,
   type RemoveResult,
   remove,
@@ -101,6 +106,8 @@ describe("moving in the web view", () => {
     const model = s.editor.model;
     expect(rowPitch(model, "shelf-1")).toBe(0.032);
     expect(rowPitch(model, "panel-left")).toBeUndefined();
+    // A pin sits in a hole itself, but moving it alone would pull it from under the shelf.
+    expect(rowPitch(model, "shelf-pin-1")).toBeUndefined();
     expect(assemblyOf(model, "shelf-1")).toBe("unit");
     expect(assemblyOf(model, "shelf-pin-1")).toBe("unit");
     expect(assemblyOf(model, "unit")).toBeUndefined();
@@ -132,5 +139,30 @@ describe("moving in the web view", () => {
     expect(after[0]).toBeCloseTo((before[0] ?? 0) + 0.1, 9);
     expect(after[1]).toBeCloseTo(before[1] ?? 0, 9);
     expect(incomplete(moved.editor.model)).toEqual([]);
+  });
+
+  it("moves along the world's axes when the unit's parent is turned", () => {
+    // The bookcase in a room turned a quarter: the unit's own x points along the world's z.
+    const s = startAuthoring(
+      demoShelfCatalog,
+      [
+        {
+          type: "CreateEntity",
+          id: "room",
+          transform: { position: [0, 0, 0], yaw: Math.PI / 2 },
+        },
+        ...demoSeed.map((c) =>
+          c.type === "CreateEntity" && c.id === "unit"
+            ? { ...c, parent: "room" }
+            : c,
+        ),
+      ],
+      { actor: "test", group: "unit" },
+    );
+    const before = placement(s.editor.model, "unit")?.position ?? [];
+    const moved = ok(nudge(s, "unit", [0.1, 0, 0]));
+    const after = placement(moved.editor.model, "unit")?.position ?? [];
+    expect(after[0]).toBeCloseTo((before[0] ?? 0) + 0.1, 9);
+    expect(after[2]).toBeCloseTo(before[2] ?? 0, 9);
   });
 });

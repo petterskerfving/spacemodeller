@@ -90,6 +90,18 @@ export function App() {
   // key, whose presses can come faster than renders, moves from where the last one left.
   const latest = useRef(session);
   latest.current = session;
+  /** Makes `next` the session, at once for the next key press and for the next render. */
+  const commit = useCallback((next: typeof session) => {
+    latest.current = next;
+    setSession(next);
+  }, []);
+  // A held arrow key: the session before it and how far it has moved so far, so the whole
+  // hold is one step, worked out from where it began.
+  const hold = useRef<
+    { entity: string; base: typeof session; total: Vec3 } | undefined
+  >(undefined);
+  // The selection before the clicks of a double-click, which re-select the clicked part.
+  const beforeClicks = useRef<string | undefined>(undefined);
   const types = session.catalog.types;
   const colourOf = useCallback(
     (type: TypeRef) =>
@@ -155,10 +167,11 @@ export function App() {
   const pick = useCallback(
     (spot: Spot) => {
       if (!selected) return;
+      const base = latest.current;
       const result =
-        preview && hovered?.key === spot.key
+        preview && hovered?.key === spot.key && base === session
           ? preview
-          : attach(session, selected, spot.ref);
+          : attach(base, selected, spot.ref);
       if (!result.ok) {
         setStatus({
           tone: "error",
@@ -166,7 +179,8 @@ export function App() {
         });
         return;
       }
-      setSession(result.session);
+      commit(result.session);
+      hold.current = undefined;
       setHovered(undefined);
       setHighlight(result.step.entity);
       setStatus({
@@ -174,22 +188,25 @@ export function App() {
         text: `Attached ${result.step.entity} with ${result.mates} connection${result.mates === 1 ? "" : "s"}${bringing(result.step.created.length - 1)} (${result.step.commands.length} commands).`,
       });
     },
-    [selected, preview, hovered, session],
+    [selected, preview, hovered, session, commit],
   );
 
   const undoLast = useCallback(() => {
-    const last = session.steps.at(-1);
+    const current = latest.current;
+    const last = current.steps.at(-1);
     if (!last) return;
-    setSession(undo(session));
+    commit(undo(current));
+    hold.current = undefined;
     setHovered(undefined);
     setHighlight(undefined);
     setChosen(undefined);
     setStatus({ tone: "info", text: `Undid: ${last.label}.` });
-  }, [session]);
+  }, [commit]);
 
   const choose = useCallback(
     (entity: string | undefined) => {
       setChosen(entity);
+      hold.current = undefined;
       if (entity === undefined) return;
       const e = model.entities.get(entity);
       const type = e?.components.instanceOf;
@@ -215,24 +232,38 @@ export function App() {
 
   // Double-click: the assembly the part belongs to, or the next one up if that is already
   // chosen, so nested assemblies (frames in a wardrobe) can be reached.
+  // The clicks of a double-click have already selected the part, so it steps up from the
+  // selection before them.
   const chooseAssembly = useCallback(
     (entity: string) => {
+      const before = beforeClicks.current;
       const from =
-        chosen !== undefined &&
-        model.entities.has(chosen) &&
-        subtree(model, chosen).has(entity)
-          ? chosen
+        before !== undefined &&
+        model.entities.has(before) &&
+        subtree(model, before).has(entity)
+          ? before
           : entity;
-      const assembly = assemblyOf(model, from);
+      const assembly =
+        assemblyOf(model, from) ?? (from !== entity ? from : undefined);
       if (assembly !== undefined) choose(assembly);
     },
-    [model, chosen, choose],
+    [model, choose],
+  );
+
+  // A first click remembers what was selected, for a double-click that may follow.
+  const clickPart = useCallback(
+    (entity: string | undefined, clicks = 1) => {
+      if (clicks > 1) return;
+      beforeClicks.current = chosen;
+      choose(entity);
+    },
+    [chosen, choose],
   );
 
   // Arrow keys move the chosen part one hole row up or down, or the chosen assembly along
   // the floor, through the authoring move: pins follow, or nothing changes.
   const moveChosen = useCallback(
-    (key: string, fine: boolean) => {
+    (key: string, fine: boolean, repeat: boolean) => {
       if (!chosen) return;
       const current = latest.current;
       const model = current.editor.model;
@@ -249,7 +280,7 @@ export function App() {
         if (pitch === undefined) {
           setStatus({
             tone: "info",
-            text: `${chosen} hangs on no hole rows. Double-click it to select its unit, and move that.`,
+            text: `${chosen} is not moved with the arrow keys. Double-click it to select its unit, and move that.`,
           });
           return;
         }
@@ -261,9 +292,20 @@ export function App() {
           return;
         }
         by = [0, key === "ArrowUp" ? pitch : -pitch, 0];
-        how = `one hole row ${key === "ArrowUp" ? "up" : "down"}`;
+        how = "";
       }
-      const result = nudge(current, chosen, by);
+      // A held key keeps adding to one move from where the hold began; a new press starts
+      // a new step.
+      const held =
+        repeat && hold.current?.entity === chosen ? hold.current : undefined;
+      const base = held?.base ?? current;
+      const before = held?.total ?? [0, 0, 0];
+      const total: Vec3 = [
+        before[0] + by[0],
+        before[1] + by[1],
+        before[2] + by[2],
+      ];
+      const result = nudge(base, chosen, total);
       if (!result.ok) {
         setStatus({
           tone: "error",
@@ -271,9 +313,16 @@ export function App() {
         });
         return;
       }
-      latest.current = result.session;
-      setSession(result.session);
+      hold.current = { entity: chosen, base, total };
+      commit(result.session);
       setHighlight(undefined);
+      if (how === "") {
+        const pitch = Math.abs(by[1]);
+        const rows = Math.round(Math.abs(total[1]) / pitch);
+        how = `${rows} hole row${rows === 1 ? "" : "s"} ${total[1] > 0 ? "up" : "down"}`;
+      } else {
+        how = `${Math.round(Math.hypot(total[0], total[2]) * 100)} cm`;
+      }
       const followed =
         [...subtree(result.session.editor.model, chosen)].length - 1;
       setStatus({
@@ -281,7 +330,7 @@ export function App() {
         text: `Moved ${e?.components.label ?? chosen} ${how}${followed > 0 ? `, with the ${followed} part${followed === 1 ? "" : "s"} under it` : ""} (${result.step.commands.length} command${result.step.commands.length === 1 ? "" : "s"}).`,
       });
     },
-    [chosen],
+    [chosen, commit],
   );
 
   const deleteChosen = useCallback(() => {
@@ -293,7 +342,7 @@ export function App() {
       });
       return;
     }
-    const result = remove(session, chosen);
+    const result = remove(latest.current, chosen);
     if (!result.ok) {
       setStatus({
         tone: "error",
@@ -301,14 +350,15 @@ export function App() {
       });
       return;
     }
-    setSession(result.session);
+    commit(result.session);
+    hold.current = undefined;
     setChosen(undefined);
     setHighlight(undefined);
     setStatus({
       tone: "ok",
       text: `${result.step.label}. Anything else that rested on it stays; see Incomplete.`,
     });
-  }, [chosen, session, model]);
+  }, [chosen, model, commit]);
 
   // The pointer cursor follows the app's idea of the hovered spot, so it resets on undo.
   useEffect(() => {
@@ -327,7 +377,7 @@ export function App() {
         undoLast();
       } else if (e.key.startsWith("Arrow") && chosen && !selected) {
         e.preventDefault();
-        moveChosen(e.key, e.shiftKey);
+        moveChosen(e.key, e.shiftKey, e.repeat);
       } else if (e.key === "Backspace" || e.key === "Delete") {
         e.preventDefault();
         deleteChosen();
@@ -407,7 +457,7 @@ export function App() {
           onHover={setHovered}
           onPick={pick}
           selected={outlined}
-          onSelect={selected ? undefined : choose}
+          onSelect={selected ? undefined : clickPart}
           onSelectAssembly={selected ? undefined : chooseAssembly}
           camera={camera}
         />

@@ -20,8 +20,11 @@ interface Props {
   onPick: (spot: Spot) => void;
   /** The selected parts, drawn outlined: one part, or an assembly with all under it. */
   selected: ReadonlySet<string>;
-  /** When given, clicking a part selects it, and clicking empty space clears it. */
-  onSelect: ((entity: string | undefined) => void) | undefined;
+  /**
+   * When given, clicking a part selects it, and clicking empty space clears it. `clicks`
+   * counts the clicks in a row, so the second click of a double-click can be told apart.
+   */
+  onSelect: ((entity: string | undefined, clicks?: number) => void) | undefined;
   /** When given, double-clicking a part selects the assembly it belongs to. */
   onSelectAssembly: ((entity: string) => void) | undefined;
   /** Set to the scene's camera, so arrow keys can move things the way the view faces. */
@@ -81,7 +84,7 @@ function Part({
   selected?: boolean;
   /** A part that offers spots itself hides other parts' spots behind it from the pointer. */
   blocking?: boolean;
-  onSelect?: ((entity: string) => void) | undefined;
+  onSelect?: ((entity: string, clicks?: number) => void) | undefined;
   onSelectAssembly?: ((entity: string) => void) | undefined;
 }) {
   const [x, y, z] = part.size;
@@ -91,7 +94,7 @@ function Part({
         userData: blocking ? { surface: part.id } : {},
         onClick: (e: ThreeEvent<MouseEvent>) => {
           e.stopPropagation();
-          if (e.delta <= CLICK_SLOP) onSelect(part.id);
+          if (e.delta <= CLICK_SLOP) onSelect(part.id, e.nativeEvent.detail);
         },
         onDoubleClick: (e: ThreeEvent<MouseEvent>) => {
           e.stopPropagation();

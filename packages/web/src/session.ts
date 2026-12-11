@@ -9,6 +9,7 @@ import {
   kindsMatingWith,
   move,
   openConnectors,
+  placement,
   type Session,
   startSession,
   supportedAttachments,
@@ -187,12 +188,15 @@ export function assemblyOf(
 
 /**
  * How far one press of an arrow key moves a part up or down: the row pitch of the hole
- * lattice its supporting parts sit in, so a shelf goes one hole row at a time. Undefined
- * for a part that hangs on no lattice, such as a side panel.
+ * lattice its supporting parts sit in, so a shelf goes one hole row at a time. Only the
+ * parts under it count, not its own connectors: a pin sits in a hole itself, but moving
+ * it alone would pull it from under its shelf. Undefined for a part with no supporting
+ * parts on a lattice, such as a side panel or a pin.
  */
 export function rowPitch(model: Model, entity: EntityId): number | undefined {
   const moving = subtree(model, entity);
   for (const id of moving) {
+    if (id === entity) continue;
     for (const { other } of model.entities.get(id)?.components.mates ?? []) {
       if (other.at === undefined || moving.has(other.entity)) continue;
       const type = model.entities.get(other.entity)?.components.instanceOf;
@@ -207,10 +211,18 @@ export function rowPitch(model: Model, entity: EntityId): number | undefined {
   return undefined;
 }
 
+/** Turns `v` by `yaw` about the vertical axis, as the core turns a part's frame. */
+function turn(v: Vec3, yaw: number): Vec3 {
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  return [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c];
+}
+
 /**
- * Moves `entity` by `by` (metres, in its parent's frame) with the authoring move: what
- * moves is taken off what stays, and its pins are plugged in where they land, or nothing
- * changes. One undo step.
+ * Moves `entity` by `by` (metres, in the world) with the authoring move: what moves is
+ * taken off what stays, and its pins are plugged in where they land, or nothing changes.
+ * The offset is turned into the frame of the entity's parent, since its transform is
+ * relative to that. One undo step.
  */
 export function nudge(
   session: Session,
@@ -230,10 +242,15 @@ export function nudge(
       ],
     };
   }
+  const model = session.editor.model;
+  const parent = model.entities.get(entity)?.components.parent;
+  const parentYaw =
+    parent === undefined ? 0 : (placement(model, parent)?.yaw ?? 0);
+  const local = turn(by, -parentYaw);
   const position: Vec3 = [
-    t.position[0] + by[0],
-    t.position[1] + by[1],
-    t.position[2] + by[2],
+    t.position[0] + local[0],
+    t.position[1] + local[1],
+    t.position[2] + local[2],
   ];
   return move(
     session,
