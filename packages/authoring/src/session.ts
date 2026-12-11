@@ -12,9 +12,11 @@ import {
   type Editor,
   type EntityId,
   type Model,
+  type Transform,
   type TypeRef,
   type Violation,
 } from "@space-model/core";
+import { addToAssemblyOn, type Commands, moveOn } from "./assembly.js";
 import {
   attachingConnectors,
   compatibleKinds,
@@ -22,6 +24,7 @@ import {
   distance,
   isMated,
   openConnectors,
+  placement,
   requiredConnectors,
   supportedAttachments,
   supportsFor,
@@ -382,6 +385,13 @@ export function attach(
         send(attempt, [{ type: "AddToGroup", group, member }]);
       }
     }
+    if (id !== undefined) {
+      const parented = parentParts(attempt, group);
+      if (!parented.ok) {
+        if (!failed || parented.progress > failed.progress) failed = parented;
+        continue;
+      }
+    }
     if (
       !best ||
       matesOf(attempt.editor, id ?? "") >
@@ -421,6 +431,35 @@ export function attach(
     step,
     mates: matesOf(best.editor, id),
   };
+}
+
+/**
+ * The parent links of an attached part (see the spec, "Assemblies"): the part moves with
+ * the session's group, if that is placed, and the supporting parts made with it move with
+ * the part. Parts that were already there keep their parent, so a beam laid across two
+ * posts of a frame does not take the posts over. Each keeps where it is.
+ */
+function parentParts(attempt: Attempt, group: EntityId | undefined): Tried {
+  const [id, ...made] = attempt.created;
+  if (id === undefined) return { ok: true, attempt };
+  const model = () => attempt.editor.model;
+  const commands: Command[] = [];
+  if (
+    group !== undefined &&
+    model().entities.get(id)?.components.parent === undefined &&
+    placement(model(), group)
+  ) {
+    commands.push({ type: "SetParent", entity: id, parent: group });
+  }
+  const sent = send(attempt, commands);
+  if (!sent.ok) return sent;
+  for (const support of made) {
+    const moved = send(attempt, [
+      { type: "SetParent", entity: support, parent: id },
+    ]);
+    if (!moved.ok) return moved;
+  }
+  return { ok: true, attempt };
 }
 
 function withSupports(count: number): string {
@@ -509,4 +548,63 @@ export function remove(session: Session, entity: EntityId): RemoveResult {
     session: { ...session, steps: [...session.steps, step], editor },
     step,
   };
+}
+
+export type ActionResult =
+  | { ok: true; session: Session; step: Step }
+  | { ok: false; violations: readonly Violation[] };
+
+/** Records an action tried on a fresh editor as the session's next step. */
+function asStep(
+  session: Session,
+  editor: Editor,
+  result: Commands,
+  label: string,
+  entity: EntityId,
+): ActionResult {
+  if (!result.ok) return result;
+  const step: Step = {
+    seq: session.steps.length + 1,
+    label,
+    entity,
+    created: [],
+    commands: result.commands,
+  };
+  return {
+    ok: true,
+    session: { ...session, steps: [...session.steps, step], editor },
+    step,
+  };
+}
+
+/** Puts `member` in the assembly `group`, as one step (see `addToAssemblyOn`). */
+export function addToAssembly(
+  session: Session,
+  group: EntityId,
+  member: EntityId,
+): ActionResult {
+  const editor = replay(session, session.steps);
+  return asStep(
+    session,
+    editor,
+    addToAssemblyOn(editor, group, member),
+    `Add ${member} to ${group}`,
+    member,
+  );
+}
+
+/** Moves `entity` with everything under it, as one step (see `moveOn`). */
+export function move(
+  session: Session,
+  entity: EntityId,
+  transform: Transform,
+): ActionResult {
+  const editor = replay(session, session.steps);
+  return asStep(
+    session,
+    editor,
+    moveOn(editor, entity, transform),
+    `Move ${entity}`,
+    entity,
+  );
 }

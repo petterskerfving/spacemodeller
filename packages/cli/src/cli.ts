@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { supportingParts } from "@space-model/authoring";
+import { moveOn, supportingParts } from "@space-model/authoring";
 import {
   billOfMaterials,
   type Command,
@@ -32,7 +32,8 @@ Commands:
   get <model> [entity] [-o text|bom]  Describe a model, or one entity and what is in it
   history <model>                     List the commands applied, in order
   move <model> <entity> --to x,y,z [--yaw r]
-                                      Move an entity (relative to its parent, if any)
+                                      Move an entity and what is in it (relative to its
+                                      parent, if any); pins are plugged in where they land
   disconnect <model> <a> <b>          Remove the mate between two connectors,
                                       each written entity/connector[@column,row]
   delete <model> <entity>             Delete an entity and the parts that support it
@@ -234,12 +235,20 @@ function move(args: Args, io: Io): void {
     args.yaw === undefined
       ? (editor.model.entities.get(entity)?.components.transform?.yaw ?? 0)
       : number(args.yaw, "--yaw");
-  const command: Command = {
-    type: "MoveEntity",
+  // The authoring move: what moves is taken off what stays, and pins are plugged in
+  // where they land. It is worked out on a scratch copy, then committed.
+  const scratch = load(path).editor;
+  const moved = moveOn(
+    scratch,
     entity,
-    transform: yaw === 0 ? { position } : { position, yaw },
-  };
-  commit(path, file, editor, [command], "move");
+    yaw === 0 ? { position } : { position, yaw },
+  );
+  if (!moved.ok) {
+    throw new CliError(
+      `${moved.violations.map((v) => `move ${entity}: ${v.code}: ${v.message}`).join("\n")}\nNothing was written to ${path}.`,
+    );
+  }
+  commit(path, file, editor, moved.commands, "move");
   io.out(`Moved ${entity} to [${position.join(", ")}] in ${path}.`);
 }
 
