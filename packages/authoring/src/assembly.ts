@@ -1,4 +1,4 @@
-// Assemblies (see the spec, "Assemblies"): a group that is also the parent of its parts,
+// Assemblies (see the spec, "Assemblies"): a group that is an ancestor of all its members,
 // and moving an entity with everything under it, re-plugging what must stay plugged in.
 
 import type {
