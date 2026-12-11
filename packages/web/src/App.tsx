@@ -3,15 +3,21 @@ import {
   type Gap,
   incomplete,
   type TypeRef,
+  type Vec3,
 } from "@space-model/core";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type Camera, Vector3 } from "three";
 import { parts, type Spot, spots } from "./scene.js";
 import {
   type AttachResult,
+  assemblyOf,
   attach,
+  nudge,
   remove,
+  rowPitch,
   snugSpots,
   startDemoSession,
+  subtree,
   UNIT,
   undo,
 } from "./session.js";
@@ -30,6 +36,35 @@ function bringing(count: number): string {
   return `, bringing ${count} supporting part${count === 1 ? "" : "s"}`;
 }
 
+/** How far one press of an arrow key moves an assembly along the floor; Shift for less. */
+const FLOOR_STEP = 0.1;
+const FINE_STEP = 0.01;
+
+/**
+ * The floor axis closest to where the view faces for an arrow key: right/left along the
+ * screen's right, up/down away from and towards the viewer. Snapped to x or z, so an
+ * assembly moves square to the room whatever the camera angle.
+ */
+function floorDirection(camera: Camera | undefined, key: string): Vec3 {
+  const forward = new Vector3(0, 0, -1);
+  if (camera) camera.getWorldDirection(forward);
+  forward.y = 0;
+  if (forward.lengthSq() === 0) forward.set(0, 0, -1);
+  forward.normalize();
+  const right = new Vector3().crossVectors(forward, new Vector3(0, 1, 0));
+  const v =
+    key === "ArrowUp"
+      ? forward
+      : key === "ArrowDown"
+        ? forward.clone().negate()
+        : key === "ArrowRight"
+          ? right
+          : right.clone().negate();
+  return Math.abs(v.x) >= Math.abs(v.z)
+    ? [Math.sign(v.x), 0, 0]
+    : [0, 0, Math.sign(v.z)];
+}
+
 function describeGap(gap: Gap): string {
   return gap.kind === "unplaced"
     ? `${gap.entity} is not placed`
@@ -45,10 +80,16 @@ export function App() {
     text: "Pick a part on the left. The places it fits light up.",
   });
   const [highlight, setHighlight] = useState<string | undefined>();
-  // A part chosen in the scene, to delete. Only while no palette part is picked.
+  // A part or assembly chosen in the scene, to move or delete. Only while no palette part
+  // is picked.
   const [chosen, setChosen] = useState<string | undefined>();
+  const camera = useRef<Camera | undefined>(undefined);
 
   const model = session.editor.model;
+  // The newest session, also between a move and the render it causes, so a held arrow
+  // key, whose presses can come faster than renders, moves from where the last one left.
+  const latest = useRef(session);
+  latest.current = session;
   const types = session.catalog.types;
   const colourOf = useCallback(
     (type: TypeRef) =>
@@ -62,6 +103,14 @@ export function App() {
   );
 
   const drawn = useMemo(() => parts(model), [model]);
+  // The chosen part or assembly with everything that moves with it, drawn outlined.
+  const outlined = useMemo(
+    () =>
+      chosen && model.entities.has(chosen)
+        ? subtree(model, chosen)
+        : new Set<string>(),
+    [model, chosen],
+  );
   const spotsByType = useMemo(
     () => new Map(types.map((t) => [t.id, spots(model, t.id)] as const)),
     [model, types],
@@ -142,17 +191,108 @@ export function App() {
     (entity: string | undefined) => {
       setChosen(entity);
       if (entity === undefined) return;
-      const type = model.entities.get(entity)?.components.instanceOf;
+      const e = model.entities.get(entity);
+      const type = e?.components.instanceOf;
+      if (e?.components.members !== undefined) {
+        setStatus({
+          tone: "info",
+          text: `Selected ${e.components.label ?? entity} (${entity}) and all its parts. Arrow keys move it ${FLOOR_STEP * 100} cm along the floor, Shift ${FINE_STEP * 100} cm; Esc lets go.`,
+        });
+        return;
+      }
+      const pitch = rowPitch(model, entity);
+      const moves =
+        pitch === undefined
+          ? ""
+          : ` ↑/↓ moves it one hole row (${Math.round(pitch * 1000)} mm).`;
       setStatus({
         tone: "info",
-        text: `Selected ${entity}${type ? ` (${labelOf(type)})` : ""}. Backspace deletes it; Esc lets go.`,
+        text: `Selected ${entity}${type ? ` (${labelOf(type)})` : ""}.${moves} Backspace deletes it; double-click selects its unit; Esc lets go.`,
       });
     },
     [model, labelOf],
   );
 
+  // Double-click: the assembly the part belongs to, or the next one up if that is already
+  // chosen, so nested assemblies (frames in a wardrobe) can be reached.
+  const chooseAssembly = useCallback(
+    (entity: string) => {
+      const from =
+        chosen !== undefined &&
+        model.entities.has(chosen) &&
+        subtree(model, chosen).has(entity)
+          ? chosen
+          : entity;
+      const assembly = assemblyOf(model, from);
+      if (assembly !== undefined) choose(assembly);
+    },
+    [model, chosen, choose],
+  );
+
+  // Arrow keys move the chosen part one hole row up or down, or the chosen assembly along
+  // the floor, through the authoring move: pins follow, or nothing changes.
+  const moveChosen = useCallback(
+    (key: string, fine: boolean) => {
+      if (!chosen) return;
+      const current = latest.current;
+      const model = current.editor.model;
+      const e = model.entities.get(chosen);
+      let by: Vec3;
+      let how: string;
+      if (e?.components.members !== undefined) {
+        const step = fine ? FINE_STEP : FLOOR_STEP;
+        const d = floorDirection(camera.current, key);
+        by = [d[0] * step, 0, d[2] * step];
+        how = `${Math.round(step * 100)} cm`;
+      } else {
+        const pitch = rowPitch(model, chosen);
+        if (pitch === undefined) {
+          setStatus({
+            tone: "info",
+            text: `${chosen} hangs on no hole rows. Double-click it to select its unit, and move that.`,
+          });
+          return;
+        }
+        if (key !== "ArrowUp" && key !== "ArrowDown") {
+          setStatus({
+            tone: "info",
+            text: `${chosen} moves up and down along the holes. Double-click it to select its unit, and move that.`,
+          });
+          return;
+        }
+        by = [0, key === "ArrowUp" ? pitch : -pitch, 0];
+        how = `one hole row ${key === "ArrowUp" ? "up" : "down"}`;
+      }
+      const result = nudge(current, chosen, by);
+      if (!result.ok) {
+        setStatus({
+          tone: "error",
+          text: `Won't move: ${result.violations[0]?.message ?? ""}`,
+        });
+        return;
+      }
+      latest.current = result.session;
+      setSession(result.session);
+      setHighlight(undefined);
+      const followed =
+        [...subtree(result.session.editor.model, chosen)].length - 1;
+      setStatus({
+        tone: "ok",
+        text: `Moved ${e?.components.label ?? chosen} ${how}${followed > 0 ? `, with the ${followed} part${followed === 1 ? "" : "s"} under it` : ""} (${result.step.commands.length} command${result.step.commands.length === 1 ? "" : "s"}).`,
+      });
+    },
+    [chosen],
+  );
+
   const deleteChosen = useCallback(() => {
     if (!chosen) return;
+    if (model.entities.get(chosen)?.components.members !== undefined) {
+      setStatus({
+        tone: "info",
+        text: "Deleting a whole unit is not offered here; select a part to delete it.",
+      });
+      return;
+    }
     const result = remove(session, chosen);
     if (!result.ok) {
       setStatus({
@@ -168,7 +308,7 @@ export function App() {
       tone: "ok",
       text: `${result.step.label}. Anything else that rested on it stays; see Incomplete.`,
     });
-  }, [chosen, session]);
+  }, [chosen, session, model]);
 
   // The pointer cursor follows the app's idea of the hovered spot, so it resets on undo.
   useEffect(() => {
@@ -185,6 +325,9 @@ export function App() {
       ) {
         e.preventDefault();
         undoLast();
+      } else if (e.key.startsWith("Arrow") && chosen && !selected) {
+        e.preventDefault();
+        moveChosen(e.key, e.shiftKey);
       } else if (e.key === "Backspace" || e.key === "Delete") {
         e.preventDefault();
         deleteChosen();
@@ -197,7 +340,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undoLast, deleteChosen]);
+  }, [undoLast, deleteChosen, moveChosen, chosen, selected]);
 
   return (
     <div className="app">
@@ -245,8 +388,9 @@ export function App() {
         </ul>
         <p className="muted small">
           Orange spots also complete something already there. With no part
-          picked, click a part in the scene and press Backspace to delete it.
-          Drag to orbit, scroll to zoom. Esc puts the part down, ⌘Z / Ctrl+Z
+          picked, click a part in the scene: ↑/↓ moves a shelf a hole row,
+          Backspace deletes it. Double-click selects the whole unit; arrow keys
+          move it. Drag to orbit, scroll to zoom. Esc lets go, ⌘Z / Ctrl+Z
           undoes.
         </p>
       </aside>
@@ -262,8 +406,10 @@ export function App() {
           highlight={highlight}
           onHover={setHovered}
           onPick={pick}
-          selected={chosen}
+          selected={outlined}
           onSelect={selected ? undefined : choose}
+          onSelectAssembly={selected ? undefined : chooseAssembly}
+          camera={camera}
         />
         <div className={`status ${shownStatus.tone}`}>{shownStatus.text}</div>
       </main>

@@ -1,7 +1,8 @@
 import { Edges, Grid, OrbitControls } from "@react-three/drei";
-import { Canvas, type ThreeEvent } from "@react-three/fiber";
+import { Canvas, type ThreeEvent, useThree } from "@react-three/fiber";
 import type { TypeRef } from "@space-model/core";
-import { useRef } from "react";
+import { type MutableRefObject, useEffect, useRef } from "react";
+import type { Camera } from "three";
 import type { PartView, Spot } from "./scene.js";
 
 interface Props {
@@ -17,10 +18,23 @@ interface Props {
   highlight: string | undefined;
   onHover: (spot: Spot | undefined) => void;
   onPick: (spot: Spot) => void;
-  /** The selected part, drawn outlined. */
-  selected: string | undefined;
+  /** The selected parts, drawn outlined: one part, or an assembly with all under it. */
+  selected: ReadonlySet<string>;
   /** When given, clicking a part selects it, and clicking empty space clears it. */
   onSelect: ((entity: string | undefined) => void) | undefined;
+  /** When given, double-clicking a part selects the assembly it belongs to. */
+  onSelectAssembly: ((entity: string) => void) | undefined;
+  /** Set to the scene's camera, so arrow keys can move things the way the view faces. */
+  camera: MutableRefObject<Camera | undefined>;
+}
+
+/** Hands the scene's camera to the app. */
+function CameraRef({ to }: { to: MutableRefObject<Camera | undefined> }) {
+  const camera = useThree((state) => state.camera);
+  useEffect(() => {
+    to.current = camera;
+  }, [camera, to]);
+  return null;
 }
 
 /** Pixels the pointer may move between press and release for a click to count. */
@@ -58,6 +72,7 @@ function Part({
   selected = false,
   blocking = false,
   onSelect,
+  onSelectAssembly,
 }: {
   part: PartView;
   colour: string;
@@ -67,6 +82,7 @@ function Part({
   /** A part that offers spots itself hides other parts' spots behind it from the pointer. */
   blocking?: boolean;
   onSelect?: ((entity: string) => void) | undefined;
+  onSelectAssembly?: ((entity: string) => void) | undefined;
 }) {
   const [x, y, z] = part.size;
   // Pointer handling, shared by the box and, for tiny parts, the marker.
@@ -76,6 +92,10 @@ function Part({
         onClick: (e: ThreeEvent<MouseEvent>) => {
           e.stopPropagation();
           if (e.delta <= CLICK_SLOP) onSelect(part.id);
+        },
+        onDoubleClick: (e: ThreeEvent<MouseEvent>) => {
+          e.stopPropagation();
+          if (e.delta <= CLICK_SLOP) onSelectAssembly?.(part.id);
         },
       }
     : blocking
@@ -190,6 +210,7 @@ export function Viewport(props: Props) {
           props.onSelect?.(undefined);
       }}
     >
+      <CameraRef to={props.camera} />
       <color attach="background" args={["#f4f4f2"]} />
       <ambientLight intensity={0.7} />
       <directionalLight position={[2, 3, 2]} intensity={1.6} />
@@ -210,9 +231,10 @@ export function Viewport(props: Props) {
           part={p}
           colour={props.colourOf(p.type)}
           lit={p.id === props.highlight}
-          selected={p.id === props.selected}
+          selected={props.selected.has(p.id)}
           blocking={surfaces.has(p.id)}
           onSelect={props.onSelect}
+          onSelectAssembly={props.onSelectAssembly}
         />
       ))}
       {props.ghosts.map((p) => (

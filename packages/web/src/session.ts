@@ -2,20 +2,29 @@
 // fits. How an action becomes commands lives in @space-model/authoring.
 
 import {
+  type ActionResult,
   type AttachResult,
   attach,
   distance,
   kindsMatingWith,
+  move,
   openConnectors,
   type Session,
   startSession,
   supportedAttachments,
 } from "@space-model/authoring";
-import type { Command, TypeRef } from "@space-model/core";
+import type {
+  Command,
+  EntityId,
+  Model,
+  TypeRef,
+  Vec3,
+} from "@space-model/core";
 import { demoShelfCatalog } from "@space-model/storage";
 import type { Spot } from "./scene.js";
 
 export {
+  type ActionResult,
   type AttachResult,
   attach,
   type RemoveResult,
@@ -139,4 +148,96 @@ export function snugSpots(
     if (completes(attach(session, type, spot.ref), spot.ref)) out.add(spot.key);
   }
   return out;
+}
+
+/** The entity and everything under it in the parent tree. */
+export function subtree(model: Model, root: EntityId): Set<EntityId> {
+  const out = new Set([root]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [id, e] of model.entities) {
+      const parent = e.components.parent;
+      if (parent !== undefined && out.has(parent) && !out.has(id)) {
+        out.add(id);
+        grew = true;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The assembly `entity` belongs to: its nearest ancestor in the parent tree that is a
+ * group (see the spec, "Assemblies"). A shelf's is the unit; so is a pin's, through its
+ * shelf. Undefined for an entity at the top.
+ */
+export function assemblyOf(
+  model: Model,
+  entity: EntityId,
+): EntityId | undefined {
+  let at = model.entities.get(entity)?.components.parent;
+  while (at !== undefined) {
+    const e = model.entities.get(at);
+    if (e?.components.members !== undefined) return at;
+    at = e?.components.parent;
+  }
+  return undefined;
+}
+
+/**
+ * How far one press of an arrow key moves a part up or down: the row pitch of the hole
+ * lattice its supporting parts sit in, so a shelf goes one hole row at a time. Undefined
+ * for a part that hangs on no lattice, such as a side panel.
+ */
+export function rowPitch(model: Model, entity: EntityId): number | undefined {
+  const moving = subtree(model, entity);
+  for (const id of moving) {
+    for (const { other } of model.entities.get(id)?.components.mates ?? []) {
+      if (other.at === undefined || moving.has(other.entity)) continue;
+      const type = model.entities.get(other.entity)?.components.instanceOf;
+      const def = type
+        ? model.types
+            .get(type)
+            ?.connectors?.find((c) => c.name === other.connector)
+        : undefined;
+      if (def?.grid) return def.grid.pitch;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Moves `entity` by `by` (metres, in its parent's frame) with the authoring move: what
+ * moves is taken off what stays, and its pins are plugged in where they land, or nothing
+ * changes. One undo step.
+ */
+export function nudge(
+  session: Session,
+  entity: EntityId,
+  by: Vec3,
+): ActionResult {
+  const t = session.editor.model.entities.get(entity)?.components.transform;
+  if (!t) {
+    return {
+      ok: false,
+      violations: [
+        {
+          code: "no-transform",
+          message: `${entity} has no position of its own to move from`,
+          entity,
+        },
+      ],
+    };
+  }
+  const position: Vec3 = [
+    t.position[0] + by[0],
+    t.position[1] + by[1],
+    t.position[2] + by[2],
+  ];
+  return move(
+    session,
+    entity,
+    t.yaw === undefined ? { position } : { position, yaw: t.yaw },
+  );
 }
