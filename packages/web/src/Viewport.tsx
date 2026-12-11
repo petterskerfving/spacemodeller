@@ -1,8 +1,8 @@
 import { Edges, Grid, OrbitControls } from "@react-three/drei";
 import { Canvas, type ThreeEvent, useThree } from "@react-three/fiber";
-import type { TypeRef } from "@space-model/core";
+import type { TypeRef, Vec3 } from "@space-model/core";
 import { type MutableRefObject, useEffect, useRef } from "react";
-import type { Camera } from "three";
+import { type Camera, Plane, Raycaster, Vector2, Vector3 } from "three";
 import type { PartView, Spot } from "./scene.js";
 
 interface Props {
@@ -29,6 +29,107 @@ interface Props {
   onSelectAssembly: ((entity: string) => void) | undefined;
   /** Set to the scene's camera, so arrow keys can move things the way the view faces. */
   camera: MutableRefObject<Camera | undefined>;
+  /**
+   * When given, pressing on a selected part and moving the pointer drags the selection
+   * instead of orbiting: up and down on a vertical plane facing the viewer, or along the
+   * floor. The offsets reported are where the pointer is on that plane, in the world,
+   * from where it was pressed, before any snapping.
+   */
+  drag:
+    | {
+        along: "vertical" | "floor";
+        onStart: () => void;
+        onMove: (offset: Vec3) => void;
+        onDrop: () => void;
+      }
+    | undefined;
+  /** Parts drawn faded, such as those being dragged away from where they are. */
+  faded: ReadonlySet<string>;
+  /** Ghosts in red: where a part would go but the core says it cannot. */
+  ghostsRejected: boolean;
+}
+
+/** Begins a drag from a world point and the pointer's screen position. */
+type StartDrag = (from: Vector3, screen: [number, number]) => void;
+
+/**
+ * Drags the selection: takes the pointer from the orbit controls while a drag lasts,
+ * finds where the pointer is on the drag plane, and reports offsets from the press. A
+ * press that moves less than `CLICK_SLOP` pixels stays a click.
+ */
+function DragController({
+  drag,
+  start,
+}: {
+  drag: Props["drag"];
+  start: MutableRefObject<StartDrag | undefined>;
+}) {
+  const camera = useThree((state) => state.camera);
+  const canvas = useThree((state) => state.gl.domElement);
+  const controls = useThree((state) => state.controls) as {
+    enabled: boolean;
+  } | null;
+  // The latest callbacks, so a drag that began under older props reports to the new ones.
+  const latest = useRef(drag);
+  latest.current = drag;
+  useEffect(() => {
+    start.current = (from, [x0, y0]) => {
+      const along = latest.current?.along;
+      if (along === undefined) return;
+      const plane = new Plane();
+      if (along === "floor") {
+        plane.setFromNormalAndCoplanarPoint(new Vector3(0, 1, 0), from);
+      } else {
+        // Vertical and square to the floor direction the camera faces.
+        const normal = camera.getWorldDirection(new Vector3());
+        normal.y = 0;
+        if (normal.lengthSq() < 1e-6) normal.set(0, 0, 1);
+        plane.setFromNormalAndCoplanarPoint(normal.normalize(), from);
+      }
+      if (controls) controls.enabled = false;
+      const ray = new Raycaster();
+      const ndc = new Vector2();
+      const hit = new Vector3();
+      let moving = false;
+      const onMove = (e: PointerEvent) => {
+        if (!moving) {
+          if (Math.hypot(e.clientX - x0, e.clientY - y0) <= CLICK_SLOP) return;
+          moving = true;
+          document.body.style.cursor = "grabbing";
+          latest.current?.onStart();
+        }
+        const rect = canvas.getBoundingClientRect();
+        ndc.set(
+          ((e.clientX - rect.left) / rect.width) * 2 - 1,
+          -((e.clientY - rect.top) / rect.height) * 2 + 1,
+        );
+        ray.setFromCamera(ndc, camera);
+        if (ray.ray.intersectPlane(plane, hit) === null) return;
+        latest.current?.onMove([
+          hit.x - from.x,
+          hit.y - from.y,
+          hit.z - from.z,
+        ]);
+      };
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        if (controls) controls.enabled = true;
+        if (moving) {
+          document.body.style.cursor = "";
+          latest.current?.onDrop();
+        }
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    };
+    return () => {
+      start.current = undefined;
+    };
+  }, [camera, canvas, controls, start]);
+  return null;
 }
 
 /** Hands the scene's camera to the app. */
@@ -66,26 +167,36 @@ function hiddenBehind(e: ThreeEvent<PointerEvent | MouseEvent>, spot: Spot) {
 }
 
 const SELECTED = "#2f6fdf";
+const REJECTED = "#d64545";
 
 function Part({
   part,
   colour,
   ghost = false,
+  rejected = false,
+  faded = false,
   lit = false,
   selected = false,
   blocking = false,
   onSelect,
   onSelectAssembly,
+  onPress,
 }: {
   part: PartView;
   colour: string;
   ghost?: boolean;
+  /** A ghost where the part cannot go, drawn red. */
+  rejected?: boolean;
+  /** Drawn see-through, as a part being dragged away. */
+  faded?: boolean;
   lit?: boolean;
   selected?: boolean;
   /** A part that offers spots itself hides other parts' spots behind it from the pointer. */
   blocking?: boolean;
   onSelect?: ((entity: string, clicks?: number) => void) | undefined;
   onSelectAssembly?: ((entity: string) => void) | undefined;
+  /** Pressing the part may begin a drag; given only for a part that is selected. */
+  onPress?: StartDrag | undefined;
 }) {
   const [x, y, z] = part.size;
   // Pointer handling, shared by the box and, for tiny parts, the marker.
@@ -100,23 +211,57 @@ function Part({
           e.stopPropagation();
           if (e.delta <= CLICK_SLOP) onSelectAssembly?.(part.id);
         },
+        ...(onPress
+          ? {
+              onPointerDown: (e: ThreeEvent<PointerEvent>) => {
+                if (e.button !== 0) return;
+                e.stopPropagation();
+                onPress(e.point.clone(), [e.clientX, e.clientY]);
+              },
+              onPointerOver: () => {
+                if (document.body.style.cursor === "")
+                  document.body.style.cursor = "grab";
+              },
+              onPointerOut: () => {
+                if (document.body.style.cursor === "grab")
+                  document.body.style.cursor = "";
+              },
+            }
+          : {}),
       }
     : blocking
       ? { userData: { surface: part.id }, onPointerMove: noop }
       : { raycast: () => null };
-  const glow = selected ? SELECTED : lit ? "#f5a623" : "#000000";
+  // A part dragged away is only a reminder of where it was: faded, without the glow of
+  // the selection, which the ghosts where it would go carry instead.
+  const shine = (selected && !faded) || (ghost && !rejected);
+  const warm = lit && !faded;
+  const glow = shine ? SELECTED : warm ? "#f5a623" : "#000000";
+  const seeThrough = ghost || faded;
+  const opacity = faded ? 0.25 : ghost ? 0.55 : 1;
+  const edge = rejected
+    ? REJECTED
+    : faded
+      ? "#9a9a9a"
+      : ghost || selected
+        ? SELECTED
+        : "#3a3a3a";
   return (
     <group position={[...part.position]} rotation={[0, part.yaw, 0]}>
       <mesh position={[x / 2, y / 2, z / 2]} {...pointer}>
         <boxGeometry args={[x, y, z]} />
+        {/* Keyed so a part that turns see-through gets a new material: three.js does not
+            pick up a change of `transparent` on a material already compiled. */}
         <meshStandardMaterial
-          color={colour}
-          transparent={ghost}
-          opacity={ghost ? 0.45 : 1}
+          key={seeThrough ? "see-through" : "solid"}
+          color={rejected ? REJECTED : colour}
+          transparent={seeThrough}
+          opacity={opacity}
+          depthWrite={!seeThrough}
           emissive={glow}
-          emissiveIntensity={selected ? 0.45 : lit ? 0.35 : 0}
+          emissiveIntensity={shine ? 0.45 : warm ? 0.35 : 0}
         />
-        <Edges color={ghost || selected ? SELECTED : "#3a3a3a"} />
+        <Edges color={edge} />
       </mesh>
       {Math.max(x, y, z) < TINY && (
         // Presentation only: a marker so millimetre parts such as pins can be seen and picked.
@@ -126,9 +271,18 @@ function Part({
         >
           <sphereGeometry args={[0.007, 16, 12]} />
           <meshStandardMaterial
-            color={selected ? SELECTED : lit ? "#f5a623" : "#4a5560"}
-            transparent={ghost}
-            opacity={ghost ? 0.45 : 1}
+            key={seeThrough ? "see-through" : "solid"}
+            color={
+              rejected
+                ? REJECTED
+                : shine
+                  ? SELECTED
+                  : warm
+                    ? "#f5a623"
+                    : "#4a5560"
+            }
+            transparent={seeThrough}
+            opacity={opacity}
           />
         </mesh>
       )}
@@ -199,6 +353,8 @@ export function Viewport(props: Props) {
   const surfaces = new Set(props.spots.map((s) => s.ref.entity));
   // Where the last press was, so a drag that orbits is not taken for a click on nothing.
   const pressed = useRef<[number, number]>([0, 0]);
+  const startDrag = useRef<StartDrag | undefined>(undefined);
+  const press: StartDrag = (from, screen) => startDrag.current?.(from, screen);
   return (
     <Canvas
       camera={{ position: [1.3, 1.0, -1.45], fov: 40, near: 0.01, far: 50 }}
@@ -214,6 +370,7 @@ export function Viewport(props: Props) {
       }}
     >
       <CameraRef to={props.camera} />
+      <DragController drag={props.drag} start={startDrag} />
       <color attach="background" args={["#f4f4f2"]} />
       <ambientLight intensity={0.7} />
       <directionalLight position={[2, 3, 2]} intensity={1.6} />
@@ -235,9 +392,11 @@ export function Viewport(props: Props) {
           colour={props.colourOf(p.type)}
           lit={p.id === props.highlight}
           selected={props.selected.has(p.id)}
+          faded={props.faded.has(p.id)}
           blocking={surfaces.has(p.id)}
           onSelect={props.onSelect}
           onSelectAssembly={props.onSelectAssembly}
+          onPress={props.drag && props.selected.has(p.id) ? press : undefined}
         />
       ))}
       {props.ghosts.map((p) => (
@@ -246,6 +405,7 @@ export function Viewport(props: Props) {
           part={p}
           colour={props.colourOf(p.type)}
           ghost
+          rejected={props.ghostsRejected}
         />
       ))}
       {props.spots.map((s) => (

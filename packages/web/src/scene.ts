@@ -32,3 +32,15 @@ export function parts(model: Model): PartView[] {
   }
   return out;
 }
+
+/** The parts, each moved by `by` (metres, in the world): where a drag would take them. */
+export function shifted(parts: readonly PartView[], by: Vec3): PartView[] {
+  return parts.map((p) => ({
+    ...p,
+    position: [
+      p.position[0] + by[0],
+      p.position[1] + by[1],
+      p.position[2] + by[2],
+    ],
+  }));
+}
