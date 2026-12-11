@@ -1,11 +1,21 @@
-import type { ConnectorRef } from "@space-model/core";
+import {
+  placement,
+  startSession as startAuthoring,
+} from "@space-model/authoring";
+import { type ConnectorRef, incomplete } from "@space-model/core";
+import { demoShelfCatalog } from "@space-model/storage";
 import { describe, expect, it } from "vitest";
 import { spots } from "./scene.js";
 import {
+  type ActionResult,
   type AttachResult,
+  assemblyOf,
   attach,
+  demoSeed,
+  nudge,
   type RemoveResult,
   remove,
+  rowPitch,
   type Session,
   snugSpots,
   startDemoSession as startSession,
@@ -17,7 +27,7 @@ const hole = (entity: string, column: number, row: number): ConnectorRef => ({
   at: [column, row],
 });
 
-function ok(result: AttachResult | RemoveResult): Session {
+function ok(result: AttachResult | RemoveResult | ActionResult): Session {
   if (!result.ok)
     throw new Error(result.violations.map((v) => v.message).join("; "));
   return result.session;
@@ -36,11 +46,6 @@ function pins(session: Session, row: number): Session {
   }
   return s;
 }
-
-const ledge = (entity: string): ConnectorRef => ({
-  entity,
-  connector: "ledge",
-});
 
 describe("hints in the web view", () => {
   it("marks the holes where a pin would also meet a waiting shelf seat", () => {
@@ -74,5 +79,90 @@ describe("hints in the web view", () => {
     const started = performance.now();
     expect(snugSpots(s, "shelf@1", forShelf).size).toBe(0);
     expect(performance.now() - started).toBeLessThan(200);
+  });
+});
+
+/** The row of the hole each of the part's pins sits in. */
+function rows(session: Session, shelf: string): number[] {
+  const model = session.editor.model;
+  return [...model.entities.values()]
+    .filter((e) => e.components.parent === shelf)
+    .flatMap((e) => e.components.mates ?? [])
+    .flatMap((m) => (m.other.at ? [m.other.at[1]] : []));
+}
+
+const y = (session: Session, id: string) =>
+  placement(session.editor.model, id)?.position[1] ?? Number.NaN;
+
+const codes = (result: ActionResult) =>
+  result.ok ? [] : result.violations.map((v) => v.code);
+
+describe("moving in the web view", () => {
+  const withShelf = (row: number) =>
+    ok(attach(startSession(), "shelf@1", hole("panel-left", 2, row)));
+
+  it("moves a shelf one hole row, its pins following into the holes there", () => {
+    const s = withShelf(6);
+    const model = s.editor.model;
+    expect(rowPitch(model, "shelf-1")).toBe(0.032);
+    expect(rowPitch(model, "panel-left")).toBeUndefined();
+    // A pin sits in a hole itself, but moving it alone would pull it from under the shelf.
+    expect(rowPitch(model, "shelf-pin-1")).toBeUndefined();
+    expect(assemblyOf(model, "shelf-1")).toBe("unit");
+    expect(assemblyOf(model, "shelf-pin-1")).toBe("unit");
+    expect(assemblyOf(model, "unit")).toBeUndefined();
+
+    const up = ok(nudge(s, "shelf-1", [0, 0.032, 0]));
+    expect(y(up, "shelf-1")).toBeCloseTo(y(s, "shelf-1") + 0.032, 9);
+    expect(rows(up, "shelf-1")).toEqual([7, 7, 7, 7]);
+    expect(incomplete(up.editor.model)).toEqual([]);
+    expect(up.steps.at(-1)?.label).toBe("Move shelf-1");
+  });
+
+  it("refuses a move into another shelf or off the panel, and changes nothing", () => {
+    let s = withShelf(6);
+    s = ok(attach(s, "shelf@1", hole("panel-left", 2, 7)));
+    expect(codes(nudge(s, "shelf-1", [0, 0.032, 0]))).toContain(
+      "parts-overlap",
+    );
+    const low = withShelf(0);
+    expect(codes(nudge(low, "shelf-1", [0, -0.032, 0]))).toEqual([
+      "support-not-held",
+    ]);
+  });
+
+  it("moves the whole unit along the floor", () => {
+    const s = withShelf(6);
+    const moved = ok(nudge(s, "unit", [0.1, 0, 0]));
+    const before = placement(s.editor.model, "shelf-pin-1")?.position ?? [];
+    const after = placement(moved.editor.model, "shelf-pin-1")?.position ?? [];
+    expect(after[0]).toBeCloseTo((before[0] ?? 0) + 0.1, 9);
+    expect(after[1]).toBeCloseTo(before[1] ?? 0, 9);
+    expect(incomplete(moved.editor.model)).toEqual([]);
+  });
+
+  it("moves along the world's axes when the unit's parent is turned", () => {
+    // The bookcase in a room turned a quarter: the unit's own x points along the world's z.
+    const s = startAuthoring(
+      demoShelfCatalog,
+      [
+        {
+          type: "CreateEntity",
+          id: "room",
+          transform: { position: [0, 0, 0], yaw: Math.PI / 2 },
+        },
+        ...demoSeed.map((c) =>
+          c.type === "CreateEntity" && c.id === "unit"
+            ? { ...c, parent: "room" }
+            : c,
+        ),
+      ],
+      { actor: "test", group: "unit" },
+    );
+    const before = placement(s.editor.model, "unit")?.position ?? [];
+    const moved = ok(nudge(s, "unit", [0.1, 0, 0]));
+    const after = placement(moved.editor.model, "unit")?.position ?? [];
+    expect(after[0]).toBeCloseTo((before[0] ?? 0) + 0.1, 9);
+    expect(after[2]).toBeCloseTo(before[2] ?? 0, 9);
   });
 });

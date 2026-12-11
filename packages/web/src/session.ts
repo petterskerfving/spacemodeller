@@ -2,20 +2,30 @@
 // fits. How an action becomes commands lives in @space-model/authoring.
 
 import {
+  type ActionResult,
   type AttachResult,
   attach,
   distance,
   kindsMatingWith,
+  move,
   openConnectors,
+  placement,
   type Session,
   startSession,
   supportedAttachments,
 } from "@space-model/authoring";
-import type { Command, TypeRef } from "@space-model/core";
+import type {
+  Command,
+  EntityId,
+  Model,
+  TypeRef,
+  Vec3,
+} from "@space-model/core";
 import { demoShelfCatalog } from "@space-model/storage";
 import type { Spot } from "./scene.js";
 
 export {
+  type ActionResult,
   type AttachResult,
   attach,
   type RemoveResult,
@@ -139,4 +149,112 @@ export function snugSpots(
     if (completes(attach(session, type, spot.ref), spot.ref)) out.add(spot.key);
   }
   return out;
+}
+
+/** The entity and everything under it in the parent tree. */
+export function subtree(model: Model, root: EntityId): Set<EntityId> {
+  const out = new Set([root]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [id, e] of model.entities) {
+      const parent = e.components.parent;
+      if (parent !== undefined && out.has(parent) && !out.has(id)) {
+        out.add(id);
+        grew = true;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The assembly `entity` belongs to: its nearest ancestor in the parent tree that is a
+ * group (see the spec, "Assemblies"). A shelf's is the unit; so is a pin's, through its
+ * shelf. Undefined for an entity at the top.
+ */
+export function assemblyOf(
+  model: Model,
+  entity: EntityId,
+): EntityId | undefined {
+  let at = model.entities.get(entity)?.components.parent;
+  while (at !== undefined) {
+    const e = model.entities.get(at);
+    if (e?.components.members !== undefined) return at;
+    at = e?.components.parent;
+  }
+  return undefined;
+}
+
+/**
+ * How far one press of an arrow key moves a part up or down: the row pitch of the hole
+ * lattice its supporting parts sit in, so a shelf goes one hole row at a time. Only the
+ * parts under it count, not its own connectors: a pin sits in a hole itself, but moving
+ * it alone would pull it from under its shelf. Undefined for a part with no supporting
+ * parts on a lattice, such as a side panel or a pin.
+ */
+export function rowPitch(model: Model, entity: EntityId): number | undefined {
+  const moving = subtree(model, entity);
+  for (const id of moving) {
+    if (id === entity) continue;
+    for (const { other } of model.entities.get(id)?.components.mates ?? []) {
+      if (other.at === undefined || moving.has(other.entity)) continue;
+      const type = model.entities.get(other.entity)?.components.instanceOf;
+      const def = type
+        ? model.types
+            .get(type)
+            ?.connectors?.find((c) => c.name === other.connector)
+        : undefined;
+      if (def?.grid) return def.grid.pitch;
+    }
+  }
+  return undefined;
+}
+
+/** Turns `v` by `yaw` about the vertical axis, as the core turns a part's frame. */
+function turn(v: Vec3, yaw: number): Vec3 {
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  return [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c];
+}
+
+/**
+ * Moves `entity` by `by` (metres, in the world) with the authoring move: what moves is
+ * taken off what stays, and its pins are plugged in where they land, or nothing changes.
+ * The offset is turned into the frame of the entity's parent, since its transform is
+ * relative to that. One undo step.
+ */
+export function nudge(
+  session: Session,
+  entity: EntityId,
+  by: Vec3,
+): ActionResult {
+  const t = session.editor.model.entities.get(entity)?.components.transform;
+  if (!t) {
+    return {
+      ok: false,
+      violations: [
+        {
+          code: "no-transform",
+          message: `${entity} has no position of its own to move from`,
+          entity,
+        },
+      ],
+    };
+  }
+  const model = session.editor.model;
+  const parent = model.entities.get(entity)?.components.parent;
+  const parentYaw =
+    parent === undefined ? 0 : (placement(model, parent)?.yaw ?? 0);
+  const local = turn(by, -parentYaw);
+  const position: Vec3 = [
+    t.position[0] + local[0],
+    t.position[1] + local[1],
+    t.position[2] + local[2],
+  ];
+  return move(
+    session,
+    entity,
+    t.yaw === undefined ? { position } : { position, yaw: t.yaw },
+  );
 }
