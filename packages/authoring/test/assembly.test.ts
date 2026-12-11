@@ -1,0 +1,287 @@
+import {
+  billOfMaterials,
+  type Command,
+  type ConnectorRef,
+  incomplete,
+  type Model,
+  worldTransform,
+} from "@space-model/core";
+import { describe, expect, it } from "vitest";
+import {
+  type ActionResult,
+  type AttachResult,
+  addToAssembly,
+  attach,
+  move,
+  type Session,
+  startSession,
+  supportingParts,
+} from "../src/index.js";
+import { beamCatalog, shelfCatalog } from "./catalogs.js";
+
+/** The bookcase as an assembly: the unit is anchored, the panels are its children. */
+const seed: readonly Command[] = [
+  {
+    type: "CreateEntity",
+    id: "unit",
+    label: "Bookcase",
+    transform: { position: [0, 0, 0] },
+  },
+  {
+    type: "CreateEntity",
+    id: "panel-left",
+    instanceOf: "side-panel@1",
+    parent: "unit",
+    transform: { position: [0, 0, 0] },
+  },
+  {
+    type: "CreateEntity",
+    id: "panel-right",
+    instanceOf: "side-panel@1",
+    parent: "unit",
+    transform: { position: [0.636, 0, 0.288], yaw: Math.PI },
+  },
+  { type: "AddToGroup", group: "unit", member: "panel-left" },
+  { type: "AddToGroup", group: "unit", member: "panel-right" },
+];
+
+const PITCH = 0.032;
+
+function ok(result: ActionResult | AttachResult): Session {
+  if (!result.ok) throw new Error(JSON.stringify(result.violations));
+  return result.session;
+}
+
+const hole = (entity: string, column: number, row: number): ConnectorRef => ({
+  entity,
+  connector: "hole",
+  at: [column, row],
+});
+
+const parentOf = (m: Model, id: string) =>
+  m.entities.get(id)?.components.parent;
+
+function near(actual: readonly number[], expected: readonly number[]) {
+  actual.forEach((v, i) => {
+    expect(v).toBeCloseTo(expected[i] as number, 9);
+  });
+}
+
+/** The bookcase with one shelf on the holes of row 6. */
+function withShelf(): { session: Session; shelf: string } {
+  const session = startSession(shelfCatalog, seed, {
+    actor: "test",
+    group: "unit",
+  });
+  const result = attach(session, "shelf@1", hole("panel-left", 2, 6));
+  const next = ok(result);
+  return { session: next, shelf: result.ok ? result.step.entity : "" };
+}
+
+describe("attaching in an assembly", () => {
+  it("makes the part a child of the unit and its pins children of the part", () => {
+    const { session, shelf } = withShelf();
+    const model = session.editor.model;
+    expect(parentOf(model, shelf)).toBe("unit");
+    const pins = supportingParts(model, shelf);
+    expect(pins).toHaveLength(4);
+    for (const pin of pins) expect(parentOf(model, pin)).toBe(shelf);
+    // Pins stay members of the unit, so its bill of materials still counts them.
+    expect(billOfMaterials(model, { root: "unit" })).toEqual([
+      { type: "shelf-pin@1", count: 4 },
+      { type: "shelf@1", count: 1 },
+      { type: "side-panel@1", count: 2 },
+    ]);
+    expect(incomplete(model)).toEqual([]);
+  });
+});
+
+describe("moving", () => {
+  it("moves the whole unit when the unit is moved", () => {
+    const { session, shelf } = withShelf();
+    const before = worldTransform(session.editor.model, shelf).position;
+    const moved = ok(move(session, "unit", { position: [2, 0, 1] }));
+    near(worldTransform(moved.editor.model, shelf).position, [
+      before[0] + 2,
+      before[1],
+      before[2] + 1,
+    ]);
+    near(
+      worldTransform(moved.editor.model, "panel-right").position,
+      [2.636, 0, 1.288],
+    );
+    expect(incomplete(moved.editor.model)).toEqual([]);
+  });
+
+  it("moves a shelf within the unit and plugs its pins into the holes there", () => {
+    const { session, shelf } = withShelf();
+    const model = session.editor.model;
+    const local = model.entities.get(shelf)?.components.transform;
+    if (!local) throw new Error("the shelf has no transform");
+    const up = [
+      local.position[0],
+      local.position[1] + 3 * PITCH,
+      local.position[2],
+    ] as const;
+
+    const moved = ok(
+      move(session, shelf, { position: up, yaw: local.yaw ?? 0 }),
+    );
+    const after = moved.editor.model;
+    expect(incomplete(after)).toEqual([]);
+    near(worldTransform(after, shelf).position, [
+      worldTransform(model, shelf).position[0],
+      worldTransform(model, shelf).position[1] + 3 * PITCH,
+      worldTransform(model, shelf).position[2],
+    ]);
+    // Every pin now sits in a hole of row 9.
+    for (const pin of supportingParts(after, shelf)) {
+      const peg = after.entities
+        .get(pin)
+        ?.components.mates?.find((m) => m.connector === "peg");
+      expect(peg?.other.at?.[1]).toBe(9);
+    }
+    expect(moved.steps.at(-1)?.label).toBe(`Move ${shelf}`);
+
+    // The shelf then follows the unit.
+    const unitMoved = ok(move(moved, "unit", { position: [1, 0, 0] }));
+    near(worldTransform(unitMoved.editor.model, shelf).position, [
+      worldTransform(after, shelf).position[0] + 1,
+      worldTransform(after, shelf).position[1],
+      worldTransform(after, shelf).position[2],
+    ]);
+  });
+
+  it("refuses to put a shelf where its pins find no holes, and changes nothing", () => {
+    const { session, shelf } = withShelf();
+    const local =
+      session.editor.model.entities.get(shelf)?.components.transform;
+    if (!local) throw new Error("the shelf has no transform");
+    const result = move(session, shelf, {
+      position: [
+        local.position[0],
+        local.position[1] + PITCH / 2,
+        local.position[2],
+      ],
+      yaw: local.yaw ?? 0,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.ok ? [] : result.violations.map((v) => v.code)).toEqual([
+      "support-not-held",
+    ]);
+  });
+
+  it("splits what was mated across when one part is moved on purpose", () => {
+    // Two posts in a frame, a beam across them (posts' tops are not required).
+    const s0 = startSession(
+      beamCatalog,
+      [
+        {
+          type: "CreateEntity",
+          id: "frame",
+          transform: { position: [0, 0, 0] },
+        },
+        {
+          type: "CreateEntity",
+          id: "post-a",
+          instanceOf: "post@1",
+          parent: "frame",
+          transform: { position: [0, 0, 0] },
+        },
+        {
+          type: "CreateEntity",
+          id: "post-b",
+          instanceOf: "post@1",
+          parent: "frame",
+          transform: { position: [1, 0, 0] },
+        },
+        { type: "AddToGroup", group: "frame", member: "post-a" },
+        { type: "AddToGroup", group: "frame", member: "post-b" },
+      ],
+      { actor: "test", group: "frame" },
+    );
+    const beamAt =
+      s0.editor.model.types.get("post@1")?.connectors?.[0]?.name ?? "";
+    const s1 = ok(
+      attach(s0, "beam@1", { entity: "post-a", connector: beamAt }),
+    );
+    // The posts were there first: they stay children of the frame, not of the beam.
+    expect(parentOf(s1.editor.model, "post-a")).toBe("frame");
+    expect(parentOf(s1.editor.model, "post-b")).toBe("frame");
+    const moved = ok(move(s1, "post-b", { position: [3, 0, 0] }));
+    const model = moved.editor.model;
+    expect(model.entities.get("post-b")?.components.mates ?? []).toEqual([]);
+    expect(incomplete(model).map((g) => g.kind)).toContain("unconnected");
+  });
+});
+
+describe("add to assembly", () => {
+  // Two frames side by side, each an assembly with one panel, put in a wardrobe.
+  const frames: readonly Command[] = [
+    {
+      type: "CreateEntity",
+      id: "wardrobe",
+      transform: { position: [0, 0, 0] },
+    },
+    ...["frame-1", "frame-2"].flatMap((frame, i): Command[] => [
+      { type: "CreateEntity", id: frame, transform: { position: [i, 0, 0] } },
+      {
+        type: "CreateEntity",
+        id: `${frame}-panel`,
+        instanceOf: "side-panel@1",
+        parent: frame,
+        transform: { position: [0, 0, 0] },
+      },
+      { type: "AddToGroup", group: frame, member: `${frame}-panel` },
+    ]),
+  ];
+
+  function wardrobe(): Session {
+    let s = startSession(shelfCatalog, frames, { actor: "test" });
+    s = ok(addToAssembly(s, "wardrobe", "frame-1"));
+    return ok(addToAssembly(s, "wardrobe", "frame-2"));
+  }
+
+  it("makes a part a member and a child, where it is", () => {
+    const model = wardrobe().editor.model;
+    expect(model.entities.get("wardrobe")?.components.members).toEqual([
+      "frame-1",
+      "frame-2",
+    ]);
+    expect(parentOf(model, "frame-2")).toBe("wardrobe");
+    near(worldTransform(model, "frame-2-panel").position, [1, 0, 0]);
+  });
+
+  it("moves nested assemblies together, and one frame alone only on purpose", () => {
+    const together = ok(move(wardrobe(), "wardrobe", { position: [0, 0, 2] }));
+    near(
+      worldTransform(together.editor.model, "frame-1-panel").position,
+      [0, 0, 2],
+    );
+    near(
+      worldTransform(together.editor.model, "frame-2-panel").position,
+      [1, 0, 2],
+    );
+
+    const apart = ok(move(together, "frame-2", { position: [1.5, 0, 0] }));
+    near(
+      worldTransform(apart.editor.model, "frame-1-panel").position,
+      [0, 0, 2],
+    );
+    near(
+      worldTransform(apart.editor.model, "frame-2-panel").position,
+      [1.5, 0, 2],
+    );
+  });
+
+  it("refuses a part already in an assembly", () => {
+    const s = wardrobe();
+    const result = addToAssembly(s, "frame-1", "frame-2-panel");
+    expect(result.ok ? [] : result.violations.map((v) => v.code)).toEqual([
+      "already-in-assembly",
+    ]);
+    expect(s.editor.model.entities.get("frame-1")?.components.members).toEqual([
+      "frame-1-panel",
+    ]);
+  });
+});

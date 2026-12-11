@@ -1,13 +1,15 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { supportingParts } from "@space-model/authoring";
+import { moveOn, supportingParts } from "@space-model/authoring";
 import {
   billOfMaterials,
   type Command,
   type ConnectorRef,
   type Editor,
+  type Model,
   ParseError,
   parseCommand,
   renderText,
+  worldTransform,
 } from "@space-model/core";
 import { describeCommand } from "./describe.js";
 import { CliError } from "./errors.js";
@@ -32,7 +34,8 @@ Commands:
   get <model> [entity] [-o text|bom]  Describe a model, or one entity and what is in it
   history <model>                     List the commands applied, in order
   move <model> <entity> --to x,y,z [--yaw r]
-                                      Move an entity (relative to its parent, if any)
+                                      Move an entity and what is in it (relative to its
+                                      parent, if any); pins are plugged in where they land
   disconnect <model> <a> <b>          Remove the mate between two connectors,
                                       each written entity/connector[@column,row]
   delete <model> <entity>             Delete an entity and the parts that support it
@@ -212,6 +215,21 @@ function connectorRef(text: string): ConnectorRef {
     : { entity, connector, at: [Number(column), Number(row)] };
 }
 
+/**
+ * The yaw an entity has now, in the frame `--to` is given in: relative to its parent if it
+ * has one, otherwise in the world, where a part held by mates faces whichever way they
+ * turn it. 0 for an entity that is not placed.
+ */
+function currentYaw(model: Model, entity: string): number {
+  const components = model.entities.get(entity)?.components;
+  if (components?.parent !== undefined) return components.transform?.yaw ?? 0;
+  try {
+    return worldTransform(model, entity).yaw;
+  } catch {
+    return 0;
+  }
+}
+
 function move(args: Args, io: Io): void {
   const usage = "move <model> <entity> --to x,y,z [--yaw r]";
   expectArgs(args.positional.slice(1), 2, 2, usage);
@@ -228,18 +246,24 @@ function move(args: Args, io: Io): void {
     number,
   ];
   const { file, editor } = load(path);
-  // Without --yaw the entity keeps the way it faces. Only entities with a transform of
-  // their own can be moved (the core refuses parts held by mates), so the stored yaw is it.
   const yaw =
     args.yaw === undefined
-      ? (editor.model.entities.get(entity)?.components.transform?.yaw ?? 0)
+      ? currentYaw(editor.model, entity)
       : number(args.yaw, "--yaw");
-  const command: Command = {
-    type: "MoveEntity",
+  // The authoring move: what moves is taken off what stays, and pins are plugged in
+  // where they land. It is worked out on a scratch copy, then committed.
+  const scratch = load(path).editor;
+  const moved = moveOn(
+    scratch,
     entity,
-    transform: yaw === 0 ? { position } : { position, yaw },
-  };
-  commit(path, file, editor, [command], "move");
+    yaw === 0 ? { position } : { position, yaw },
+  );
+  if (!moved.ok) {
+    throw new CliError(
+      `${moved.violations.map((v) => `move ${entity}: ${v.code}: ${v.message}`).join("\n")}\nNothing was written to ${path}.`,
+    );
+  }
+  commit(path, file, editor, moved.commands, "move");
   io.out(`Moved ${entity} to [${position.join(", ")}] in ${path}.`);
 }
 

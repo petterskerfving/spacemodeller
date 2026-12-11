@@ -3,9 +3,11 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { worldTransform } from "@space-model/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { describeCommand } from "../src/describe.js";
 import { run } from "../src/index.js";
+import { parseModelFile, replay } from "../src/model-file.js";
 
 const example = fileURLToPath(
   new URL("../examples/shelving-unit.commands.json", import.meta.url),
@@ -35,6 +37,11 @@ function write(name: string, content: unknown): string {
     typeof content === "string" ? content : JSON.stringify(content),
   );
   return path;
+}
+
+/** The model in a file, as the CLI loads it. */
+function loadModel(path: string) {
+  return replay(parseModelFile(readFileSync(path, "utf8"), path), path);
 }
 
 function newUnit(): string {
@@ -80,11 +87,11 @@ describe("the shelving unit from the CLI", () => {
   it("lists the history in order", () => {
     const model = newUnit();
     const lines = cli("history", model).out.split("\n");
-    expect(lines).toHaveLength(60);
+    expect(lines).toHaveLength(75);
     expect(lines[0]).toBe(" 1  InstallCatalog demo-shelf");
     expect(lines[1]).toBe(" 2  CreateEntity unit");
     expect(lines.at(-1)).toBe(
-      "60  Connect shelf-3/seat-right-back -> shelf-3-pin-right-back/ledge",
+      "75  SetParent shelf-3-pin-right-back -> shelf-3",
     );
   });
 
@@ -94,14 +101,14 @@ describe("the shelving unit from the CLI", () => {
     expect(lines[0]).toBe("{");
     expect(lines).toContain('  "catalogs": ["demo-shelf"],');
     expect(lines).toContain(
-      '    {"type":"CreateEntity","id":"unit","label":"Bookcase"},',
+      '    {"type":"CreateEntity","id":"unit","label":"Bookcase","transform":{"position":[0,0,0]}},',
     );
 
     const more = write("more.json", {
       commands: [{ type: "CreateEntity", id: "note", label: "Note" }],
     });
     const applied = cli("apply", model, more);
-    expect(applied.out).toMatch(/Applied 1 commands .* \(60 in total\)/);
+    expect(applied.out).toMatch(/Applied 1 commands .* \(75 in total\)/);
     expect(cli("get", model).out).toContain("Note");
   });
 });
@@ -315,8 +322,9 @@ describe("edit actions", () => {
       "shelf-1-pin-left-front/peg",
     );
     expect(peg.err).toBe("");
+    // The pin still moves with its shelf, so it stays placed, with its peg open.
     expect(cli("get", model).out).toContain(
-      "shelf-1-pin-left-front: not placed",
+      "shelf-1-pin-left-front: connector peg is not connected",
     );
     expect(cli("history", model).out).toContain(
       "Disconnect panel-left/hole [2, 6] -> shelf-1-pin-left-front/peg",
@@ -357,14 +365,79 @@ describe("edit actions", () => {
     );
   });
 
-  it("refuses a move that would pull the unit apart, and writes nothing", () => {
+  it("moves the whole unit, or a shelf within it with its pins", () => {
+    const model = newUnit();
+    expect(cli("move", model, "unit", "--to", "1,0,0").code).toBe(0);
+    expect(cli("get", model).out).toContain("shelf-1: 0.194 m above the floor");
+
+    const at = worldTransform(loadModel(model).model, "shelf-1");
+    // Three rows up, relative to the unit, which is now at x = 1.
+    const up = cli(
+      "move",
+      model,
+      "shelf-1",
+      "--to",
+      `${at.position[0] - 1},${at.position[1] + 0.096},${at.position[2]}`,
+    );
+    expect(up.err).toBe("");
+    const text = cli("get", model).out;
+    expect(text).toContain("shelf-1: 0.290 m above the floor");
+    expect(text).toContain("Incomplete: nothing");
+    expect(cli("history", model).out).toContain(
+      "Disconnect shelf-1-pin-left-front/peg -> panel-left/hole [2, 6]",
+    );
+  });
+
+  it("refuses to put a shelf between hole rows, and writes nothing", () => {
     const model = newUnit();
     const before = readFileSync(model, "utf8");
-    const result = cli("move", model, "panel-right", "--to", "1,0,0.288");
+    const at = worldTransform(loadModel(model).model, "shelf-1");
+    const result = cli(
+      "move",
+      model,
+      "shelf-1",
+      "--to",
+      `${at.position[0]},${at.position[1] + 0.016},${at.position[2]}`,
+    );
     expect(result.code).toBe(1);
-    expect(result.err).toContain("mate-loop-inconsistent");
+    expect(result.err).toContain("support-not-held");
     expect(result.err).toContain("Nothing was written");
     expect(readFileSync(model, "utf8")).toBe(before);
+  });
+
+  it("takes one side panel off on purpose, leaving the pins open", () => {
+    const model = newUnit();
+    expect(cli("move", model, "panel-right", "--to", "1,0,0.288").code).toBe(0);
+    expect(cli("get", model).out).toContain(
+      "shelf-1-pin-right-front: connector peg is not connected",
+    );
+  });
+
+  it("keeps the way a part held by mates faces when moving it", () => {
+    const model = join(dir, "flat.json");
+    cli("new", model, "--catalog", "demo-shelf");
+    const flat = (
+      JSON.parse(readFileSync(example, "utf8")) as Record<string, unknown>[]
+    )
+      .filter((c) => c.type !== "SetParent")
+      .map(({ parent: _parent, ...c }) => c);
+    expect(cli("apply", model, write("flat.commands.json", flat)).code).toBe(0);
+    // A pin in the right panel faces the other way (yaw pi). One row up, no --yaw.
+    const pin = "shelf-1-pin-right-front";
+    const at = worldTransform(loadModel(model).model, pin);
+    expect(Math.abs(at.yaw)).toBeCloseTo(Math.PI, 9);
+    const result = cli(
+      "move",
+      model,
+      pin,
+      "--to",
+      `${at.position[0]},${at.position[1] + 0.032},${at.position[2]}`,
+    );
+    expect(result.err).toBe("");
+    const peg = loadModel(model)
+      .model.entities.get(pin)
+      ?.components.mates?.find((m) => m.connector === "peg");
+    expect(peg?.other.at?.[1]).toBe(7);
   });
 
   it("reports misuse", () => {
@@ -378,10 +451,19 @@ describe("edit actions", () => {
     expect(cli("delete", model, "shelf-1", "--yaw", "1").code).toBe(2);
   });
 
-  it("refuses to move a shelf held by its pins on its own", () => {
-    const model = newUnit();
-    const result = cli("move", model, "shelf-1", "--to", "0,0.5,0");
+  it("moves a shelf held only by its pins only onto free pins", () => {
+    const model = join(dir, "flat.json");
+    cli("new", model, "--catalog", "demo-shelf");
+    // The example without parents, as in phase 1: the shelf has no position of its own.
+    const flat = (
+      JSON.parse(readFileSync(example, "utf8")) as Record<string, unknown>[]
+    )
+      .filter((c) => c.type !== "SetParent")
+      .map(({ parent: _parent, ...c }) => c);
+    expect(cli("apply", model, write("flat.commands.json", flat)).code).toBe(0);
+    // Taken off its pins, it has to land on others; there are none in mid-air.
+    const result = cli("move", model, "shelf-1", "--to", "0,0.5,-2");
     expect(result.code).toBe(1);
-    expect(result.err).toContain("placed-by-mates");
+    expect(result.err).toContain("support-not-held");
   });
 });

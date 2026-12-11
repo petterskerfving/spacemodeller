@@ -1,15 +1,22 @@
 [
-  { "type": "CreateEntity", "id": "unit", "label": "Bookcase" },
+  {
+    "type": "CreateEntity",
+    "id": "unit",
+    "label": "Bookcase",
+    "transform": { "position": [0, 0, 0] }
+  },
   {
     "type": "CreateEntity",
     "id": "panel-left",
     "instanceOf": "side-panel@1",
+    "parent": "unit",
     "transform": { "position": [0, 0, 0] }
   },
   {
     "type": "CreateEntity",
     "id": "panel-right",
     "instanceOf": "side-panel@1",
+    "parent": "unit",
     "transform": { "position": [0.636, 0, 0.288], "yaw": 3.141592653589793 }
   },
   { "type": "AddToGroup", "group": "unit", "member": "panel-left" },
@@ -84,6 +91,27 @@
     "from": { "entity": "shelf-1", "connector": "seat-right-back" },
     "to": { "entity": "shelf-1-pin-right-back", "connector": "ledge" }
   },
+  { "type": "SetParent", "entity": "shelf-1", "parent": "unit" },
+  {
+    "type": "SetParent",
+    "entity": "shelf-1-pin-left-front",
+    "parent": "shelf-1"
+  },
+  {
+    "type": "SetParent",
+    "entity": "shelf-1-pin-left-back",
+    "parent": "shelf-1"
+  },
+  {
+    "type": "SetParent",
+    "entity": "shelf-1-pin-right-front",
+    "parent": "shelf-1"
+  },
+  {
+    "type": "SetParent",
+    "entity": "shelf-1-pin-right-back",
+    "parent": "shelf-1"
+  },
   {
     "type": "CreateEntity",
     "id": "shelf-2-pin-left-front",
@@ -154,6 +182,27 @@
     "from": { "entity": "shelf-2", "connector": "seat-right-back" },
     "to": { "entity": "shelf-2-pin-right-back", "connector": "ledge" }
   },
+  { "type": "SetParent", "entity": "shelf-2", "parent": "unit" },
+  {
+    "type": "SetParent",
+    "entity": "shelf-2-pin-left-front",
+    "parent": "shelf-2"
+  },
+  {
+    "type": "SetParent",
+    "entity": "shelf-2-pin-left-back",
+    "parent": "shelf-2"
+  },
+  {
+    "type": "SetParent",
+    "entity": "shelf-2-pin-right-front",
+    "parent": "shelf-2"
+  },
+  {
+    "type": "SetParent",
+    "entity": "shelf-2-pin-right-back",
+    "parent": "shelf-2"
+  },
   {
     "type": "CreateEntity",
     "id": "shelf-3-pin-left-front",
@@ -223,5 +272,26 @@
     "type": "Connect",
     "from": { "entity": "shelf-3", "connector": "seat-right-back" },
     "to": { "entity": "shelf-3-pin-right-back", "connector": "ledge" }
+  },
+  { "type": "SetParent", "entity": "shelf-3", "parent": "unit" },
+  {
+    "type": "SetParent",
+    "entity": "shelf-3-pin-left-front",
+    "parent": "shelf-3"
+  },
+  {
+    "type": "SetParent",
+    "entity": "shelf-3-pin-left-back",
+    "parent": "shelf-3"
+  },
+  {
+    "type": "SetParent",
+    "entity": "shelf-3-pin-right-front",
+    "parent": "shelf-3"
+  },
+  {
+    "type": "SetParent",
+    "entity": "shelf-3-pin-right-back",
+    "parent": "shelf-3"
   }
 ]

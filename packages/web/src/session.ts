@@ -28,19 +28,29 @@ export {
 /** The group new parts join, as in the CLI's example unit. */
 export const UNIT = "unit";
 
-/** Two side panels standing 0.6 m apart, as in the CLI's shelving-unit example. */
+/**
+ * The unit, an assembly anchored at the origin, and its two side panels standing 0.6 m
+ * apart, as in the CLI's shelving-unit example. Parts attached later join the unit.
+ */
 export const demoSeed: readonly Command[] = [
-  { type: "CreateEntity", id: UNIT, label: "Bookcase" },
+  {
+    type: "CreateEntity",
+    id: UNIT,
+    label: "Bookcase",
+    transform: { position: [0, 0, 0] },
+  },
   {
     type: "CreateEntity",
     id: "panel-left",
     instanceOf: "side-panel@1",
+    parent: UNIT,
     transform: { position: [0, 0, 0] },
   },
   {
     type: "CreateEntity",
     id: "panel-right",
     instanceOf: "side-panel@1",
+    parent: UNIT,
     transform: { position: [0.636, 0, 0.288], yaw: Math.PI },
   },
   { type: "AddToGroup", group: UNIT, member: "panel-left" },
