@@ -7,14 +7,19 @@ import {
 } from "@space-model/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Camera, Vector3 } from "three";
-import { parts, type Spot, spots } from "./scene.js";
+import { parts, type Spot, shifted, spots } from "./scene.js";
 import {
+  type ActionResult,
   type AttachResult,
   assemblyOf,
   attach,
+  type DragAxis,
+  dragAxis,
   nudge,
   remove,
   rowPitch,
+  type Session,
+  snapDrag,
   snugSpots,
   startDemoSession,
   subtree,
@@ -65,6 +70,47 @@ function floorDirection(camera: Camera | undefined, key: string): Vec3 {
     : [0, 0, Math.sign(v.z)];
 }
 
+/** "3 hole rows up" or "24 cm": how far a move goes, for the status line. */
+function distanceMoved(axis: DragAxis | undefined, total: Vec3): string {
+  if (axis?.along === "rows") {
+    const rows = Math.round(Math.abs(total[1]) / axis.pitch);
+    return `${rows} hole row${rows === 1 ? "" : "s"} ${total[1] > 0 ? "up" : "down"}`;
+  }
+  return `${Math.round(Math.hypot(total[0], total[2]) * 100)} cm`;
+}
+
+/** The status after a move: what moved, how far, and what came along. */
+function movedStatus(
+  entity: string,
+  axis: DragAxis | undefined,
+  total: Vec3,
+  result: Extract<ActionResult, { ok: true }>,
+): Status {
+  const model = result.session.editor.model;
+  const label = model.entities.get(entity)?.components.label ?? entity;
+  const followed = subtree(model, entity).size - 1;
+  const commands = result.step.commands.length;
+  return {
+    tone: "ok",
+    text: `Moved ${label} ${distanceMoved(axis, total)}${followed > 0 ? `, with the ${followed} part${followed === 1 ? "" : "s"} under it` : ""} (${commands} command${commands === 1 ? "" : "s"}).`,
+  };
+}
+
+const isZero = (v: Vec3) => v[0] === 0 && v[1] === 0 && v[2] === 0;
+
+/**
+ * A drag under way: the session it began from, the snapped offset the pointer is at, and
+ * what the core made of moving there (undefined while the offset is none). The drop
+ * commits that result, so it is one step, as a held arrow key is.
+ */
+interface Drag {
+  readonly entity: string;
+  readonly axis: DragAxis;
+  readonly base: Session;
+  readonly offset: Vec3;
+  readonly result: ActionResult | undefined;
+}
+
 function describeGap(gap: Gap): string {
   return gap.kind === "unplaced"
     ? `${gap.entity} is not placed`
@@ -102,6 +148,13 @@ export function App() {
   >(undefined);
   // The selection before the clicks of a double-click, which re-select the clicked part.
   const beforeClicks = useRef<string | undefined>(undefined);
+  // The drag under way, kept in a ref for the pointer events and in state for drawing.
+  const dragRef = useRef<Drag | undefined>(undefined);
+  const [drag, setDragState] = useState<Drag | undefined>();
+  const setDrag = useCallback((next: Drag | undefined) => {
+    dragRef.current = next;
+    setDragState(next);
+  }, []);
   const types = session.catalog.types;
   const colourOf = useCallback(
     (type: TypeRef) =>
@@ -142,12 +195,28 @@ export function App() {
       selected && hovered ? attach(session, selected, hovered.ref) : undefined,
     [session, selected, hovered],
   );
+  // While dragging, the moving parts drawn faded where they are.
+  const faded = useMemo(
+    () =>
+      drag && !isZero(drag.offset)
+        ? subtree(drag.base.editor.model, drag.entity)
+        : new Set<string>(),
+    [drag],
+  );
   const ghosts = useMemo(() => {
+    if (drag) {
+      // Where the drag would take them: what the core accepted, or, in red, what it did not.
+      if (isZero(drag.offset)) return [];
+      return shifted(
+        drawn.filter((p) => faded.has(p.id)),
+        drag.offset,
+      );
+    }
     if (!preview?.ok) return [];
     // The part and the supporting parts it brings.
     const created = new Set(preview.step.created);
     return parts(preview.session.editor.model).filter((p) => created.has(p.id));
-  }, [preview]);
+  }, [preview, drag, drawn, faded]);
 
   // While a spot is hovered, the status says what the core would make of it.
   const hoverStatus: Status | undefined =
@@ -162,7 +231,19 @@ export function App() {
             text: `Won't fit: ${preview.violations[0]?.message ?? ""}`,
           }
       : undefined;
-  const shownStatus = hoverStatus ?? status;
+  const dragStatus: Status | undefined =
+    drag?.result === undefined
+      ? undefined
+      : drag.result.ok
+        ? {
+            tone: "info",
+            text: `Drop to move ${model.entities.get(drag.entity)?.components.label ?? drag.entity} ${distanceMoved(drag.axis, drag.offset)}. Esc cancels.`,
+          }
+        : {
+            tone: "error",
+            text: `Won't move here: ${drag.result.violations[0]?.message ?? ""}`,
+          };
+  const shownStatus = dragStatus ?? hoverStatus ?? status;
 
   const pick = useCallback(
     (spot: Spot) => {
@@ -213,7 +294,7 @@ export function App() {
       if (e?.components.members !== undefined) {
         setStatus({
           tone: "info",
-          text: `Selected ${e.components.label ?? entity} (${entity}) and all its parts. Arrow keys move it ${FLOOR_STEP * 100} cm along the floor, Shift ${FINE_STEP * 100} cm; Esc lets go.`,
+          text: `Selected ${e.components.label ?? entity} (${entity}) and all its parts. Drag it along the floor, or use the arrow keys: ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; Esc lets go.`,
         });
         return;
       }
@@ -221,7 +302,7 @@ export function App() {
       const moves =
         pitch === undefined
           ? ""
-          : ` ↑/↓ moves it one hole row (${Math.round(pitch * 1000)} mm).`;
+          : ` Drag it, or press ↑/↓, to move it along the hole rows (${Math.round(pitch * 1000)} mm each).`;
       setStatus({
         tone: "info",
         text: `Selected ${entity}${type ? ` (${labelOf(type)})` : ""}.${moves} Backspace deletes it; double-click selects its unit; Esc lets go.`,
@@ -269,12 +350,10 @@ export function App() {
       const model = current.editor.model;
       const e = model.entities.get(chosen);
       let by: Vec3;
-      let how: string;
       if (e?.components.members !== undefined) {
         const step = fine ? FINE_STEP : FLOOR_STEP;
         const d = floorDirection(camera.current, key);
         by = [d[0] * step, 0, d[2] * step];
-        how = `${Math.round(step * 100)} cm`;
       } else {
         const pitch = rowPitch(model, chosen);
         if (pitch === undefined) {
@@ -292,7 +371,6 @@ export function App() {
           return;
         }
         by = [0, key === "ArrowUp" ? pitch : -pitch, 0];
-        how = "";
       }
       // A held key keeps adding to one move from where the hold began; a new press starts
       // a new step.
@@ -316,21 +394,73 @@ export function App() {
       hold.current = { entity: chosen, base, total };
       commit(result.session);
       setHighlight(undefined);
-      if (how === "") {
-        const pitch = Math.abs(by[1]);
-        const rows = Math.round(Math.abs(total[1]) / pitch);
-        how = `${rows} hole row${rows === 1 ? "" : "s"} ${total[1] > 0 ? "up" : "down"}`;
-      } else {
-        how = `${Math.round(Math.hypot(total[0], total[2]) * 100)} cm`;
-      }
-      const followed =
-        [...subtree(result.session.editor.model, chosen)].length - 1;
-      setStatus({
-        tone: "ok",
-        text: `Moved ${e?.components.label ?? chosen} ${how}${followed > 0 ? `, with the ${followed} part${followed === 1 ? "" : "s"} under it` : ""} (${result.step.commands.length} command${result.step.commands.length === 1 ? "" : "s"}).`,
-      });
+      setStatus(movedStatus(chosen, dragAxis(model, chosen), total, result));
     },
     [chosen, commit],
+  );
+
+  // Dragging the chosen part or assembly: each new snapped offset is tried through the
+  // authoring move from where the drag began; the drop commits the last one.
+  const chosenAxis = useMemo(
+    () => (chosen && !selected ? dragAxis(model, chosen) : undefined),
+    [model, chosen, selected],
+  );
+  const dragStart = useCallback(() => {
+    if (!chosen || !chosenAxis) return;
+    hold.current = undefined;
+    setDrag({
+      entity: chosen,
+      axis: chosenAxis,
+      base: latest.current,
+      offset: [0, 0, 0],
+      result: undefined,
+    });
+  }, [chosen, chosenAxis, setDrag]);
+  const dragMove = useCallback(
+    (raw: Vec3) => {
+      const d = dragRef.current;
+      if (!d) return;
+      const offset = snapDrag(d.axis, raw);
+      if (offset.every((v, i) => v === d.offset[i])) return;
+      const result = isZero(offset)
+        ? undefined
+        : nudge(d.base, d.entity, offset);
+      setDrag({ ...d, offset, result });
+    },
+    [setDrag],
+  );
+  const dragDrop = useCallback(() => {
+    const d = dragRef.current;
+    if (!d) return;
+    setDrag(undefined);
+    if (!d.result) return;
+    if (!d.result.ok) {
+      setStatus({
+        tone: "error",
+        text: `Not moved: ${d.result.violations[0]?.message ?? ""}`,
+      });
+      return;
+    }
+    // The session may have changed under the drag only by its own previews, so the base
+    // is still the latest one committed.
+    commit(d.result.session);
+    setHighlight(undefined);
+    setStatus(movedStatus(d.entity, d.axis, d.offset, d.result));
+  }, [commit, setDrag]);
+  const dragProps = useMemo(
+    () =>
+      chosenAxis
+        ? {
+            along:
+              chosenAxis.along === "rows"
+                ? ("vertical" as const)
+                : ("floor" as const),
+            onStart: dragStart,
+            onMove: dragMove,
+            onDrop: dragDrop,
+          }
+        : undefined,
+    [chosenAxis, dragStart, dragMove, dragDrop],
   );
 
   const deleteChosen = useCallback(() => {
@@ -367,6 +497,11 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // While dragging, only Esc counts: it cancels the drag.
+      if (dragRef.current && e.key !== "Escape") {
+        e.preventDefault();
+        return;
+      }
       // Shift is redo by habit; there is no redo, so it must not undo either.
       if (
         (e.metaKey || e.ctrlKey) &&
@@ -381,6 +516,9 @@ export function App() {
       } else if (e.key === "Backspace" || e.key === "Delete") {
         e.preventDefault();
         deleteChosen();
+      } else if (e.key === "Escape" && dragRef.current) {
+        setDrag(undefined);
+        setStatus({ tone: "info", text: "Drag cancelled; nothing moved." });
       } else if (e.key === "Escape") {
         setSelected(undefined);
         setHovered(undefined);
@@ -390,7 +528,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undoLast, deleteChosen, moveChosen, chosen, selected]);
+  }, [undoLast, deleteChosen, moveChosen, chosen, selected, setDrag]);
 
   return (
     <div className="app">
@@ -438,10 +576,10 @@ export function App() {
         </ul>
         <p className="muted small">
           Orange spots also complete something already there. With no part
-          picked, click a part in the scene: ↑/↓ moves a shelf a hole row,
-          Backspace deletes it. Double-click selects the whole unit; arrow keys
-          move it. Drag to orbit, scroll to zoom. Esc lets go, ⌘Z / Ctrl+Z
-          undoes.
+          picked, click a part in the scene: drag it or press ↑/↓ to move a
+          shelf a hole row, Backspace deletes it. Double-click selects the whole
+          unit; drag it or use the arrow keys to move it along the floor. Drag
+          elsewhere to orbit, scroll to zoom. Esc lets go, ⌘Z / Ctrl+Z undoes.
         </p>
       </aside>
 
@@ -460,6 +598,9 @@ export function App() {
           onSelect={selected ? undefined : clickPart}
           onSelectAssembly={selected ? undefined : chooseAssembly}
           camera={camera}
+          drag={dragProps}
+          faded={faded}
+          ghostsRejected={drag?.result?.ok === false}
         />
         <div className={`status ${shownStatus.tone}`}>{shownStatus.text}</div>
       </main>

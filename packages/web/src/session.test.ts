@@ -5,18 +5,21 @@ import {
 import { type ConnectorRef, incomplete } from "@space-model/core";
 import { demoShelfCatalog } from "@space-model/storage";
 import { describe, expect, it } from "vitest";
-import { spots } from "./scene.js";
+import { parts, shifted, spots } from "./scene.js";
 import {
   type ActionResult,
   type AttachResult,
   assemblyOf,
   attach,
+  DRAG_FLOOR_STEP,
   demoSeed,
+  dragAxis,
   nudge,
   type RemoveResult,
   remove,
   rowPitch,
   type Session,
+  snapDrag,
   snugSpots,
   startDemoSession as startSession,
 } from "./session.js";
@@ -164,5 +167,66 @@ describe("moving in the web view", () => {
     const after = placement(moved.editor.model, "unit")?.position ?? [];
     expect(after[0]).toBeCloseTo((before[0] ?? 0) + 0.1, 9);
     expect(after[2]).toBeCloseTo(before[2] ?? 0, 9);
+  });
+});
+
+describe("dragging in the web view", () => {
+  const withShelf = (row: number) =>
+    ok(attach(startSession(), "shelf@1", hole("panel-left", 2, row)));
+
+  it("drags a shelf along the hole rows and an assembly along the floor, nothing else", () => {
+    const model = withShelf(6).editor.model;
+    expect(dragAxis(model, "shelf-1")).toEqual({ along: "rows", pitch: 0.032 });
+    expect(dragAxis(model, "unit")).toEqual({
+      along: "floor",
+      step: DRAG_FLOOR_STEP,
+    });
+    expect(dragAxis(model, "panel-left")).toBeUndefined();
+    expect(dragAxis(model, "shelf-pin-1")).toBeUndefined();
+    expect(dragAxis(model, "nothing")).toBeUndefined();
+  });
+
+  it("snaps the pointer's offset to whole rows, or whole floor steps", () => {
+    const rows = { along: "rows", pitch: 0.032 } as const;
+    expect(snapDrag(rows, [0.3, 0.05, -0.2])).toEqual([0, 0.064, 0]);
+    expect(snapDrag(rows, [0, -0.047, 0])).toEqual([0, -0.032, 0]);
+    // Within half a row of where it began, nothing moves, and no -0 sneaks in.
+    expect(snapDrag(rows, [0, -0.01, 0])).toEqual([0, 0, 0]);
+    const floor = { along: "floor", step: 0.01 } as const;
+    const [x, y, z] = snapDrag(floor, [0.123, 0.4, -0.0449]);
+    expect(x).toBeCloseTo(0.12, 9);
+    expect(y).toBe(0);
+    expect(z).toBeCloseTo(-0.04, 9);
+    expect(snapDrag(floor, [0.004, 0, -0.004])).toEqual([0, 0, 0]);
+  });
+
+  it("drops a shelf three rows up in one step, or refuses where it cannot go", () => {
+    const s = withShelf(6);
+    const axis = dragAxis(s.editor.model, "shelf-1");
+    if (!axis) throw new Error("shelf not draggable");
+    const up = ok(nudge(s, "shelf-1", snapDrag(axis, [0, 0.1, 0])));
+    expect(rows(up, "shelf-1")).toEqual([9, 9, 9, 9]);
+    expect(up.steps.length).toBe(s.steps.length + 1);
+    // Below the panel's lowest row the pins find no holes.
+    expect(codes(nudge(s, "shelf-1", snapDrag(axis, [0, -0.25, 0])))).toEqual([
+      "support-not-held",
+    ]);
+  });
+
+  it("draws the dragged parts where the core puts them", () => {
+    const s = withShelf(6);
+    const by: [number, number, number] = [0, 0.064, 0];
+    const moved = ok(nudge(s, "shelf-1", by));
+    const ids = new Set(["shelf-1", "shelf-pin-1"]);
+    const ghost = shifted(
+      parts(s.editor.model).filter((p) => ids.has(p.id)),
+      by,
+    );
+    const real = parts(moved.editor.model).filter((p) => ids.has(p.id));
+    for (const [i, g] of ghost.entries()) {
+      g.position.forEach((v, k) => {
+        expect(v).toBeCloseTo(real[i]?.position[k] ?? Number.NaN, 9);
+      });
+    }
   });
 });

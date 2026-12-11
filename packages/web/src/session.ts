@@ -258,3 +258,43 @@ export function nudge(
     t.yaw === undefined ? { position } : { position, yaw: t.yaw },
   );
 }
+
+/** How far a dragged assembly moves along the floor in one step (metres). */
+export const DRAG_FLOOR_STEP = 0.01;
+
+/** How an entity can be dragged: along hole rows by `pitch`, or along the floor by `step`. */
+export type DragAxis =
+  | { readonly along: "rows"; readonly pitch: number }
+  | { readonly along: "floor"; readonly step: number };
+
+/**
+ * How `entity` can be dragged: a part with supporting parts on a lattice (a shelf) up and
+ * down one hole row at a time, an assembly along the floor in `DRAG_FLOOR_STEP` steps, and
+ * anything else not at all (a side panel, a pin on its own). The same parts as the arrow
+ * keys move.
+ */
+export function dragAxis(model: Model, entity: EntityId): DragAxis | undefined {
+  const e = model.entities.get(entity);
+  if (e === undefined) return undefined;
+  if (e.components.members !== undefined) {
+    return e.components.transform === undefined
+      ? undefined
+      : { along: "floor", step: DRAG_FLOOR_STEP };
+  }
+  const pitch = rowPitch(model, entity);
+  return pitch === undefined ? undefined : { along: "rows", pitch };
+}
+
+/**
+ * Where a drag lands: the pointer's offset in the world, `raw`, snapped to whole hole
+ * rows (vertical only) or to whole floor steps (horizontal only). The snapped offset is
+ * what is tried with `nudge`, so pointer moves within one step try nothing new.
+ */
+export function snapDrag(axis: DragAxis, raw: Vec3): Vec3 {
+  // `+ 0` turns -0 into 0, so an offset that rounds to nothing compares equal to none.
+  if (axis.along === "rows") {
+    return [0, Math.round(raw[1] / axis.pitch) * axis.pitch + 0, 0];
+  }
+  const s = axis.step;
+  return [Math.round(raw[0] / s) * s + 0, 0, Math.round(raw[2] / s) * s + 0];
+}
