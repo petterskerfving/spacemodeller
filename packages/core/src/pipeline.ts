@@ -179,6 +179,24 @@ function dedupe(violations: Violation[]): Violation[] {
   });
 }
 
+type Plan = { entity: Entity; attached: Attached[] }[];
+
+/** The entities a command is about, each with its behaviours, or why those are invalid. */
+function planFor(
+  model: Model,
+  registry: Registry,
+  command: Command,
+): { ok: true; plan: Plan } | { ok: false; violations: Violation[] } {
+  const plan: Plan = [];
+  for (const entity of affectedEntities(model, command)) {
+    const attached = behavioursOf(model, registry, entity);
+    if (attached.some(isViolation))
+      return { ok: false, violations: attached as Violation[] };
+    plan.push({ entity, attached: attached as Attached[] });
+  }
+  return { ok: true, plan };
+}
+
 /**
  * The command pipeline on a model, without authorisation or logging (the editor does
  * those): behaviours adjust the command, it is validated, applied, and behaviours react
@@ -199,23 +217,23 @@ export function execute(
   const problems = specProblems(registry, command);
   if (problems.length > 0) return { ok: false, violations: problems };
 
-  const affected = affectedEntities(model, command);
-  const plan: { entity: Entity; attached: Attached[] }[] = [];
-  for (const entity of affected) {
-    const attached = behavioursOf(model, registry, entity);
-    if (attached.some(isViolation))
-      return { ok: false, violations: attached as Violation[] };
-    plan.push({ entity, attached: attached as Attached[] });
-  }
+  const first = planFor(model, registry, command);
+  if (!first.ok) return first;
 
   // Behaviours adjust the command.
   let adjusted = command;
-  for (const { entity, attached } of plan) {
+  for (const { entity, attached } of first.plan) {
     for (const { behaviour, params } of attached) {
       if (behaviour.adjust)
         adjusted = behaviour.adjust(adjusted, entity, model, params);
     }
   }
+
+  // An adjusted move may carry other parts than the one sent, so those are judged.
+  const planned =
+    adjusted === command ? first : planFor(model, registry, adjusted);
+  if (!planned.ok) return planned;
+  const plan = planned.plan;
 
   // Validate against the schema first, then against behaviours.
   const resolved = resolve(model, adjusted);

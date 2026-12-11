@@ -374,5 +374,14 @@ describe("edit actions", () => {
     expect(cli("move", model, "panel-left", "--to", "1,x,2").code).toBe(2);
     expect(cli("disconnect", model, "panel-left", "shelf-1/seat").code).toBe(2);
     expect(cli("delete", model, "ghost").code).toBe(1);
+    expect(cli("get", model, "--to", "1,2,3").code).toBe(2);
+    expect(cli("delete", model, "shelf-1", "--yaw", "1").code).toBe(2);
+  });
+
+  it("refuses to move a shelf held by its pins on its own", () => {
+    const model = newUnit();
+    const result = cli("move", model, "shelf-1", "--to", "0,0.5,0");
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("placed-by-mates");
   });
 });

@@ -228,7 +228,8 @@ function move(args: Args, io: Io): void {
     number,
   ];
   const { file, editor } = load(path);
-  // Without --yaw the entity keeps the way it faces.
+  // Without --yaw the entity keeps the way it faces. Only entities with a transform of
+  // their own can be moved (the core refuses parts held by mates), so the stored yaw is it.
   const yaw =
     args.yaw === undefined
       ? (editor.model.entities.get(entity)?.components.transform?.yaw ?? 0)
@@ -343,6 +344,12 @@ export function run(argv: string[], io: Io): number {
     if (args.help || command === undefined) {
       io.out(USAGE);
       return args.help ? 0 : 2;
+    }
+    if (
+      command !== "move" &&
+      (args.to !== undefined || args.yaw !== undefined)
+    ) {
+      throw new CliError("--to and --yaw are options of move only", 2);
     }
     switch (command) {
       case "new":

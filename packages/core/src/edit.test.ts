@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   applyChanges,
+  type Behaviour,
+  builtInBehaviours,
   type Catalog,
   type Command,
   createEditor,
@@ -266,23 +268,25 @@ describe("MoveEntity", () => {
       transform: { position: [1.5, 0, 0] },
     });
     expect(codes(result)).toEqual(["mate-loop-inconsistent"]);
-    // A part held by mates can only go where its mates already put it.
+    // A part held by mates is not moved on its own, not even to where it already is:
+    // a position of its own would stop it following what holds it.
+    for (const position of [
+      [0, 2, 0],
+      [0, 1, 0],
+    ] as const) {
+      expect(
+        codes(
+          editor.dispatch({
+            type: "MoveEntity",
+            entity: "beam",
+            transform: { position },
+          }),
+        ),
+      ).toEqual(["placed-by-mates"]);
+    }
     expect(
-      codes(
-        editor.dispatch({
-          type: "MoveEntity",
-          entity: "beam",
-          transform: { position: [0, 2, 0] },
-        }),
-      ),
-    ).toEqual(["mate-loop-inconsistent"]);
-    expect(
-      editor.dispatch({
-        type: "MoveEntity",
-        entity: "beam",
-        transform: { position: [0, 1, 0] },
-      }).ok,
-    ).toBe(true);
+      editor.model.entities.get("beam")?.components.transform,
+    ).toBeUndefined();
   });
 
   it("checks overlap for the parts it carries along", () => {
@@ -299,6 +303,92 @@ describe("MoveEntity", () => {
           type: "MoveEntity",
           entity: "post",
           transform: { position: [4.5, 0, 0] },
+        }),
+      ),
+    ).toEqual(["parts-overlap"]);
+  });
+
+  it("moves a part held by mates once it is a child, relative to its parent", () => {
+    const editor = editorWith(
+      { type: "CreateEntity", id: "unit", transform: { position: [0, 0, 0] } },
+      {
+        type: "CreateEntity",
+        id: "post",
+        instanceOf: "post@1",
+        parent: "unit",
+        transform: { position: [0, 0, 0] },
+      },
+      {
+        type: "CreateEntity",
+        id: "post-2",
+        instanceOf: "post@1",
+        parent: "unit",
+        transform: { position: [1, 0, 0] },
+      },
+      { type: "CreateEntity", id: "beam", instanceOf: "beam@1" },
+      {
+        type: "Connect",
+        from: { entity: "beam", connector: "left" },
+        to: { entity: "post", connector: "top" },
+      },
+      { type: "SetParent", entity: "beam", parent: "unit" },
+      {
+        type: "Disconnect",
+        from: { entity: "beam", connector: "left" },
+        to: { entity: "post", connector: "top" },
+      },
+      {
+        type: "MoveEntity",
+        entity: "beam",
+        transform: { position: [0, 2, 0] },
+      },
+      {
+        type: "MoveEntity",
+        entity: "unit",
+        transform: { position: [3, 0, 0] },
+      },
+    );
+    near(worldTransform(editor.model, "beam").position, [3, 2, 0]);
+  });
+
+  it("judges the parts an adjusted move carries, not the ones it was sent with", () => {
+    // A behaviour that turns every move of its entity into a move to x = 4.5.
+    const pushAside: Behaviour = {
+      type: "push-aside",
+      parse: () => ({ ok: true, params: {} }),
+      adjust: (command) =>
+        command.type === "MoveEntity"
+          ? { ...command, transform: { position: [4.5, 0, 0] } }
+          : command,
+    };
+    const editor = createEditor({
+      actor: "test",
+      behaviours: [...builtInBehaviours, pushAside],
+    });
+    expect(editor.install(catalog).ok).toBe(true);
+    for (const command of [
+      ...beamOnPost,
+      {
+        type: "CreateEntity",
+        id: "wall",
+        instanceOf: "beam@1",
+        transform: { position: [5, 1, 0] },
+      },
+      {
+        type: "AttachBehaviour",
+        entity: "post",
+        behaviour: { type: "push-aside" },
+      },
+    ] as Command[]) {
+      expect(editor.dispatch(command).ok).toBe(true);
+    }
+    // Sent to where the post already is, so as sent it carries nothing.
+    expect(
+      codes(
+        editor.dispatch({
+          type: "MoveEntity",
+          entity: "post",
+          transform: { position: [0, 0, 0] },
         }),
       ),
     ).toEqual(["parts-overlap"]);
