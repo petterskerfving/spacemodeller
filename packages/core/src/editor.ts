@@ -4,6 +4,7 @@ import type {
   DispatchResult,
   Editor,
   LogEntry,
+  Model,
 } from "./api.js";
 import { builtInBehaviours } from "./behaviours/index.js";
 import { emptyModel } from "./model.js";
@@ -24,8 +25,18 @@ export function createEditor(options: {
     }
     registry.set(behaviour.type, behaviour);
   }
-  let model = emptyModel();
-  let log: readonly LogEntry[] = [];
+  return editorFrom(options.actor, registry, emptyModel(), []);
+}
+
+/** An editor over `model` and `log`; `fork` makes another from where this one is. */
+function editorFrom(
+  actor: string,
+  registry: ReadonlyMap<string, Behaviour>,
+  start: Model,
+  startLog: readonly LogEntry[],
+): Editor {
+  let model = start;
+  let log = startLog;
 
   function dispatch(command: Command): DispatchResult {
     // Authorise: a pass-through until authentication exists.
@@ -38,7 +49,7 @@ export function createEditor(options: {
       ...log,
       {
         seq: log.length + 1,
-        actor: options.actor,
+        actor,
         command,
         changes: result.changes,
       },
@@ -55,5 +66,6 @@ export function createEditor(options: {
     get log() {
       return log;
     },
+    fork: () => editorFrom(actor, registry, model, log),
   };
 }

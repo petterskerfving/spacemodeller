@@ -257,3 +257,38 @@ describe("command log", () => {
     expect(replayed).toEqual(editor.model);
   });
 });
+
+describe("fork", () => {
+  it("starts from the editor's model and log, and then goes its own way", () => {
+    const editor = editorWithCatalog();
+    editor.dispatch({ type: "CreateEntity", id: "a", instanceOf: "panel@1" });
+    const before = JSON.stringify([...editor.model.entities]);
+
+    const fork = editor.fork();
+    expect(fork.model).toBe(editor.model);
+    expect(fork.log).toBe(editor.log);
+
+    // What the fork does never reaches the editor, a rejection included.
+    expect(fork.dispatch({ type: "CreateEntity", id: "b" }).ok).toBe(true);
+    expect(fork.dispatch({ type: "DeleteEntity", entity: "a" }).ok).toBe(true);
+    expect(fork.dispatch({ type: "CreateEntity", id: "b" }).ok).toBe(false);
+    expect(fork.model.entities.has("b")).toBe(true);
+    expect(fork.model.entities.has("a")).toBe(false);
+    expect(fork.log).toHaveLength(4);
+    expect(fork.log.at(-1)?.seq).toBe(4);
+    expect(fork.log.at(-1)?.actor).toBe("test");
+    expect(editor.model.entities.has("b")).toBe(false);
+    expect(JSON.stringify([...editor.model.entities])).toBe(before);
+    expect(editor.log).toHaveLength(2);
+
+    // Nor does what the editor does afterwards reach the fork.
+    editor.dispatch({ type: "CreateEntity", id: "c" });
+    expect(fork.model.entities.has("c")).toBe(false);
+
+    // A fork of a fork works the same way.
+    const again = fork.fork();
+    again.dispatch({ type: "CreateEntity", id: "d" });
+    expect(fork.model.entities.has("d")).toBe(false);
+    expect(again.model.entities.has("b")).toBe(true);
+  });
+});

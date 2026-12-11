@@ -364,9 +364,10 @@ export function attach(
     | { violations: readonly Violation[]; progress: number }
     | undefined;
   for (const way of ways) {
-    // Each attempt starts from the current state; an accepted mate cannot be taken back.
+    // Each attempt starts from the current state, on a fork of the session's editor; an
+    // accepted mate cannot be taken back.
     const attempt: Attempt = {
-      editor: replay(session, session.steps),
+      editor: session.editor.fork(),
       commands: [],
       created: [],
     };
@@ -519,8 +520,8 @@ export type RemoveResult =
  * unplaced; the incomplete status says which.
  */
 export function remove(session: Session, entity: EntityId): RemoveResult {
-  // A fresh editor, so the session's own editor is never changed in place.
-  const editor = replay(session, session.steps);
+  // A fork, so the session's own editor is never changed.
+  const editor = session.editor.fork();
   const typeRef = editor.model.entities.get(entity)?.components.instanceOf;
   const what = typeRef ? labelOf(editor, typeRef) : "group";
   const supports = supportingParts(editor.model, entity);
@@ -579,7 +580,7 @@ export function addToAssembly(
   group: EntityId,
   member: EntityId,
 ): ActionResult {
-  const editor = replay(session, session.steps);
+  const editor = session.editor.fork();
   return asStep(
     session,
     editor,
@@ -595,7 +596,7 @@ export function move(
   entity: EntityId,
   transform: Transform,
 ): ActionResult {
-  const editor = replay(session, session.steps);
+  const editor = session.editor.fork();
   return asStep(
     session,
     editor,
