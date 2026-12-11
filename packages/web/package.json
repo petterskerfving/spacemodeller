@@ -14,6 +14,7 @@
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
     "@space-model/authoring": "workspace:*",
+    "@space-model/client": "workspace:*",
     "@space-model/core": "workspace:*",
     "@space-model/storage": "workspace:*",
     "react": "^19.3.1",

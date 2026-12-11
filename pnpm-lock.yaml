@@ -35,12 +35,32 @@ importers:
       '@space-model/authoring':
         specifier: workspace:*
         version: link:../authoring
+      '@space-model/client':
+        specifier: workspace:*
+        version: link:../client
       '@space-model/core':
         specifier: workspace:*
         version: link:../core
       '@space-model/storage':
         specifier: workspace:*
         version: link:../storage
+    devDependencies:
+      '@space-model/server':
+        specifier: workspace:*
+        version: link:../server
+
+  packages/client:
+    dependencies:
+      '@space-model/authoring':
+        specifier: workspace:*
+        version: link:../authoring
+      '@space-model/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      '@space-model/server':
+        specifier: workspace:*
+        version: link:../server
 
   packages/core: {}
 
@@ -73,6 +93,9 @@ importers:
       '@space-model/authoring':
         specifier: workspace:*
         version: link:../authoring
+      '@space-model/client':
+        specifier: workspace:*
+        version: link:../client
       '@space-model/core':
         specifier: workspace:*
         version: link:../core

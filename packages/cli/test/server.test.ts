@@ -1,0 +1,255 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createApp, createHub, memoryStore } from "@space-model/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type Env, run } from "../src/index.js";
+
+const example = fileURLToPath(
+  new URL("../examples/shelving-unit.commands.json", import.meta.url),
+);
+const SERVER = "http://models.test";
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "space-model-"));
+  // An in-process server: the CLI's requests go straight to the app.
+  const app = createApp(createHub(memoryStore()));
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    app.request(url, init),
+  );
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+async function cli(env: Env, ...args: string[]) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = await run(
+    args,
+    { out: (t) => out.push(t), err: (t) => err.push(t) },
+    env,
+  );
+  return { code, out: out.join("\n"), err: err.join("\n") };
+}
+
+/** The CLI against the in-process server. */
+const sm = (...args: string[]) => cli({}, "--server", SERVER, ...args);
+
+async function newUnit(): Promise<void> {
+  expect((await sm("new", "unit", "--catalog", "demo-shelf")).code).toBe(0);
+  const applied = await sm("apply", "unit", example);
+  expect(applied.err).toBe("");
+  expect(applied.code).toBe(0);
+}
+
+/** The shelf that the last attach made, by the id it printed. */
+function idIn(out: string): string {
+  const id = /\(([0-9A-HJKMNP-TV-Z]{26})\)/.exec(out)?.[1];
+  if (!id) throw new Error(`no ULID in ${out}`);
+  return id;
+}
+
+describe("the CLI against the server", () => {
+  it("builds and describes the unit as from a local file", async () => {
+    await newUnit();
+    const text = await sm("get", "unit");
+    expect(text.out).toContain("Bookcase (unit)");
+    expect(text.out).toContain("shelf-3: 0.578 m above the floor (shelf@1)");
+    expect(text.out.endsWith("Incomplete: nothing")).toBe(true);
+    expect((await sm("get", "unit", "-o", "bom")).out).toBe(
+      "12 × shelf-pin@1\n3 × shelf@1\n2 × side-panel@1",
+    );
+  });
+
+  it("lists the history by action, with who did each", async () => {
+    await newUnit();
+    const lines = (await sm("history", "unit")).out.split("\n");
+    expect(lines[0]).toBe("Set the scene (cli)");
+    expect(lines[1]).toBe("   1  InstallCatalog demo-shelf");
+    expect(lines[2]).toMatch(/^Apply .*shelving-unit\.commands\.json \(cli\)$/);
+    expect(lines[3]).toBe("   2  CreateEntity unit");
+  });
+
+  it("refuses a model that exists, one without catalogs, and one that does not", async () => {
+    await newUnit();
+    const again = await sm("new", "unit", "--catalog", "demo-shelf");
+    expect(again.code).toBe(1);
+    expect(again.err).toMatch(/unit on http:\/\/models\.test already exists/);
+    expect((await sm("new", "empty")).code).toBe(2);
+    const missing = await sm("get", "ghost");
+    expect(missing.code).toBe(1);
+    expect(missing.err).toMatch(/no model ghost/);
+  });
+
+  it("attaches a shelf with its pins, giving it a ULID and a label", async () => {
+    await newUnit();
+    const attached = await sm(
+      "attach",
+      "unit",
+      "shelf@1",
+      "panel-left/hole@2,15",
+    );
+    expect(attached.err).toBe("");
+    expect(attached.out).toMatch(
+      /^Attached Shelf 1 \([0-9A-Z]{26}\) at panel-left\/hole@2,15 with 4 supporting parts in unit on/,
+    );
+    const id = idIn(attached.out);
+    expect((await sm("get", "unit", "-o", "bom")).out).toBe(
+      "16 × shelf-pin@1\n4 × shelf@1\n2 × side-panel@1",
+    );
+    // By its label, case ignored, or by its id.
+    expect((await sm("get", "unit", "shelf 1")).out).toMatch(
+      new RegExp(`^Shelf 1 \\(${id}\\): `),
+    );
+    expect((await sm("get", "unit", id)).code).toBe(0);
+    const history = (await sm("history", "unit")).out;
+    expect(history).toContain("Attach Shelf 1 with 4 supporting parts (cli)");
+  });
+
+  it("moves and deletes by label, and refuses a label two entities share", async () => {
+    await newUnit();
+    await sm("attach", "unit", "Shelf", "panel-left/hole@2,15");
+    const deleted = await sm("delete", "unit", "Shelf 1");
+    expect(deleted.err).toBe("");
+    expect((await sm("get", "unit", "-o", "bom")).out).toBe(
+      "12 × shelf-pin@1\n3 × shelf@1\n2 × side-panel@1",
+    );
+
+    expect((await sm("move", "unit", "Bookcase", "--to", "1,0,0")).code).toBe(
+      0,
+    );
+
+    const twins = join(dir, "twins.json");
+    writeFileSync(
+      twins,
+      JSON.stringify([
+        { type: "CreateEntity", id: "a", label: "Twin" },
+        { type: "CreateEntity", id: "b", label: "twin" },
+      ]),
+    );
+    await sm("apply", "unit", twins);
+    const ambiguous = await sm("delete", "unit", "Twin");
+    expect(ambiguous.code).toBe(1);
+    expect(ambiguous.err).toMatch(/Twin names 2 entities; use an id: a, b/);
+  });
+
+  it("undoes and redoes the last action, whoever made it", async () => {
+    await newUnit();
+    await sm("attach", "unit", "shelf@1", "panel-left/hole@2,15");
+    const undone = await sm("undo", "unit");
+    expect(undone.err).toBe("");
+    expect(undone.out).toMatch(
+      /^Undo Attach Shelf 1 with 4 supporting parts in unit on/,
+    );
+    expect((await sm("get", "unit", "-o", "bom")).out).toContain("3 × shelf@1");
+    expect((await sm("redo", "unit")).out).toMatch(/^Redo Attach Shelf 1/);
+    expect((await sm("get", "unit", "-o", "bom")).out).toContain("4 × shelf@1");
+  });
+
+  it("reports what the core rejects, and changes nothing", async () => {
+    await newUnit();
+    const before = (await sm("history", "unit")).out;
+    const rejected = await sm(
+      "disconnect",
+      "unit",
+      "panel-left/hole@2,15",
+      "shelf-1-pin-left-front/peg",
+    );
+    expect(rejected.code).toBe(1);
+    expect(rejected.err).toContain("not-connected");
+    expect(rejected.err).toContain("Nothing was written to unit on");
+    expect((await sm("history", "unit")).out).toBe(before);
+  });
+
+  it("refuses a name the server would not take, before asking it", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const result = await sm("get", "unit.json");
+    expect(result.code).toBe(2);
+    expect(result.err).toMatch(/named with a-z, 0-9 and -/);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("passes on what the server says when it answers with an error", async () => {
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ error: "the disk is full" }, { status: 500 }),
+    );
+    const result = await sm("get", "unit");
+    expect(result.code).toBe(1);
+    expect(result.err).toBe(
+      "error: unit on http://models.test: the server answered 500: the disk is full",
+    );
+  });
+
+  it("names entities by labels with slashes in connectors", async () => {
+    await newUnit();
+    const label = join(dir, "label.json");
+    writeFileSync(
+      label,
+      JSON.stringify([
+        { type: "CreateEntity", id: "side", label: "Panel 1/2" },
+      ]),
+    );
+    await sm("apply", "unit", label);
+    const result = await sm(
+      "disconnect",
+      "unit",
+      "Panel 1/2/hole@2,6",
+      "shelf-1-pin-left-front/peg",
+    );
+    // Found by its label: the core then says that entity, an untyped one, has no hole.
+    expect(result.err).toContain("side has no connector hole");
+    expect(result.err).not.toContain("expected entity/connector");
+  });
+
+  it("takes the server from SM_SERVER", async () => {
+    const env = { SM_SERVER: SERVER };
+    expect((await cli(env, "new", "m", "--catalog", "demo-shelf")).code).toBe(
+      0,
+    );
+    expect((await sm("history", "m")).out).toContain("Set the scene (cli)");
+  });
+
+  it("says when the server cannot be reached", async () => {
+    vi.stubGlobal("fetch", () => Promise.reject(new Error("refused")));
+    const result = await sm("get", "unit");
+    expect(result.code).toBe(1);
+    expect(result.err).toMatch(
+      /cannot reach the server at http:\/\/models\.test/,
+    );
+  });
+});
+
+describe("the CLI on a local file", () => {
+  it("attaches by type label, with readable ids", async () => {
+    const model = join(dir, "unit.json");
+    await cli({}, "new", model, "--catalog", "demo-shelf");
+    await cli({}, "apply", model, example);
+    const attached = await cli(
+      {},
+      "attach",
+      model,
+      "shelf",
+      "panel-left/hole@2,15",
+    );
+    expect(attached.err).toBe("");
+    expect(attached.out).toMatch(
+      /^Attached shelf-4 at panel-left\/hole@2,15 with 4 supporting parts/,
+    );
+    expect((await cli({}, "get", model, "shelf-4")).code).toBe(0);
+  });
+
+  it("refuses undo and redo", async () => {
+    const model = join(dir, "m.json");
+    await cli({}, "new", model, "--catalog", "demo-shelf");
+    for (const action of ["undo", "redo"]) {
+      const result = await cli({}, action, model);
+      expect(result.code).toBe(2);
+      expect(result.err).toMatch(/needs a model on the server/);
+    }
+  });
+});

@@ -7,6 +7,7 @@ export {
 } from "./behaviours/index.js";
 export { createEditor } from "./editor.js";
 export { children, containerOf, contents, parentOf } from "./hierarchies.js";
+export { ulid } from "./ids.js";
 export { applyChanges, emptyModel } from "./model.js";
 export { ParseError, parseCatalog, parseCommand } from "./parse.js";
 export { worldTransform } from "./placement.js";

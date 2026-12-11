@@ -210,7 +210,7 @@ describe("renderText", () => {
       [
         "Bookcase (unit)",
         "  Contains: 1 × bolt@1, 2 × plank@1",
-        "  Left plank: 0.195 m above the floor (plank@1)",
+        "  Left plank (p1): 0.195 m above the floor (plank@1)",
         "  p2: 0.000 m above the floor (plank@1)", // -0.0004 does not print as -0.000
         "  b: not placed (bolt@1)",
         "Incomplete:",
