@@ -124,6 +124,51 @@ export function resolve(model: Model, command: Command): DispatchResult {
       };
     }
 
+    case "RemoveFromGroup": {
+      const { group, member } = command;
+      const violations: Violation[] = [];
+      const groupEntity = model.entities.get(group);
+      if (!groupEntity) {
+        violations.push(
+          violation("unknown-entity", `Group ${group} does not exist`, group),
+        );
+      } else if (groupEntity.components.instanceOf !== undefined) {
+        violations.push(
+          violation(
+            "not-a-group",
+            `${group} is a part (${groupEntity.components.instanceOf}), not a group`,
+            group,
+          ),
+        );
+      }
+      if (!model.entities.has(member)) {
+        violations.push(
+          violation(
+            "unknown-entity",
+            `Member ${member} does not exist`,
+            member,
+          ),
+        );
+      }
+      const members = groupEntity?.components.members ?? [];
+      if (violations.length === 0 && !members.includes(member)) {
+        violations.push(
+          violation("not-a-member", `${member} is not in ${group}`, member),
+        );
+      }
+      if (violations.length > 0) return { ok: false, violations };
+      return {
+        ok: true,
+        changes: [
+          {
+            kind: "set",
+            entity: group,
+            set: { members: members.filter((m) => m !== member) },
+          },
+        ],
+      };
+    }
+
     case "InstallCatalog": {
       const { catalog } = command;
       const violations: Violation[] = [];

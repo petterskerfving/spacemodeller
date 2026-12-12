@@ -307,6 +307,19 @@ describe("history lines", () => {
       }),
     ).toBe("SetContainer chair -> kitchen");
   });
+
+  it("tells taking a member out of a group from adding it", () => {
+    expect(
+      describeCommand({ type: "AddToGroup", group: "set", member: "chair" }),
+    ).toBe("AddToGroup chair -> set");
+    expect(
+      describeCommand({
+        type: "RemoveFromGroup",
+        group: "set",
+        member: "chair",
+      }),
+    ).toBe("RemoveFromGroup chair <- set");
+  });
 });
 
 describe("edit actions", () => {

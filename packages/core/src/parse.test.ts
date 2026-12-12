@@ -111,6 +111,7 @@ describe("parseCommand", () => {
         transform: { position: [0, 1, 2], yaw: 3 },
       },
       { type: "AddToGroup", group: "g", member: "a" },
+      { type: "RemoveFromGroup", group: "g", member: "a" },
       {
         type: "Connect",
         from: { entity: "a", connector: "peg" },

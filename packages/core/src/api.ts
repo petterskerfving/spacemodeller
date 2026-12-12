@@ -119,6 +119,8 @@ export type Command =
       parent?: EntityId;
     }
   | { type: "AddToGroup"; group: EntityId; member: EntityId }
+  /** Takes a member out of a group. Its parent and transform are left as they are. */
+  | { type: "RemoveFromGroup"; group: EntityId; member: EntityId }
   /** Puts an entity in a container, or takes it out of its container when omitted. */
   | { type: "SetContainer"; entity: EntityId; container?: EntityId }
   /**
