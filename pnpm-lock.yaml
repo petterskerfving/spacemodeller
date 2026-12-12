@@ -64,6 +64,12 @@ importers:
 
   packages/core: {}
 
+  packages/dining:
+    dependencies:
+      '@space-model/core':
+        specifier: workspace:*
+        version: link:../core
+
   packages/server:
     dependencies:
       '@hono/node-server':

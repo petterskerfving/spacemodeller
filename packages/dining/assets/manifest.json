@@ -1,0 +1,18 @@
+{
+  "assets": [
+    {
+      "type": "table@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "table.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/table.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "chair@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "chair.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/chair.glb",
+      "licence": "CC0-1.0"
+    }
+  ]
+}
