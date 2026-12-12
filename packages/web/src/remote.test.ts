@@ -36,7 +36,7 @@ afterEach(() => vi.unstubAllGlobals());
 async function browser(
   actor: string,
 ): Promise<{ remote: Remote; session: Session }> {
-  const remote = { model: "demo", actor };
+  const remote = { model: "demo", actor, application: "web" };
   const editor = await open(remote, demoShelfCatalog, demoSeed);
   return { remote, session: startDemoSession({ actor, editor, newId }) };
 }

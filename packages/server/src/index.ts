@@ -2,6 +2,7 @@ export { type AppOptions, createApp } from "./app.js";
 export {
   createHub,
   type Hub,
+  type HubOptions,
   type Listener,
   type Outcome,
   type Submission,

@@ -20,15 +20,23 @@ function readSubmission(body: unknown): Submission {
   if (typeof body !== "object" || body === null || Array.isArray(body))
     throw new BadRequest("expected a JSON object");
   const rec = body as Record<string, unknown>;
-  const { after, actor } = rec;
+  const { after, actor, application } = rec;
   if (typeof after !== "number" || !Number.isInteger(after) || after < 0)
     throw new BadRequest("after: expected the number of log entries seen");
   if (typeof actor !== "string" || actor === "" || actor.length > 64)
     throw new BadRequest("actor: expected a name of 1 to 64 characters");
+  if (
+    typeof application !== "string" ||
+    application === "" ||
+    application.length > 64
+  )
+    throw new BadRequest(
+      "application: expected the name of the sending application, 1 to 64 characters",
+    );
   if ("history" in rec) {
     if (rec.history !== "undo" && rec.history !== "redo")
       throw new BadRequest('history: expected "undo" or "redo"');
-    return { after, actor, history: rec.history };
+    return { after, actor, application, history: rec.history };
   }
   const { label, commands } = rec;
   if (typeof label !== "string" || label === "")
@@ -42,7 +50,7 @@ function readSubmission(body: unknown): Submission {
     if (error instanceof ParseError) throw new BadRequest(error.message);
     throw error;
   }
-  return { after, actor, label, commands: parsed };
+  return { after, actor, application, label, commands: parsed };
 }
 
 /** What the server serves besides the API. */

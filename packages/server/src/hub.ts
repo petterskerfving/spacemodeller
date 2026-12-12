@@ -13,9 +13,14 @@ import type { LogStore } from "./store.js";
 
 /**
  * A write from a client: an action (its label and commands), or undo or redo, built on
- * the first `after` entries of the log. `actor` is who sent it, logged on its entries.
+ * the first `after` entries of the log. `actor` is who sent it and `application` what
+ * they sent it from, both logged on its entries.
  */
-export type Submission = { after: number; actor: string } & (
+export type Submission = {
+  after: number;
+  actor: string;
+  application: string;
+} & (
   | { label: string; commands: readonly Command[] }
   | { history: "undo" | "redo" }
 );
@@ -44,7 +49,13 @@ export interface Hub {
   listen(model: string, listener: Listener): () => void;
 }
 
-export function createHub(store: LogStore): Hub {
+export interface HubOptions {
+  /** The clock that stamps accepted actions; the system clock unless a test sets one. */
+  now?: () => Date;
+}
+
+export function createHub(store: LogStore, options: HubOptions = {}): Hub {
+  const now = options.now ?? (() => new Date());
   const editors = new Map<string, Editor>();
   const listeners = new Map<string, Set<Listener>>();
   // Writes to one model run one at a time, in the order they arrive.
@@ -87,9 +98,21 @@ export function createHub(store: LogStore): Hub {
             actor: s.actor,
           });
     if (!result.ok) return { kind: "rejected", violations: result.violations };
-    const entries = editor.log.slice(length);
+    // Stamped here, as they are stored: the core has no clock.
+    const at = now().toISOString();
+    const entries = editor.log
+      .slice(length)
+      .map((e) => ({ ...e, at, application: s.application }));
     await store.append(model, entries);
-    editors.set(model, editor);
+    // The model keeps the stamped entries, so every reader gets what was stored.
+    const kept = current ?? createEditor({ actor: "server" });
+    const followed = kept.follow(entries);
+    if (!followed.ok) {
+      throw new Error(
+        `${model}: an accepted action does not follow its own log: ${followed.violations.map((v) => v.message).join("; ")}`,
+      );
+    }
+    editors.set(model, kept);
     for (const listener of listeners.get(model) ?? []) listener(entries);
     return { kind: "accepted", entries };
   }

@@ -48,7 +48,12 @@ async function post(app: App, body: unknown, model = "demo") {
 
 async function started(): Promise<App> {
   const app = server();
-  const res = await post(app, { after: 0, actor: "web-a", ...scene });
+  const res = await post(app, {
+    after: 0,
+    application: "web",
+    actor: "web-a",
+    ...scene,
+  });
   expect(res.status).toBe(200);
   return app;
 }
@@ -63,13 +68,20 @@ describe("shared models over HTTP", () => {
     const app = await started();
     const res = await post(app, {
       after: 1,
+      application: "web",
       actor: "web-b",
       label: "Add a box",
       commands: [box("a")],
     });
     expect(res.status).toBe(200);
     expect(res.body.entries).toMatchObject([
-      { seq: 2, action: 2, actor: "web-b", label: "Add a box" },
+      {
+        seq: 2,
+        action: 2,
+        application: "web",
+        actor: "web-b",
+        label: "Add a box",
+      },
     ]);
 
     // A client following the log gets the server's model and log exactly.
@@ -83,12 +95,14 @@ describe("shared models over HTTP", () => {
     const app = await started();
     await post(app, {
       after: 1,
+      application: "web",
       actor: "web-a",
       label: "Add a",
       commands: [box("a")],
     });
     const res = await post(app, {
       after: 1,
+      application: "web",
       actor: "web-b",
       label: "Add b",
       commands: [box("b", 3)],
@@ -103,12 +117,14 @@ describe("shared models over HTTP", () => {
     const [a, b] = await Promise.all([
       post(app, {
         after: 1,
+        application: "web",
         actor: "web-a",
         label: "Add a",
         commands: [box("a")],
       }),
       post(app, {
         after: 1,
+        application: "web",
         actor: "web-b",
         label: "Add b",
         commands: [box("b", 3)],
@@ -122,6 +138,7 @@ describe("shared models over HTTP", () => {
     const app = await started();
     const res = await post(app, {
       after: 1,
+      application: "web",
       actor: "web-a",
       label: "Add a twice",
       commands: [box("a"), box("a")],
@@ -135,27 +152,36 @@ describe("shared models over HTTP", () => {
     const app = await started();
     await post(app, {
       after: 1,
+      application: "web",
       actor: "web-a",
       label: "Add a",
       commands: [box("a")],
     });
     const undone = await post(app, {
       after: 2,
+      application: "web",
       actor: "web-b",
       history: "undo",
     });
     expect(undone.status).toBe(200);
     expect(undone.body.entries).toMatchObject([
-      { actor: "web-b", label: "Undo Add a", command: { type: "Undo" } },
+      {
+        application: "web",
+        actor: "web-b",
+        label: "Undo Add a",
+        command: { type: "Undo" },
+      },
     ]);
     const redone = await post(app, {
       after: 3,
+      application: "web",
       actor: "web-a",
       history: "redo",
     });
     expect(redone.body.entries).toMatchObject([{ label: "Redo Add a" }]);
     const nothing = await post(app, {
       after: 4,
+      application: "web",
       actor: "web-a",
       history: "redo",
     });
@@ -168,7 +194,11 @@ describe("shared models over HTTP", () => {
   it("answers 404 for a model that does not exist, unless a write starts it", async () => {
     const app = server();
     expect((await app.request("/api/models/none")).status).toBe(404);
-    const res = await post(app, { after: 3, actor: "web-a", ...scene }, "none");
+    const res = await post(
+      app,
+      { after: 3, application: "web", actor: "web-a", ...scene },
+      "none",
+    );
     expect(res.status).toBe(404);
   });
 
@@ -177,17 +207,101 @@ describe("shared models over HTTP", () => {
     expect((await app.request("/api/models/Bad_Name")).status).toBe(400);
     const cases: unknown[] = [
       [],
-      { after: -1, actor: "a", label: "x", commands: [box("a")] },
-      { after: 1, actor: "", label: "x", commands: [box("a")] },
-      { after: 1, actor: "a", label: "", commands: [box("a")] },
-      { after: 1, actor: "a", label: "x", commands: [] },
-      { after: 1, actor: "a", label: "x", commands: [{ type: "Explode" }] },
-      { after: 1, actor: "a", history: "sideways" },
+      {
+        after: -1,
+        application: "web",
+        actor: "a",
+        label: "x",
+        commands: [box("a")],
+      },
+      {
+        after: 1,
+        application: "web",
+        actor: "",
+        label: "x",
+        commands: [box("a")],
+      },
+      {
+        after: 1,
+        application: "web",
+        actor: "a",
+        label: "",
+        commands: [box("a")],
+      },
+      { after: 1, application: "web", actor: "a", label: "x", commands: [] },
+      {
+        after: 1,
+        application: "web",
+        actor: "a",
+        label: "x",
+        commands: [{ type: "Explode" }],
+      },
+      { after: 1, application: "web", actor: "a", history: "sideways" },
+      { after: 1, actor: "a", label: "x", commands: [box("a")] },
+      { after: 1, application: "", actor: "a", history: "undo" },
+      { after: 1, application: "x".repeat(65), actor: "a", history: "undo" },
     ];
     for (const body of cases) {
       expect((await post(app, body)).status).toBe(400);
     }
     expect(await log(app)).toHaveLength(1);
+  });
+});
+
+describe("stamping accepted actions", () => {
+  it("stamps every entry of an action with the server's time and the application", async () => {
+    let clock = new Date("2026-12-12T09:30:15.250Z");
+    const app = createApp(createHub(memoryStore(), { now: () => clock }));
+    await post(app, { after: 0, application: "cli", actor: "cli", ...scene });
+    clock = new Date("2026-12-12T09:31:00.000Z");
+    const res = await post(app, {
+      after: 1,
+      application: "web",
+      actor: "web-b",
+      label: "Add two boxes",
+      commands: [box("a"), box("b", 2)],
+    });
+    expect(res.body.entries).toMatchObject([
+      { seq: 2, at: "2026-12-12T09:31:00.000Z", application: "web" },
+      { seq: 3, at: "2026-12-12T09:31:00.000Z", application: "web" },
+    ]);
+    clock = new Date("2026-12-12T09:32:00.000Z");
+    await post(app, {
+      after: 3,
+      application: "cli",
+      actor: "cli",
+      history: "undo",
+    });
+    expect(
+      (await log(app)).map((e) => [e.seq, e.at, e.application, e.actor]),
+    ).toEqual([
+      [1, "2026-12-12T09:30:15.250Z", "cli", "cli"],
+      [2, "2026-12-12T09:31:00.000Z", "web", "web-b"],
+      [3, "2026-12-12T09:31:00.000Z", "web", "web-b"],
+      [4, "2026-12-12T09:32:00.000Z", "cli", "cli"],
+    ]);
+  });
+
+  it("does not stamp a write it refuses", async () => {
+    let calls = 0;
+    const app = createApp(
+      createHub(memoryStore(), {
+        now: () => {
+          calls++;
+          return new Date("2026-12-12T09:30:00Z");
+        },
+      }),
+    );
+    await post(app, { after: 0, application: "web", actor: "web-a", ...scene });
+    await post(app, { after: 0, application: "web", actor: "web-b", ...scene });
+    await post(app, {
+      after: 1,
+      application: "web",
+      actor: "web-a",
+      label: "Add a box",
+      commands: [{ ...box("a"), instanceOf: "nothing@1" }],
+    });
+    expect(calls).toBe(1);
   });
 });
 
@@ -204,6 +318,7 @@ describe("listening for changes", () => {
     expect(await next()).toContain('"label":"Set the scene"');
     await post(app, {
       after: 1,
+      application: "web",
       actor: "web-b",
       label: "Add a",
       commands: [box("a")],
@@ -225,9 +340,15 @@ describe("storing logs in files", () => {
   it("keeps a model's log across restarts", async () => {
     dir = await mkdtemp(join(tmpdir(), "sm-server-"));
     const first = createApp(createHub(fileStore(dir)));
-    await post(first, { after: 0, actor: "web-a", ...scene });
+    await post(first, {
+      after: 0,
+      application: "web",
+      actor: "web-a",
+      ...scene,
+    });
     await post(first, {
       after: 1,
+      application: "web",
       actor: "web-a",
       label: "Add a",
       commands: [box("a")],
@@ -236,13 +357,42 @@ describe("storing logs in files", () => {
     const second = createApp(createHub(fileStore(dir)));
     const entries = await log(second);
     expect(entries.map((e) => e.label)).toEqual(["Set the scene", "Add a"]);
+    expect(entries.map((e) => e.application)).toEqual(["web", "web"]);
+    expect(entries.every((e) => typeof e.at === "string")).toBe(true);
     // And it carries on from there.
     const res = await post(second, {
       after: 2,
+      application: "web",
       actor: "web-b",
       history: "undo",
     });
     expect(res.status).toBe(200);
+  });
+
+  it("loads a log stored before entries were stamped, and stamps what follows", async () => {
+    dir = await mkdtemp(join(tmpdir(), "sm-server-"));
+    const editor = createEditor({ actor: "web-a" });
+    editor.dispatchAction({ ...scene, actor: "web-a" });
+    await writeFile(
+      join(dir, "demo.jsonl"),
+      editor.log.map((e) => `${JSON.stringify(e)}\n`).join(""),
+    );
+    const app = createApp(
+      createHub(fileStore(dir), {
+        now: () => new Date("2026-12-12T10:00:00Z"),
+      }),
+    );
+    await post(app, {
+      after: 1,
+      application: "cli",
+      actor: "cli",
+      label: "Add a",
+      commands: [box("a")],
+    });
+    expect((await log(app)).map((e) => [e.at, e.application])).toEqual([
+      [undefined, undefined],
+      ["2026-12-12T10:00:00.000Z", "cli"],
+    ]);
   });
 });
 
@@ -275,7 +425,12 @@ describe("serving the web view", () => {
     await app.request("/api/models/demo/actions", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ after: 0, actor: "web-a", ...scene }),
+      body: JSON.stringify({
+        after: 0,
+        application: "web",
+        actor: "web-a",
+        ...scene,
+      }),
     });
     expect((await app.request("/api/models/demo")).status).toBe(200);
   });

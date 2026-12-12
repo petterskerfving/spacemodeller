@@ -145,7 +145,7 @@ function remoteFromLocation(): Remote | undefined {
     actor = `web-${ulid().slice(-4).toLowerCase()}`;
     sessionStorage.setItem("sm-actor", actor);
   }
-  return { model, actor };
+  return { model, actor, application: "web" };
 }
 
 /**

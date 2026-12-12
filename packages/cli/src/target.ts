@@ -40,6 +40,9 @@ import {
 /** Who the CLI's commands are logged as. */
 export const ACTOR = "cli";
 
+/** The application the server logs the CLI's actions as sent from. */
+export const APPLICATION = "cli";
+
 /** What an action becomes, worked out on the newest session of the model. */
 export type Intent = (
   session: Session,
@@ -160,7 +163,12 @@ export function serverTarget(server: string, model: string): Target {
       2,
     );
   }
-  const remote: Remote = { server, model, actor: ACTOR };
+  const remote: Remote = {
+    server,
+    model,
+    actor: ACTOR,
+    application: APPLICATION,
+  };
   const where = `${model} on ${server}`;
   const load = async (): Promise<Editor> => {
     let entries: Awaited<ReturnType<typeof fetchLog>>;
