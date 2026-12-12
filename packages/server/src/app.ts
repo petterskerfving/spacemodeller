@@ -31,7 +31,7 @@ function readSubmission(body: unknown): Submission {
     application.length > 64
   )
     throw new BadRequest(
-      "application: expected the name of the sending application, 1 to 64 characters",
+      "application: expected the name of the sending application, 1 to 64 characters; a client built before 12 Dec 2026 sends none: reload the page or update the CLI",
     );
   if ("history" in rec) {
     if (rec.history !== "undo" && rec.history !== "redo")

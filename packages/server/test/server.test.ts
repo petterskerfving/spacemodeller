@@ -8,7 +8,13 @@ import {
   type LogEntry,
 } from "@space-model/core";
 import { afterEach, describe, expect, it } from "vitest";
-import { createApp, createHub, fileStore, memoryStore } from "../src/index.js";
+import {
+  createApp,
+  createHub,
+  fileStore,
+  type LogStore,
+  memoryStore,
+} from "../src/index.js";
 
 const catalog: Catalog = {
   name: "test",
@@ -302,6 +308,89 @@ describe("stamping accepted actions", () => {
       commands: [{ ...box("a"), instanceOf: "nothing@1" }],
     });
     expect(calls).toBe(1);
+  });
+});
+
+describe("loading and storing", () => {
+  const add = (after: number, id: string) => ({
+    after,
+    application: "web",
+    actor: "web-a",
+    label: `Add ${id}`,
+    commands: [box(id)],
+  });
+
+  /** A store whose first read takes its snapshot at once but answers only when let go. */
+  async function slowFirstRead() {
+    const inner = memoryStore();
+    const editor = createEditor({ actor: "web-a" });
+    editor.dispatchAction({ ...scene, actor: "web-a" });
+    await inner.append("demo", editor.log);
+    let letGo = () => {};
+    const gate = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
+    let reads = 0;
+    const store: LogStore = {
+      async read(model) {
+        const snapshot = await inner.read(model);
+        if (reads++ === 0) await gate;
+        return snapshot;
+      },
+      append: inner.append,
+    };
+    return { store, letGo };
+  }
+
+  it("loads a model once when a read and a write ask for it together", async () => {
+    const { store, letGo } = await slowFirstRead();
+    const hub = createHub(store);
+    const reading = hub.log("demo");
+    const writing = hub.submit("demo", add(1, "a"));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    letGo();
+    await reading;
+    expect((await writing).kind).toBe("accepted");
+    // The write was built on the whole log, and the next one follows it.
+    expect((await hub.submit("demo", add(2, "b"))).kind).toBe("accepted");
+    expect((await hub.log("demo"))?.map((e) => e.seq)).toEqual([1, 2, 3]);
+  });
+
+  it("leaves the model as it was when storing fails", async () => {
+    const inner = memoryStore();
+    let failing = false;
+    const store: LogStore = {
+      read: inner.read,
+      async append(model, entries) {
+        if (failing) throw new Error("disk full");
+        await inner.append(model, entries);
+      },
+    };
+    const hub = createHub(store);
+    await hub.submit("demo", {
+      ...scene,
+      after: 0,
+      application: "web",
+      actor: "web-a",
+    });
+    failing = true;
+    await expect(hub.submit("demo", add(1, "a"))).rejects.toThrow("disk full");
+    failing = false;
+    expect(await hub.log("demo")).toHaveLength(1);
+    expect((await hub.submit("demo", add(1, "a"))).kind).toBe("accepted");
+    expect((await inner.read("demo"))?.map((e) => e.seq)).toEqual([1, 2]);
+  });
+
+  it("tells a client that sends no application to reload or update", async () => {
+    const app = await started();
+    const res = await post(app, {
+      after: 1,
+      actor: "web-a",
+      label: "x",
+      commands: [box("a")],
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/reload the page or update the CLI/);
   });
 });
 

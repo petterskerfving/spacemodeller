@@ -60,12 +60,15 @@ export function createHub(store: LogStore, options: HubOptions = {}): Hub {
   const listeners = new Map<string, Set<Listener>>();
   // Writes to one model run one at a time, in the order they arrive.
   const queues = new Map<string, Promise<unknown>>();
+  // Loads under way, shared by every caller, so two readers of a model not yet in
+  // memory never end up with two editors, one behind the other.
+  const loading = new Map<string, Promise<Editor | undefined>>();
 
-  /** The model's editor, loaded from the store the first time; undefined if none. */
-  async function load(model: string): Promise<Editor | undefined> {
+  async function read(model: string): Promise<Editor | undefined> {
+    const entries = await store.read(model);
+    // A write may have started the model while the store was being read.
     const known = editors.get(model);
     if (known) return known;
-    const entries = await store.read(model);
     if (entries === undefined) return undefined;
     const editor = createEditor({ actor: "server" });
     const followed = editor.follow(entries);
@@ -76,6 +79,17 @@ export function createHub(store: LogStore, options: HubOptions = {}): Hub {
     }
     editors.set(model, editor);
     return editor;
+  }
+
+  /** The model's editor, loaded from the store the first time; undefined if none. */
+  function load(model: string): Promise<Editor | undefined> {
+    const known = editors.get(model);
+    if (known) return Promise.resolve(known);
+    const pending = loading.get(model);
+    if (pending) return pending;
+    const next = read(model).finally(() => loading.delete(model));
+    loading.set(model, next);
+    return next;
   }
 
   async function write(model: string, s: Submission): Promise<Outcome> {
@@ -103,15 +117,16 @@ export function createHub(store: LogStore, options: HubOptions = {}): Hub {
     const entries = editor.log
       .slice(length)
       .map((e) => ({ ...e, at, application: s.application }));
-    await store.append(model, entries);
-    // The model keeps the stamped entries, so every reader gets what was stored.
-    const kept = current ?? createEditor({ actor: "server" });
+    // The model keeps the stamped entries, so every reader gets what was stored. They
+    // are followed before they are stored, so a failure here writes nothing.
+    const kept = current?.fork() ?? createEditor({ actor: "server" });
     const followed = kept.follow(entries);
     if (!followed.ok) {
       throw new Error(
         `${model}: an accepted action does not follow its own log: ${followed.violations.map((v) => v.message).join("; ")}`,
       );
     }
+    await store.append(model, entries);
     editors.set(model, kept);
     for (const listener of listeners.get(model) ?? []) listener(entries);
     return { kind: "accepted", entries };
