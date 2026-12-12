@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createApp, createHub, memoryStore } from "@space-model/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type Env, run } from "../src/index.js";
+import { type Env, provenance, run } from "../src/index.js";
 
 const example = fileURLToPath(
   new URL("../examples/shelving-unit.commands.json", import.meta.url),
@@ -14,8 +14,10 @@ const SERVER = "http://models.test";
 let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "space-model-"));
-  // An in-process server: the CLI's requests go straight to the app.
-  const app = createApp(createHub(memoryStore()));
+  // An in-process server with a fixed clock: the CLI's requests go straight to the app.
+  const app = createApp(
+    createHub(memoryStore(), { now: () => new Date("2026-12-12T09:30:15Z") }),
+  );
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
     app.request(url, init),
   );
@@ -68,10 +70,31 @@ describe("the CLI against the server", () => {
   it("lists the history by action, with who did each", async () => {
     await newUnit();
     const lines = (await sm("history", "unit")).out.split("\n");
-    expect(lines[0]).toBe("Set the scene (cli)");
+    expect(lines[0]).toBe("Set the scene (cli, 2026-12-12 09:30 UTC)");
     expect(lines[1]).toBe("   1  InstallCatalog demo-shelf");
-    expect(lines[2]).toMatch(/^Apply .*shelving-unit\.commands\.json \(cli\)$/);
+    expect(lines[2]).toMatch(
+      /^Apply .*shelving-unit\.commands\.json \(cli, 2026-12-12 09:30 UTC\)$/,
+    );
     expect(lines[3]).toBe("   2  CreateEntity unit");
+  });
+
+  it("names the application when it is not the actor, and leaves out what was not stamped", () => {
+    const entry = {
+      seq: 1,
+      action: 1,
+      label: "Add a box",
+      command: { type: "Undo" as const },
+      changes: [],
+    };
+    expect(
+      provenance({
+        ...entry,
+        actor: "web-ab12",
+        application: "web",
+        at: "2026-12-12T14:03:59.999Z",
+      }),
+    ).toBe("web-ab12 in web, 2026-12-12 14:03 UTC");
+    expect(provenance({ ...entry, actor: "web-ab12" })).toBe("web-ab12");
   });
 
   it("refuses a model that exists, one without catalogs, and one that does not", async () => {
@@ -107,7 +130,9 @@ describe("the CLI against the server", () => {
     );
     expect((await sm("get", "unit", id)).code).toBe(0);
     const history = (await sm("history", "unit")).out;
-    expect(history).toContain("Attach Shelf 1 with 4 supporting parts (cli)");
+    expect(history).toContain(
+      "Attach Shelf 1 with 4 supporting parts (cli, 2026-12-12 09:30 UTC)",
+    );
   });
 
   it("moves and deletes by label, and refuses a label two entities share", async () => {
@@ -211,7 +236,9 @@ describe("the CLI against the server", () => {
     expect((await cli(env, "new", "m", "--catalog", "demo-shelf")).code).toBe(
       0,
     );
-    expect((await sm("history", "m")).out).toContain("Set the scene (cli)");
+    expect((await sm("history", "m")).out).toContain(
+      "Set the scene (cli, 2026-12-12 09:30 UTC)",
+    );
   });
 
   it("says when the server cannot be reached", async () => {

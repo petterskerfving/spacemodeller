@@ -246,6 +246,14 @@ export interface LogEntry {
   command: Command | HistoryCommand;
   /** The resolved effect. */
   changes: readonly Change[];
+  /**
+   * When the server accepted the action, in UTC ISO 8601, the same on all its entries.
+   * Set by the server as it stores them, never by the core, which has no clock; absent
+   * on entries the server never stored, and on those it stored before it kept times.
+   */
+  at?: string;
+  /** The application the action was sent from, such as `web` or `cli`; set like `at`. */
+  application?: string;
 }
 
 export type DispatchResult =

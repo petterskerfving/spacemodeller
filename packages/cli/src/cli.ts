@@ -465,10 +465,23 @@ async function history(args: Args, env: Env, io: Io): Promise<void> {
     }
     if (entry.action !== action) {
       action = entry.action;
-      io.out(`${entry.label} (${entry.actor})`);
+      io.out(`${entry.label} (${provenance(entry)})`);
     }
     io.out(line(entry, "  "));
   }
+}
+
+/**
+ * Who made an action, from what and when, as the server logged it on its entries:
+ * `web-ab12 in web, 2026-12-12 14:03 UTC`. The application is left out when it is the
+ * actor's own name (`cli`); entries stored before the server kept them have neither.
+ */
+export function provenance(entry: LogEntry): string {
+  let who = entry.actor;
+  if (entry.application !== undefined && entry.application !== entry.actor)
+    who += ` in ${entry.application}`;
+  const minute = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d)/.exec(entry.at ?? "");
+  return minute ? `${who}, ${minute[1]} ${minute[2]} UTC` : who;
 }
 
 async function travel(

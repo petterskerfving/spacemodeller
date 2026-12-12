@@ -29,6 +29,8 @@ export interface Remote {
   readonly server?: string;
   readonly model: string;
   readonly actor: string;
+  /** What this client is, such as `web` or `cli`; the server logs it on its entries. */
+  readonly application: string;
 }
 
 type Body =
@@ -72,7 +74,12 @@ export async function send(
     res = await fetch(url(remote, "/actions"), {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ after, actor: remote.actor, ...body }),
+      body: JSON.stringify({
+        after,
+        actor: remote.actor,
+        application: remote.application,
+        ...body,
+      }),
     });
   } catch {
     return {

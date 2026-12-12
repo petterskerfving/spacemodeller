@@ -27,6 +27,7 @@ const remote: Remote = {
   server: "http://models.test/",
   model: "m",
   actor: "t",
+  application: "test",
 };
 
 beforeEach(() => {
@@ -42,7 +43,9 @@ describe("the model server client", () => {
     expect(url(remote, "/actions")).toBe(
       "http://models.test/api/models/m/actions",
     );
-    expect(url({ model: "m", actor: "t" })).toBe("/api/models/m");
+    expect(url({ model: "m", actor: "t", application: "test" })).toBe(
+      "/api/models/m",
+    );
   });
 
   it("starts a model once, then follows its log", async () => {
@@ -51,7 +54,12 @@ describe("the model server client", () => {
     expect((await start(remote, scene)).kind).toBe("stale");
     const entries = (await fetchLog(remote)) ?? [];
     expect(entries.map((e) => e.label)).toEqual(["Set the scene"]);
-    expect(follow("t", entries).model.types.has("box@1")).toBe(true);
+    expect(entries[0]?.application).toBe("test");
+    const followed = follow("t", entries);
+    expect(followed.model.types.has("box@1")).toBe(true);
+    // The stamps the server set stay on the entries the client follows.
+    expect(followed.log[0]?.application).toBe("test");
+    expect(typeof followed.log[0]?.at).toBe("string");
   });
 
   it("returns the core's violations for a rejected action", async () => {
