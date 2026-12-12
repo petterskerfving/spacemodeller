@@ -182,9 +182,16 @@ function catalogType(value: unknown, path: string): CatalogType {
     ),
     ...maybe(
       "envelope",
-      optional(rec, "envelope", path, (v, p) => ({
-        size: vec3(record(v, p, ["size"]).size, `${p}.size`, positive),
-      })),
+      optional(rec, "envelope", path, (v, p) => {
+        const env = record(v, p, ["size", "min"]);
+        return {
+          size: vec3(env.size, `${p}.size`, positive),
+          ...maybe(
+            "min",
+            optional(env, "min", p, (m, mp) => vec3(m, mp)),
+          ),
+        };
+      }),
     ),
     ...maybe(
       "behaviours",

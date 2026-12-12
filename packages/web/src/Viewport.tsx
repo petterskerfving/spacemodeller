@@ -199,6 +199,8 @@ function Part({
   onPress?: StartDrag | undefined;
 }) {
   const [x, y, z] = part.size;
+  const [mx, my, mz] = part.min;
+  const centre: [number, number, number] = [mx + x / 2, my + y / 2, mz + z / 2];
   // Pointer handling, shared by the box and, for tiny parts, the marker.
   const pointer = onSelect
     ? {
@@ -248,7 +250,7 @@ function Part({
         : "#3a3a3a";
   return (
     <group position={[...part.position]} rotation={[0, part.yaw, 0]}>
-      <mesh position={[x / 2, y / 2, z / 2]} {...pointer}>
+      <mesh position={centre} {...pointer}>
         <boxGeometry args={[x, y, z]} />
         {/* Keyed so a part that turns see-through gets a new material: three.js does not
             pick up a change of `transparent` on a material already compiled. */}
@@ -266,7 +268,7 @@ function Part({
       {Math.max(x, y, z) < TINY && (
         // Presentation only: a marker so millimetre parts such as pins can be seen and picked.
         <mesh
-          position={[x / 2, y / 2, z / 2]}
+          position={centre}
           {...(onSelect ? pointer : { raycast: () => null })}
         >
           <sphereGeometry args={[0.007, 16, 12]} />

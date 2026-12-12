@@ -40,10 +40,12 @@ export interface CatalogType {
   readonly label?: string;
   readonly connectors?: readonly ConnectorDef[];
   /**
-   * An axis-aligned box in the part's local axes, spanning [0, size] from the part's
-   * origin. It turns with the part's yaw. Used by behaviours such as no-overlap.
+   * An axis-aligned box in the part's local axes, spanning [min, min + size] from the
+   * part's origin; `min` defaults to [0, 0, 0], a box from the origin at its corner. A
+   * part with its origin at the bottom centre has min [-w/2, 0, -d/2]. It turns with the
+   * part's yaw. Used by behaviours such as no-overlap.
    */
-  readonly envelope?: { readonly size: Vec3 };
+  readonly envelope?: { readonly size: Vec3; readonly min?: Vec3 };
   /** Behaviours that apply to every instance of this type. */
   readonly behaviours?: readonly BehaviourSpec[];
 }

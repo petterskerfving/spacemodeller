@@ -27,14 +27,13 @@ interface Box {
 
 function boxOf(model: Model, id: EntityId, placement: Frame): Box | undefined {
   const typeRef = model.entities.get(id)?.components.instanceOf;
-  const size: Vec3 | undefined = typeRef
-    ? model.types.get(typeRef)?.envelope?.size
-    : undefined;
-  if (!size) return undefined;
-  const [sx, sy, sz] = size;
+  const envelope = typeRef ? model.types.get(typeRef)?.envelope : undefined;
+  if (!envelope) return undefined;
+  const [sx, sy, sz] = envelope.size;
+  const [mx, my, mz]: Vec3 = envelope.min ?? [0, 0, 0];
   const u = rotateY([1, 0, 0], placement.yaw);
   const v = rotateY([0, 0, 1], placement.yaw);
-  const centre = rotateY([sx / 2, 0, sz / 2], placement.yaw);
+  const centre = rotateY([mx + sx / 2, 0, mz + sz / 2], placement.yaw);
   return {
     cx: placement.position[0] + centre[0],
     cz: placement.position[2] + centre[2],
@@ -42,8 +41,8 @@ function boxOf(model: Model, id: EntityId, placement: Frame): Box | undefined {
     hz: sz / 2,
     u: [u[0], u[2]],
     v: [v[0], v[2]],
-    y0: placement.position[1],
-    y1: placement.position[1] + sy,
+    y0: placement.position[1] + my,
+    y1: placement.position[1] + my + sy,
   };
 }
 

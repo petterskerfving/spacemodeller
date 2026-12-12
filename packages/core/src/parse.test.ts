@@ -17,7 +17,7 @@ const catalog: Catalog = {
     {
       id: "plate@1",
       label: "Plate",
-      envelope: { size: [1, 2, 3] },
+      envelope: { size: [1, 2, 3], min: [-0.5, 0, -1.5] },
       behaviours: [{ type: "no-overlap", margin: 0.5 }],
       connectors: [
         {
@@ -70,6 +70,13 @@ describe("parseCatalog", () => {
         t.envelope.size = [1, 0, 3];
       }),
       /envelope\.size\[1\]: expected a number above 0/,
+    );
+    throwsParse(
+      bad((c) => {
+        const t = c.types[0] as unknown as { envelope: { min: unknown } };
+        t.envelope.min = [0, 0];
+      }),
+      /envelope\.min: expected three numbers/,
     );
     throwsParse(
       bad((c) => {
