@@ -66,6 +66,9 @@ importers:
 
   packages/dining:
     dependencies:
+      '@space-model/authoring':
+        specifier: workspace:*
+        version: link:../authoring
       '@space-model/core':
         specifier: workspace:*
         version: link:../core

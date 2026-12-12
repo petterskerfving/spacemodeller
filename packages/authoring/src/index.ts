@@ -22,8 +22,10 @@ export {
 export {
   type ActionResult,
   type AttachResult,
+  act,
   addToAssembly,
   attach,
+  type Maker,
   move,
   type NewId,
   nextId,

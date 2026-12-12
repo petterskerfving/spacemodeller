@@ -13,6 +13,7 @@
     "normalise-asset": "tsx scripts/normalise-asset.ts"
   },
   "dependencies": {
+    "@space-model/authoring": "workspace:*",
     "@space-model/core": "workspace:*"
   }
 }

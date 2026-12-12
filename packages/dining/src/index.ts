@@ -133,3 +133,15 @@ export function assetFor(type: TypeRef, purpose: string): string | undefined {
     (a) => a.type === type && a.purposes.includes(purpose),
   )?.file;
 }
+
+export {
+  dragTarget,
+  footprintDistance,
+  LEAVE_DISTANCE,
+  moveChair,
+  placeDiningSet,
+  relativeTo,
+  setForChairAt,
+  setOf,
+  tableOf,
+} from "./actions.js";
