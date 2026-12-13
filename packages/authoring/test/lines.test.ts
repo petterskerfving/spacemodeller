@@ -3,6 +3,7 @@ import { worldTransform } from "@space-model/core";
 import { describe, expect, it } from "vitest";
 import {
   lineMatesOf,
+  move,
   nearestAlong,
   openConnectors,
   slide,
@@ -144,5 +145,29 @@ describe("lines in the authoring layer", () => {
     expect(
       openConnectors(editor.model).some((p) => p.ref.connector === "track"),
     ).toBe(false);
+  });
+
+  it("takes what hangs on a line along when the line is moved", () => {
+    const result = move(start(), "rail", {
+      position: [7, 0, 5],
+      yaw: Math.PI / 2,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.step.commands.some((c) => c.type === "Disconnect")).toBe(
+      false,
+    );
+    const model = result.session.editor.model;
+    expect(lineMatesOf(model, "A")[0]?.along).toBe(0.5);
+    const placed = worldTransform(model, "A").position;
+    expect(placed[0]).toBeCloseTo(7.1, 9);
+    expect(placed[2]).toBeCloseTo(4.5, 9);
+  });
+
+  it("still takes a part off its line when the part itself is moved", () => {
+    const result = move(start(), "A", { position: [9, 0, 7] });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(lineMatesOf(result.session.editor.model, "A")).toEqual([]);
   });
 });

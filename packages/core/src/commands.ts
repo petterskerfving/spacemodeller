@@ -12,6 +12,7 @@ import type {
   Violation,
 } from "./api.js";
 import { resolveConnect, resolveDisconnect, resolveSlide } from "./connect.js";
+import { lineProblem } from "./connectors.js";
 import {
   connectorClashes,
   domainPlacement,
@@ -442,6 +443,15 @@ export function resolve(model: Model, command: Command): DispatchResult {
               violation(
                 "unknown-connector-kind",
                 `${type.id}: connector ${def.name} has unknown kind ${def.kind}`,
+              ),
+            );
+          }
+          const badLine = def.line && lineProblem(def.line);
+          if (badLine) {
+            violations.push(
+              violation(
+                "invalid-connector",
+                `${type.id}: connector ${def.name} is a line, but ${badLine}`,
               ),
             );
           }
