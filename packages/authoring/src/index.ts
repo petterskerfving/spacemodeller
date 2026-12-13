@@ -21,6 +21,13 @@ export {
   supportsFor,
 } from "./connectors.js";
 export {
+  type LineMate,
+  lineMatesOf,
+  nearestAlong,
+  slide,
+  slideOn,
+} from "./lines.js";
+export {
   type ActionResult,
   type AttachResult,
   act,

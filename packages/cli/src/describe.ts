@@ -29,7 +29,9 @@ export function describeCommand(command: Command | HistoryCommand): string {
       return `SetParent ${command.entity} -> ${command.parent ?? "(none)"}${at}`;
     }
     case "Connect":
-      return `Connect ${ref(command.from)} -> ${ref(command.to)}`;
+      return `Connect ${ref(command.from)} -> ${ref(command.to)}${command.along === undefined ? "" : ` at ${command.along} m`}`;
+    case "Slide":
+      return `Slide ${ref(command.from)} along ${ref(command.to)} to ${command.along} m`;
     case "InstallCatalog":
       return `InstallCatalog ${command.catalog.name}`;
     case "AttachBehaviour":

@@ -30,18 +30,83 @@ export function refLabel(ref: ConnectorRef): string {
   return `${ref.entity}/${ref.connector}${at}`;
 }
 
-/** A connector's frame in its part's local axes. */
+/** A vector scaled to length 1. */
+export function unit(v: Vec3): Vec3 {
+  const length = Math.hypot(v[0], v[1], v[2]);
+  return [v[0] / length, v[1] / length, v[2] / length];
+}
+
+function scale(v: Vec3, by: number): Vec3 {
+  return [v[0] * by, v[1] * by, v[2] * by];
+}
+
+/**
+ * A connector's frame in its part's local axes. On a lattice, the connector at `at`; on a
+ * line, the place `along` metres from its start (the start when `along` is not given).
+ */
 export function localFrame(
   def: ConnectorDef,
   at?: readonly [number, number],
+  along?: number,
 ): Frame {
   const yaw = def.frame.yaw ?? 0;
   const base = def.frame.position;
   const [dx, dy, dz] =
     def.grid && at
       ? rotateY([0, at[1] * def.grid.pitch, at[0] * def.grid.pitch], yaw)
-      : ([0, 0, 0] as const);
+      : def.line && along !== undefined
+        ? scale(unit(def.line.direction), along)
+        : ([0, 0, 0] as const);
   return { position: [base[0] + dx, base[1] + dy, base[2] + dz], yaw };
+}
+
+/** How far a place along a line may lie past its ends and still count as on it (metres). */
+export const LINE_TOLERANCE = 1e-9;
+
+/** Why `along` cannot be used on this pair of connectors, or undefined when it can. */
+export function alongProblem(
+  from: { ref: ConnectorRef; def: ConnectorDef },
+  to: { ref: ConnectorRef; def: ConnectorDef },
+  along: number | undefined,
+): Violation | undefined {
+  const entity = from.ref.entity;
+  const lines = [from, to].filter((side) => side.def.line);
+  if (lines.length === 2) {
+    return violation(
+      "line-to-line",
+      `${refLabel(from.ref)} and ${refLabel(to.ref)} are both lines; a line mates with a point connector`,
+      entity,
+    );
+  }
+  const line = lines[0];
+  if (!line) {
+    return along === undefined
+      ? undefined
+      : violation(
+          "not-a-line",
+          `Neither ${refLabel(from.ref)} nor ${refLabel(to.ref)} is a line, so there is nothing to place along`,
+          entity,
+        );
+  }
+  if (along === undefined) {
+    return violation(
+      "along-required",
+      `${refLabel(line.ref)} is a line: say how far along it`,
+      entity,
+    );
+  }
+  const length = line.def.line?.length;
+  if (
+    length !== undefined &&
+    (along < -LINE_TOLERANCE || along > length + LINE_TOLERANCE)
+  ) {
+    return violation(
+      "off-the-line",
+      `${along} m is off ${refLabel(line.ref)}, which runs from 0 to ${length} m`,
+      entity,
+    );
+  }
+  return undefined;
 }
 
 function violation(code: string, message: string, entity: string): Violation {
@@ -120,4 +185,20 @@ function latticeProblem(
     return `${label}: outside the ${def.grid.columns} x ${def.grid.rows} lattice`;
   }
   return undefined;
+}
+
+/**
+ * A connector's definition, from the entity's type or derived by a domain module, or
+ * undefined when it has none (or the name clashes). For actions and views that need to
+ * know what a connector is, such as whether it is a line.
+ */
+export function connectorDefinition(
+  model: Model,
+  ref: ConnectorRef,
+): ConnectorDef | undefined {
+  const found = lookupConnector(model, {
+    entity: ref.entity,
+    connector: ref.connector,
+  });
+  return found.ok ? found.def : undefined;
 }

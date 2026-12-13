@@ -73,7 +73,12 @@ export function derivedConnector(
   for (const module of model.modules ?? []) {
     const found = module.connectors?.(model, id).find((c) => c.name === name);
     if (found)
-      return { name: found.name, kind: found.kind, frame: found.frame };
+      return {
+        name: found.name,
+        kind: found.kind,
+        frame: found.frame,
+        ...(found.line ? { line: found.line } : {}),
+      };
   }
   return undefined;
 }

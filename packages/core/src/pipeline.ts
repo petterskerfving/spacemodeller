@@ -133,6 +133,19 @@ function affectedEntities(model: Model, command: Command): Entity[] {
       );
     case "Disconnect":
       return existing(command.from.entity, command.to.entity);
+    case "Slide": {
+      // The part sliding and everything that moves with it.
+      const resolved = resolve(model, command);
+      return existing(
+        ...new Set([
+          command.from.entity,
+          command.to.entity,
+          ...(resolved.ok
+            ? movedByChanges(model, command.from.entity, resolved.changes)
+            : []),
+        ]),
+      );
+    }
     case "MoveEntity":
       return existing(...movedBy(model, command.entity, command.transform));
     case "SetContainer":

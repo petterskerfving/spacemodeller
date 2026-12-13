@@ -164,6 +164,7 @@ function connectorDef(value: unknown, path: string): ConnectorDef {
     "frame",
     "required",
     "grid",
+    "line",
   ]);
   return {
     name: string(rec.name, `${path}.name`),
@@ -187,6 +188,23 @@ function connectorDef(value: unknown, path: string): ConnectorDef {
           pitch: positive(grid.pitch, `${p}.pitch`),
           columns: count(grid.columns, `${p}.columns`),
           rows: count(grid.rows, `${p}.rows`),
+        };
+      }),
+    ),
+    ...maybe(
+      "line",
+      optional(rec, "line", path, (v, p) => {
+        const line = record(v, p, ["direction", "length"]);
+        const direction = vec3(line.direction, `${p}.direction`);
+        if (direction.every((c) => c === 0)) {
+          fail(`${p}.direction`, "a direction that is not zero");
+        }
+        return {
+          direction,
+          ...maybe(
+            "length",
+            optional(line, "length", p, (x, q) => positive(x, q)),
+          ),
         };
       }),
     ),
@@ -397,11 +415,23 @@ export function parseCommand(value: unknown, path = "command"): Command {
       };
     }
     case "Connect":
-      only("from", "to");
+      only("from", "to", "along");
       return {
         type: "Connect",
         from: connectorRef(rec.from, `${path}.from`),
         to: connectorRef(rec.to, `${path}.to`),
+        ...maybe(
+          "along",
+          optional(rec, "along", path, (v, p) => number(v, p)),
+        ),
+      };
+    case "Slide":
+      only("from", "to", "along");
+      return {
+        type: "Slide",
+        from: connectorRef(rec.from, `${path}.from`),
+        to: connectorRef(rec.to, `${path}.to`),
+        along: number(rec.along, `${path}.along`),
       };
     case "Disconnect":
       only("from", "to");
@@ -446,7 +476,7 @@ export function parseCommand(value: unknown, path = "command"): Command {
     default:
       return fail(
         `${path}.type`,
-        "one of CreateEntity, AddToGroup, RemoveFromGroup, SetContainer, SetParent, Connect, Disconnect, MoveEntity, InstallCatalog, AttachBehaviour, DetachBehaviour, DeleteEntity, SetSlotTypeArticle, SetSlotFollows, SetDomainComponent",
+        "one of CreateEntity, AddToGroup, RemoveFromGroup, SetContainer, SetParent, Connect, Disconnect, Slide, MoveEntity, InstallCatalog, AttachBehaviour, DetachBehaviour, DeleteEntity, SetSlotTypeArticle, SetSlotFollows, SetDomainComponent",
       );
   }
 }
