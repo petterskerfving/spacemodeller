@@ -11,6 +11,7 @@ import {
   addWall,
   architectureCatalog,
   architectureModule,
+  crosses,
   joinPlanes,
   spaceView,
 } from "../src/index.js";
@@ -206,5 +207,66 @@ describe("what to draw for a space", () => {
     const [wall] = spaceView(s.editor.model, "living", reach).walls;
     const h = Math.SQRT1_2;
     expect(round(wall?.up as Vec3)).toEqual(round([0, h, -h]));
+  });
+});
+
+describe("an open floor", () => {
+  it("is closed straight across a narrow U, never crossing itself", () => {
+    // A corridor 1 m wide, open at z > 0: walls x = 0, z = 0 and x = 1.
+    let s = space();
+    s = done(
+      addWall(s, { space: "living", id: "a", through: [0, 0], facing: [1, 0] }),
+    );
+    s = done(
+      addWall(s, {
+        space: "living",
+        id: "b",
+        through: [0, 0],
+        facing: [0, 1],
+        meets: "a",
+      }),
+    );
+    s = done(
+      addWall(s, {
+        space: "living",
+        id: "c",
+        through: [1, 0],
+        facing: [-1, 0],
+        meets: "b",
+      }),
+    );
+    const [floor] = spaceView(s.editor.model, "living", reach).floors;
+    expect(floor?.open).toBe(true);
+    expect(crosses(floor?.points ?? [], [0, 1, 0])).toBe(false);
+    expect(floor?.points).toHaveLength(4);
+    expect(area(floor?.points ?? [])).toBeCloseTo(2 * 2, 9);
+  });
+
+  it("is stepped in where it can be, as in a wide U", () => {
+    let s = space();
+    s = done(
+      addWall(s, { space: "living", id: "a", through: [0, 0], facing: [1, 0] }),
+    );
+    s = done(
+      addWall(s, {
+        space: "living",
+        id: "b",
+        through: [0, 0],
+        facing: [0, 1],
+        meets: "a",
+      }),
+    );
+    s = done(
+      addWall(s, {
+        space: "living",
+        id: "c",
+        through: [4, 0],
+        facing: [-1, 0],
+        meets: "b",
+      }),
+    );
+    const [floor] = spaceView(s.editor.model, "living", reach).floors;
+    expect(floor?.points).toHaveLength(5);
+    expect(crosses(floor?.points ?? [], [0, 1, 0])).toBe(false);
   });
 });

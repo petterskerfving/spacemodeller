@@ -155,6 +155,58 @@ function chains(
   return out;
 }
 
+/**
+ * Whether a closed outline crosses or touches itself, seen from where `up` points: any two
+ * edges that are not neighbours share a point.
+ */
+export function crosses(points: readonly Vec3[], up: Vec3): boolean {
+  const a = unit(cross(up, Math.abs(up[0]) < 0.9 ? [1, 0, 0] : [0, 0, 1]));
+  const b = cross(up, a);
+  const flat = points.map((p): [number, number] => [dot(p, a), dot(p, b)]);
+  const side = (
+    p: [number, number],
+    q: [number, number],
+    r: [number, number],
+  ) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  // Whether segments pq and rs share a point: crossing, touching or overlapping.
+  const meets = (
+    p: [number, number],
+    q: [number, number],
+    r: [number, number],
+    s: [number, number],
+  ) => {
+    const d1 = side(p, q, r);
+    const d2 = side(p, q, s);
+    const d3 = side(r, s, p);
+    const d4 = side(r, s, q);
+    const flat = (v: number) => Math.abs(v) < EPSILON;
+    if (flat(d1) && flat(d2)) {
+      // On one line: they meet where their extents along it overlap.
+      const k = Math.abs(q[0] - p[0]) >= Math.abs(q[1] - p[1]) ? 0 : 1;
+      const [a0, a1] = [Math.min(p[k], q[k]), Math.max(p[k], q[k])];
+      const [b0, b1] = [Math.min(r[k], s[k]), Math.max(r[k], s[k])];
+      return a0 <= b1 + EPSILON && b0 <= a1 + EPSILON;
+    }
+    return d1 * d2 <= EPSILON && d3 * d4 <= EPSILON;
+  };
+  const n = flat.length;
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue; // Neighbours through the closing edge.
+      const [p, q] = [flat[i], flat[(i + 1) % n]] as [
+        [number, number],
+        [number, number],
+      ];
+      const [r, s] = [flat[j], flat[(j + 1) % n]] as [
+        [number, number],
+        [number, number],
+      ];
+      if (meets(p, q, r, s)) return true;
+    }
+  }
+  return false;
+}
+
 /** Points in order counter-clockwise seen from where `up` points. */
 function counterClockwise(points: Vec3[], up: Vec3): Vec3[] {
   let area: Vec3 = [0, 0, 0];
@@ -215,7 +267,9 @@ export function spaceView(
         ? run.map((s) => s.from)
         : [first.from, ...run.map((s) => s.to)];
       if (!closed) {
-        // As far in from the open ends as the walls reach past their corners.
+        // Closed by stepping in from the open ends as far as the walls reach past their
+        // corners; where those steps would make the outline cross itself, as in a narrow
+        // U, straight across between the open ends instead.
         const deep = reach.past;
         const back = add(
           last.to,
@@ -225,8 +279,13 @@ export function spaceView(
           first.from,
           scale(inward(floor, planes.get(first.wall) as Plane), deep),
         );
-        points.push(back);
-        if (!near(back, front)) points.push(front);
+        const stepped = [
+          ...points,
+          back,
+          ...(near(back, front) ? [] : [front]),
+        ];
+        if (!crosses(stepped, floor.normal))
+          points.splice(0, points.length, ...stepped);
       }
       floors.push({
         floor: floorId,

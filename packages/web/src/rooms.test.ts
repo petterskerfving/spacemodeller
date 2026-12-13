@@ -15,6 +15,7 @@ import { describe, expect, it } from "vitest";
 import {
   floorMesh,
   type Mesh,
+  planeSummary,
   roomBounds,
   rooms,
   unionBounds,
@@ -125,12 +126,46 @@ describe("rooms in the 3D view", () => {
     expect(alphas(mesh)).toEqual([1, 1, 1, 1]);
   });
 
-  it("fades an open wall out towards its cut end", () => {
+  it("fades an open wall out over its last metre", () => {
     const [view] = rooms(corner().editor.model);
     const w2 = view?.walls.find((w) => w.wall === "w2");
     const mesh = wallMesh(w2 as NonNullable<typeof w2>, [1, 1, 1]);
-    expect(alphas(mesh)).toEqual([1, 1, 0, 0]);
+    expect(alphas(mesh)).toEqual([1, 1, 1, 1, 0, 0]);
+    // The fade starts 1 m from the cut, at x = 1 of the 2 m drawn.
+    expect(vertex(mesh, 2)[0]).toBeCloseTo(1, 9);
     expect(normals(mesh).every((n) => n[2] > 0)).toBe(true);
+  });
+
+  it("fades a lone wall out over a metre at each end, solid between", () => {
+    let s = startSession(architectureCatalog, [], {
+      actor: "test",
+      modules: domainModules,
+    });
+    s = done(addSpace(s, { id: "hall" }));
+    s = done(
+      addWall(s, { space: "hall", id: "h", through: [0, 0], facing: [0, 1] }),
+    );
+    const [view] = rooms(s.editor.model);
+    const mesh = wallMesh(
+      view?.walls[0] as NonNullable<typeof view>["walls"][number],
+      [1, 1, 1],
+    );
+    expect(alphas(mesh)).toEqual([0, 0, 1, 1, 1, 1, 0, 0]);
+    expect(
+      [0, 2, 4, 6].map((i) => Math.round(vertex(mesh, i)[0] * 1e9) / 1e9),
+    ).toEqual([-3, -2, 2, 3]);
+  });
+
+  it("tells a picked wall's length and a floor's room", () => {
+    const model = room().editor.model;
+    expect(planeSummary(model, "w2")).toBe("Wall w2 of living: 4 m.");
+    expect(planeSummary(model, "living-floor")).toBe(
+      "Floor living-floor of living, which is closed.",
+    );
+    expect(planeSummary(corner().editor.model, "w1")).toBe(
+      "Wall w1 of living: open, running on without end.",
+    );
+    expect(planeSummary(model, "living")).toBeUndefined();
   });
 
   it("draws a floor from above only, over the whole outline", () => {

@@ -4,7 +4,9 @@ import { type Place, placement, placesFor } from "@space-model/authoring";
 import type { EntityId, Model, TypeRef, Vec3 } from "@space-model/core";
 import {
   type FloorOutline,
+  planeOf,
   type Reach,
+  reportSpace,
   spacesIn,
   spaceView,
   type WallSpan,
@@ -259,15 +261,28 @@ function facing(mesh: Mesh, normal: Vec3): Mesh {
   return { ...mesh, indices };
 }
 
+/** How far in from a cut end a wall fades out over (metres). */
+export const FADE = 1;
+
 /**
  * A wall's face, seen from inside the space only: solid between corners, fading out to
- * nothing towards an end that is cut rather than ended by a corner.
+ * nothing over the last FADE metres towards an end that is cut rather than ended by a
+ * corner.
  */
 export function wallMesh(span: WallSpan, rgb: Vec3): Mesh {
   const rise = wallRise(span);
+  const run = minus(span.to, span.from);
+  const length = Math.hypot(...run);
+  const at = (d: number): Vec3 => plus(span.from, times(run, d / length));
+  // Where the fades begin, never past the middle of a short wall.
+  const half = length / 2;
   const feet: [Vec3, number][] = [[span.from, span.openFrom ? 0 : 1]];
-  if (span.openFrom && span.openTo) {
-    feet.push([times(plus(span.from, span.to), 0.5), 1]);
+  if (span.openFrom) feet.push([at(Math.min(FADE, half)), 1]);
+  if (
+    span.openTo &&
+    length - FADE > (span.openFrom ? Math.min(FADE, half) : 0)
+  ) {
+    feet.push([at(Math.max(length - FADE, half)), 1]);
   }
   feet.push([span.to, span.openTo ? 0 : 1]);
   const positions: number[] = [];
@@ -353,4 +368,26 @@ export function unionBounds(
       Math.max(a.max[2], b.max[2]),
     ],
   };
+}
+
+/** A plane picked in the view, in words: a wall with its length, a floor with its room. */
+export function planeSummary(
+  model: Model,
+  plane: EntityId,
+): string | undefined {
+  const value = planeOf(model, plane);
+  const space = model.entities.get(plane)?.components.parent;
+  if (!value || space === undefined) return undefined;
+  const name = (id: EntityId) => model.entities.get(id)?.components.label ?? id;
+  const report = reportSpace(model, space);
+  if (value.role === "wall") {
+    const wall = report.walls.find((w) => w.wall === plane);
+    const length =
+      wall?.length !== undefined
+        ? `${Number(wall.length.toFixed(3))} m`
+        : "open, running on without end";
+    return `Wall ${name(plane)} of ${name(space)}: ${length}.`;
+  }
+  const role = value.role === "floor" ? "Floor" : "Ceiling";
+  return `${role} ${name(plane)} of ${name(space)}, which is ${report.status}.`;
 }

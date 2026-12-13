@@ -53,6 +53,13 @@ interface Props {
   parts: readonly PartView[];
   /** The rooms: their walls and floors, drawn from inside only. */
   rooms: readonly RoomView[];
+  /** The wall or floor picked, drawn tinted. */
+  chosenPlane: EntityId | undefined;
+  /**
+   * When given, clicking a wall or a floor picks its plane. Without it, rooms take no
+   * pointer events, so what is behind or on them is picked instead, as when placing.
+   */
+  onPickPlane: ((plane: EntityId) => void) | undefined;
   spots: readonly Spot[];
   /** The key of the spot under the pointer, as the app knows it. */
   hovered: string | undefined;
@@ -522,6 +529,8 @@ function SpotMarker({
 }
 
 const WALL_RGB: Vec3 = [0.86, 0.84, 0.8];
+/** Multiplies a picked wall's or floor's colour. */
+const CHOSEN_TINT = "#9fc3ff";
 const FLOOR_RGBA = [0.91, 0.89, 0.85, 1];
 
 function geometryOf(mesh: Mesh): BufferGeometry {
@@ -544,7 +553,15 @@ function geometryOf(mesh: Mesh): BufferGeometry {
  * between the camera and the room vanish. They take no pointer events: what is in the
  * room is picked through them.
  */
-function Room({ room }: { room: RoomView }) {
+function Room({
+  room,
+  chosen,
+  onPick,
+}: {
+  room: RoomView;
+  chosen: EntityId | undefined;
+  onPick: ((plane: EntityId) => void) | undefined;
+}) {
   const walls = useMemo(
     () => room.walls.map((w) => geometryOf(wallMesh(w, WALL_RGB))),
     [room],
@@ -552,6 +569,7 @@ function Room({ room }: { room: RoomView }) {
   const floors = useMemo(
     () =>
       room.floors.map((f) => ({
+        id: f.floor,
         open: f.open,
         geometry: geometryOf(floorMesh(f, FLOOR_RGBA)),
       })),
@@ -564,18 +582,33 @@ function Room({ room }: { room: RoomView }) {
     },
     [walls, floors],
   );
+  // Front faces only take the pointer, as they are the only ones drawn.
+  const pointer = (plane: EntityId) =>
+    onPick
+      ? {
+          onClick: (e: ThreeEvent<MouseEvent>) => {
+            e.stopPropagation();
+            // A drag that orbits the camera is not a click.
+            if (e.delta > CLICK_SLOP) return;
+            onPick(plane);
+          },
+        }
+      : { raycast: () => null };
+  const tint = (plane: EntityId) =>
+    plane === chosen ? CHOSEN_TINT : "#ffffff";
   return (
     <group position={[...room.position]} rotation={[0, room.yaw, 0]}>
       {floors.map((f, i) => (
         <mesh
-          // biome-ignore lint/suspicious/noArrayIndexKey: a room's floors keep their order.
-          key={`floor-${i}`}
+          // biome-ignore lint/suspicious/noArrayIndexKey: a floor's outlines keep their order.
+          key={`${f.id}-${i}`}
           geometry={f.geometry}
-          raycast={() => null}
           renderOrder={-1}
+          {...pointer(f.id)}
         >
           <meshStandardMaterial
             vertexColors
+            color={tint(f.id)}
             side={FrontSide}
             transparent={f.open}
             opacity={f.open ? 0.6 : 1}
@@ -586,11 +619,26 @@ function Room({ room }: { room: RoomView }) {
           />
         </mesh>
       ))}
-      {walls.map((g, i) => (
-        <mesh key={room.walls[i]?.wall ?? i} geometry={g} raycast={() => null}>
-          <meshStandardMaterial vertexColors side={FrontSide} transparent />
-        </mesh>
-      ))}
+      {walls.map((g, i) => {
+        const span = room.walls[i];
+        if (!span) return null;
+        return (
+          <mesh
+            key={`${span.wall}~${span.floor}`}
+            geometry={g}
+            {...pointer(span.wall)}
+          >
+            {/* Drawn in the transparent pass; faded ends must not hide what is behind. */}
+            <meshStandardMaterial
+              vertexColors
+              color={tint(span.wall)}
+              side={FrontSide}
+              transparent
+              depthWrite={false}
+            />
+          </mesh>
+        );
+      })}
     </group>
   );
 }
@@ -669,7 +717,10 @@ export function Viewport(props: Props) {
       <ambientLight intensity={0.7} />
       <directionalLight position={[2, 3, 2]} intensity={1.6} />
       <directionalLight position={[-2, 1, -1]} intensity={0.4} />
+      {/* First of the see-through things, so the walls, which write no depth, are
+          drawn over it rather than under it. */}
       <Grid
+        renderOrder={-2}
         position={[0, -0.0005, 0]}
         args={[4, 4]}
         cellSize={0.032}
@@ -680,7 +731,12 @@ export function Viewport(props: Props) {
         infiniteGrid
       />
       {props.rooms.map((r) => (
-        <Room key={r.space} room={r} />
+        <Room
+          key={r.space}
+          room={r}
+          chosen={props.chosenPlane}
+          onPick={props.onPickPlane}
+        />
       ))}
       {props.parts.map((p) => (
         <Part
