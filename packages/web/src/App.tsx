@@ -475,6 +475,7 @@ function Builder({
     (point: Vec3) => {
       if (!placing) return;
       const set = placing;
+      const isSet = furniture.find((f) => f.id === set)?.kind === "set";
       void act(
         (s) => placeOnFloorAt(s, set, point),
         undefined,
@@ -485,15 +486,14 @@ function Builder({
           setHighlight(undefined);
           setStatus({
             tone: "ok",
-            text:
-              result.step.created.length > 1
-                ? `${result.step.label}, with ${result.step.created.length - 1} parts (${result.step.commands.length} commands). Double-click it to select the whole group; drag a part to move it.${redone ? REDONE : ""}`
-                : `${result.step.label}. Drag it to move it; dropped near a set with a place for it, it joins that set.${redone ? REDONE : ""}`,
+            text: isSet
+              ? `${result.step.label}, with ${result.step.created.length - 1} parts (${result.step.commands.length} commands). Double-click it to select the whole group; drag a part to move it.${redone ? REDONE : ""}`
+              : `${result.step.label}. Drag it to move it; dropped near a set with a place for it, it joins that set.${redone ? REDONE : ""}`,
           });
         },
       );
     },
-    [placing, act],
+    [placing, act, furniture],
   );
 
   const pick = useCallback(

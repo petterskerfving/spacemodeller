@@ -291,3 +291,16 @@ describe("parsing", () => {
     );
   });
 });
+
+describe("adding an unknown member to a slot", () => {
+  it("says only that the member does not exist", () => {
+    const editor = placed();
+    const result = editor.dispatch({
+      type: "AddToGroup",
+      group: "g",
+      member: "ghost",
+      slot: "spare",
+    });
+    expect(codes(result)).toEqual(["unknown-entity"]);
+  });
+});

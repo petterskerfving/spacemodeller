@@ -151,7 +151,8 @@ function anchorDistance(model: Model, group: EntityId, point: Vec3) {
 
 /**
  * The template group an article dropped at `point` belongs to: its own while within its
- * template's join distance of the anchor (or always, if the template has none); else the
+ * template's join distance of the anchor's article (always, if the template names no
+ * anchor or distance; never, if its anchor slot is empty); else the
  * group whose anchor is nearest within its join distance, among those with a slot the
  * article's categories fit (the lower id on a tie); else none, standing free.
  */
@@ -162,9 +163,13 @@ export function templateGroupAt(
 ): EntityId | undefined {
   const own = templateGroupOf(model, entity);
   if (own) {
-    const join = templateOf(model, own)?.joinDistance;
-    if (join === undefined || anchorOf(model, own) === undefined) return own;
-    if (anchorDistance(model, own, point) <= join) return own;
+    // Without an anchor slot or a join distance, a member never leaves by distance. With
+    // them but the anchor slot empty (its article deleted or gone), the distance is
+    // infinite, so a member dropped anywhere leaves.
+    const template = templateOf(model, own);
+    if (template?.joinDistance === undefined || template.anchor === undefined)
+      return own;
+    if (anchorDistance(model, own, point) <= template.joinDistance) return own;
   }
   const categories = categoriesOf(model, entity);
   let best: { group: EntityId; d: number } | undefined;

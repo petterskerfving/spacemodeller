@@ -218,7 +218,11 @@ export function resolve(model: Model, command: Command): DispatchResult {
           ),
         );
       }
-      if (command.slot !== undefined && groupEntity) {
+      if (
+        command.slot !== undefined &&
+        groupEntity &&
+        model.entities.has(member)
+      ) {
         violations.push(
           ...slotViolations(
             model,

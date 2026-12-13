@@ -315,3 +315,14 @@ describe("dragTarget", () => {
     expect(dragTarget(model, "nook-1")).toBe("nook-1");
   });
 });
+
+describe("a group whose anchor is gone", () => {
+  it("lets a member dropped anywhere leave, since nothing anchors it", () => {
+    const s = withNook();
+    s.editor.dispatch({ type: "DeleteEntity", entity: "table-1" });
+    const result = moveMember(s, "seat-1", { position: [0, 0, 1.2] });
+    const moved = ok(result);
+    expect(result.ok && result.step.label).toBe("Move seat-1 out of Nook 1");
+    expect(templateGroupOf(moved.editor.model, "seat-1")).toBeUndefined();
+  });
+});
