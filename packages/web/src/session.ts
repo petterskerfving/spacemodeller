@@ -30,14 +30,16 @@ import {
   templateGroupOf,
   templateOf,
 } from "@space-model/authoring";
-import type {
-  Catalog,
-  Command,
-  Editor,
-  EntityId,
-  Model,
-  TypeRef,
-  Vec3,
+import {
+  type Catalog,
+  type Command,
+  type Editor,
+  type EntityId,
+  type Gap,
+  incomplete,
+  type Model,
+  type TypeRef,
+  type Vec3,
 } from "@space-model/core";
 import { mergeCatalogs } from "@space-model/products";
 import { type PartView, parts, type Spot } from "./scene.js";
@@ -112,6 +114,15 @@ export function furnitureIn(model: Model): FurnitureItem[] {
 
 /** The group new parts join, as in the CLI's example unit. */
 export const UNIT = "unit";
+
+/**
+ * What the model still lacks, for the view's "Incomplete" list: every part in it, not
+ * only the demo's unit, since a shared model need not have one (one the CLI made starts
+ * with catalogs alone).
+ */
+export function gapsIn(model: Model): Gap[] {
+  return incomplete(model);
+}
 
 /**
  * The unit, an assembly anchored at the origin, and its two side panels standing 0.6 m
