@@ -10,6 +10,7 @@ import type {
   Model,
   Violation,
 } from "./api.js";
+import { domainPlacement } from "./domains.js";
 import { applyChanges } from "./model.js";
 import { relativeFrame, solve } from "./placement.js";
 
@@ -95,10 +96,14 @@ function fail(code: string, message: string, entity: EntityId): DispatchResult {
   return { ok: false, violations: [{ code, message, entity }] };
 }
 
-/** Checks the container and parent named by a CreateEntity. */
+/**
+ * Checks the container and parent named by a CreateEntity. `domainPlaced` says whether a
+ * domain module places the new entity, which then needs no transform relative to its parent.
+ */
 export function createLinkViolations(
   model: Model,
   command: Extract<Command, { type: "CreateEntity" }>,
+  domainPlaced = false,
 ): Violation[] {
   const violations: Violation[] = [];
   for (const link of ["container", "parent"] as const) {
@@ -120,7 +125,11 @@ export function createLinkViolations(
       });
     }
   }
-  if (command.parent !== undefined && command.transform === undefined) {
+  if (
+    command.parent !== undefined &&
+    command.transform === undefined &&
+    !domainPlaced
+  ) {
     violations.push({
       code: "transform-required",
       message: `${command.id} needs a transform relative to its parent ${command.parent}`,
@@ -190,7 +199,18 @@ export function resolveSetParent(
 
   const changes: Change[] = [];
   let local = transform;
-  if (local === undefined) {
+  // An entity a domain module places under its new parent needs no transform.
+  const domainPlaced =
+    local === undefined &&
+    parent !== undefined &&
+    domainPlacement(
+      applyChanges(model, [
+        { kind: "set", entity, set: { parent } },
+        { kind: "unset", entity, components: ["transform"] },
+      ]),
+      entity,
+    ) !== undefined;
+  if (local === undefined && !domainPlaced) {
     // Keep the world position, expressed relative to the new parent.
     const placements = solve(model).placements;
     const world = placements.get(entity);

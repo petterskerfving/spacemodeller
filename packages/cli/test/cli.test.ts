@@ -310,6 +310,24 @@ describe("history lines", () => {
     ).toBe("SetContainer chair -> kitchen");
   });
 
+  it("describes setting and removing a domain component", () => {
+    expect(
+      describeCommand({
+        type: "SetDomainComponent",
+        entity: "w",
+        component: "test/note",
+        value: { u: 1 },
+      }),
+    ).toBe('SetDomainComponent w test/note = {"u":1}');
+    expect(
+      describeCommand({
+        type: "SetDomainComponent",
+        entity: "w",
+        component: "test/note",
+      }),
+    ).toBe("SetDomainComponent w test/note removed");
+  });
+
   it("describes a slot type's article and a slot's follows flag", () => {
     expect(
       describeCommand({

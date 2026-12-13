@@ -6,11 +6,17 @@ import type {
   Components,
   DispatchResult,
   EntityId,
+  Json,
   Model,
   TypeRef,
   Violation,
 } from "./api.js";
 import { resolveConnect, resolveDisconnect } from "./connect.js";
+import {
+  connectorClashes,
+  domainPlacement,
+  parseComponent,
+} from "./domains.js";
 import {
   createLinkViolations,
   releaseLinks,
@@ -18,6 +24,7 @@ import {
   resolveSetContainer,
   resolveSetParent,
 } from "./hierarchies.js";
+import { applyChanges } from "./model.js";
 
 function violation(
   code: string,
@@ -156,6 +163,10 @@ function templateProblems(
   );
 }
 
+function withoutName(clashes: { violation: Violation }[]): Violation[] {
+  return clashes.map((c) => c.violation);
+}
+
 /** Validates a command against a model and resolves it to concrete changes. Pure. */
 export function resolve(model: Model, command: Command): DispatchResult {
   switch (command.type) {
@@ -201,17 +212,79 @@ export function resolve(model: Model, command: Command): DispatchResult {
           );
         }
       }
-      violations.push(...createLinkViolations(model, command));
-      if (violations.length > 0) return { ok: false, violations };
+      const ext: Record<string, Json> = {};
+      for (const [component, value] of Object.entries(command.ext ?? {})) {
+        const parsed = parseComponent(model, command.id, component, value);
+        if (parsed.ok) ext[component] = parsed.value;
+        else violations.push(parsed.violation);
+      }
 
       const set: Components = {};
+      if (command.ext !== undefined && Object.keys(command.ext).length > 0)
+        set.ext = ext;
       if (command.label !== undefined) set.label = command.label;
       if (command.instanceOf !== undefined) set.instanceOf = command.instanceOf;
       if (command.transform !== undefined) set.transform = command.transform;
       if (command.container !== undefined) set.container = command.container;
       if (command.parent !== undefined) set.parent = command.parent;
       if (command.template !== undefined) set.template = command.template;
-      return { ok: true, changes: [{ kind: "set", entity: command.id, set }] };
+      const change: Change = { kind: "set", entity: command.id, set };
+      const domainPlaced =
+        violations.length === 0 &&
+        command.parent !== undefined &&
+        command.transform === undefined &&
+        domainPlacement(applyChanges(model, [change]), command.id) !==
+          undefined;
+      violations.push(...createLinkViolations(model, command, domainPlaced));
+      if (violations.length === 0) {
+        violations.push(
+          ...withoutName(
+            connectorClashes(applyChanges(model, [change]), command.id),
+          ),
+        );
+      }
+      if (violations.length > 0) return { ok: false, violations };
+      return { ok: true, changes: [change] };
+    }
+
+    case "SetDomainComponent": {
+      const { entity: id, component, value } = command;
+      const entity = model.entities.get(id);
+      if (!entity) {
+        return refused("unknown-entity", `Entity ${id} does not exist`, id);
+      }
+      const current = entity.components.ext ?? {};
+      if (value === undefined) {
+        if (!Object.hasOwn(current, component)) {
+          return refused(
+            "component-not-set",
+            `${id} has no component ${component}`,
+            id,
+          );
+        }
+        const rest = Object.fromEntries(
+          Object.entries(current).filter(([name]) => name !== component),
+        );
+        return {
+          ok: true,
+          changes: [
+            Object.keys(rest).length === 0
+              ? { kind: "unset", entity: id, components: ["ext"] }
+              : { kind: "set", entity: id, set: { ext: rest } },
+          ],
+        };
+      }
+      const parsed = parseComponent(model, id, component, value);
+      if (!parsed.ok) return { ok: false, violations: [parsed.violation] };
+      const change: Change = {
+        kind: "set",
+        entity: id,
+        set: { ext: { ...current, [component]: parsed.value } },
+      };
+      const clashes = connectorClashes(applyChanges(model, [change]), id);
+      if (clashes.length > 0)
+        return { ok: false, violations: withoutName(clashes) };
+      return { ok: true, changes: [change] };
     }
 
     case "AddToGroup": {

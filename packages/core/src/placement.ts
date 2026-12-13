@@ -14,6 +14,7 @@ import {
   refLabel,
   rotateY,
 } from "./connectors.js";
+import { domainPlacement } from "./domains.js";
 
 /** Loops must close within this distance (metres) ... */
 export const POSITION_TOLERANCE = 1e-4;
@@ -99,7 +100,8 @@ function disagreement(a: Frame, b: Frame): string | undefined {
 /**
  * Walks the mate graph and transform parent links from every anchored entity (one with an
  * explicit transform and no parent) and places what it reaches. A child is placed from its
- * parent by its transform, never the other way round. Mates or parent links that reach an
+ * parent by its transform, or where a domain module places it when it has none (see
+ * `DomainModule.place`), never the other way round. Mates or parent links that reach an
  * already placed entity close a loop; those that disagree beyond the tolerance are
  * reported. Pure.
  */
@@ -172,7 +174,10 @@ export function solve(model: Model): Solution {
     }
 
     for (const child of children.get(next) ?? []) {
-      const local = model.entities.get(child)?.components.transform;
+      // A child without a transform may be placed by a domain module instead.
+      const local =
+        model.entities.get(child)?.components.transform ??
+        domainPlacement(model, child);
       if (!local) continue;
       const expected = worldFrame(placement, {
         position: local.position,

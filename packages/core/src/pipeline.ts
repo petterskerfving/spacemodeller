@@ -65,25 +65,37 @@ function isViolation(x: Attached | Violation): x is Violation {
  */
 function movedBy(model: Model, id: string, transform: Transform): string[] {
   if (!model.entities.has(id)) return [id];
+  return movedByChanges(model, id, [
+    { kind: "set", entity: id, set: { transform } },
+  ]);
+}
+
+/**
+ * The entity and every other entity whose placement the changes would change, become
+ * placed or stop being placed.
+ */
+function movedByChanges(
+  model: Model,
+  id: string,
+  changes: readonly Change[],
+): string[] {
   const before = solve(model).placements;
-  const after = solve(
-    applyChanges(model, [{ kind: "set", entity: id, set: { transform } }]),
-  ).placements;
-  const moved = [...after]
-    .filter(([other, now]) => {
+  const after = solve(applyChanges(model, changes)).placements;
+  const moved = [...new Set([...before.keys(), ...after.keys()])].filter(
+    (other) => {
       const was = before.get(other);
+      const now = after.get(other);
+      if (other === id) return false;
+      if (!was || !now) return true;
       return (
-        other !== id &&
-        (!was ||
-          Math.hypot(
-            now.position[0] - was.position[0],
-            now.position[1] - was.position[1],
-            now.position[2] - was.position[2],
-          ) > 1e-9 ||
-          Math.abs(now.yaw - was.yaw) > 1e-9)
+        Math.hypot(
+          now.position[0] - was.position[0],
+          now.position[1] - was.position[1],
+          now.position[2] - was.position[2],
+        ) > 1e-9 || Math.abs(now.yaw - was.yaw) > 1e-9
       );
-    })
-    .map(([other]) => other);
+    },
+  );
   return [id, ...moved];
 }
 
@@ -104,9 +116,10 @@ function affectedEntities(model: Model, command: Command): Entity[] {
       return [
         model.entities.get(command.id) ?? {
           id: command.id,
-          components: command.instanceOf
-            ? { instanceOf: command.instanceOf }
-            : {},
+          components: {
+            ...(command.instanceOf ? { instanceOf: command.instanceOf } : {}),
+            ...(command.ext ? { ext: command.ext } : {}),
+          },
         },
       ];
     case "AddToGroup":
@@ -127,6 +140,19 @@ function affectedEntities(model: Model, command: Command): Entity[] {
         command.entity,
         ...(command.container === undefined ? [] : [command.container]),
       );
+    case "SetDomainComponent": {
+      // A component can move what a domain places, what moves with it and what is mated
+      // to its derived connectors.
+      const resolved = resolve(model, command);
+      return existing(
+        ...new Set([
+          ...withDescendants(model, command.entity),
+          ...(resolved.ok
+            ? movedByChanges(model, command.entity, resolved.changes)
+            : []),
+        ]),
+      );
+    }
     case "SetParent":
       return existing(
         ...withDescendants(model, command.entity),

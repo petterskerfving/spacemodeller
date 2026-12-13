@@ -1,13 +1,14 @@
 import type {
   ConnectorDef,
   ConnectorRef,
+  Frame,
   Model,
-  Transform,
   Vec3,
   Violation,
 } from "./api.js";
+import { connectorClashes, derivedConnector } from "./domains.js";
 
-export type Frame = Required<Transform>;
+export type { Frame } from "./api.js";
 
 /** Rotates a vector about the vertical (y) axis. Positive yaw turns +x towards -z. */
 export function rotateY(v: Vec3, yaw: number): Vec3 {
@@ -47,7 +48,10 @@ function violation(code: string, message: string, entity: string): Violation {
   return { code, message, entity };
 }
 
-/** Looks up a connector reference in the model and validates its lattice coordinates. */
+/**
+ * Looks up a connector reference in the model, among its type's connectors and then those
+ * its domain modules derive, and validates its lattice coordinates.
+ */
 export function lookupConnector(
   model: Model,
   ref: ConnectorRef,
@@ -64,11 +68,16 @@ export function lookupConnector(
     };
   }
   const typeRef = entity.components.instanceOf;
-  const def = typeRef
-    ? model.types
-        .get(typeRef)
-        ?.connectors?.find((c) => c.name === ref.connector)
-    : undefined;
+  const clash = connectorClashes(model, ref.entity).find(
+    (c) => c.connector === ref.connector,
+  );
+  if (clash) return { ok: false, violation: clash.violation };
+  const def =
+    (typeRef
+      ? model.types
+          .get(typeRef)
+          ?.connectors?.find((c) => c.name === ref.connector)
+      : undefined) ?? derivedConnector(model, ref.entity, ref.connector);
   if (!def) {
     return {
       ok: false,

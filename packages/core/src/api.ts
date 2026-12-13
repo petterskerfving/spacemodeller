@@ -11,6 +11,18 @@ export interface Transform {
   yaw?: number;
 }
 
+/** A transform with its yaw given: an upright frame in the world or relative to another. */
+export type Frame = Required<Transform>;
+
+/** Plain JSON data, as stored in the log. */
+export type Json =
+  | null
+  | boolean
+  | number
+  | string
+  | readonly Json[]
+  | { readonly [key: string]: Json };
+
 export interface ConnectorRef {
   entity: EntityId;
   connector: string;
@@ -160,6 +172,18 @@ export type Command =
       parent?: EntityId;
       /** Makes it a group placed from this template; not allowed with `instanceOf`. */
       template?: TypeRef;
+      /** Domain components by namespaced name, each read by its module (see `DomainModule`). */
+      ext?: Readonly<Record<string, Json>>;
+    }
+  /**
+   * Sets a domain component on an entity, such as `architecture/plane`, read by the
+   * module that owns it; without `value` the component is removed.
+   */
+  | {
+      type: "SetDomainComponent";
+      entity: EntityId;
+      component: string;
+      value?: Json;
     }
   /** Adds a member, filling `slot` of the group's template when given. */
   | { type: "AddToGroup"; group: EntityId; member: EntityId; slot?: string }
@@ -238,6 +262,50 @@ export interface Components {
   mates?: readonly Mate[];
   /** Behaviours attached to this entity itself, after those of its type. */
   behaviours?: readonly BehaviourSpec[];
+  /**
+   * Domain components by namespaced name, such as `architecture/plane`, each owned by a
+   * domain module. Replaced as a whole by a `set` change.
+   */
+  ext?: Readonly<Record<string, Json>>;
+}
+
+/**
+ * A connector a domain module derives from an entity's components, such as an edge's
+ * junction. Its frame is in the entity's local axes, as a catalog connector's is.
+ */
+export interface DerivedConnector {
+  readonly name: string;
+  /** Key of a connector kind in an installed catalog. */
+  readonly kind: string;
+  readonly frame: Transform;
+}
+
+/**
+ * What a domain hands the core: its components, behaviours, derived connectors and
+ * placement (see "Domains register their own components and behaviours" in the spec).
+ * Code, not data: an editor is created with the modules it needs, and the model it keeps
+ * carries them. Everything in a module is pure and deterministic.
+ */
+export interface DomainModule {
+  /** Such as "architecture"; its component names start with it and a slash. */
+  readonly name: string;
+  /**
+   * Parses and validates a component's value, by namespaced name such as
+   * `architecture/plane`. Throws (with a message saying what is wrong) on a bad value;
+   * what it returns is what is stored.
+   */
+  readonly components: Readonly<Record<string, (value: unknown) => Json>>;
+  /** Join the editor's behaviour registry. */
+  readonly behaviours?: readonly Behaviour[];
+  /** Connectors derived from an entity's components, looked up after its type's. */
+  connectors?(model: Model, id: EntityId): readonly DerivedConnector[];
+  /**
+   * Where an entity with a parent but no transform is, relative to its parent, as the
+   * transform it lacks would say; undefined when the module does not place it. Upright
+   * (position and yaw): a tilted frame is the domain's own query. Must not ask where
+   * entities are (that would run the placement solver again).
+   */
+  place?(model: Model, id: EntityId): Transform | undefined;
 }
 
 /** One side's view of a connection between two connectors. */
@@ -260,6 +328,11 @@ export interface Model {
   readonly types: ReadonlyMap<TypeRef, CatalogType>;
   readonly templates: ReadonlyMap<TypeRef, CatalogTemplate>;
   readonly connectorKinds: ReadonlyMap<string, ConnectorKind>;
+  /**
+   * The domain modules of the editor that keeps this model: code, never logged or
+   * compared. A model replayed without them has none, and reads their components as data.
+   */
+  readonly modules?: readonly DomainModule[];
 }
 
 /**
@@ -357,7 +430,7 @@ export interface Editor {
   /** Accepted commands only. */
   readonly log: readonly LogEntry[];
   /**
-   * A new editor that starts from this one's model and log, with the same actor and
+   * A new editor that starts from this one's model and log, with the same actor, modules and
    * behaviours, and goes its own way: what is dispatched to one never reaches the other.
    * Cheap, since models are replaced, never mutated. For trying commands without
    * applying them, such as the attempts of an authoring action or a preview.

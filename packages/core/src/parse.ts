@@ -7,6 +7,7 @@ import type {
   ConnectorDef,
   ConnectorKind,
   ConnectorRef,
+  Json,
   Transform,
   Vec3,
 } from "./api.js";
@@ -102,6 +103,37 @@ function transform(value: unknown, path: string): Transform {
     position: vec3(rec.position, `${path}.position`),
     ...maybe("yaw", optional(rec, "yaw", path, number)),
   };
+}
+
+/** Plain JSON: what a domain component's value may be before its module reads it. */
+function json(value: unknown, path: string): Json {
+  if (value === null || typeof value === "boolean" || typeof value === "string")
+    return value;
+  if (typeof value === "number") return number(value, path);
+  if (Array.isArray(value))
+    return value.map((v, i) => json(v, `${path}[${i}]`));
+  const rec = record(value, path);
+  return Object.fromEntries(
+    Object.entries(rec).map(([key, v]) => [key, json(v, `${path}.${key}`)]),
+  );
+}
+
+/** Domain components by namespaced name, such as `architecture/plane`. */
+function domainComponents(value: unknown, path: string): Record<string, Json> {
+  const rec = record(value, path);
+  return Object.fromEntries(
+    Object.entries(rec).map(([key, v]) => [
+      componentName(key, `${path}.${key}`),
+      json(v, `${path}.${key}`),
+    ]),
+  );
+}
+
+function componentName(value: unknown, path: string): string {
+  const name = string(value, path);
+  return /^[^/]+\/[^/]+$/.test(name)
+    ? name
+    : fail(path, "a namespaced component name such as architecture/plane");
 }
 
 function behaviourSpec(value: unknown, path: string): BehaviourSpec {
@@ -294,6 +326,7 @@ export function parseCommand(value: unknown, path = "command"): Command {
         "container",
         "parent",
         "template",
+        "ext",
       );
       return {
         type: "CreateEntity",
@@ -304,6 +337,15 @@ export function parseCommand(value: unknown, path = "command"): Command {
         ...maybe("container", optional(rec, "container", path, string)),
         ...maybe("parent", optional(rec, "parent", path, string)),
         ...maybe("template", optional(rec, "template", path, string)),
+        ...maybe("ext", optional(rec, "ext", path, domainComponents)),
+      };
+    case "SetDomainComponent":
+      only("entity", "component", "value");
+      return {
+        type: "SetDomainComponent",
+        entity: string(rec.entity, `${path}.entity`),
+        component: componentName(rec.component, `${path}.component`),
+        ...maybe("value", optional(rec, "value", path, json)),
       };
     case "SetContainer":
       only("entity", "container");
@@ -404,7 +446,7 @@ export function parseCommand(value: unknown, path = "command"): Command {
     default:
       return fail(
         `${path}.type`,
-        "one of CreateEntity, AddToGroup, RemoveFromGroup, SetContainer, SetParent, Connect, Disconnect, MoveEntity, InstallCatalog, AttachBehaviour, DetachBehaviour, DeleteEntity, SetSlotTypeArticle, SetSlotFollows",
+        "one of CreateEntity, AddToGroup, RemoveFromGroup, SetContainer, SetParent, Connect, Disconnect, MoveEntity, InstallCatalog, AttachBehaviour, DetachBehaviour, DeleteEntity, SetSlotTypeArticle, SetSlotFollows, SetDomainComponent",
       );
   }
 }
