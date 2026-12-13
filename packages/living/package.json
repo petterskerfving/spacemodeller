@@ -1,0 +1,21 @@
+{
+  "name": "@space-model/living",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./assets/*": "./assets/*"
+  },
+  "scripts": {
+    "test": "vitest run --passWithNoTests",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@space-model/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@space-model/authoring": "workspace:*",
+    "@space-model/dining": "workspace:*"
+  }
+}

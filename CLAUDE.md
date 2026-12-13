@@ -1,7 +1,7 @@
 # Space model platform
 
 Monorepo (pnpm workspaces, TypeScript strict, Vitest, Biome, Node 22 LTS).
-Packages: `core`, `authoring` (actions turned into commands, shared by clients), `storage` (assembly domain), `dining` (furniture domain: table, chairs and their glTF assets), `server` (keeps each model's log), `client` (talks to the server, shared by clients), `cli`, `web`. More follow per the roadmap.
+Packages: `core`, `authoring` (actions turned into commands, shared by clients), `storage` (assembly domain), `dining` (furniture domain: tables, chairs, benches, stools, dining set templates and their glTF assets), `living` (furniture domain: the lounge template and its glTF assets), `server` (keeps each model's log), `client` (talks to the server, shared by clients), `cli`, `web`. More follow per the roadmap.
 
 ## Ground rules
 

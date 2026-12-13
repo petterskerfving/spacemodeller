@@ -1,0 +1,105 @@
+{
+  "name": "living",
+  "connectorKinds": {},
+  "types": [
+    {
+      "id": "sofa@1",
+      "label": "Sofa",
+      "categories": ["sofa", "seating"],
+      "envelope": {
+        "size": [2.205, 1.035, 0.9225],
+        "min": [-1.1025, 0, -0.46125]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ]
+    },
+    {
+      "id": "armchair@1",
+      "label": "Armchair",
+      "categories": ["armchair", "seating"],
+      "envelope": {
+        "size": [1.1025, 1.035, 0.9225],
+        "min": [-0.55125, 0, -0.46125]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ]
+    },
+    {
+      "id": "coffee-table@1",
+      "label": "Coffee table",
+      "categories": ["coffee-table", "table"],
+      "envelope": {
+        "size": [1.4872, 0.5175, 0.9],
+        "min": [-0.7436, 0, -0.45]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ]
+    },
+    {
+      "id": "floor-lamp@1",
+      "label": "Floor lamp",
+      "categories": ["floor-lamp", "lamp"],
+      "envelope": {
+        "size": [0.3421, 1.935, 0.395],
+        "min": [-0.17105, 0, -0.1975]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ]
+    }
+  ],
+  "templates": [
+    {
+      "id": "lounge@1",
+      "label": "Lounge",
+      "anchor": "table",
+      "joinDistance": 1.5,
+      "slots": [
+        {
+          "id": "table",
+          "categories": ["coffee-table"],
+          "fill": "coffee-table@1",
+          "transform": {
+            "position": [0, 0, 0]
+          }
+        },
+        {
+          "id": "sofa",
+          "categories": ["sofa"],
+          "fill": "sofa@1",
+          "transform": {
+            "position": [0, 0, -1.36]
+          }
+        },
+        {
+          "id": "armchair",
+          "categories": ["armchair"],
+          "fill": "armchair@1",
+          "transform": {
+            "position": [1.7, 0, 0],
+            "yaw": -1.5707963267948966
+          }
+        },
+        {
+          "id": "lamp",
+          "categories": ["lamp"],
+          "fill": "floor-lamp@1",
+          "transform": {
+            "position": [1.55, 0, -1.4]
+          }
+        }
+      ]
+    }
+  ]
+}

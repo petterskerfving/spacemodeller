@@ -13,6 +13,104 @@
       "file": "chair.glb",
       "source": "Kenney Furniture Kit 2.0, Models/GLTF format/chair.glb",
       "licence": "CC0-1.0"
+    },
+    {
+      "type": "chair-cushion@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "chair-cushion.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/chairCushion.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "chair-modern@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "chair-modern.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/chairModernCushion.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "chair-modern-frame@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "chair-modern-frame.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/chairModernFrameCushion.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "chair-rounded@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "chair-rounded.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/chairRounded.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "bench@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "bench.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/bench.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "bench-cushion@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "bench-cushion.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/benchCushion.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "bench-cushion-low@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "bench-cushion-low.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/benchCushionLow.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "stool-bar@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "stool-bar.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/stoolBar.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "stool-bar-square@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "stool-bar-square.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/stoolBarSquare.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "table-cloth@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "table-cloth.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/tableCloth.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "table-cross@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "table-cross.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/tableCross.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "table-cross-cloth@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "table-cross-cloth.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/tableCrossCloth.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "table-glass@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "table-glass.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/tableGlass.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "table-round@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "table-round.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/tableRound.glb",
+      "licence": "CC0-1.0"
     }
   ]
 }

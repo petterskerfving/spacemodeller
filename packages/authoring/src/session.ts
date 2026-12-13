@@ -652,11 +652,12 @@ export interface Maker {
   /**
    * A `CreateEntity` for a new group, labelled with `name` and the lowest free number,
    * such as "Dining set 1". `kind` names what it is for its id, such as "dining-set".
+   * With `template`, it is a group placed from that template.
    */
   group(
     kind: string,
     name: string,
-    links?: { transform?: Transform; parent?: EntityId },
+    links?: { transform?: Transform; parent?: EntityId; template?: TypeRef },
   ): Extract<Command, { type: "CreateEntity" }>;
 }
 

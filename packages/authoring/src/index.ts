@@ -40,3 +40,19 @@ export {
   supportingParts,
   undo,
 } from "./session.js";
+export {
+  anchorOf,
+  categoriesOf,
+  dragTarget,
+  emptySlotAt,
+  fits,
+  footprintDistance,
+  moveMember,
+  placeArticle,
+  placeTemplate,
+  relativeTo,
+  slotOf,
+  templateGroupAt,
+  templateGroupOf,
+  templateOf,
+} from "./templates.js";

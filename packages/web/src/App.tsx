@@ -27,16 +27,16 @@ import {
   type DragAxis,
   demoCatalog,
   demoSeed,
-  diningSets,
   dragAxis,
+  furnitureIn,
   movesOnFloor,
   moveTarget,
-  placeSetAt,
+  onEmptyFloor,
+  placeOnFloorAt,
   redo,
   remove,
   rowPitch,
   type Session,
-  setOnEmptyFloor,
   shift,
   snapDrag,
   snugSpots,
@@ -100,7 +100,7 @@ function distanceMoved(axis: DragAxis | undefined, total: Vec3): string {
 
 /**
  * What a step's label says beyond moving `label`, such as "out of Dining set 1" for a
- * chair that left its set, or nothing.
+ * chair that left its group, or nothing.
  */
 function whereTo(stepLabel: string, label: string): string {
   const prefix = `Move ${label} `;
@@ -238,7 +238,7 @@ function Builder({
     text: "Pick a part on the left. The places it fits light up.",
   });
   const [highlight, setHighlight] = useState<string | undefined>();
-  // A dining set picked in the palette to place on the floor, and where the pointer is on
+  // A template picked in the palette to place on the floor, and where the pointer is on
   // the floor. Only while no palette part is picked.
   const [placing, setPlacing] = useState<string | undefined>();
   const [floorAt, setFloorAt] = useState<Vec3 | undefined>();
@@ -276,7 +276,7 @@ function Builder({
     () => types.filter((t) => attachableTypes.includes(t.id)),
     [types],
   );
-  const sets = useMemo(() => diningSets(model), [model]);
+  const furniture = useMemo(() => furnitureIn(model), [model]);
   const colourOf = useCallback(
     (type: TypeRef) =>
       COLOURS[types.findIndex((t) => t.id === type) % COLOURS.length] ??
@@ -387,10 +387,12 @@ function Builder({
   }, [session]);
   const history = session.editor.history;
   const gaps = useMemo(() => incomplete(model, { root: UNIT }), [model]);
-  // Placing a dining set: what the core makes of putting it where the pointer is.
+  // Placing a template: what the core makes of putting it where the pointer is.
   const placement: ActionResult | undefined = useMemo(
     () =>
-      placing && floorAt ? placeSetAt(session, placing, floorAt) : undefined,
+      placing && floorAt
+        ? placeOnFloorAt(session, placing, floorAt)
+        : undefined,
     [session, placing, floorAt],
   );
 
@@ -418,14 +420,14 @@ function Builder({
       );
     }
     if (placement) {
-      // The set where it would go, red if the core refuses it there.
+      // The group where it would go, red if the core refuses it there.
       if (placement.ok) {
         const created = new Set(placement.step.created);
         return parts(placement.session.editor.model).filter((p) =>
           created.has(p.id),
         );
       }
-      return placing && floorAt ? setOnEmptyFloor(placing, floorAt) : [];
+      return placing && floorAt ? onEmptyFloor(placing, floorAt) : [];
     }
     if (!preview?.ok) return [];
     // The part and the supporting parts it brings.
@@ -461,7 +463,10 @@ function Builder({
   const placeStatus: Status | undefined =
     placing && placement
       ? placement.ok
-        ? { tone: "info", text: "Click to place the dining set here." }
+        ? {
+            tone: "info",
+            text: `Click to place the ${(furniture.find((t) => t.id === placing)?.label ?? placing).toLowerCase()} here.`,
+          }
         : refusal("Won't fit here", placement.violations)
       : undefined;
   const shownStatus = dragStatus ?? placeStatus ?? hoverStatus ?? status;
@@ -470,8 +475,9 @@ function Builder({
     (point: Vec3) => {
       if (!placing) return;
       const set = placing;
+      const isSet = furniture.find((f) => f.id === set)?.kind === "set";
       void act(
-        (s) => placeSetAt(s, set, point),
+        (s) => placeOnFloorAt(s, set, point),
         undefined,
         "Won't fit here",
         (result, redone) => {
@@ -480,12 +486,14 @@ function Builder({
           setHighlight(undefined);
           setStatus({
             tone: "ok",
-            text: `${result.step.label}, with ${result.step.created.length - 2} chairs (${result.step.commands.length} commands). Double-click it to select the set; drag a chair to move it.${redone ? REDONE : ""}`,
+            text: isSet
+              ? `${result.step.label}, with ${result.step.created.length - 1} parts (${result.step.commands.length} commands). Double-click it to select the whole group; drag a part to move it.${redone ? REDONE : ""}`
+              : `${result.step.label}. Drag it to move it; dropped near a set with a place for it, it joins that set.${redone ? REDONE : ""}`,
           });
         },
       );
     },
-    [placing, act],
+    [placing, act, furniture],
   );
 
   const pick = useCallback(
@@ -587,17 +595,17 @@ function Builder({
         });
         return;
       }
-      if (movesOnFloor(model, entity)) {
-        setStatus({
-          tone: "info",
-          text: `Selected ${e?.components.label ?? entity}. Drag it along the floor, or use the arrow keys; dropped more than 1 m from its table it stands on its own, and near a table it joins that set. Double-click selects its set; Esc lets go.`,
-        });
-        return;
-      }
       if (moveTarget(model, entity) !== entity) {
         setStatus({
           tone: "info",
-          text: `Selected ${e?.components.label ?? entity}. Dragging it, or the arrow keys, move its whole set. Esc lets go.`,
+          text: `Selected ${e?.components.label ?? entity}. Dragging it, or the arrow keys, move its whole group. Esc lets go.`,
+        });
+        return;
+      }
+      if (movesOnFloor(model, entity)) {
+        setStatus({
+          tone: "info",
+          text: `Selected ${e?.components.label ?? entity}. Drag it along the floor, or use the arrow keys; dropped too far from its group it stands on its own, and near a group with a place for it, it joins that group. Double-click selects its group; Esc lets go.`,
         });
         return;
       }
@@ -651,7 +659,7 @@ function Builder({
       if (!chosen) return;
       const current = latest.current;
       const model = current.editor.model;
-      // A table moves its set.
+      // The anchor of a template group, such as a table, moves its group.
       const target = moveTarget(model, chosen);
       let by: Vec3;
       if (movesOnFloor(model, target)) {
@@ -720,7 +728,7 @@ function Builder({
 
   // Dragging the chosen part or assembly: each new snapped offset is tried through the
   // authoring move from where the drag began; the drop commits the last one.
-  // What a drag on the chosen part moves: itself, or the set of a table.
+  // What a drag on the chosen part moves: itself, or the group it anchors.
   const chosenTarget = useMemo(
     () =>
       chosen && !selected && !placing && model.entities.has(chosen)
@@ -927,39 +935,79 @@ function Builder({
             );
           })}
         </ul>
-        {sets.length > 0 && (
+        {furniture.some((f) => f.kind === "set") && (
+          <>
+            <h2>Sets</h2>
+            <ul>
+              {furniture
+                .filter((f) => f.kind === "set")
+                .map((set) => (
+                  <li key={set.id}>
+                    <button
+                      type="button"
+                      className={set.id === placing ? "part selected" : "part"}
+                      onClick={() => {
+                        const picking = set.id !== placing;
+                        setPlacing(picking ? set.id : undefined);
+                        setFloorAt(undefined);
+                        setSelected(undefined);
+                        setHovered(undefined);
+                        setChosen(undefined);
+                        setStatus({
+                          tone: "info",
+                          text: picking
+                            ? `${set.label}: point at the floor to see where it goes, click to place it. Esc puts it down.`
+                            : "Put down.",
+                        });
+                      }}
+                    >
+                      <span
+                        className="swatch"
+                        style={{ background: colourOf("table@1") }}
+                      />
+                      <span className="name">{set.label}</span>
+                      <span className="muted small">on the floor</span>
+                    </button>
+                  </li>
+                ))}
+            </ul>
+          </>
+        )}
+        {furniture.some((f) => f.kind === "article") && (
           <>
             <h2>Furniture</h2>
             <ul>
-              {sets.map((set) => (
-                <li key={set.id}>
-                  <button
-                    type="button"
-                    className={set.id === placing ? "part selected" : "part"}
-                    onClick={() => {
-                      const picking = set.id !== placing;
-                      setPlacing(picking ? set.id : undefined);
-                      setFloorAt(undefined);
-                      setSelected(undefined);
-                      setHovered(undefined);
-                      setChosen(undefined);
-                      setStatus({
-                        tone: "info",
-                        text: picking
-                          ? `${set.label}: point at the floor to see where it goes, click to place it. Esc puts it down.`
-                          : "Put down.",
-                      });
-                    }}
-                  >
-                    <span
-                      className="swatch"
-                      style={{ background: colourOf("table@1") }}
-                    />
-                    <span className="name">{set.label}</span>
-                    <span className="muted small">on the floor</span>
-                  </button>
-                </li>
-              ))}
+              {furniture
+                .filter((f) => f.kind === "article")
+                .map((set) => (
+                  <li key={set.id}>
+                    <button
+                      type="button"
+                      className={set.id === placing ? "part selected" : "part"}
+                      onClick={() => {
+                        const picking = set.id !== placing;
+                        setPlacing(picking ? set.id : undefined);
+                        setFloorAt(undefined);
+                        setSelected(undefined);
+                        setHovered(undefined);
+                        setChosen(undefined);
+                        setStatus({
+                          tone: "info",
+                          text: picking
+                            ? `${set.label}: point at the floor to see where it goes, click to place it. Esc puts it down.`
+                            : "Put down.",
+                        });
+                      }}
+                    >
+                      <span
+                        className="swatch"
+                        style={{ background: colourOf(set.id) }}
+                      />
+                      <span className="name">{set.label}</span>
+                      <span className="muted small">on the floor</span>
+                    </button>
+                  </li>
+                ))}
             </ul>
           </>
         )}

@@ -1,13 +1,19 @@
 import type { Change, Model } from "./api.js";
 
 export function emptyModel(): Model {
-  return { entities: new Map(), types: new Map(), connectorKinds: new Map() };
+  return {
+    entities: new Map(),
+    types: new Map(),
+    templates: new Map(),
+    connectorKinds: new Map(),
+  };
 }
 
 /** Applies resolved changes to a model, returning a new one. Used for apply and replay. */
 export function applyChanges(model: Model, changes: readonly Change[]): Model {
   const entities = new Map(model.entities);
   const types = new Map(model.types);
+  const templates = new Map(model.templates);
   const connectorKinds = new Map(model.connectorKinds);
   for (const change of changes) {
     switch (change.kind) {
@@ -33,10 +39,13 @@ export function applyChanges(model: Model, changes: readonly Change[]): Model {
       case "type-added":
         types.set(change.type.id, change.type);
         break;
+      case "template-added":
+        templates.set(change.template.id, change.template);
+        break;
       case "connector-kind-added":
         connectorKinds.set(change.name, change.definition);
         break;
     }
   }
-  return { entities, types, connectorKinds };
+  return { entities, types, templates, connectorKinds };
 }

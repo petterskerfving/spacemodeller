@@ -5,12 +5,17 @@ import {
   type ActionResult,
   type AttachResult,
   attach,
+  categoriesOf,
   distance,
+  dragTarget,
   kindsMatingWith,
   move,
+  moveMember,
   type NewId,
   openConnectors,
+  placeArticle,
   placement,
+  placeTemplate,
   type Session,
   startSession,
   supportedAttachments,
@@ -24,14 +29,8 @@ import type {
   TypeRef,
   Vec3,
 } from "@space-model/core";
-import {
-  diningCatalog,
-  diningData,
-  dragTarget,
-  isChair,
-  moveChair,
-  placeDiningSet,
-} from "@space-model/dining";
+import { diningCatalog } from "@space-model/dining";
+import { livingCatalog } from "@space-model/living";
 import { demoShelfCatalog } from "@space-model/storage";
 import { type PartView, parts, type Spot } from "./scene.js";
 
@@ -48,16 +47,26 @@ export {
 } from "@space-model/authoring";
 
 /**
- * The demo's catalog: the shelf parts and the dining furniture in one model (decided
- * with the owner 13 Dec 2026). Shared models made before it have the shelf parts only.
+ * The demo's catalog: the shelf parts and the furniture of the dining and living rooms,
+ * with their templates, in one model (decided with the owner 13 Dec 2026). Shared models
+ * made before a catalog was added lack its parts and templates.
  */
 export const demoCatalog: Catalog = {
-  name: `${demoShelfCatalog.name} and ${diningCatalog.name}`,
+  name: `${demoShelfCatalog.name}, ${diningCatalog.name} and ${livingCatalog.name}`,
   connectorKinds: {
     ...demoShelfCatalog.connectorKinds,
     ...diningCatalog.connectorKinds,
+    ...livingCatalog.connectorKinds,
   },
-  types: [...demoShelfCatalog.types, ...diningCatalog.types],
+  types: [
+    ...demoShelfCatalog.types,
+    ...diningCatalog.types,
+    ...livingCatalog.types,
+  ],
+  templates: [
+    ...(diningCatalog.templates ?? []),
+    ...(livingCatalog.templates ?? []),
+  ],
 };
 
 /** Types placed by attaching them to a connector: the palette's parts. */
@@ -65,11 +74,31 @@ export const attachableTypes: readonly TypeRef[] = demoShelfCatalog.types.map(
   (t) => t.id,
 );
 
-/** The dining sets the model has the types for, to place on the floor. */
-export function diningSets(model: Model): { id: string; label: string }[] {
-  return diningData.sets
-    .filter((s) => model.types.has(s.table) && model.types.has(s.chair))
-    .map((s) => ({ id: s.id, label: s.label }));
+/** Something the palette places on the floor: a template's set, or a single article. */
+export interface FurnitureItem {
+  readonly id: string;
+  readonly label: string;
+  readonly kind: "set" | "article";
+}
+
+/**
+ * What the model can place on the floor: its templates, then every article (a type with
+ * categories), in catalog order.
+ */
+export function furnitureIn(model: Model): FurnitureItem[] {
+  const sets = [...model.templates.values()].map(
+    (t): FurnitureItem => ({ id: t.id, label: t.label ?? t.id, kind: "set" }),
+  );
+  const articles = [...model.types.values()]
+    .filter((t) => (t.categories ?? []).length > 0)
+    .map(
+      (t): FurnitureItem => ({
+        id: t.id,
+        label: t.label ?? t.id,
+        kind: "article",
+      }),
+    );
+  return [...sets, ...articles];
 }
 
 /** The group new parts join, as in the CLI's example unit. */
@@ -325,40 +354,49 @@ export function nudge(
 }
 
 /**
- * Places the dining set `set` with its origin at `point` on the floor, snapped to whole
- * floor steps and facing +z, through the dining action. One undo step.
+ * Places the template or article `id` with its origin at `point` on the floor, snapped
+ * to whole floor steps and facing +z. An article dropped near a set with a place for it
+ * joins that set. One undo step.
  */
-export function placeSetAt(
+export function placeOnFloorAt(
   session: Session,
-  set: string,
+  id: string,
   point: Vec3,
 ): ActionResult {
   const snap = (v: number) =>
     Math.round(v / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP + 0;
-  return placeDiningSet(session, set, {
-    position: [snap(point[0]), 0, snap(point[2])],
+  const transform = {
+    position: [snap(point[0]), 0, snap(point[2])] as Vec3,
     yaw: 0,
-  });
+  };
+  return session.editor.model.templates.has(id)
+    ? placeTemplate(session, id, transform)
+    : placeArticle(session, id, transform);
 }
 
 let emptyFloor: Session | undefined;
 
 /**
- * The parts of the dining set `set` placed at `point` on an empty floor: where it would
- * be drawn, for a ghost where the core refuses it in the model.
+ * The parts of the template or article `id` placed at `point` on an empty floor: where
+ * it would be drawn, for a ghost where the core refuses it in the model.
  */
-export function setOnEmptyFloor(set: string, point: Vec3): PartView[] {
+export function onEmptyFloor(id: string, point: Vec3): PartView[] {
   emptyFloor ??= startSession(demoCatalog, [], { actor: "web" });
-  const result = placeSetAt(emptyFloor, set, point);
+  const result = placeOnFloorAt(emptyFloor, id, point);
   return result.ok ? parts(result.session.editor.model) : [];
 }
 
 /**
- * What moving `entity` moves: a table in a dining set moves its whole set (see the spec,
- * "Furniture domain: dining"); anything else itself.
+ * What moving `entity` moves: the anchor of a template group, such as a dining table,
+ * moves its whole group (see "Templates" in the spec); anything else itself.
  */
 export function moveTarget(model: Model, entity: EntityId): EntityId {
   return dragTarget(model, entity);
+}
+
+/** True for an article: a part whose type has categories, such as a chair or a sofa. */
+export function isArticle(model: Model, entity: EntityId): boolean {
+  return categoriesOf(model, entity).length > 0;
 }
 
 /** True for a part that moves along the floor on its own, such as a chair. */
@@ -366,14 +404,14 @@ export function movesOnFloor(model: Model, entity: EntityId): boolean {
   const e = model.entities.get(entity);
   return (
     e !== undefined &&
-    (e.components.members !== undefined || isChair(e.components.instanceOf))
+    (e.components.members !== undefined || isArticle(model, entity))
   );
 }
 
 /**
- * Moves `entity` by `by` (metres, in the world), as one step. A chair goes through the
- * dining move, which keeps it in its set, takes it out, or puts it in another, by where
- * it lands; it keeps its facing. Anything else is nudged.
+ * Moves `entity` by `by` (metres, in the world), as one step. An article goes through
+ * the template move, which keeps it in its group, takes it out, or puts it in another,
+ * by where it lands; it keeps its facing. Anything else is nudged.
  */
 export function shift(
   session: Session,
@@ -381,11 +419,10 @@ export function shift(
   by: Vec3,
 ): ActionResult {
   const model = session.editor.model;
-  if (!isChair(model.entities.get(entity)?.components.instanceOf))
-    return nudge(session, entity, by);
+  if (!isArticle(model, entity)) return nudge(session, entity, by);
   const at = placement(model, entity);
   if (!at) return nudge(session, entity, by);
-  return moveChair(session, entity, {
+  return moveMember(session, entity, {
     position: [
       at.position[0] + by[0],
       at.position[1] + by[1],
@@ -413,7 +450,7 @@ export type DragAxis =
 
 /**
  * How `entity` can be dragged: a part with supporting parts on a lattice (a shelf) up and
- * down one hole row at a time, an assembly or a chair along the floor in `DRAG_FLOOR_STEP`
+ * down one hole row at a time, an assembly or an article along the floor in `DRAG_FLOOR_STEP`
  * steps, and
  * anything else not at all (a side panel, a pin on its own). The same parts as the arrow
  * keys move.

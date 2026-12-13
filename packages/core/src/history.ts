@@ -63,11 +63,14 @@ function modelAt(log: readonly LogEntry[], n: number): Model {
     .reduce((m, entry) => applyChanges(m, entry.changes), emptyModel());
 }
 
-/** True when the entries add types or connector kinds, which no change can take away. */
+/** True when the entries add types, templates or connector kinds, which no change can take away. */
 export function installsTypes(entries: readonly LogEntry[]): boolean {
   return entries.some((e) =>
     e.changes.some(
-      (c) => c.kind === "type-added" || c.kind === "connector-kind-added",
+      (c) =>
+        c.kind === "type-added" ||
+        c.kind === "template-added" ||
+        c.kind === "connector-kind-added",
     ),
   );
 }
