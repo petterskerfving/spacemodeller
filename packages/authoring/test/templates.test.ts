@@ -21,6 +21,7 @@ import {
   slotTypeMembers,
   startSession,
   templateGroupOf,
+  turn,
   undo,
 } from "../src/index.js";
 
@@ -509,5 +510,54 @@ describe("replacing, after review", () => {
     expect(slotTypeMembers(model(joined), "nook-1", "seats")).toEqual([
       slotted(joined, "back"),
     ]);
+  });
+});
+
+describe("turn", () => {
+  it("turns a group about its origin for its anchor, carrying its members, as one step", () => {
+    const result = turn(
+      withNook({ position: [2, 0, 0] }),
+      "table-1",
+      Math.PI / 2,
+    );
+    const s = ok(result);
+    expect(result.ok && result.step).toMatchObject({
+      label: "Turn Nook 1",
+      entity: "nook-1",
+    });
+    expectAt(s, "table-1", { position: [2, 0, 0], yaw: Math.PI / 2 });
+    // The front seat at +0.8 z, facing -z, goes round to +0.8 x, facing -x.
+    expectAt(s, "seat-1", { position: [2.8, 0, 0], yaw: -Math.PI / 2 });
+    expect(templateGroupOf(s.editor.model, "seat-1")).toBe("nook-1");
+    expectAt(undo(s), "seat-1", { position: [2, 0, 0.8], yaw: Math.PI });
+  });
+
+  it("turns an article where it stands, keeping its group and slot", () => {
+    const s = ok(turn(withNook(), "seat-2", -Math.PI / 12));
+    expectAt(s, "seat-2", { position: [0, 0, -0.8], yaw: -Math.PI / 12 });
+    expect(slotOf(s.editor.model, "nook-1", "seat-2")).toBe("back");
+  });
+
+  it("adds to the facing, keeping yaw in (-π, π]", () => {
+    let s = withNook();
+    for (let i = 0; i < 3; i++) s = ok(turn(s, "nook-1", Math.PI / 2));
+    expect(group(s, "nook-1")?.transform?.yaw).toBeCloseTo(-Math.PI / 2, 9);
+  });
+
+  it("refuses an overlap, a part that does not turn alone, and an unknown entity", () => {
+    let s = ok(placeArticle(start(), "lounger@1", { position: [3, 0, 0] }));
+    s = ok(placeArticle(s, "seat@1", { position: [3.5, 0, 0] }));
+    const lounger = [...s.editor.model.entities.keys()].find((id) =>
+      id.startsWith("lounger"),
+    );
+    expect(codes(turn(s, lounger ?? "", Math.PI / 2))).toContain(
+      "parts-overlap",
+    );
+    s = ok(placeArticle(s, "crate@1", { position: [6, 0, 0] }));
+    const crate = [...s.editor.model.entities.keys()].find((id) =>
+      id.startsWith("crate"),
+    );
+    expect(codes(turn(s, crate ?? "", Math.PI / 2))).toEqual(["not-turnable"]);
+    expect(codes(turn(s, "ghost", 1))).toEqual(["unknown-entity"]);
   });
 });
