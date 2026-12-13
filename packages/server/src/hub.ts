@@ -9,6 +9,7 @@ import {
   type LogEntry,
   type Violation,
 } from "@space-model/core";
+import { domainModules } from "@space-model/products/modules";
 import type { LogStore } from "./store.js";
 
 /**
@@ -70,7 +71,7 @@ export function createHub(store: LogStore, options: HubOptions = {}): Hub {
     const known = editors.get(model);
     if (known) return known;
     if (entries === undefined) return undefined;
-    const editor = createEditor({ actor: "server" });
+    const editor = createEditor({ actor: "server", modules: domainModules });
     const followed = editor.follow(entries);
     if (!followed.ok) {
       throw new Error(
@@ -100,7 +101,9 @@ export function createHub(store: LogStore, options: HubOptions = {}): Hub {
       return { kind: "stale", entries: current?.log.slice(s.after) ?? [] };
     }
     // Worked out on a fork, kept only once it is stored.
-    const editor = current?.fork() ?? createEditor({ actor: "server" });
+    const editor =
+      current?.fork() ??
+      createEditor({ actor: "server", modules: domainModules });
     const result =
       "history" in s
         ? s.history === "undo"
@@ -119,7 +122,9 @@ export function createHub(store: LogStore, options: HubOptions = {}): Hub {
       .map((e) => ({ ...e, at, application: s.application }));
     // The model keeps the stamped entries, so every reader gets what was stored. They
     // are followed before they are stored, so a failure here writes nothing.
-    const kept = current?.fork() ?? createEditor({ actor: "server" });
+    const kept =
+      current?.fork() ??
+      createEditor({ actor: "server", modules: domainModules });
     const followed = kept.follow(entries);
     if (!followed.ok) {
       throw new Error(

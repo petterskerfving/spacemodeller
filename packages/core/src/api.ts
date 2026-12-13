@@ -323,6 +323,12 @@ export interface DomainModule {
   readonly components: Readonly<Record<string, (value: unknown) => Json>>;
   /** Join the editor's behaviour registry. */
   readonly behaviours?: readonly Behaviour[];
+  /**
+   * Behaviours that apply to every entity holding one of the module's components, as if
+   * attached to it, by component name: the domain's rules, which no command can skip.
+   * They also apply to an entity a `SetDomainComponent` is giving the component.
+   */
+  readonly rules?: Readonly<Record<string, readonly BehaviourSpec[]>>;
   /** Connectors derived from an entity's components, looked up after its type's. */
   connectors?(model: Model, id: EntityId): readonly DerivedConnector[];
   /**

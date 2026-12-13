@@ -1,0 +1,12 @@
+// Domain code bundled with clients and the server: the domain modules their editors are
+// created with, and the domains' actions and descriptions. Clients reach domains only
+// through this package. See "Domains register their own components and behaviours" in
+// the spec.
+
+import { architectureModule } from "@space-model/architecture";
+import type { DomainModule } from "@space-model/core";
+
+export * from "@space-model/architecture";
+
+/** Every domain module, for each editor a client or the server creates. */
+export const domainModules: readonly DomainModule[] = [architectureModule];

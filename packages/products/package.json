@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./publish": "./src/publish.ts"
+    "./publish": "./src/publish.ts",
+    "./modules": "./src/modules.ts"
   },
   "scripts": {
     "test": "vitest run --passWithNoTests",
@@ -13,6 +14,7 @@
     "publish-files": "tsx scripts/publish-files.ts"
   },
   "dependencies": {
+    "@space-model/architecture": "workspace:*",
     "@space-model/core": "workspace:*",
     "@space-model/dining": "workspace:*",
     "@space-model/living": "workspace:*",

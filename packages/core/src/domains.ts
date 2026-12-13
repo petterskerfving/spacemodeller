@@ -1,4 +1,5 @@
 import type {
+  BehaviourSpec,
   ConnectorDef,
   DomainModule,
   EntityId,
@@ -50,6 +51,21 @@ export function parseComponent(
       },
     };
   }
+}
+
+/**
+ * The rules modules give an entity for the components it holds, and for `adding`, a
+ * component it is being given.
+ */
+export function rulesFor(
+  model: Model,
+  components: Iterable<string>,
+): BehaviourSpec[] {
+  const specs: BehaviourSpec[] = [];
+  for (const component of components) {
+    specs.push(...(moduleFor(model, component)?.rules?.[component] ?? []));
+  }
+  return specs;
 }
 
 /** Where a module places an entity relative to its parent, if one does. */
@@ -123,6 +139,13 @@ export function checkModules(modules: readonly DomainModule[]): void {
       throw new Error(`Domain module ${module.name} is given twice`);
     }
     names.add(module.name);
+    for (const component of Object.keys(module.rules ?? {})) {
+      if (!Object.hasOwn(module.components, component)) {
+        throw new Error(
+          `Module ${module.name} has rules for ${component}, which is not one of its components`,
+        );
+      }
+    }
     for (const component of Object.keys(module.components)) {
       if (!component.startsWith(`${module.name}/`)) {
         throw new Error(

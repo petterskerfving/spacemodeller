@@ -9,6 +9,7 @@ import {
   type Command,
   type ConnectorRef,
   createEditor,
+  type DomainModule,
   type Editor,
   type EntityId,
   type Model,
@@ -95,12 +96,19 @@ export function sceneAction(
 export function startSession(
   catalog: Catalog,
   seed: readonly Command[],
-  options: { actor: string; group?: EntityId; newId?: NewId; editor?: Editor },
+  options: {
+    actor: string;
+    group?: EntityId;
+    newId?: NewId;
+    editor?: Editor;
+    /** Domain modules a new editor writes components of; ignored with `editor`. */
+    modules?: readonly DomainModule[];
+  },
 ): Session {
   const { actor, group, newId } = options;
   let editor = options.editor;
   if (editor === undefined) {
-    editor = createEditor({ actor });
+    editor = createEditor({ actor, modules: options.modules ?? [] });
     const result = editor.dispatchAction(sceneAction(catalog, seed));
     if (!result.ok) {
       throw new Error(

@@ -15,6 +15,7 @@ import {
   type Catalog,
   type Command,
   createEditor,
+  type DomainModule,
   type Editor,
   type LogEntry,
   type Violation,
@@ -31,6 +32,8 @@ export interface Remote {
   readonly actor: string;
   /** What this client is, such as `web` or `cli`; the server logs it on its entries. */
   readonly application: string;
+  /** Domain modules the client's editors read and write components of. */
+  readonly modules?: readonly DomainModule[];
 }
 
 type Body =
@@ -121,9 +124,16 @@ export async function fetchLog(
   return ((await res.json()) as { entries: LogEntry[] }).entries;
 }
 
-/** An editor following `entries`, as `actor`; throws, with every reason, if they do not follow. */
-export function follow(actor: string, entries: readonly LogEntry[]): Editor {
-  const editor = createEditor({ actor });
+/**
+ * An editor following `entries`, as `actor`, with the domain `modules`; throws, with
+ * every reason, if they do not follow.
+ */
+export function follow(
+  actor: string,
+  entries: readonly LogEntry[],
+  modules: readonly DomainModule[] = [],
+): Editor {
+  const editor = createEditor({ actor, modules });
   const followed = editor.follow(entries);
   if (!followed.ok) {
     const why = followed.violations.map((v) => `${v.code}: ${v.message}`);
@@ -163,7 +173,7 @@ export async function open(
     }
     entries = (await fetchLog(remote)) ?? [];
   }
-  return follow(remote.actor, entries);
+  return follow(remote.actor, entries, remote.modules);
 }
 
 /**

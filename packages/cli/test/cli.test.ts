@@ -555,3 +555,143 @@ describe("edit actions", () => {
     expect(result.err).toContain("support-not-held");
   });
 });
+
+describe("rooms from the CLI", () => {
+  async function room(): Promise<string> {
+    const model = join(dir, "room.json");
+    const steps = [
+      ["new", model],
+      ["space", model, "living", "--at", "1,0,2"],
+      ["wall", model, "living", "w1", "--through", "0,0", "--facing", "1,0"],
+      [
+        "wall",
+        model,
+        "living",
+        "w2",
+        "--through",
+        "0,0",
+        "--facing",
+        "0,1",
+        "--meets",
+        "w1",
+      ],
+    ];
+    for (const args of steps) {
+      const result = await cli(...args);
+      expect(result.err).toBe("");
+      expect(result.code).toBe(0);
+    }
+    return model;
+  }
+
+  it("starts from a corner, open", async () => {
+    const model = await room();
+    const text = await cli("get", model);
+    expect(text.out).toContain(
+      "Space living: open\n  wall w1: open\n  wall w2: open",
+    );
+    // The space's planes and edges are told in its section, not one by one.
+    expect(text.out).not.toContain("w2~w1\n");
+    expect(
+      worldTransform(loadModel(model).model, "living-floor").position,
+    ).toEqual([1, 0, 2]);
+  });
+
+  it("closes the room with walls and a join, giving lengths and widths", async () => {
+    const model = await room();
+    for (const args of [
+      [
+        "wall",
+        model,
+        "living",
+        "w3",
+        "--through",
+        "4,0",
+        "--facing",
+        "-1,0",
+        "--meets",
+        "w2",
+      ],
+      [
+        "wall",
+        model,
+        "living",
+        "w4",
+        "--through",
+        "0,3",
+        "--facing",
+        "0,-1",
+        "--meets",
+        "w3",
+      ],
+      ["join", model, "w4", "w1"],
+    ]) {
+      expect((await cli(...args)).code).toBe(0);
+    }
+    const text = await cli("get", model, "living");
+    expect(text.out).toContain(
+      [
+        "Space living: closed",
+        "  wall w1: 3 m",
+        "  wall w2: 4 m",
+        "  wall w3: 3 m",
+        "  wall w4: 4 m",
+        "  width w1 to w3: 4 m",
+        "  width w2 to w4: 3 m",
+      ].join("\n"),
+    );
+  });
+
+  it("refuses what the domain's rules refuse, writing nothing", async () => {
+    const model = await room();
+    const before = readFileSync(model, "utf8");
+    const joined = await cli("join", model, "w1", "w2");
+    expect(joined.code).toBe(1);
+    expect(joined.err).toContain("edge-exists");
+    const facing = await cli(
+      "wall",
+      model,
+      "living",
+      "w9",
+      "--through",
+      "0,0",
+      "--facing",
+      "0,0",
+    );
+    expect(facing.err).toContain("no-facing");
+    expect(readFileSync(model, "utf8")).toBe(before);
+  });
+
+  it("deletes a wall with its edges, and a space with all it holds", async () => {
+    const model = await room();
+    const wall = await cli("delete", model, "w1");
+    expect(wall.out).toContain("Deleted w1 and w1~living-floor, w2~w1");
+    expect((await cli("get", model)).out).toContain(
+      "Space living: open\n  wall w2: open",
+    );
+    expect((await cli("delete", model, "living")).code).toBe(0);
+    expect((await cli("get", model)).out).toBe("(empty model)");
+  });
+
+  it("takes --concave only with --meets, and room options only on their commands", async () => {
+    const model = await room();
+    expect(
+      (
+        await cli(
+          "wall",
+          model,
+          "living",
+          "w3",
+          "--through",
+          "1,0",
+          "--facing",
+          "1,1",
+          "--concave",
+        )
+      ).err,
+    ).toContain("--concave needs --meets");
+    expect(
+      (await cli("move", model, "w1", "--to", "0,0,0", "--facing", "1,0")).err,
+    ).toContain("options of wall only");
+  });
+});

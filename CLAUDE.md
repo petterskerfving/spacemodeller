@@ -1,7 +1,7 @@
 # Space model platform
 
 Monorepo (pnpm workspaces, TypeScript strict, Vitest, Biome, Node 22 LTS).
-Packages: `core`, `authoring` (actions turned into commands, shared by clients), `storage` (assembly domain), `dining` (furniture domain: tables, chairs, benches, stools, dining set templates and their glTF assets), `living` (furniture domain: the lounge template and its glTF assets), `products` (the products SDK clients use to reach catalogs and assets, and publishing them as static files; the only package clients may reach domains through), `server` (keeps each model's log), `client` (talks to the server, shared by clients), `cli`, `web`. More follow per the roadmap.
+Packages: `core`, `authoring` (actions turned into commands, shared by clients), `storage` (assembly domain), `dining` (furniture domain: tables, chairs, benches, stools, dining set templates and their glTF assets), `living` (furniture domain: the lounge template and its glTF assets), `architecture` (rooms: spaces, the planes that bound them and the edges where planes meet, as a domain module), `products` (the products SDK clients use to reach catalogs and assets, and publishing them as static files; the only package clients may reach domains through), `server` (keeps each model's log), `client` (talks to the server, shared by clients), `cli`, `web`. More follow per the roadmap.
 
 ## Ground rules
 
@@ -17,7 +17,7 @@ Packages: `core`, `authoring` (actions turned into commands, shared by clients),
 
 - `pnpm test` runs unit tests in all packages.
 - `pnpm test:story` runs the end-to-end story tests (the phase 1 exit criterion).
-- `pnpm sm <command>` runs the CLI (`new`, `apply`, `get`, `history`, `attach`, `move`, `disconnect`, `delete`, `undo`, `redo`) on a local model file, or with `--server <url>` (or `SM_SERVER`) on a model on the server; see the spec.
+- `pnpm sm <command>` runs the CLI (`new`, `apply`, `get`, `history`, `attach`, `move`, `disconnect`, `delete`, `undo`, `redo`, and for rooms `space`, `wall`, `join`) on a local model file, or with `--server <url>` (or `SM_SERVER`) on a model on the server; see the spec.
 - `pnpm typecheck`, `pnpm lint`, `pnpm format`.
 
 ## Working with Claude

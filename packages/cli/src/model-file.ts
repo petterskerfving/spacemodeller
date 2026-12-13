@@ -7,6 +7,7 @@ import {
   parseCommand,
 } from "@space-model/core";
 import { createProducts } from "@space-model/products";
+import { domainModules } from "@space-model/products/modules";
 import { publish } from "@space-model/products/publish";
 import { describeCommand } from "./describe.js";
 import { CliError } from "./errors.js";
@@ -97,7 +98,7 @@ export function lookupCatalog(name: string): Catalog {
 
 /** Rebuilds the model by installing the catalogs and replaying the commands. */
 export function replay(file: ModelFile, source: string): Editor {
-  const editor = createEditor({ actor: "cli" });
+  const editor = createEditor({ actor: "cli", modules: domainModules });
   for (const name of file.catalogs) {
     const result = editor.install(lookupCatalog(name));
     if (!result.ok) {

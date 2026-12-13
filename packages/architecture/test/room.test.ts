@@ -1,0 +1,392 @@
+import {
+  type ActionResult,
+  type Session,
+  startSession,
+  undo,
+} from "@space-model/authoring";
+import {
+  type Catalog,
+  type DispatchResult,
+  worldTransform,
+} from "@space-model/core";
+import { describe, expect, it } from "vitest";
+import {
+  addPlane,
+  addSpace,
+  addWall,
+  architectureCatalog,
+  architectureModule,
+  describeSpace,
+  EDGE,
+  edgeGeometry,
+  joinPlanes,
+  PLANE,
+  removePlane,
+  removeSpace,
+  reportSpace,
+} from "../src/index.js";
+
+function session(): Session {
+  return startSession(architectureCatalog, [], {
+    actor: "test",
+    modules: [architectureModule],
+  });
+}
+
+function done(result: ActionResult): Session {
+  if (!result.ok) {
+    throw new Error(result.violations.map((v) => v.message).join("; "));
+  }
+  return result.session;
+}
+
+const codes = (result: ActionResult | DispatchResult) =>
+  result.ok ? [] : result.violations.map((v) => v.code);
+
+/** A corner at the space's origin: w1 is x = 0 facing +x, w2 is z = 0 facing +z. */
+function corner(at: readonly [number, number, number] = [0, 0, 0]): Session {
+  let s = done(addSpace(session(), { id: "living", at }));
+  s = done(
+    addWall(s, { space: "living", id: "w1", through: [0, 0], facing: [1, 0] }),
+  );
+  return done(
+    addWall(s, {
+      space: "living",
+      id: "w2",
+      through: [0, 0],
+      facing: [0, 1],
+      meets: "w1",
+    }),
+  );
+}
+
+/** A 4 m by 3 m room: w3 is x = 4 facing -x, w4 is z = 3 facing -z. */
+function room(fourth: "convex" | "concave" = "convex"): Session {
+  let s = corner();
+  s = done(
+    addWall(s, {
+      space: "living",
+      id: "w3",
+      through: [4, 0],
+      facing: [-1, 0],
+      meets: "w2",
+    }),
+  );
+  s = done(
+    addWall(s, {
+      space: "living",
+      id: "w4",
+      through: [0, 3],
+      facing: [0, -1],
+      meets: "w3",
+    }),
+  );
+  return done(
+    joinPlanes(s, { space: "living", planes: ["w4", "w1"], corner: fourth }),
+  );
+}
+
+describe("a space", () => {
+  it("starts with a level floor, placed at the space's origin", () => {
+    const s = done(addSpace(session(), { id: "living", at: [2, 0, 1] }));
+    const model = s.editor.model;
+    expect(model.entities.get("living-floor")?.components.ext?.[PLANE]).toEqual(
+      {
+        normal: [0, 1, 0],
+        offset: 0,
+        role: "floor",
+      },
+    );
+    expect(worldTransform(model, "living-floor").position).toEqual([2, 0, 1]);
+    expect(reportSpace(model, "living").status).toBe("open");
+  });
+});
+
+describe("a corner", () => {
+  it("is open, its walls running on without end", () => {
+    const s = corner();
+    const report = reportSpace(s.editor.model, "living");
+    expect(report.status).toBe("open");
+    expect(report.walls).toEqual([
+      { wall: "w1", junction: "w1~living-floor" },
+      { wall: "w2", junction: "w2~living-floor" },
+    ]);
+  });
+
+  it("has a corner point where both walls meet the floor", () => {
+    const geo = edgeGeometry(corner().editor.model, "living", "w2~w1");
+    expect(geo?.ends).toHaveLength(1);
+    const end = geo?.ends[0] as number;
+    const line = geo?.line;
+    const point = line?.point.map(
+      (p, i) => p + (line?.direction[i] ?? 0) * end,
+    );
+    expect(point?.map((p) => Math.abs(p) < 1e-9)).toEqual([true, true, true]);
+    expect(geo?.length).toBeUndefined();
+  });
+
+  it("is one step per wall, undone as one", () => {
+    const s = corner();
+    const back = undo(s);
+    const model = back.editor.model;
+    expect(model.entities.has("w2")).toBe(false);
+    expect(model.entities.has("w2~w1")).toBe(false);
+    expect(model.entities.has("w2~living-floor")).toBe(false);
+    expect(model.entities.has("w1")).toBe(true);
+  });
+});
+
+describe("a closed room", () => {
+  it("has its walls' lengths and widths", () => {
+    const report = reportSpace(room().editor.model, "living");
+    expect(report.status).toBe("closed");
+    const lengths = Object.fromEntries(
+      report.walls.map((w) => [w.wall, Number(w.length?.toFixed(9))]),
+    );
+    expect(lengths).toEqual({ w1: 3, w2: 4, w3: 3, w4: 4 });
+    expect(
+      report.widths.map((w) => [...w.walls, Number(w.width.toFixed(9))]),
+    ).toEqual([
+      ["w1", "w3", 4],
+      ["w2", "w4", 3],
+    ]);
+    expect(report.mismatches).toEqual([]);
+  });
+
+  it("warns where a corner flag disagrees with the walls", () => {
+    const report = reportSpace(room("concave").editor.model, "living");
+    expect(report.mismatches).toEqual([
+      { edge: "w4~w1", stored: "concave", outline: "convex" },
+    ]);
+  });
+
+  it("is described in words", () => {
+    expect(describeSpace(room().editor.model, "living")).toBe(
+      [
+        "Space living: closed",
+        "  wall w1: 3 m",
+        "  wall w2: 4 m",
+        "  wall w3: 3 m",
+        "  wall w4: 4 m",
+        "  width w1 to w3: 4 m",
+        "  width w2 to w4: 3 m",
+      ].join("\n"),
+    );
+  });
+});
+
+describe("planes of any orientation", () => {
+  it("meet the floor where a leaning wall does", () => {
+    let s = done(addSpace(session(), { id: "attic" }));
+    s = done(
+      addPlane(s, {
+        space: "attic",
+        id: "slope",
+        normal: [1, 1, 0],
+        offset: 0,
+        role: "wall",
+      }),
+    );
+    s = done(
+      joinPlanes(s, {
+        space: "attic",
+        planes: ["slope", "attic-floor"],
+        corner: "convex",
+      }),
+    );
+    const geo = edgeGeometry(s.editor.model, "attic", "slope~attic-floor");
+    expect(geo?.line.direction.map((d) => Math.round(d * 1e9) / 1e9)).toEqual([
+      0, 0, 1,
+    ]);
+    expect(geo?.ends).toEqual([]);
+  });
+});
+
+describe("the rules", () => {
+  it("refuse joining parallel planes, or joining two planes twice", () => {
+    const s = room();
+    expect(
+      codes(
+        joinPlanes(s, {
+          space: "living",
+          planes: ["w1", "w3"],
+          corner: "convex",
+        }),
+      ),
+    ).toEqual(["edge-parallel"]);
+    expect(
+      codes(
+        joinPlanes(s, {
+          space: "living",
+          planes: ["w1", "w2"],
+          corner: "convex",
+        }),
+      ),
+    ).toEqual(["edge-exists"]);
+  });
+
+  it("refuse joining planes of different spaces", () => {
+    let s = corner();
+    s = done(addSpace(s, { id: "hall", at: [10, 0, 0] }));
+    s = done(
+      addWall(s, { space: "hall", id: "h1", through: [0, 0], facing: [0, 1] }),
+    );
+    expect(
+      codes(
+        joinPlanes(s, {
+          space: "living",
+          planes: ["w1", "h1"],
+          corner: "convex",
+        }),
+      ),
+    ).toEqual(["edge-other-space"]);
+  });
+
+  it("refuse a plane or an edge outside a space", () => {
+    const s = corner();
+    expect(
+      codes(
+        s.editor.dispatch({
+          type: "CreateEntity",
+          id: "loose",
+          transform: { position: [0, 0, 0] },
+          ext: { [PLANE]: { normal: [0, 1, 0], offset: 0, role: "floor" } },
+        }),
+      ),
+    ).toEqual(["plane-not-in-space"]);
+    expect(
+      codes(
+        s.editor.dispatch({
+          type: "CreateEntity",
+          id: "e",
+          transform: { position: [0, 0, 0] },
+          ext: { [EDGE]: { planes: ["w1", "w2"], corner: "convex" } },
+        }),
+      ),
+    ).toEqual(["edge-not-in-space"]);
+  });
+
+  it("refuse deleting a plane its edges still join, and its space", () => {
+    const editor = corner().editor.fork();
+    expect(
+      codes(editor.dispatch({ type: "DeleteEntity", entity: "w1" })),
+    ).toEqual(["plane-has-edges"]);
+    expect(
+      codes(editor.dispatch({ type: "DeleteEntity", entity: "living" })),
+    ).toEqual(["space-has-planes"]);
+    for (const edge of ["w2~w1", "w1~living-floor"]) {
+      expect(editor.dispatch({ type: "DeleteEntity", entity: edge }).ok).toBe(
+        true,
+      );
+    }
+    expect(editor.dispatch({ type: "DeleteEntity", entity: "w1" }).ok).toBe(
+      true,
+    );
+  });
+
+  it("refuse turning a plane parallel to one it is joined to", () => {
+    const editor = corner().editor.fork();
+    const turn = (normal: number[]) =>
+      editor.dispatch({
+        type: "SetDomainComponent",
+        entity: "w2",
+        component: PLANE,
+        value: { normal, offset: 0, role: "wall" },
+      });
+    expect(codes(turn([1, 0, 0]))).toEqual(["edge-parallel"]);
+    expect(turn([1, 0, 1]).ok).toBe(true);
+  });
+});
+
+describe("the wall–floor junction", () => {
+  const cabinets: Catalog = {
+    name: "cabinets",
+    connectorKinds: {},
+    types: [
+      {
+        id: "cabinet@1",
+        connectors: [
+          {
+            name: "back",
+            kind: "wall-floor-back",
+            frame: { position: [0, 0, -0.3] },
+          },
+        ],
+      },
+    ],
+  };
+
+  function mounted(wall: string, along: number): Session {
+    const s = corner([10, 0, 5]);
+    const editor = s.editor;
+    expect(editor.install(cabinets).ok).toBe(true);
+    expect(
+      editor.dispatch({
+        type: "CreateEntity",
+        id: "cab",
+        instanceOf: "cabinet@1",
+      }).ok,
+    ).toBe(true);
+    const result = editor.dispatch({
+      type: "Connect",
+      from: { entity: "cab", connector: "back" },
+      to: { entity: `${wall}~living-floor`, connector: "junction" },
+      along,
+    });
+    expect(codes(result)).toEqual([]);
+    return s;
+  }
+
+  const rounded = (v: readonly number[]) =>
+    v.map((x) => Math.round(x * 1e9) / 1e9);
+
+  it("places a cabinet against the wall, facing into the room", () => {
+    const placed = worldTransform(mounted("w2", 1).editor.model, "cab");
+    expect(rounded(placed.position)).toEqual([11, 0, 5.3]);
+    expect(Math.round((placed.yaw ?? 0) * 1e9) / 1e9).toBe(0);
+  });
+
+  it("runs left to right as you face the wall", () => {
+    const placed = worldTransform(mounted("w1", 1).editor.model, "cab");
+    expect(rounded(placed.position)).toEqual([10.3, 0, 4]);
+    expect(Math.round((placed.yaw ?? 0) * 1e9) / 1e9).toBe(
+      Math.round((Math.PI / 2) * 1e9) / 1e9,
+    );
+  });
+
+  it("takes the cabinet along when the wall moves", () => {
+    const editor = mounted("w2", 1).editor;
+    const moved = editor.dispatch({
+      type: "SetDomainComponent",
+      entity: "w2",
+      component: PLANE,
+      value: { normal: [0, 0, 1], offset: 0.5, role: "wall" },
+    });
+    expect(moved.ok).toBe(true);
+    expect(rounded(worldTransform(editor.model, "cab").position)).toEqual([
+      11, 0, 5.8,
+    ]);
+  });
+});
+
+describe("removing", () => {
+  it("takes a plane's edges with it, in one step", () => {
+    const s = done(removePlane(room(), "w1"));
+    const model = s.editor.model;
+    for (const id of ["w1", "w1~living-floor", "w2~w1", "w4~w1"]) {
+      expect(model.entities.has(id)).toBe(false);
+    }
+    expect(reportSpace(model, "living").status).toBe("open");
+    expect(undo(s).editor.model.entities.has("w4~w1")).toBe(true);
+  });
+
+  it("takes a space's planes and edges with it", () => {
+    const model = done(removeSpace(room(), "living")).editor.model;
+    expect(model.entities.size).toBe(0);
+  });
+
+  it("refuses what is not a plane or a space", () => {
+    expect(codes(removePlane(room(), "living"))).toEqual(["no-plane"]);
+    expect(codes(removeSpace(room(), "w1"))).toEqual(["no-space"]);
+  });
+});

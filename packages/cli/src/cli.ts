@@ -17,6 +17,17 @@ import {
   renderText,
   worldTransform,
 } from "@space-model/core";
+import {
+  addSpace,
+  addWall,
+  describeSpace,
+  joinPlanes,
+  planeOf,
+  removePlane,
+  removeSpace,
+  spaceOf,
+  spacesIn,
+} from "@space-model/products/modules";
 import { describeCommand } from "./describe.js";
 import {
   parseConnector,
@@ -57,6 +68,14 @@ Commands:
   disconnect <model> <a> <b>          Remove the mate between two connectors,
                                       each written entity/connector[@column,row]
   delete <model> <entity>             Delete an entity and the parts that support it
+  space <model> <id> [--at x,y,z] [--yaw r]
+                                      Add a space (a room) with a level floor at its origin
+  wall <model> <space> <id> --through x,z --facing x,z [--meets <wall> [--concave]]
+                                      Add a vertical wall through a point of the space's
+                                      floor, facing into the space, meeting another wall
+                                      at a corner (convex unless --concave)
+  join <model> <a> <b> [--concave]    Join two planes of a space where they meet, at a
+                                      convex corner unless --concave
   undo <model>                        Take back the last action on the model (server only)
   redo <model>                        Do again the last action taken back (server only)
 
@@ -73,6 +92,11 @@ interface Args {
   catalogs: string[];
   to: string | undefined;
   yaw: string | undefined;
+  at: string | undefined;
+  through: string | undefined;
+  facing: string | undefined;
+  meets: string | undefined;
+  concave: boolean;
   server: string | undefined;
   help: boolean;
 }
@@ -84,6 +108,11 @@ function parseArgs(args: string[]): Args {
     catalogs: [],
     to: undefined,
     yaw: undefined,
+    at: undefined,
+    through: undefined,
+    facing: undefined,
+    meets: undefined,
+    concave: false,
     server: undefined,
     help: false,
   };
@@ -99,6 +128,11 @@ function parseArgs(args: string[]): Args {
     else if (arg === "--catalog") parsed.catalogs.push(value());
     else if (arg === "--to") parsed.to = value();
     else if (arg === "--yaw") parsed.yaw = value();
+    else if (arg === "--at") parsed.at = value();
+    else if (arg === "--through") parsed.through = value();
+    else if (arg === "--facing") parsed.facing = value();
+    else if (arg === "--meets") parsed.meets = value();
+    else if (arg === "--concave") parsed.concave = true;
     else if (arg === "--server") parsed.server = value();
     else if (arg.startsWith("-"))
       throw new CliError(`unknown option ${arg}`, 2);
@@ -309,6 +343,124 @@ async function attach(args: Args, env: Env, io: Io): Promise<void> {
   );
 }
 
+/** Numbers written `a,b,...`, as many as `count`. */
+function numbers(text: string, count: number, option: string): number[] {
+  const parts = text.split(",");
+  if (parts.length !== count) {
+    const want = ["x", "y", "z"].slice(0, count);
+    if (count === 2) want.splice(1, 1);
+    throw new CliError(`${option}: expected ${want.join(",")}, got ${text}`, 2);
+  }
+  return parts.map((p) => number(p, option));
+}
+
+async function space(args: Args, env: Env, io: Io): Promise<void> {
+  const usage = "space <model> <id> [--at x,y,z] [--yaw r]";
+  expectArgs(args.positional.slice(1), 2, 2, usage);
+  const id = args.positional[2] as string;
+  const at =
+    args.at === undefined
+      ? [0, 0, 0]
+      : (numbers(args.at, 3, "--at") as [number, number, number]);
+  const yaw = args.yaw === undefined ? undefined : number(args.yaw, "--yaw");
+  const target = targetOf(args, env);
+  kept(
+    await target.perform((s) =>
+      addSpace(s, {
+        id,
+        at: at as [number, number, number],
+        ...(yaw === undefined ? {} : { yaw }),
+      }),
+    ),
+    target,
+    io,
+    `space ${id}`,
+  );
+  io.out(`Added space ${id} at [${at.join(", ")}] in ${target.where}.`);
+}
+
+async function wall(args: Args, env: Env, io: Io): Promise<void> {
+  const usage =
+    "wall <model> <space> <id> --through x,z --facing x,z [--meets <wall> [--concave]]";
+  expectArgs(args.positional.slice(1), 3, 3, usage);
+  if (args.through === undefined || args.facing === undefined) {
+    throw new CliError(`usage: space-model ${usage}`, 2);
+  }
+  if (args.concave && args.meets === undefined) {
+    throw new CliError("--concave needs --meets", 2);
+  }
+  const [, , spaceName, id] = args.positional as [
+    string,
+    string,
+    string,
+    string,
+  ];
+  const through = numbers(args.through, 2, "--through") as [number, number];
+  const facing = numbers(args.facing, 2, "--facing") as [number, number];
+  const meetsName = args.meets;
+  const target = targetOf(args, env);
+  kept(
+    await target.perform((s) => {
+      const model = s.editor.model;
+      const spaceId = resolveEntity(model, spaceName);
+      return addWall(s, {
+        space: spaceId,
+        id,
+        through,
+        facing,
+        ...(meetsName === undefined
+          ? {}
+          : {
+              meets: resolveEntity(model, meetsName),
+              corner: args.concave ? "concave" : "convex",
+            }),
+      });
+    }),
+    target,
+    io,
+    `wall ${id}`,
+  );
+  io.out(
+    `Added wall ${id} to ${spaceName}${meetsName === undefined ? "" : `, meeting ${meetsName}`} in ${target.where}.`,
+  );
+}
+
+async function join(args: Args, env: Env, io: Io): Promise<void> {
+  expectArgs(
+    args.positional.slice(1),
+    3,
+    3,
+    "join <model> <a> <b> [--concave]",
+  );
+  const [, , aName, bName] = args.positional as [
+    string,
+    string,
+    string,
+    string,
+  ];
+  const target = targetOf(args, env);
+  kept(
+    await target.perform((s) => {
+      const model = s.editor.model;
+      const a = resolveEntity(model, aName);
+      const b = resolveEntity(model, bName);
+      const space = model.entities.get(a)?.components.parent;
+      if (space === undefined) {
+        throw new CliError(`${aName} is not a plane of a space`);
+      }
+      return joinPlanes(s, {
+        space,
+        planes: [a, b],
+        corner: args.concave ? "concave" : "convex",
+      });
+    }),
+    target,
+    io,
+    `join ${aName} ${bName}`,
+  );
+  io.out(`Joined ${aName} and ${bName} in ${target.where}.`);
+}
+
 async function move(args: Args, env: Env, io: Io): Promise<void> {
   const usage = "move <model> <entity> --to x,y,z [--yaw r]";
   expectArgs(args.positional.slice(1), 2, 2, usage);
@@ -374,10 +526,17 @@ async function remove(args: Args, env: Env, io: Io): Promise<void> {
   const name = args.positional[2] as string;
   const target = targetOf(args, env);
   let deleted: string[] = [];
+  let entity = name;
   kept(
     await target.perform((s) => {
-      const entity = resolveEntity(s.editor.model, name);
-      const result = removeEntity(s, entity);
+      const model = s.editor.model;
+      entity = resolveEntity(model, name);
+      // A plane goes with its edges, a space with its planes and edges.
+      const result = planeOf(model, entity)
+        ? removePlane(s, entity)
+        : spaceOf(model, entity)
+          ? removeSpace(s, entity)
+          : removeEntity(s, entity);
       if (result.ok) deleted = result.step.commands.map(deletedEntity);
       return result;
     }),
@@ -385,7 +544,7 @@ async function remove(args: Args, env: Env, io: Io): Promise<void> {
     io,
     "delete",
   );
-  const [, ...supports] = deleted;
+  const supports = deleted.filter((id) => id !== entity);
   io.out(
     `Deleted ${name}${supports.length > 0 ? ` and ${supports.join(", ")}` : ""} from ${target.where}.`,
   );
@@ -431,18 +590,32 @@ async function get(args: Args, env: Env, io: Io): Promise<void> {
     return;
   }
 
+  // Spaces are described in words too: walls, widths and whether they are closed. Their
+  // planes and edges are told there, not as entities of their own.
+  const allSpaces = new Set(spacesIn(model));
   // Without an entity, describe everything that is not inside a group.
   const inGroup = new Set(
     [...model.entities.values()].flatMap((e) => e.components.members ?? []),
   );
   const roots =
     entity === undefined
-      ? [...model.entities.keys()].filter((id) => !inGroup.has(id))
+      ? [...model.entities.keys()].filter((id) => {
+          const parent = model.entities.get(id)?.components.parent;
+          return (
+            !inGroup.has(id) && !(parent !== undefined && allSpaces.has(parent))
+          );
+        })
       : [entity];
+  const spaces = [...allSpaces].filter(
+    (id) => entity === undefined || id === entity,
+  );
   io.out(
     roots.length === 0
       ? "(empty model)"
-      : roots.map((root) => renderText(model, { root })).join("\n\n"),
+      : [
+          ...roots.map((root) => renderText(model, { root })),
+          ...spaces.map((id) => describeSpace(model, id)),
+        ].join("\n\n"),
   );
 }
 
@@ -512,11 +685,28 @@ export async function run(
       io.out(USAGE);
       return args.help ? 0 : 2;
     }
+    if (command !== "move" && args.to !== undefined) {
+      throw new CliError("--to is an option of move only", 2);
+    }
+    if (command !== "move" && command !== "space" && args.yaw !== undefined) {
+      throw new CliError("--yaw is an option of move and space only", 2);
+    }
+    if (command !== "space" && args.at !== undefined) {
+      throw new CliError("--at is an option of space only", 2);
+    }
     if (
-      command !== "move" &&
-      (args.to !== undefined || args.yaw !== undefined)
+      command !== "wall" &&
+      (args.through !== undefined ||
+        args.facing !== undefined ||
+        args.meets !== undefined)
     ) {
-      throw new CliError("--to and --yaw are options of move only", 2);
+      throw new CliError(
+        "--through, --facing and --meets are options of wall only",
+        2,
+      );
+    }
+    if (command !== "wall" && command !== "join" && args.concave) {
+      throw new CliError("--concave is an option of wall and join only", 2);
     }
     switch (command) {
       case "new":
@@ -542,6 +732,15 @@ export async function run(
         break;
       case "delete":
         await remove(args, env, io);
+        break;
+      case "space":
+        await space(args, env, io);
+        break;
+      case "wall":
+        await wall(args, env, io);
+        break;
+      case "join":
+        await join(args, env, io);
         break;
       case "undo":
       case "redo":
