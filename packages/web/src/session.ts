@@ -49,11 +49,14 @@ export {
   type ActionResult,
   type AttachResult,
   attach,
+  deleteSlotType,
+  pushSlotType,
   type RemoveResult,
   redo,
   remove,
   type Session,
   type Step,
+  turnSlotType,
   undo,
 } from "@space-model/authoring";
 
@@ -468,6 +471,24 @@ export const rotate = turnAction;
 
 /** How far a dragged assembly moves along the floor in one step (metres). */
 export const DRAG_FLOOR_STEP = 0.01;
+
+/** The way `entity` faces in the world (its +z), flat on the floor, or undefined if unplaced. */
+export function facingOf(model: Model, entity: EntityId): Vec3 | undefined {
+  const at = placement(model, entity);
+  if (!at) return undefined;
+  return [Math.sin(at.yaw), 0, Math.cos(at.yaw)];
+}
+
+/**
+ * How far a drag of a whole slot type pushes its articles in (negative: pulls them
+ * back): the pointer's offset `raw` along the facing of the article pressed, in whole
+ * drag steps (see "Moving a whole slot type" in the spec).
+ */
+export function snapAlong(raw: Vec3, facing: Vec3): number {
+  const along = raw[0] * facing[0] + raw[2] * facing[2];
+  // `+ 0` turns -0 into 0.
+  return Math.round(along / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP + 0;
+}
 
 /**
  * How an entity can be dragged: along hole rows by `pitch`, from `down` rows below where

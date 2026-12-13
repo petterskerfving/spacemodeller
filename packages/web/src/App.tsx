@@ -24,7 +24,9 @@ import {
   attach,
   canReplace,
   type DragAxis,
+  deleteSlotType,
   dragAxis,
+  facingOf,
   followSlotType,
   furnitureIn,
   gapsIn,
@@ -34,6 +36,7 @@ import {
   moveTarget,
   onEmptyFloor,
   placeOnFloorAt,
+  pushSlotType,
   redo,
   remove,
   replaceWith,
@@ -42,11 +45,13 @@ import {
   type Session,
   shift,
   slotInfo,
+  snapAlong,
   snapDrag,
   snugSpots,
   subtree,
   TURN_STEP,
   TURN_STEP_LARGE,
+  turnSlotType,
   undo,
 } from "./session.js";
 import { type FrameRequest, Viewport } from "./Viewport.js";
@@ -143,6 +148,29 @@ interface Drag {
   readonly base: Session;
   readonly offset: Vec3;
   readonly result: ActionResult | undefined;
+  /** Given when the drag moves a whole slot type, each article along its own facing. */
+  readonly slot?: SlotDrag;
+}
+
+/**
+ * A drag of a whole slot type (see "Moving a whole slot type" in the spec): the group
+ * and slot type, the articles and the way each faces, the facing of the one pressed,
+ * which the pointer is measured along, and how far along it the articles go.
+ */
+interface SlotDrag {
+  readonly group: string;
+  readonly slotType: string;
+  readonly facings: ReadonlyMap<string, Vec3>;
+  readonly pressed: Vec3;
+  readonly along: number;
+}
+
+const scaled = (v: Vec3, by: number): Vec3 => [v[0] * by, v[1] * by, v[2] * by];
+
+/** "pushed in 10 cm" or "pulled back 10 cm". */
+function pushedBy(along: number): string {
+  const cm = Math.round(Math.abs(along) * 100);
+  return along > 0 ? `in ${cm} cm` : `back ${cm} cm`;
 }
 
 function describeGap(gap: Gap): string {
@@ -484,7 +512,9 @@ function Builder({
   const faded = useMemo(
     () =>
       drag && !isZero(drag.offset)
-        ? subtree(drag.base.editor.model, drag.entity)
+        ? drag.slot
+          ? new Set(drag.slot.facings.keys())
+          : subtree(drag.base.editor.model, drag.entity)
         : new Set<string>(),
     [drag],
   );
@@ -492,6 +522,15 @@ function Builder({
     if (drag) {
       // Where the drag would take them: what the core accepted, or, in red, what it did not.
       if (isZero(drag.offset)) return [];
+      const slot = drag.slot;
+      if (slot) {
+        return [...slot.facings].flatMap(([id, facing]) =>
+          shifted(
+            drawn.filter((p) => p.id === id),
+            scaled(facing, slot.along),
+          ),
+        );
+      }
       return shifted(
         drawn.filter((p) => faded.has(p.id)),
         drag.offset,
@@ -531,15 +570,20 @@ function Builder({
   const dragStatus: Status | undefined =
     drag?.result === undefined
       ? undefined
-      : drag.result.ok
+      : drag.result.ok && drag.slot
         ? {
             tone: "info",
-            text: `Drop to move ${nameOf(drag.entity)} ${distanceMoved(drag.axis, drag.offset)}${whereTo(drag.result.step.label, nameOf(drag.entity))}. Esc cancels.`,
+            text: `Drop to ${drag.slot.along > 0 ? "push" : "pull"} all ${drag.slot.facings.size} ${pushedBy(drag.slot.along)}. Esc cancels.`,
           }
-        : {
-            tone: "error",
-            text: `Won't move here: ${drag.result.violations[0]?.message ?? ""}`,
-          };
+        : drag.result.ok
+          ? {
+              tone: "info",
+              text: `Drop to move ${nameOf(drag.entity)} ${distanceMoved(drag.axis, drag.offset)}${whereTo(drag.result.step.label, nameOf(drag.entity))}. Esc cancels.`,
+            }
+          : {
+              tone: "error",
+              text: `Won't move here: ${drag.result.violations[0]?.message ?? ""}`,
+            };
   const placeStatus: Status | undefined =
     placing && placement
       ? placement.ok
@@ -733,7 +777,7 @@ function Builder({
         setSlotLevelFor(chosen);
         setStatus({
           tone: "info",
-          text: `Selected all ${info.members.length} articles of the slot type ${info.slotType} in ${nameOf(info.group)}. Pick an article under Furniture to replace them all; click again to select the whole set; Esc lets go.`,
+          text: `Selected all ${info.members.length} articles of the slot type ${info.slotType} in ${nameOf(info.group)}. Drag them or press ↑/↓ to push them in or pull them back, ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; Option/Alt + ←/→ turns each 90°, with Shift 15°; Delete removes them all. Pick an article under Furniture to replace them all; click again to select the whole set; Esc lets go.`,
         });
         return;
       }
@@ -914,20 +958,163 @@ function Builder({
       },
     );
   }, [setDrag, act, remote]);
+  // Dragging a whole slot type: the pointer's offset along the facing of the article
+  // pressed pushes every article in or pulls it back by that much along its own facing.
+  const slotChosen = useMemo(
+    () =>
+      slotLevel && chosen !== undefined && !selected && !placing
+        ? slotInfo(model, chosen)
+        : undefined,
+    [slotLevel, chosen, selected, placing, model],
+  );
+
+  // The arrow keys, Option/Alt + ←/→ and Delete on a whole slot type: each press one step
+  // for all its articles (see "Moving a whole slot type" in the spec).
+  const slotAction = useCallback(
+    (what: "push" | "turn" | "delete", by = 0) => {
+      if (!slotChosen) return;
+      hold.current = undefined;
+      const { group, slotType } = slotChosen;
+      void act(
+        (s) =>
+          what === "push"
+            ? pushSlotType(s, group, slotType, by)
+            : what === "turn"
+              ? turnSlotType(s, group, slotType, by)
+              : deleteSlotType(s, group, slotType),
+        undefined,
+        what === "push"
+          ? "Won't move"
+          : what === "turn"
+            ? "Won't turn"
+            : "Won't delete",
+        (result, redone) => {
+          setHighlight(undefined);
+          const how =
+            what === "push"
+              ? `, ${pushedBy(by)}`
+              : what === "turn"
+                ? ` ${Math.round((Math.abs(by) * 180) / Math.PI)}° ${by > 0 ? "anticlockwise" : "clockwise"}`
+                : "; their slots stand empty";
+          if (what === "delete") {
+            setChosen(undefined);
+          }
+          setStatus({
+            tone: "ok",
+            text: `${result.step.label}${how}.${redone ? REDONE : ""}`,
+          });
+        },
+      );
+    },
+    [slotChosen, act],
+  );
+  const slotDragStart = useCallback(
+    (part: string) => {
+      if (!slotChosen) return;
+      const base = latest.current;
+      const m = base.editor.model;
+      const facings = new Map<string, Vec3>();
+      for (const id of slotChosen.members) {
+        const facing = facingOf(m, id);
+        if (facing) facings.set(id, facing);
+      }
+      const pressed =
+        facings.get(part) ?? facings.get(slotChosen.members[0] ?? "");
+      if (!pressed) return;
+      hold.current = undefined;
+      setDrag({
+        entity: slotChosen.group,
+        axis: { along: "floor", step: 0.01 },
+        base,
+        offset: [0, 0, 0],
+        result: undefined,
+        slot: {
+          group: slotChosen.group,
+          slotType: slotChosen.slotType,
+          facings,
+          pressed,
+          along: 0,
+        },
+      });
+    },
+    [slotChosen, setDrag],
+  );
+  const slotDragMove = useCallback(
+    (raw: Vec3) => {
+      const d = dragRef.current;
+      if (!d?.slot) return;
+      const along = snapAlong(raw, d.slot.pressed);
+      if (along === d.slot.along) return;
+      const result =
+        along === 0
+          ? undefined
+          : pushSlotType(d.base, d.slot.group, d.slot.slotType, along);
+      setDrag({
+        ...d,
+        offset: scaled(d.slot.pressed, along),
+        result,
+        slot: { ...d.slot, along },
+      });
+    },
+    [setDrag],
+  );
+  const slotDragDrop = useCallback(() => {
+    const d = dragRef.current;
+    if (!d?.slot) return;
+    setDrag(undefined);
+    if (!d.result) return;
+    if (!d.result.ok) {
+      setStatus({
+        tone: "error",
+        text: `Not moved: ${d.result.violations[0]?.message ?? ""}`,
+      });
+      return;
+    }
+    const { group, slotType, along } = d.slot;
+    void act(
+      (s) => pushSlotType(s, group, slotType, along),
+      remote ? undefined : d.result,
+      "Not moved",
+      (result, redone) => {
+        setHighlight(undefined);
+        setStatus({
+          tone: "ok",
+          text: `${result.step.label}, ${pushedBy(along)}.${redone ? REDONE : ""}`,
+        });
+      },
+    );
+  }, [setDrag, act, remote]);
+
   const dragProps = useMemo(
     () =>
-      chosenAxis
+      slotChosen
         ? {
-            along:
-              chosenAxis.along === "rows"
-                ? ("vertical" as const)
-                : ("floor" as const),
-            onStart: dragStart,
-            onMove: dragMove,
-            onDrop: dragDrop,
+            along: "floor" as const,
+            onStart: slotDragStart,
+            onMove: slotDragMove,
+            onDrop: slotDragDrop,
           }
-        : undefined,
-    [chosenAxis, dragStart, dragMove, dragDrop],
+        : chosenAxis
+          ? {
+              along:
+                chosenAxis.along === "rows"
+                  ? ("vertical" as const)
+                  : ("floor" as const),
+              onStart: dragStart,
+              onMove: dragMove,
+              onDrop: dragDrop,
+            }
+          : undefined,
+    [
+      slotChosen,
+      slotDragStart,
+      slotDragMove,
+      slotDragDrop,
+      chosenAxis,
+      dragStart,
+      dragMove,
+      dragDrop,
+    ],
   );
 
   const deleteChosen = useCallback(() => {
@@ -978,12 +1165,26 @@ function Builder({
           e.key === "Backspace" ||
           e.key === "Delete")
       ) {
-        // A whole slot type is selected: it is not moved or deleted as one yet.
+        // A whole slot type is selected: every article moves, turns or goes at once.
         e.preventDefault();
-        setStatus({
-          tone: "info",
-          text: "All the articles of a slot type are selected: pick an article under Furniture to replace them, or click again to select the whole set, which moves and deletes as one.",
-        });
+        if (e.key === "Backspace" || e.key === "Delete") slotAction("delete");
+        else if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight"))
+          slotAction(
+            "turn",
+            (e.key === "ArrowLeft" ? 1 : -1) *
+              (e.shiftKey ? TURN_STEP : TURN_STEP_LARGE),
+          );
+        else if (e.key === "ArrowUp" || e.key === "ArrowDown")
+          slotAction(
+            "push",
+            (e.key === "ArrowUp" ? 1 : -1) *
+              (e.shiftKey ? FINE_STEP : FLOOR_STEP),
+          );
+        else
+          setStatus({
+            tone: "info",
+            text: "All the articles of a slot type move along their own facing: ↑ pushes them in, ↓ pulls them back. Option/Alt + ←/→ turns each where it stands.",
+          });
       } else if (
         e.altKey &&
         (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
@@ -1029,6 +1230,7 @@ function Builder({
     deleteChosen,
     moveChosen,
     turnChosen,
+    slotAction,
     frameOn,
     fitsSelection,
     chosen,
