@@ -39,6 +39,19 @@ export function createEditor(options: {
     }
     registry.set(behaviour.type, behaviour);
   }
+  for (const module of modules) {
+    for (const [component, specs] of Object.entries(module.rules ?? {})) {
+      for (const spec of specs) {
+        const behaviour = registry.get(spec.type);
+        const parsed = behaviour?.parse(spec);
+        if (!parsed?.ok) {
+          throw new Error(
+            `Module ${module.name}: rule ${spec.type} for ${component} ${parsed ? `is invalid: ${parsed.error}` : "is not a registered behaviour"}`,
+          );
+        }
+      }
+    }
+  }
   return editorFrom(options.actor, registry, emptyModel(modules), []);
 }
 

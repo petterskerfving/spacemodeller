@@ -24,6 +24,15 @@ importers:
         specifier: ^5.0.3
         version: 5.0.3(@types/node@26.6.4)(vite@8.4.2(@types/node@26.6.4)(esbuild@0.28.2)(tsx@4.23.15))
 
+  packages/architecture:
+    dependencies:
+      '@space-model/authoring':
+        specifier: workspace:*
+        version: link:../authoring
+      '@space-model/core':
+        specifier: workspace:*
+        version: link:../core
+
   packages/authoring:
     dependencies:
       '@space-model/core':
@@ -88,6 +97,9 @@ importers:
 
   packages/products:
     dependencies:
+      '@space-model/architecture':
+        specifier: workspace:*
+        version: link:../architecture
       '@space-model/core':
         specifier: workspace:*
         version: link:../core

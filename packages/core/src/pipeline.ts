@@ -9,6 +9,7 @@ import type {
   Violation,
 } from "./api.js";
 import { resolve } from "./commands.js";
+import { rulesFor } from "./domains.js";
 import { descendants } from "./hierarchies.js";
 import { applyChanges } from "./model.js";
 import { solve } from "./placement.js";
@@ -183,16 +184,28 @@ function affectedEntities(model: Model, command: Command): Entity[] {
   }
 }
 
-/** Behaviours of an entity: those of its type first, then its own. */
+/**
+ * Behaviours of an entity: those of its type first, then its own, then the rules of the
+ * domain components it holds, or is being given (`adding`).
+ */
 function behavioursOf(
   model: Model,
   registry: Registry,
   entity: Entity,
+  adding: readonly string[] = [],
 ): Attached[] | Violation[] {
   const typeSpecs = entity.components.instanceOf
     ? (model.types.get(entity.components.instanceOf)?.behaviours ?? [])
     : [];
-  const specs = [...typeSpecs, ...(entity.components.behaviours ?? [])];
+  const components = new Set([
+    ...Object.keys(entity.components.ext ?? {}),
+    ...adding,
+  ]);
+  const specs = [
+    ...typeSpecs,
+    ...(entity.components.behaviours ?? []),
+    ...rulesFor(model, components),
+  ];
   const attached = specs.map((spec) => attach(registry, spec, entity.id));
   const problems = attached.filter(isViolation);
   return problems.length > 0 ? problems : (attached as Attached[]);
@@ -232,7 +245,13 @@ function planFor(
 ): { ok: true; plan: Plan } | { ok: false; violations: Violation[] } {
   const plan: Plan = [];
   for (const entity of affectedEntities(model, command)) {
-    const attached = behavioursOf(model, registry, entity);
+    const adding =
+      command.type === "SetDomainComponent" &&
+      command.entity === entity.id &&
+      command.value !== undefined
+        ? [command.component]
+        : [];
+    const attached = behavioursOf(model, registry, entity, adding);
     if (attached.some(isViolation))
       return { ok: false, violations: attached as Violation[] };
     plan.push({ entity, attached: attached as Attached[] });

@@ -43,6 +43,7 @@ import {
   type Vec3,
 } from "@space-model/core";
 import { mergeCatalogs } from "@space-model/products";
+import { domainModules } from "@space-model/products/modules";
 import { type PartView, parts, type Spot } from "./scene.js";
 
 export {
@@ -168,6 +169,7 @@ export function startDemoSession(
   return startSession(demoCatalog(), demoSeed, {
     actor: options.actor ?? "web",
     group: UNIT,
+    modules: domainModules,
     ...(options.editor === undefined ? {} : { editor: options.editor }),
     ...(options.newId === undefined ? {} : { newId: options.newId }),
   });

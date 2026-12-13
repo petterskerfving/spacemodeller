@@ -28,6 +28,7 @@ import {
   ulid,
   type Violation,
 } from "@space-model/core";
+import { domainModules } from "@space-model/products/modules";
 import { CliError } from "./errors.js";
 import {
   formatModelFile,
@@ -168,6 +169,7 @@ export function serverTarget(server: string, model: string): Target {
     model,
     actor: ACTOR,
     application: APPLICATION,
+    modules: domainModules,
   };
   const where = `${model} on ${server}`;
   const load = async (): Promise<Editor> => {
@@ -184,7 +186,7 @@ export function serverTarget(server: string, model: string): Target {
     }
     if (entries === undefined) throw new CliError(`no model ${where}`);
     try {
-      return follow(ACTOR, entries);
+      return follow(ACTOR, entries, domainModules);
     } catch (error) {
       throw new CliError(`${where}: ${(error as Error).message}`);
     }

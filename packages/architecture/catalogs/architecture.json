@@ -1,0 +1,12 @@
+{
+  "name": "architecture",
+  "connectorKinds": {
+    "wall-floor-junction": {
+      "matesWith": ["wall-floor-back"]
+    },
+    "wall-floor-back": {
+      "matesWith": ["wall-floor-junction"]
+    }
+  },
+  "types": []
+}

@@ -280,3 +280,61 @@ describe("the CLI on a local file", () => {
     }
   });
 });
+
+describe("rooms on the server", () => {
+  it("builds a corner the server validates with the architecture module", async () => {
+    expect((await sm("new", "flat", "--catalog", "demo-shelf")).code).toBe(0);
+    expect((await sm("space", "flat", "living")).code).toBe(0);
+    expect(
+      (
+        await sm(
+          "wall",
+          "flat",
+          "living",
+          "w1",
+          "--through",
+          "0,0",
+          "--facing",
+          "1,0",
+        )
+      ).code,
+    ).toBe(0);
+    const corner = await sm(
+      "wall",
+      "flat",
+      "living",
+      "w2",
+      "--through",
+      "0,0",
+      "--facing",
+      "1,0",
+      "--meets",
+      "w1",
+    );
+    expect(corner.code).toBe(1);
+    expect(corner.err).toContain("edge-parallel");
+    expect(
+      (
+        await sm(
+          "wall",
+          "flat",
+          "living",
+          "w2",
+          "--through",
+          "0,0",
+          "--facing",
+          "0,1",
+          "--meets",
+          "w1",
+        )
+      ).code,
+    ).toBe(0);
+    expect((await sm("get", "flat")).out).toContain(
+      "Space living: open\n  wall w1: open\n  wall w2: open",
+    );
+    expect((await sm("undo", "flat")).code).toBe(0);
+    expect((await sm("get", "flat")).out).toContain(
+      "Space living: open\n  wall w1: open",
+    );
+  });
+});

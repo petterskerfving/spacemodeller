@@ -5,6 +5,7 @@ import {
   type Vec3,
 } from "@space-model/core";
 import { createProducts } from "@space-model/products";
+import { domainModules } from "@space-model/products/modules";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Camera, Vector3 } from "three";
 import { ulid } from "./ids.js";
@@ -196,7 +197,7 @@ function remoteFromLocation(): Remote | undefined {
     actor = `web-${ulid().slice(-4).toLowerCase()}`;
     sessionStorage.setItem("sm-actor", actor);
   }
-  return { model, actor, application: "web" };
+  return { model, actor, application: "web", modules: domainModules };
 }
 
 /**

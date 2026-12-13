@@ -697,3 +697,113 @@ describe("parseCommand", () => {
     ).toThrow(ParseError);
   });
 });
+
+describe("module rules per component", () => {
+  // Refuses any command about an entity holding `test/sealed`, and removing it.
+  const sealed: Behaviour<null> = {
+    type: "test/sealed",
+    parse: () => ({ ok: true, params: null }),
+    validate: (command, entity) =>
+      command.type === "CreateEntity" || command.type === "SetDomainComponent"
+        ? (command.type === "CreateEntity"
+            ? command.ext?.["test/sealed"]
+            : command.value) === "deny"
+          ? [
+              {
+                code: "sealed",
+                message: `${entity.id} says no`,
+                entity: entity.id,
+              },
+            ]
+          : []
+        : command.type === "DeleteEntity"
+          ? [
+              {
+                code: "sealed",
+                message: `${entity.id} stays`,
+                entity: entity.id,
+              },
+            ]
+          : [],
+  };
+  const sealing: DomainModule = {
+    name: "test",
+    components: {
+      "test/sealed": (value) => {
+        if (typeof value !== "string") throw new Error("expected a string");
+        return value;
+      },
+      "test/plain": (value) => value as never,
+    },
+    behaviours: [sealed],
+    rules: { "test/sealed": [{ type: "test/sealed" }] },
+  };
+  const editor = () => createEditor({ actor: "test", modules: [sealing] });
+
+  it("runs for an entity created with the component", () => {
+    const e = editor();
+    expect(
+      codesOf(
+        e.dispatch({
+          type: "CreateEntity",
+          id: "a",
+          ext: { "test/sealed": "deny" },
+        }),
+      ),
+    ).toEqual(["sealed"]);
+    expect(
+      e.dispatch({
+        type: "CreateEntity",
+        id: "b",
+        ext: { "test/sealed": "ok" },
+      }).ok,
+    ).toBe(true);
+  });
+
+  it("runs for an entity being given the component", () => {
+    const e = editor();
+    e.dispatch({ type: "CreateEntity", id: "a" });
+    expect(
+      codesOf(
+        e.dispatch({
+          type: "SetDomainComponent",
+          entity: "a",
+          component: "test/sealed",
+          value: "deny",
+        }),
+      ),
+    ).toEqual(["sealed"]);
+  });
+
+  it("runs for an entity holding it, and not for others", () => {
+    const e = editor();
+    e.dispatch({ type: "CreateEntity", id: "a", ext: { "test/sealed": "ok" } });
+    e.dispatch({ type: "CreateEntity", id: "b", ext: { "test/plain": 1 } });
+    expect(codesOf(e.dispatch({ type: "DeleteEntity", entity: "a" }))).toEqual([
+      "sealed",
+    ]);
+    expect(e.dispatch({ type: "DeleteEntity", entity: "b" }).ok).toBe(true);
+  });
+
+  it("refuses rules for a component the module does not have", () => {
+    expect(() =>
+      createEditor({
+        actor: "test",
+        modules: [
+          { ...sealing, rules: { "test/other": [{ type: "test/sealed" }] } },
+        ],
+      }),
+    ).toThrow(/not one of its components/);
+  });
+
+  it("refuses a rule that is not a registered behaviour", () => {
+    expect(() =>
+      createEditor({
+        actor: "test",
+        modules: [
+          { ...sealing, rules: { "test/sealed": [{ type: "test/none" }] } },
+        ],
+      }),
+    ).toThrow(/not a registered behaviour/);
+  });
+});
