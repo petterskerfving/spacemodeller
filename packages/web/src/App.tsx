@@ -24,20 +24,25 @@ import {
   assemblyOf,
   attach,
   attachableTypes,
+  canReplace,
   type DragAxis,
   demoCatalog,
   demoSeed,
   dragAxis,
+  followSlotType,
   furnitureIn,
+  isArticle,
   movesOnFloor,
   moveTarget,
   onEmptyFloor,
   placeOnFloorAt,
   redo,
   remove,
+  replaceWith,
   rowPitch,
   type Session,
   shift,
+  slotInfo,
   snapDrag,
   snugSpots,
   startDemoSession,
@@ -245,6 +250,10 @@ function Builder({
   // A part or assembly chosen in the scene, to move or delete. Only while no palette part
   // is picked.
   const [chosen, setChosen] = useState<string | undefined>();
+  // The article whose whole slot type is selected (a second click on it), if any: the
+  // slot type level counts only while that article is still the chosen one.
+  const [slotLevelFor, setSlotLevelFor] = useState<string | undefined>();
+  const slotLevel = chosen !== undefined && slotLevelFor === chosen;
   const camera = useRef<Camera | undefined>(undefined);
 
   const model = session.editor.model;
@@ -277,6 +286,16 @@ function Builder({
     [types],
   );
   const furniture = useMemo(() => furnitureIn(model), [model]);
+  // The article an article picked under Furniture replaces: the chosen one, if any.
+  const replacing =
+    chosen !== undefined &&
+    !placing &&
+    !selected &&
+    model.entities.has(chosen) &&
+    isArticle(model, chosen)
+      ? chosen
+      : undefined;
+  const replacingSlot = replacing ? slotInfo(model, replacing) : undefined;
   const colourOf = useCallback(
     (type: TypeRef) =>
       COLOURS[types.findIndex((t) => t.id === type) % COLOURS.length] ??
@@ -360,9 +379,11 @@ function Builder({
   const outlined = useMemo(
     () =>
       chosen && model.entities.has(chosen)
-        ? subtree(model, chosen)
+        ? slotLevel
+          ? new Set(slotInfo(model, chosen)?.members ?? [chosen])
+          : subtree(model, chosen)
         : new Set<string>(),
-    [model, chosen],
+    [model, chosen, slotLevel],
   );
   const spotsByType = useMemo(
     () => new Map(attachable.map((t) => [t.id, spots(model, t.id)] as const)),
@@ -584,6 +605,7 @@ function Builder({
   const choose = useCallback(
     (entity: string | undefined) => {
       setChosen(entity);
+      setSlotLevelFor(undefined);
       hold.current = undefined;
       if (entity === undefined) return;
       const e = model.entities.get(entity);
@@ -643,13 +665,41 @@ function Builder({
   );
 
   // A first click remembers what was selected, for a double-click that may follow.
+  // Clicking an article in a template group again steps up a level: to all the articles
+  // of its slot type, then to the whole group (see "Replacing articles" in the spec).
   const clickPart = useCallback(
     (entity: string | undefined, clicks = 1) => {
       if (clicks > 1) return;
       beforeClicks.current = chosen;
+      const info =
+        entity !== undefined && chosen !== undefined
+          ? slotInfo(model, chosen)
+          : undefined;
+      if (
+        info &&
+        entity === chosen &&
+        !slotLevel &&
+        info.follows &&
+        info.members.length > 1
+      ) {
+        setSlotLevelFor(chosen);
+        setStatus({
+          tone: "info",
+          text: `Selected all ${info.members.length} articles of the slot type ${info.slotType} in ${nameOf(info.group)}. Pick an article under Furniture to replace them all; click again to select the whole set; Esc lets go.`,
+        });
+        return;
+      }
+      if (
+        info &&
+        entity !== undefined &&
+        (entity === chosen || (slotLevel && info.members.includes(entity)))
+      ) {
+        choose(info.group);
+        return;
+      }
       choose(entity);
     },
-    [chosen, choose],
+    [chosen, choose, model, slotLevel, nameOf],
   );
 
   // Arrow keys move the chosen part one hole row up or down, or the chosen assembly along
@@ -731,10 +781,14 @@ function Builder({
   // What a drag on the chosen part moves: itself, or the group it anchors.
   const chosenTarget = useMemo(
     () =>
-      chosen && !selected && !placing && model.entities.has(chosen)
+      chosen &&
+      !selected &&
+      !placing &&
+      !slotLevel &&
+      model.entities.has(chosen)
         ? moveTarget(model, chosen)
         : undefined,
-    [model, chosen, selected, placing],
+    [model, chosen, selected, placing, slotLevel],
   );
   const chosenAxis = useMemo(
     () => (chosenTarget ? dragAxis(model, chosenTarget) : undefined),
@@ -976,38 +1030,105 @@ function Builder({
         {furniture.some((f) => f.kind === "article") && (
           <>
             <h2>Furniture</h2>
+            {replacing && replacingSlot && !replacingSlot.follows && (
+              <button
+                type="button"
+                className="part"
+                onClick={() => {
+                  const entity = replacing;
+                  void act(
+                    (s) => followSlotType(s, entity),
+                    undefined,
+                    "Can't follow the set",
+                    (result, redone) => {
+                      choose(result.step.entity);
+                      setStatus({
+                        tone: "ok",
+                        text: `${result.step.label}.${redone ? REDONE : ""}`,
+                      });
+                    },
+                  );
+                }}
+              >
+                <span
+                  className="swatch"
+                  style={{ background: "transparent" }}
+                />
+                <span className="name">Follow the set again</span>
+                <span className="muted small">
+                  take the {replacingSlot.slotType} of{" "}
+                  {nameOf(replacingSlot.group)}
+                </span>
+              </button>
+            )}
             <ul>
               {furniture
                 .filter((f) => f.kind === "article")
-                .map((set) => (
-                  <li key={set.id}>
-                    <button
-                      type="button"
-                      className={set.id === placing ? "part selected" : "part"}
-                      onClick={() => {
-                        const picking = set.id !== placing;
-                        setPlacing(picking ? set.id : undefined);
-                        setFloorAt(undefined);
-                        setSelected(undefined);
-                        setHovered(undefined);
-                        setChosen(undefined);
-                        setStatus({
-                          tone: "info",
-                          text: picking
-                            ? `${set.label}: point at the floor to see where it goes, click to place it. Esc puts it down.`
-                            : "Put down.",
-                        });
-                      }}
-                    >
-                      <span
-                        className="swatch"
-                        style={{ background: colourOf(set.id) }}
-                      />
-                      <span className="name">{set.label}</span>
-                      <span className="muted small">on the floor</span>
-                    </button>
-                  </li>
-                ))}
+                .map((item) => {
+                  const fits =
+                    replacing !== undefined &&
+                    canReplace(model, replacing, item.id, slotLevel);
+                  return (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        className={
+                          item.id === placing ? "part selected" : "part"
+                        }
+                        disabled={replacing !== undefined && !fits}
+                        onClick={() => {
+                          if (replacing !== undefined) {
+                            const entity = replacing;
+                            const all = slotLevel;
+                            void act(
+                              (s) => replaceWith(s, entity, item.id, all),
+                              undefined,
+                              "Can't replace it",
+                              (result, redone) => {
+                                const first = result.step.created[0];
+                                choose(first);
+                                if (all && first !== undefined)
+                                  setSlotLevelFor(first);
+                                setStatus({
+                                  tone: "ok",
+                                  text: `${result.step.label}.${redone ? REDONE : ""}`,
+                                });
+                              },
+                            );
+                            return;
+                          }
+                          const picking = item.id !== placing;
+                          setPlacing(picking ? item.id : undefined);
+                          setFloorAt(undefined);
+                          setSelected(undefined);
+                          setHovered(undefined);
+                          setChosen(undefined);
+                          setStatus({
+                            tone: "info",
+                            text: picking
+                              ? `${item.label}: point at the floor to see where it goes, click to place it. Esc puts it down.`
+                              : "Put down.",
+                          });
+                        }}
+                      >
+                        <span
+                          className="swatch"
+                          style={{ background: colourOf(item.id) }}
+                        />
+                        <span className="name">{item.label}</span>
+                        <span className="muted small">
+                          {replacing === undefined
+                            ? "on the floor"
+                            : fits
+                              ? slotLevel
+                                ? "replace them all"
+                                : "replace it"
+                              : "doesn't fit"}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
             </ul>
           </>
         )}

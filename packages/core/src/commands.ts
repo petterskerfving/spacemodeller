@@ -30,6 +30,10 @@ function sameKind(a: readonly string[], b: readonly string[]): boolean {
   return JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 }
 
+function refused(code: string, message: string, entity: EntityId) {
+  return { ok: false as const, violations: [violation(code, message, entity)] };
+}
+
 /** The slots of a group without `member`, or undefined if it filled none of them. */
 function withoutMember(
   slots: Readonly<Record<string, EntityId>> | undefined,
@@ -349,6 +353,95 @@ export function resolve(model: Model, command: Command): DispatchResult {
       }
       if (violations.length > 0) return { ok: false, violations };
       return { ok: true, changes };
+    }
+
+    case "SetSlotTypeArticle": {
+      const { group, slotType, article } = command;
+      const entity = model.entities.get(group);
+      const template = entity?.components.template
+        ? model.templates.get(entity.components.template)
+        : undefined;
+      if (!entity || !template) {
+        return refused(
+          "not-a-template-group",
+          `${group} is not a group placed from a template`,
+          group,
+        );
+      }
+      const slots = template.slots.filter(
+        (s) => (s.slotType ?? s.id) === slotType,
+      );
+      if (slots.length === 0) {
+        return refused(
+          "unknown-slot-type",
+          `${template.id} has no slot type ${slotType}`,
+          group,
+        );
+      }
+      const type = model.types.get(article);
+      if (!type) {
+        return refused(
+          "unknown-type",
+          `Type ${article} is not installed`,
+          group,
+        );
+      }
+      const categories = type.categories ?? [];
+      const misfit = slots.find(
+        (s) => !categories.some((c) => s.categories.includes(c)),
+      );
+      if (misfit) {
+        return refused(
+          "slot-category",
+          `${article} is not ${misfit.categories.join(" or ")}, as slot ${misfit.id} requires`,
+          group,
+        );
+      }
+      return {
+        ok: true,
+        changes: [
+          {
+            kind: "set",
+            entity: group,
+            set: {
+              slotArticles: {
+                ...entity.components.slotArticles,
+                [slotType]: article,
+              },
+            },
+          },
+        ],
+      };
+    }
+
+    case "SetSlotFollows": {
+      const { group, slot, follows } = command;
+      const entity = model.entities.get(group);
+      const template = entity?.components.template
+        ? model.templates.get(entity.components.template)
+        : undefined;
+      if (!entity || !template) {
+        return refused(
+          "not-a-template-group",
+          `${group} is not a group placed from a template`,
+          group,
+        );
+      }
+      if (!template.slots.some((s) => s.id === slot)) {
+        return refused(
+          "unknown-slot",
+          `${template.id} has no slot ${slot}`,
+          group,
+        );
+      }
+      const detached = (entity.components.detached ?? []).filter(
+        (s) => s !== slot,
+      );
+      if (!follows) detached.push(slot);
+      return {
+        ok: true,
+        changes: [{ kind: "set", entity: group, set: { detached } }],
+      };
     }
 
     case "Connect":

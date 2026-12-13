@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   type ActionResult,
   attachableTypes,
+  canReplace,
   DRAG_FLOOR_STEP,
   demoCatalog,
   demoSeed,
@@ -13,8 +14,10 @@ import {
   moveTarget,
   onEmptyFloor,
   placeOnFloorAt,
+  replaceWith,
   type Session,
   shift,
+  slotInfo,
   startDemoSession,
 } from "./session.js";
 
@@ -159,5 +162,46 @@ describe("moving the articles of a template", () => {
   it("still nudges a shelf part as before", () => {
     const session = startDemoSession();
     expect(movesOnFloor(session.editor.model, "panel-left")).toBe(false);
+  });
+});
+
+describe("replacing in the web view", () => {
+  it("knows a chair's slot type and the chairs following it", () => {
+    const { session, set, chair } = withSet();
+    const info = slotInfo(session.editor.model, chair);
+    expect(info?.group).toBe(set);
+    expect(info?.slotType).toBe("chair");
+    expect(info?.follows).toBe(true);
+    expect(info?.members).toHaveLength(6);
+  });
+
+  it("offers any chair for a chair, and no table or bench", () => {
+    const { session, chair } = withSet();
+    const model = session.editor.model;
+    expect(canReplace(model, chair, "chair-modern@1", true)).toBe(true);
+    expect(canReplace(model, chair, "table-round@1", false)).toBe(false);
+    expect(canReplace(model, chair, "bench@1", true)).toBe(false);
+  });
+
+  it("replaces all chairs of the set, or one, turning its flag off", () => {
+    const { session, chair } = withSet();
+    const all = ok(replaceWith(session, chair, "chair-cushion@1", true));
+    const model = all.editor.model;
+    const chairs =
+      slotInfo(
+        model,
+        [...model.entities.keys()].find(
+          (id) =>
+            model.entities.get(id)?.components.instanceOf === "chair-cushion@1",
+        ) ?? "",
+      )?.members ?? [];
+    expect(chairs).toHaveLength(6);
+    const one = ok(replaceWith(all, chairs[0] ?? "", "chair-rounded@1", false));
+    const swapped = [...one.editor.model.entities.keys()].find(
+      (id) =>
+        one.editor.model.entities.get(id)?.components.instanceOf ===
+        "chair-rounded@1",
+    );
+    expect(slotInfo(one.editor.model, swapped ?? "")?.follows).toBe(false);
   });
 });

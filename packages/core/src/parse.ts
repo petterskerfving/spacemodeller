@@ -226,12 +226,19 @@ function catalogTemplate(value: unknown, path: string): CatalogTemplate {
     ...maybe("label", optional(rec, "label", path, string)),
     slots: array(rec.slots, `${path}.slots`).map((v, i) => {
       const p = `${path}.slots[${i}]`;
-      const slot = record(v, p, ["id", "categories", "fill", "transform"]);
+      const slot = record(v, p, [
+        "id",
+        "categories",
+        "fill",
+        "transform",
+        "slotType",
+      ]);
       return {
         id: string(slot.id, `${p}.id`),
         categories: strings(slot.categories, `${p}.categories`),
         ...maybe("fill", optional(slot, "fill", p, versionedId)),
         transform: transform(slot.transform, `${p}.transform`),
+        ...maybe("slotType", optional(slot, "slotType", p, string)),
       };
     }),
     ...maybe("anchor", optional(rec, "anchor", path, string)),
@@ -328,6 +335,25 @@ export function parseCommand(value: unknown, path = "command"): Command {
         group: string(rec.group, `${path}.group`),
         member: string(rec.member, `${path}.member`),
       };
+    case "SetSlotTypeArticle":
+      only("group", "slotType", "article");
+      return {
+        type: "SetSlotTypeArticle",
+        group: string(rec.group, `${path}.group`),
+        slotType: string(rec.slotType, `${path}.slotType`),
+        article: string(rec.article, `${path}.article`),
+      };
+    case "SetSlotFollows": {
+      only("group", "slot", "follows");
+      if (typeof rec.follows !== "boolean")
+        fail(`${path}.follows`, "true or false");
+      return {
+        type: "SetSlotFollows",
+        group: string(rec.group, `${path}.group`),
+        slot: string(rec.slot, `${path}.slot`),
+        follows: rec.follows,
+      };
+    }
     case "Connect":
       only("from", "to");
       return {
@@ -378,7 +404,7 @@ export function parseCommand(value: unknown, path = "command"): Command {
     default:
       return fail(
         `${path}.type`,
-        "one of CreateEntity, AddToGroup, RemoveFromGroup, SetContainer, SetParent, Connect, Disconnect, MoveEntity, InstallCatalog, AttachBehaviour, DetachBehaviour, DeleteEntity",
+        "one of CreateEntity, AddToGroup, RemoveFromGroup, SetContainer, SetParent, Connect, Disconnect, MoveEntity, InstallCatalog, AttachBehaviour, DetachBehaviour, DeleteEntity, SetSlotTypeArticle, SetSlotFollows",
       );
   }
 }

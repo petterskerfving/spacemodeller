@@ -136,6 +136,9 @@ function affectedEntities(model: Model, command: Command): Entity[] {
     case "DetachBehaviour":
     case "DeleteEntity":
       return existing(command.entity);
+    case "SetSlotTypeArticle":
+    case "SetSlotFollows":
+      return existing(command.group);
     case "InstallCatalog":
       return [];
   }

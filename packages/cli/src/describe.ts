@@ -38,5 +38,9 @@ export function describeCommand(command: Command | HistoryCommand): string {
       return `DetachBehaviour ${command.entity} ${command.behaviour}`;
     case "DeleteEntity":
       return `DeleteEntity ${command.entity}`;
+    case "SetSlotTypeArticle":
+      return `SetSlotTypeArticle ${command.group} ${command.slotType} = ${command.article}`;
+    case "SetSlotFollows":
+      return `SetSlotFollows ${command.group} ${command.slot} ${command.follows ? "on" : "off"}`;
   }
 }

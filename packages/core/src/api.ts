@@ -63,6 +63,12 @@ export interface TemplateSlot {
   readonly fill?: TypeRef;
   /** Where the slot's article stands, relative to the template's origin. */
   readonly transform: Transform;
+  /**
+   * The slot type it shares with slots holding the same kind of article, such as the
+   * chairs around a table; replacing a slot type's article replaces it in all of them.
+   * Without one, the slot is a slot type of its own (named by its id).
+   */
+  readonly slotType?: string;
 }
 
 export interface CatalogType {
@@ -181,6 +187,15 @@ export type Command =
    * world. Everything placed from it follows.
    */
   | { type: "MoveEntity"; entity: EntityId; transform: Transform }
+  /** Sets the article of a slot type of a group placed from a template. */
+  | {
+      type: "SetSlotTypeArticle";
+      group: EntityId;
+      slotType: string;
+      article: TypeRef;
+    }
+  /** Turns a slot's follows flag on or off: whether it takes its slot type's replacements. */
+  | { type: "SetSlotFollows"; group: EntityId; slot: string; follows: boolean }
   /** Makes a catalog's types and connector kinds available to the model. */
   | { type: "InstallCatalog"; catalog: Catalog }
   /** Attaches a behaviour to an entity, replacing one of the same type (that configures it). */
@@ -215,6 +230,10 @@ export interface Components {
   template?: TypeRef;
   /** On a group with a template: the member filling each slot. A slot not here is empty. */
   slots?: Readonly<Record<string, EntityId>>;
+  /** On a group with a template: the article of each slot type that has been replaced. */
+  slotArticles?: Readonly<Record<string, TypeRef>>;
+  /** On a group with a template: the slots whose follows flag is off. */
+  detached?: readonly string[];
   /** Mates this entity takes part in, recorded on both sides. */
   mates?: readonly Mate[];
   /** Behaviours attached to this entity itself, after those of its type. */
