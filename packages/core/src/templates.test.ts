@@ -414,3 +414,69 @@ describe("slot types and follows flags", () => {
     expect(parseCatalog(JSON.parse(JSON.stringify(catalog)))).toEqual(catalog);
   });
 });
+
+describe("the follows flag belongs to the article in the slot", () => {
+  const detachedOf = (editor: ReturnType<typeof placed>) =>
+    editor.model.entities.get("g")?.components.detached ?? [];
+
+  it("is off for an article of another type joining, and on for the type's own", () => {
+    const editor = placed();
+    editor.dispatch({
+      type: "CreateEntity",
+      id: "bench",
+      instanceOf: "bench@1",
+    });
+    editor.dispatch({
+      type: "AddToGroup",
+      group: "g",
+      member: "bench",
+      slot: "spare",
+    });
+    expect(detachedOf(editor)).toEqual(["spare"]);
+    editor.dispatch({
+      type: "SetSlotTypeArticle",
+      group: "g",
+      slotType: "seats",
+      article: "bench@1",
+    });
+    editor.dispatch({ type: "DeleteEntity", entity: "bench" });
+    editor.dispatch({
+      type: "CreateEntity",
+      id: "bench-2",
+      instanceOf: "bench@1",
+    });
+    editor.dispatch({
+      type: "AddToGroup",
+      group: "g",
+      member: "bench-2",
+      slot: "spare",
+    });
+    expect(detachedOf(editor)).toEqual([]);
+  });
+
+  it("turns back on when the article leaves the slot, or is deleted", () => {
+    const editor = placed();
+    editor.dispatch({
+      type: "SetSlotFollows",
+      group: "g",
+      slot: "seat",
+      follows: false,
+    });
+    editor.dispatch({ type: "RemoveFromGroup", group: "g", member: "stool" });
+    expect(detachedOf(editor)).toEqual([]);
+    editor.dispatch({
+      type: "AddToGroup",
+      group: "g",
+      member: "stool-2",
+      slot: "seat",
+    });
+    editor.dispatch({
+      type: "SetSlotFollows",
+      group: "g",
+      slot: "seat",
+      follows: false,
+    });
+    editor.dispatch({ type: "DeleteEntity", entity: "stool-2" });
+    expect(detachedOf(editor)).toEqual([]);
+  });
+});

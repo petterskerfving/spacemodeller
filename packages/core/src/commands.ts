@@ -7,6 +7,7 @@ import type {
   DispatchResult,
   EntityId,
   Model,
+  TypeRef,
   Violation,
 } from "./api.js";
 import { resolveConnect, resolveDisconnect } from "./connect.js";
@@ -35,13 +36,49 @@ function refused(code: string, message: string, entity: EntityId) {
 }
 
 /** The slots of a group without `member`, or undefined if it filled none of them. */
+/**
+ * The changes to a group's slots when `member` leaves it: the slot it filled empties, and
+ * its follows flag, which belongs to the article in it, turns back on. Empty if it filled
+ * no slot.
+ */
 function withoutMember(
-  slots: Readonly<Record<string, EntityId>> | undefined,
+  group: Readonly<Components>,
   member: EntityId,
-): Record<string, EntityId> | undefined {
-  if (!slots || !Object.values(slots).includes(member)) return undefined;
-  return Object.fromEntries(
-    Object.entries(slots).filter(([, filler]) => filler !== member),
+): Components {
+  const slots = group.slots;
+  if (!slots || !Object.values(slots).includes(member)) return {};
+  const left = Object.entries(slots).filter(([, filler]) => filler === member);
+  const set: Components = {
+    slots: Object.fromEntries(
+      Object.entries(slots).filter(([, filler]) => filler !== member),
+    ),
+  };
+  const detached = group.detached;
+  if (detached?.some((s) => left.some(([slot]) => slot === s))) {
+    set.detached = detached.filter((s) => !left.some(([slot]) => slot === s));
+  }
+  return set;
+}
+
+/**
+ * The article of the slot type `slot` belongs to, in a group with these components: the
+ * one it was replaced with, or the fill of the type's first slot that has one.
+ */
+function slotTypeArticle(
+  model: Model,
+  group: Readonly<Components>,
+  slot: string,
+): TypeRef | undefined {
+  const template = group.template
+    ? model.templates.get(group.template)
+    : undefined;
+  if (!template) return undefined;
+  const slotType = template.slots.find((s) => s.id === slot)?.slotType ?? slot;
+  return (
+    group.slotArticles?.[slotType] ??
+    template.slots.find(
+      (s) => (s.slotType ?? s.id) === slotType && s.fill !== undefined,
+    )?.fill
   );
 }
 
@@ -238,11 +275,30 @@ export function resolve(model: Model, command: Command): DispatchResult {
       }
       if (violations.length > 0) return { ok: false, violations };
       const set: Components = { members: [...members, member] };
-      if (command.slot !== undefined) {
+      if (command.slot !== undefined && groupEntity) {
         set.slots = {
-          ...groupEntity?.components.slots,
+          ...groupEntity.components.slots,
           [command.slot]: member,
         };
+        // The slot follows its slot type while it holds the type's article (or the type
+        // has none); an article of another type joins with its flag off.
+        const own = slotTypeArticle(
+          model,
+          groupEntity.components,
+          command.slot,
+        );
+        const type = model.entities.get(member)?.components.instanceOf;
+        const off = own !== undefined && type !== own;
+        const detached = (groupEntity.components.detached ?? []).filter(
+          (s) => s !== command.slot,
+        );
+        if (off) detached.push(command.slot);
+        if (
+          off ||
+          (groupEntity.components.detached ?? []).includes(command.slot)
+        ) {
+          set.detached = detached;
+        }
       }
       return { ok: true, changes: [{ kind: "set", entity: group, set }] };
     }
@@ -281,8 +337,7 @@ export function resolve(model: Model, command: Command): DispatchResult {
       }
       if (violations.length > 0) return { ok: false, violations };
       const set: Components = { members: members.filter((m) => m !== member) };
-      const slots = withoutMember(groupEntity?.components.slots, member);
-      if (slots) set.slots = slots;
+      Object.assign(set, withoutMember(groupEntity?.components ?? {}, member));
       return { ok: true, changes: [{ kind: "set", entity: group, set }] };
     }
 
@@ -482,8 +537,7 @@ export function resolve(model: Model, command: Command): DispatchResult {
         const members = other.components.members;
         if (members?.includes(id)) {
           set.members = members.filter((m) => m !== id);
-          const slots = withoutMember(other.components.slots, id);
-          if (slots) set.slots = slots;
+          Object.assign(set, withoutMember(other.components, id));
         }
         if (Object.keys(set).length > 0) {
           changes.push({ kind: "set", entity: otherId, set });

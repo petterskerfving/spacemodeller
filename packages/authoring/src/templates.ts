@@ -480,43 +480,74 @@ function swap(
 ):
   | { ok: true; commands: Command[]; id: EntityId }
   | { ok: false; violations: readonly Violation[] } {
+  return swapAll(editor, make, [entity], type);
+}
+
+/**
+ * As `swap`, for several articles at once: all of them are deleted first, so a new
+ * article is checked only against what will stand beside it, not the old ones.
+ */
+function swapAll(
+  editor: Editor,
+  make: Maker,
+  entities: readonly EntityId[],
+  type: TypeRef,
+):
+  | { ok: true; commands: Command[]; id: EntityId; ids: EntityId[] }
+  | { ok: false; violations: readonly Violation[] } {
   const model = editor.model;
-  const current = model.entities.get(entity)?.components;
-  if (!current)
-    return refuse("unknown-entity", `Entity ${entity} does not exist`, entity);
-  const group = templateGroupOf(model, entity);
-  const slot = group ? slotOf(model, group, entity) : undefined;
-  const transform = current.transform ?? placement(model, entity);
-  const part = make.part(type, {
-    ...(transform ? { transform } : {}),
-    ...(current.parent ? { parent: current.parent } : {}),
-  });
-  const commands: Command[] = [
-    { type: "DeleteEntity", entity },
-    part,
-    ...(group
-      ? [
-          {
-            type: "AddToGroup",
-            group,
-            member: part.id,
-            ...(slot === undefined ? {} : { slot }),
-          } as Command,
-        ]
-      : []),
-  ];
+  const places = [];
+  for (const entity of entities) {
+    const current = model.entities.get(entity)?.components;
+    if (!current)
+      return refuse(
+        "unknown-entity",
+        `Entity ${entity} does not exist`,
+        entity,
+      );
+    const group = templateGroupOf(model, entity);
+    places.push({
+      entity,
+      group,
+      slot: group ? slotOf(model, group, entity) : undefined,
+      transform: current.transform ?? placement(model, entity),
+      parent: current.parent,
+    });
+  }
+  const commands: Command[] = places.map(({ entity }) => ({
+    type: "DeleteEntity",
+    entity,
+  }));
+  const ids: EntityId[] = [];
+  for (const { group, slot, transform, parent } of places) {
+    const part = make.part(type, {
+      ...(transform ? { transform } : {}),
+      ...(parent ? { parent } : {}),
+    });
+    ids.push(part.id);
+    commands.push(part);
+    if (group) {
+      commands.push({
+        type: "AddToGroup",
+        group,
+        member: part.id,
+        ...(slot === undefined ? {} : { slot }),
+      });
+    }
+  }
   for (const command of commands) {
     const result = editor.dispatch(command);
     if (!result.ok) return result;
   }
-  return { ok: true, commands, id: part.id };
+  return { ok: true, commands, id: ids[0] ?? "", ids };
 }
 
 /**
  * Replaces the article `entity` with one of `type`, as one step: where it stood, facing
  * the same way, in its group and slot. In a slot, the slot's follows flag turns off,
- * unless `type` is its slot type's own article, which turns it on. The core refuses a
- * type the slot does not allow, or one that would overlap.
+ * unless `type` is its slot type's own article, which turns it on; in a slot alone in its
+ * slot type, `type` becomes the slot type's article. The core refuses a type the slot
+ * does not allow, or one that would overlap.
  */
 export function replaceArticle(
   session: Session,
@@ -531,22 +562,31 @@ export function replaceArticle(
   const group = templateGroupOf(model, entity);
   const slot = group ? slotOf(model, group, entity) : undefined;
   const template = group ? templateOf(model, group) : undefined;
+  const slotType = template && slot ? slotTypeOf(template, slot) : undefined;
+  // A slot alone in its slot type, such as the table: replacing its article replaces the
+  // slot type's, so it keeps following.
+  const alone =
+    template !== undefined &&
+    slotType !== undefined &&
+    template.slots.filter((s) => (s.slotType ?? s.id) === slotType).length ===
+      1;
   return act(session, (editor, make) => {
+    const commands: Command[] = [];
+    if (alone && group && slotType) {
+      const set: Command = {
+        type: "SetSlotTypeArticle",
+        group,
+        slotType,
+        article: type,
+      };
+      const result = editor.dispatch(set);
+      if (!result.ok) return result;
+      commands.push(set);
+    }
+    // The core turns the slot's flag off for an article other than its slot type's.
     const swapped = swap(editor, make, entity, type);
     if (!swapped.ok) return swapped;
-    const commands = [...swapped.commands];
-    if (group && slot && template) {
-      const own = slotTypeArticle(model, group, slotTypeOf(template, slot));
-      const flag: Command = {
-        type: "SetSlotFollows",
-        group,
-        slot,
-        follows: own === type,
-      };
-      const result = editor.dispatch(flag);
-      if (!result.ok) return result;
-      commands.push(flag);
-    }
+    commands.push(...swapped.commands);
     return {
       ok: true,
       commands,
@@ -569,7 +609,10 @@ export function replaceSlotType(
   type: TypeRef,
 ): ActionResult {
   const model = session.editor.model;
-  const members = slotTypeMembers(model, group, slotType);
+  // Members already of `type` stay as they are.
+  const members = slotTypeMembers(model, group, slotType).filter(
+    (m) => model.entities.get(m)?.components.instanceOf !== type,
+  );
   return act(session, (editor, make) => {
     const set: Command = {
       type: "SetSlotTypeArticle",
@@ -581,11 +624,11 @@ export function replaceSlotType(
     if (!result.ok) return result;
     const commands: Command[] = [set];
     const created: EntityId[] = [];
-    for (const member of members) {
-      const swapped = swap(editor, make, member, type);
+    if (members.length > 0) {
+      const swapped = swapAll(editor, make, members, type);
       if (!swapped.ok) return swapped;
       commands.push(...swapped.commands);
-      created.push(swapped.id);
+      created.push(...swapped.ids);
     }
     return {
       ok: true,

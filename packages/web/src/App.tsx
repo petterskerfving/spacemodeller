@@ -901,6 +901,18 @@ function Builder({
         e.preventDefault();
         if (e.shiftKey) redoLast();
         else undoLast();
+      } else if (
+        slotLevel &&
+        (e.key.startsWith("Arrow") ||
+          e.key === "Backspace" ||
+          e.key === "Delete")
+      ) {
+        // A whole slot type is selected: it is not moved or deleted as one yet.
+        e.preventDefault();
+        setStatus({
+          tone: "info",
+          text: "All the articles of a slot type are selected: pick an article under Furniture to replace them, or click again to select the whole set, which moves and deletes as one.",
+        });
       } else if (e.key.startsWith("Arrow") && chosen && !selected && !placing) {
         e.preventDefault();
         moveChosen(e.key, e.shiftKey, e.repeat);
@@ -930,6 +942,7 @@ function Builder({
     selected,
     placing,
     setDrag,
+    slotLevel,
   ]);
 
   return (
