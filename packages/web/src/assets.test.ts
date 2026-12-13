@@ -4,10 +4,10 @@ import { describe, expect, it } from "vitest";
 import { assetUrl } from "./assets.js";
 
 describe("assetUrl", () => {
-  it("has a URL for every real-time asset in the manifest", () => {
+  it("has an address from the products SDK for every real-time asset", () => {
     for (const entry of [...diningAssets, ...livingAssets]) {
       if (!entry.purposes.includes("real-time")) continue;
-      expect(assetUrl(entry.type)).toMatch(new RegExp(`${entry.file}$`));
+      expect(assetUrl(entry.type)).toMatch(/^assets\/[0-9a-f]{16}\.glb$/);
     }
   });
 

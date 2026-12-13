@@ -6,9 +6,21 @@ import {
   ParseError,
   parseCommand,
 } from "@space-model/core";
-import { catalogs as knownCatalogs } from "@space-model/storage";
+import { createProducts } from "@space-model/products";
+import { publish } from "@space-model/products/publish";
 import { describeCommand } from "./describe.js";
 import { CliError } from "./errors.js";
+
+/**
+ * The catalogs on offer, by name, from the products SDK. The CLI sets it up with the
+ * published files made in-process; it never imports a domain package.
+ */
+const knownCatalogs: Readonly<Record<string, Catalog>> = Object.fromEntries(
+  (await createProducts({ files: publish() }).catalogs()).map((l) => [
+    l.catalog.name,
+    l.catalog,
+  ]),
+);
 
 /**
  * A model on disk: the catalogs it uses, by name, and the commands that built it, in

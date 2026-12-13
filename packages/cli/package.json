@@ -14,7 +14,7 @@
     "@space-model/authoring": "workspace:*",
     "@space-model/client": "workspace:*",
     "@space-model/core": "workspace:*",
-    "@space-model/storage": "workspace:*"
+    "@space-model/products": "workspace:*"
   },
   "devDependencies": {
     "@space-model/server": "workspace:*"

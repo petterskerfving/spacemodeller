@@ -1,0 +1,21 @@
+{
+  "name": "@space-model/products",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./publish": "./src/publish.ts"
+  },
+  "scripts": {
+    "test": "vitest run --passWithNoTests",
+    "typecheck": "tsc -p tsconfig.json",
+    "publish-files": "tsx scripts/publish-files.ts"
+  },
+  "dependencies": {
+    "@space-model/core": "workspace:*",
+    "@space-model/dining": "workspace:*",
+    "@space-model/living": "workspace:*",
+    "@space-model/storage": "workspace:*"
+  }
+}

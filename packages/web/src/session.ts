@@ -39,9 +39,7 @@ import type {
   TypeRef,
   Vec3,
 } from "@space-model/core";
-import { diningCatalog } from "@space-model/dining";
-import { livingCatalog } from "@space-model/living";
-import { demoShelfCatalog } from "@space-model/storage";
+import { mergeCatalogs } from "@space-model/products";
 import { type PartView, parts, type Spot } from "./scene.js";
 
 export {
@@ -56,33 +54,34 @@ export {
   undo,
 } from "@space-model/authoring";
 
-/**
- * The demo's catalog: the shelf parts and the furniture of the dining and living rooms,
- * with their templates, in one model (decided with the owner 13 Dec 2026). Shared models
- * made before a catalog was added lack its parts and templates.
- */
-export const demoCatalog: Catalog = {
-  name: `${demoShelfCatalog.name}, ${diningCatalog.name} and ${livingCatalog.name}`,
-  connectorKinds: {
-    ...demoShelfCatalog.connectorKinds,
-    ...diningCatalog.connectorKinds,
-    ...livingCatalog.connectorKinds,
-  },
-  types: [
-    ...demoShelfCatalog.types,
-    ...diningCatalog.types,
-    ...livingCatalog.types,
-  ],
-  templates: [
-    ...(diningCatalog.templates ?? []),
-    ...(livingCatalog.templates ?? []),
-  ],
-};
+let catalog: Catalog | undefined;
 
-/** Types placed by attaching them to a connector: the palette's parts. */
-export const attachableTypes: readonly TypeRef[] = demoShelfCatalog.types.map(
-  (t) => t.id,
-);
+/**
+ * Sets the demo's catalog: every catalog the products SDK offers (the shelf parts and the
+ * furniture of the dining and living rooms, with their templates), in one model. The page
+ * calls it once the catalogs have loaded, before any session starts.
+ */
+export function setDemoCatalogs(catalogs: readonly Catalog[]): void {
+  catalog = mergeCatalogs(catalogs.map((c) => c.name).join(", "), catalogs);
+  emptyFloor = undefined;
+}
+
+/** The demo's catalog, as set by `setDemoCatalogs`. */
+export function demoCatalog(): Catalog {
+  if (catalog === undefined)
+    throw new Error("The catalogs have not been loaded yet");
+  return catalog;
+}
+
+/**
+ * Whether a type is placed by attaching it to a connector, as a palette part: any type
+ * that is not an article (articles have categories and stand on the floor).
+ */
+export function isAttachable(type: {
+  readonly categories?: readonly string[];
+}) {
+  return (type.categories ?? []).length === 0;
+}
 
 /** Something the palette places on the floor: a template's set, or a single article. */
 export interface FurnitureItem {
@@ -150,7 +149,7 @@ export const demoSeed: readonly Command[] = [
 export function startDemoSession(
   options: { actor?: string; editor?: Editor; newId?: NewId } = {},
 ): Session {
-  return startSession(demoCatalog, demoSeed, {
+  return startSession(demoCatalog(), demoSeed, {
     actor: options.actor ?? "web",
     group: UNIT,
     ...(options.editor === undefined ? {} : { editor: options.editor }),
@@ -391,7 +390,7 @@ let emptyFloor: Session | undefined;
  * it would be drawn, for a ghost where the core refuses it in the model.
  */
 export function onEmptyFloor(id: string, point: Vec3): PartView[] {
-  emptyFloor ??= startSession(demoCatalog, [], { actor: "web" });
+  emptyFloor ??= startSession(demoCatalog(), [], { actor: "web" });
   const result = placeOnFloorAt(emptyFloor, id, point);
   return result.ok ? parts(result.session.editor.model) : [];
 }

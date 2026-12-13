@@ -1,3 +1,4 @@
+import { addCatalogs, missingFrom } from "@space-model/authoring";
 import {
   billOfMaterials,
   type Gap,
@@ -5,8 +6,10 @@ import {
   type TypeRef,
   type Vec3,
 } from "@space-model/core";
+import { createProducts } from "@space-model/products";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Camera, Vector3 } from "three";
+import { setAssetCatalogs } from "./assets.js";
 import { ulid } from "./ids.js";
 import {
   catchUp,
@@ -23,7 +26,6 @@ import {
   type AttachResult,
   assemblyOf,
   attach,
-  attachableTypes,
   canReplace,
   type DragAxis,
   demoCatalog,
@@ -32,6 +34,7 @@ import {
   followSlotType,
   furnitureIn,
   isArticle,
+  isAttachable,
   movesOnFloor,
   moveTarget,
   onEmptyFloor,
@@ -41,6 +44,7 @@ import {
   replaceWith,
   rowPitch,
   type Session,
+  setDemoCatalogs,
   shift,
   slotInfo,
   snapDrag,
@@ -176,22 +180,12 @@ function remoteFromLocation(): Remote | undefined {
  */
 export function App() {
   const remote = useMemo(remoteFromLocation, []);
-  const [opened, setOpened] = useState<Session | Error | undefined>(() =>
-    remote ? undefined : startDemoSession(),
-  );
+  const [opened, setOpened] = useState<Opened | Error | undefined>();
   useEffect(() => {
-    if (!remote) return;
     let current = true;
-    open(remote, demoCatalog, demoSeed).then(
-      (editor) => {
-        if (current)
-          setOpened(
-            startDemoSession({
-              actor: remote.actor,
-              editor,
-              newId: () => ulid(),
-            }),
-          );
+    openPage(remote).then(
+      (o) => {
+        if (current) setOpened(o);
       },
       (error: Error) => {
         if (current) setOpened(error);
@@ -204,15 +198,67 @@ export function App() {
   if (opened instanceof Error) {
     return (
       <div className="loading error">
-        Could not open the shared model {remote?.model}: {opened.message}. Is
-        the server running (pnpm server)?
+        {remote
+          ? `Could not open the shared model ${remote.model}: ${opened.message}. Is the server running (pnpm server)?`
+          : `Could not load the catalogs: ${opened.message}.`}
       </div>
     );
   }
   if (opened === undefined) {
-    return <div className="loading">Opening {remote?.model}…</div>;
+    return (
+      <div className="loading">
+        {remote ? `Opening ${remote.model}…` : "Loading the catalogs…"}
+      </div>
+    );
   }
-  return <Builder initial={opened} remote={remote} />;
+  return (
+    <Builder
+      initial={opened.session}
+      remote={remote}
+      {...(opened.notice === undefined ? {} : { notice: opened.notice })}
+    />
+  );
+}
+
+/**
+ * The products SDK, reading the published catalogs beside the page. The page knows only
+ * this address, not whether a server, a CDN or the dev server answers it.
+ */
+const products = createProducts({
+  url: new URL("products/", window.location.href).href,
+});
+
+interface Opened {
+  session: Session;
+  /** What opening did besides, such as adding catalogs the model lacked. */
+  notice?: string;
+}
+
+/**
+ * Loads the catalogs on offer, then opens the local demo or the shared model; a shared
+ * model made before a catalog was offered gets what it lacks, as one step.
+ */
+async function openPage(remote: Remote | undefined): Promise<Opened> {
+  const loaded = await products.catalogs();
+  const catalogs = loaded.map((l) => l.catalog);
+  setDemoCatalogs(catalogs);
+  setAssetCatalogs(loaded);
+  if (!remote) return { session: startDemoSession() };
+  const editor = await open(remote, demoCatalog(), demoSeed);
+  const session = startDemoSession({
+    actor: remote.actor,
+    editor,
+    newId: () => ulid(),
+  });
+  if (!catalogs.some((c) => missingFrom(editor.model, c))) return { session };
+  const performed = await perform(
+    remote,
+    () => session,
+    (s) => addCatalogs(s, catalogs),
+  );
+  return performed.ok
+    ? { session: performed.session, notice: `${performed.result.step.label}.` }
+    : { session: performed.session };
 }
 
 /** A status line for something the core or the server refused. */
@@ -230,8 +276,11 @@ const REDONE =
 function Builder({
   initial,
   remote,
+  notice,
 }: {
   initial: Session;
+  /** Shown first instead of the usual hint, such as catalogs added on opening. */
+  notice?: string;
   /** The shared model, or undefined for the local demo. */
   remote: Remote | undefined;
 }) {
@@ -240,7 +289,9 @@ function Builder({
   const [hovered, setHovered] = useState<Spot | undefined>();
   const [status, setStatus] = useState<Status>({
     tone: "info",
-    text: "Pick a part on the left. The places it fits light up.",
+    text: notice
+      ? `${notice} Pick a part on the left. The places it fits light up.`
+      : "Pick a part on the left. The places it fits light up.",
   });
   const [highlight, setHighlight] = useState<string | undefined>();
   // A template picked in the palette to place on the floor, and where the pointer is on
@@ -281,10 +332,7 @@ function Builder({
     setDragState(next);
   }, []);
   const types = session.catalog.types;
-  const attachable = useMemo(
-    () => types.filter((t) => attachableTypes.includes(t.id)),
-    [types],
-  );
+  const attachable = useMemo(() => types.filter(isAttachable), [types]);
   const furniture = useMemo(() => furnitureIn(model), [model]);
   // The article an article picked under Furniture replaces: the chosen one, if any.
   const replacing =
