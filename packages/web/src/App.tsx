@@ -1,7 +1,6 @@
 import {
   billOfMaterials,
   type Gap,
-  incomplete,
   type TypeRef,
   type Vec3,
 } from "@space-model/core";
@@ -29,6 +28,7 @@ import {
   dragAxis,
   followSlotType,
   furnitureIn,
+  gapsIn,
   isArticle,
   isAttachable,
   movesOnFloor,
@@ -45,7 +45,6 @@ import {
   snapDrag,
   snugSpots,
   subtree,
-  UNIT,
   undo,
 } from "./session.js";
 import { Viewport } from "./Viewport.js";
@@ -421,7 +420,7 @@ function Builder({
     return out;
   }, [session]);
   const history = session.editor.history;
-  const gaps = useMemo(() => incomplete(model, { root: UNIT }), [model]);
+  const gaps = useMemo(() => gapsIn(model), [model]);
   // Placing a template: what the core makes of putting it where the pointer is.
   const placement: ActionResult | undefined = useMemo(
     () =>

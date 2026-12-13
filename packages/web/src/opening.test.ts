@@ -1,6 +1,7 @@
 // Opening a shared model with the catalogs on offer, with the real server app in-process
 // (see remote.test.ts): a model made before a catalog was offered gets what it lacks.
 
+import { start } from "@space-model/client";
 import { createProducts, type LoadedCatalog } from "@space-model/products";
 import { publish } from "@space-model/products/publish";
 import { createApp, createHub, memoryStore } from "@space-model/server";
@@ -16,7 +17,7 @@ import {
 } from "vitest";
 import { openWith } from "./opening.js";
 import { open } from "./remote.js";
-import { demoSeed } from "./session.js";
+import { demoSeed, gapsIn, placeOnFloorAt } from "./session.js";
 
 let loaded: readonly LoadedCatalog[];
 beforeAll(async () => {
@@ -93,5 +94,20 @@ describe("opening a shared model", () => {
     expect(opened.notice?.tone).toBe("error");
     expect(opened.notice?.text).toMatch(/Could not add the catalogs/);
     expect(labels(opened)).toEqual(["Set the scene"]);
+  });
+
+  it("opens a model the CLI made, with no bookcase, and places furniture in it", async () => {
+    // As `sm new <model> --catalog demo-shelf --server` makes it: catalogs and nothing else.
+    await start(remote("cli"), {
+      label: "Set the scene",
+      commands: [{ type: "InstallCatalog", catalog: demoShelfCatalog }],
+    });
+    const opened = await openWith(loaded, remote("web-a"), newId);
+    const model = opened.session.editor.model;
+    expect(model.entities.size).toBe(0);
+    expect(gapsIn(model)).toEqual([]);
+    const placed = placeOnFloorAt(opened.session, "dining-set@1", [1, 0, 1]);
+    expect(placed.ok).toBe(true);
+    if (placed.ok) expect(gapsIn(placed.session.editor.model)).toEqual([]);
   });
 });
