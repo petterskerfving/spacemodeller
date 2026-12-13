@@ -417,6 +417,8 @@ function Builder({
         : new Set<string>(),
     [model, chosen, slotLevel],
   );
+  // F and the fit button frame the selection while there is one in the scene.
+  const fitsSelection = outlined.size > 0 && !selected && !placing;
   /** Frames the camera on the selection, or on everything, keeping its angle. */
   const outlinedRef = useRef(outlined);
   outlinedRef.current = outlined;
@@ -1003,7 +1005,7 @@ function Builder({
         !e.altKey
       ) {
         e.preventDefault();
-        frameOn(chosen && !selected && !placing ? "selection" : "all");
+        frameOn(fitsSelection ? "selection" : "all");
       } else if (e.key === "Backspace" || e.key === "Delete") {
         e.preventDefault();
         deleteChosen();
@@ -1028,6 +1030,7 @@ function Builder({
     moveChosen,
     turnChosen,
     frameOn,
+    fitsSelection,
     chosen,
     selected,
     placing,
@@ -1272,10 +1275,14 @@ function Builder({
         <button
           type="button"
           className="fit"
-          onClick={() => frameOn("all")}
-          title="Frame everything in the model (F frames the selection)"
+          onClick={() => frameOn(fitsSelection ? "selection" : "all")}
+          title={
+            fitsSelection
+              ? "Frame the selection (F)"
+              : "Frame everything in the model (F)"
+          }
         >
-          Fit view
+          {fitsSelection ? "Fit selection" : "Fit view"}
         </button>
         <div className={`status ${shownStatus.tone}`}>{shownStatus.text}</div>
       </main>
