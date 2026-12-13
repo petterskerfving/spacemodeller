@@ -42,5 +42,9 @@ export function describeCommand(command: Command | HistoryCommand): string {
       return `SetSlotTypeArticle ${command.group} ${command.slotType} = ${command.article}`;
     case "SetSlotFollows":
       return `SetSlotFollows ${command.group} ${command.slot} ${command.follows ? "on" : "off"}`;
+    case "SetDomainComponent":
+      return command.value === undefined
+        ? `SetDomainComponent ${command.entity} ${command.component} removed`
+        : `SetDomainComponent ${command.entity} ${command.component} = ${JSON.stringify(command.value)}`;
   }
 }

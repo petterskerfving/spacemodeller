@@ -104,9 +104,10 @@ function affectedEntities(model: Model, command: Command): Entity[] {
       return [
         model.entities.get(command.id) ?? {
           id: command.id,
-          components: command.instanceOf
-            ? { instanceOf: command.instanceOf }
-            : {},
+          components: {
+            ...(command.instanceOf ? { instanceOf: command.instanceOf } : {}),
+            ...(command.ext ? { ext: command.ext } : {}),
+          },
         },
       ];
     case "AddToGroup":
@@ -127,6 +128,9 @@ function affectedEntities(model: Model, command: Command): Entity[] {
         command.entity,
         ...(command.container === undefined ? [] : [command.container]),
       );
+    case "SetDomainComponent":
+      // A component can move what a domain places, and what moves with it.
+      return existing(...withDescendants(model, command.entity));
     case "SetParent":
       return existing(
         ...withDescendants(model, command.entity),

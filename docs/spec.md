@@ -524,11 +524,11 @@ Decided with the owner 13 Dec 2026. Architecture is the first domain that needs 
 
 ```ts
 interface DomainModule {
-  name: string;                                             // "architecture"
-  components: Record<string, (value: unknown) => unknown>;  // parse and validate, by component name
-  behaviours?: readonly Behaviour[];                        // such as keeping an opening in its plane
-  connectors?(model: Model, id: EntityId): DerivedConnector[]; // such as an edge's junction line
-  place?(model: Model, id: EntityId): Frame | undefined;       // such as an opening's frame in the world
+  name: string;                                          // "architecture"
+  components: Record<string, (value: unknown) => Json>;  // parse and validate, by component name
+  behaviours?: readonly Behaviour[];                     // such as keeping an opening in its plane
+  connectors?(model: Model, id: EntityId): readonly DerivedConnector[]; // such as an edge's junction
+  place?(model: Model, id: EntityId): Transform | undefined;            // relative to its parent
 }
 
 createEditor({ actor, modules: [architecture] })
@@ -541,6 +541,15 @@ createEditor({ actor, modules: [architecture] })
 - **Without the module, an editor reads but refuses to write.** Replay applies stored changes without running code, so a model with architecture data loads, shows its basics and keeps its log in any editor. Writing a component of a module the editor does not have is refused as `unknown-component`.
 - **Modules are code bundled when clients and the server are built**, re-exported from `products`, so clients still reach domains only through `products`. The server loads the modules it validates with; it still knows no catalogs, but it does know domain code. Loading module code at run time, as catalogs are, is left open (see the open questions).
 - **The server's verdict wins** when a client and the server run different versions of a module, as for any optimistic action: a refused action is taken back and the client is told. Stored data does not shift, since the log keeps effects. A version handshake can come later if mismatches turn out to be common.
+- **The model carries the editor's modules** (decided with the owner 13 Dec 2026, when the mechanism was built), as a read-only `Model.modules`. It is code, never serialised, logged or compared: two models are compared by their data. Behaviours, projections, `worldTransform` and connector lookup take only a model, so they see domain placement and derived connectors without new parameters. Forks keep the modules; a model replayed without them has none.
+- **`place` gives an upright frame relative to the entity's parent** (decided with the owner the same day), standing in for the transform it lacks, and the solver places the entity from its parent as any child. A frame in the world would make a module ask where the parent is, which runs the solver, which asks the module again. This holds for planes too, which have no transform: a plane's frame is, for example, its foot point facing its normal flattened to horizontal, and an opening's (u, v) maps into its plane's frame with its tilt dropped. The true tilted frame stays a query of the domain that views ask (see "Gravity is special"). The module is asked only for an entity with a parent and no transform; a transform wins. `place` must not ask where entities are.
+- **Details settled with the owner the same day:**
+  - A derived connector is `{ name, kind, frame }`, its frame in the entity's local axes as a catalog connector's is; point connectors only until linear connectors come. Connector lookup tries the entity's type first, then the modules, and a derived connector can be mated with `Connect`.
+  - A module's parse function throws on a bad value; the core refuses it as `invalid-component` with the message and stores what the function returns. `SetDomainComponent` without a value on a component the entity does not have is refused as `component-not-set`.
+  - A `set` change replaces `ext` as a whole, as it does `slots`; removing the last entry unsets `ext`.
+  - `createEditor` throws on two modules with the same name, a component name that does not start with its module's name and a slash, or a behaviour name registered twice (modules' behaviours join the registry).
+  - `CreateEntity` with a parent and no transform is accepted when a module places the entity in the model the command makes; `SetParent` without a transform on such an entity leaves it without one, instead of keeping its world position.
+  - `SetDomainComponent` concerns the entity and everything that moves with it, so behaviours such as no-overlap judge them.
 - **Templates stay in the core and authoring layer.** Templates, slots and slot types name no kind of thing and are shared by every furniture domain, like groups and mates. The rule of thumb: a concept that can be explained without naming a kind of thing (a room, a chair, a shelf) belongs in the core; one that cannot belongs in a domain module's components.
 
 ### The 2D plan

@@ -1,11 +1,13 @@
-import type { Change, Model } from "./api.js";
+import type { Change, DomainModule, Model } from "./api.js";
 
-export function emptyModel(): Model {
+/** A model with nothing in it, carrying the given domain modules if any. */
+export function emptyModel(modules?: readonly DomainModule[]): Model {
   return {
     entities: new Map(),
     types: new Map(),
     templates: new Map(),
     connectorKinds: new Map(),
+    ...(modules && modules.length > 0 ? { modules } : {}),
   };
 }
 
@@ -47,5 +49,11 @@ export function applyChanges(model: Model, changes: readonly Change[]): Model {
         break;
     }
   }
-  return { entities, types, templates, connectorKinds };
+  return {
+    entities,
+    types,
+    templates,
+    connectorKinds,
+    ...(model.modules ? { modules: model.modules } : {}),
+  };
 }

@@ -4,12 +4,14 @@ import type {
   Change,
   Command,
   DispatchResult,
+  DomainModule,
   Editor,
   HistoryCommand,
   LogEntry,
   Model,
 } from "./api.js";
 import { builtInBehaviours } from "./behaviours/index.js";
+import { checkModules } from "./domains.js";
 import { historyOf, installsTypes, restore } from "./history.js";
 import { applyChanges, emptyModel } from "./model.js";
 import { execute } from "./pipeline.js";
@@ -17,19 +19,27 @@ import { execute } from "./pipeline.js";
 /**
  * Every change to a model goes through `dispatch`: the one command pipeline.
  * `behaviours` is the registry of behaviour implementations; it defaults to the built-ins.
+ * `modules` are the domain modules the editor writes components of; their behaviours
+ * join the registry, and the model carries them (and so do forks).
  */
 export function createEditor(options: {
   actor: string;
   behaviours?: readonly Behaviour[];
+  modules?: readonly DomainModule[];
 }): Editor {
+  const modules = options.modules ?? [];
+  checkModules(modules);
   const registry = new Map<string, Behaviour>();
-  for (const behaviour of options.behaviours ?? builtInBehaviours) {
+  for (const behaviour of [
+    ...(options.behaviours ?? builtInBehaviours),
+    ...modules.flatMap((m) => m.behaviours ?? []),
+  ]) {
     if (registry.has(behaviour.type)) {
       throw new Error(`Behaviour ${behaviour.type} is registered twice`);
     }
     registry.set(behaviour.type, behaviour);
   }
-  return editorFrom(options.actor, registry, emptyModel(), []);
+  return editorFrom(options.actor, registry, emptyModel(modules), []);
 }
 
 function refuse(code: string, message: string): DispatchResult {

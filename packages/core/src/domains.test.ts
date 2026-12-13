@@ -1,0 +1,559 @@
+import { describe, expect, it } from "vitest";
+import {
+  type Behaviour,
+  type Catalog,
+  createEditor,
+  type DispatchResult,
+  type DomainModule,
+  ParseError,
+  parseCommand,
+  worldTransform,
+} from "./index.js";
+
+// A small domain defined here, so the core's tests import no domain package (ground rule
+// 2). A marker is a point along its parent's x axis: the module places it there and
+// derives a connector on it.
+
+interface Marker {
+  u: number;
+}
+
+function parseMarker(value: unknown): Marker {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    typeof (value as Record<string, unknown>).u !== "number"
+  ) {
+    throw new Error("expected { u: number }");
+  }
+  return { u: (value as Marker).u };
+}
+
+function markerOf(
+  model: Parameters<NonNullable<DomainModule["place"]>>[0],
+  id: string,
+) {
+  const value = model.entities.get(id)?.components.ext?.["test/marker"];
+  return value === undefined ? undefined : (value as unknown as Marker);
+}
+
+/** Refuses a marker further along than `max`. */
+const limit: Behaviour<{ max: number }> = {
+  type: "test/limit",
+  parse: (spec) =>
+    typeof spec.max === "number"
+      ? { ok: true, params: { max: spec.max } }
+      : { ok: false, error: "max must be a number" },
+  validate: (command, entity, _model, { max }) =>
+    command.type === "SetDomainComponent" &&
+    command.entity === entity.id &&
+    command.component === "test/marker" &&
+    parseMarker(command.value).u > max
+      ? [
+          {
+            code: "too-far",
+            message: `${entity.id} is past ${max}`,
+            entity: entity.id,
+          },
+        ]
+      : [],
+};
+
+const markers: DomainModule = {
+  name: "test",
+  components: {
+    "test/marker": (value) => ({ ...parseMarker(value) }),
+    "test/note": (value) => {
+      if (typeof value !== "string") throw new Error("expected a string");
+      return value.trim();
+    },
+  },
+  behaviours: [limit],
+  connectors: (model, id) =>
+    markerOf(model, id)
+      ? [{ name: "mark", kind: "pin", frame: { position: [0, 0, 0] } }]
+      : [],
+  place: (model, id) => {
+    const marker = markerOf(model, id);
+    return marker ? { position: [marker.u, 0, 0], yaw: 0 } : undefined;
+  },
+};
+
+const catalog: Catalog = {
+  name: "pins",
+  connectorKinds: {
+    pin: { matesWith: ["socket"] },
+    socket: { matesWith: ["pin"] },
+  },
+  types: [
+    {
+      id: "plug@1",
+      connectors: [
+        { name: "socket", kind: "socket", frame: { position: [0, 0, 0] } },
+      ],
+    },
+  ],
+};
+
+function violationsOf(result: DispatchResult) {
+  expect(result.ok).toBe(false);
+  return result.ok ? [] : result.violations;
+}
+
+function codesOf(result: DispatchResult) {
+  return violationsOf(result).map((v) => v.code);
+}
+
+/** An editor with the module and a base entity at x = 10. */
+function editorWithBase() {
+  const editor = createEditor({ actor: "test", modules: [markers] });
+  expect(
+    editor.dispatch({
+      type: "CreateEntity",
+      id: "base",
+      transform: { position: [10, 0, 0] },
+    }).ok,
+  ).toBe(true);
+  return editor;
+}
+
+describe("createEditor with modules", () => {
+  it("refuses two modules with the same name", () => {
+    expect(() =>
+      createEditor({ actor: "test", modules: [markers, markers] }),
+    ).toThrow(/given twice/);
+  });
+
+  it("refuses a component outside the module's namespace", () => {
+    const stray: DomainModule = {
+      name: "stray",
+      components: { "other/thing": (v) => v as never },
+    };
+    expect(() => createEditor({ actor: "test", modules: [stray] })).toThrow(
+      /must start with stray\//,
+    );
+  });
+
+  it("refuses a module behaviour whose name is already registered", () => {
+    const clash: DomainModule = {
+      name: "clash",
+      components: {},
+      behaviours: [{ ...limit }],
+    };
+    expect(() =>
+      createEditor({ actor: "test", modules: [markers, clash] }),
+    ).toThrow(/registered twice/);
+  });
+
+  it("keeps the modules in forks", () => {
+    const fork = editorWithBase().fork();
+    expect(
+      fork.dispatch({
+        type: "SetDomainComponent",
+        entity: "base",
+        component: "test/note",
+        value: " hi ",
+      }).ok,
+    ).toBe(true);
+    expect(fork.model.entities.get("base")?.components.ext).toEqual({
+      "test/note": "hi",
+    });
+  });
+});
+
+describe("SetDomainComponent", () => {
+  it("stores what the module's parse function returns", () => {
+    const editor = editorWithBase();
+    const result = editor.dispatch({
+      type: "SetDomainComponent",
+      entity: "base",
+      component: "test/note",
+      value: "  north wall ",
+    });
+    expect(result).toEqual({
+      ok: true,
+      changes: [
+        {
+          kind: "set",
+          entity: "base",
+          set: { ext: { "test/note": "north wall" } },
+        },
+      ],
+    });
+  });
+
+  it("keeps the other components and removes one without a value", () => {
+    const editor = editorWithBase();
+    for (const [component, value] of [
+      ["test/note", "a"],
+      ["test/marker", { u: 1 }],
+    ] as const) {
+      expect(
+        editor.dispatch({
+          type: "SetDomainComponent",
+          entity: "base",
+          component,
+          value,
+        }).ok,
+      ).toBe(true);
+    }
+    expect(editor.model.entities.get("base")?.components.ext).toEqual({
+      "test/note": "a",
+      "test/marker": { u: 1 },
+    });
+
+    editor.dispatch({
+      type: "SetDomainComponent",
+      entity: "base",
+      component: "test/note",
+    });
+    expect(editor.model.entities.get("base")?.components.ext).toEqual({
+      "test/marker": { u: 1 },
+    });
+
+    const last = editor.dispatch({
+      type: "SetDomainComponent",
+      entity: "base",
+      component: "test/marker",
+    });
+    expect(last.ok && last.changes).toEqual([
+      { kind: "unset", entity: "base", components: ["ext"] },
+    ]);
+    expect(editor.model.entities.get("base")?.components.ext).toBeUndefined();
+  });
+
+  it("refuses to remove a component the entity does not have", () => {
+    expect(
+      codesOf(
+        editorWithBase().dispatch({
+          type: "SetDomainComponent",
+          entity: "base",
+          component: "test/note",
+        }),
+      ),
+    ).toEqual(["component-not-set"]);
+  });
+
+  it("refuses an unknown entity", () => {
+    expect(
+      codesOf(
+        editorWithBase().dispatch({
+          type: "SetDomainComponent",
+          entity: "nowhere",
+          component: "test/note",
+          value: "a",
+        }),
+      ),
+    ).toEqual(["unknown-entity"]);
+  });
+
+  it("refuses a value the module's parse function rejects", () => {
+    const violations = violationsOf(
+      editorWithBase().dispatch({
+        type: "SetDomainComponent",
+        entity: "base",
+        component: "test/marker",
+        value: { u: "far" },
+      }),
+    );
+    expect(violations).toEqual([
+      {
+        code: "invalid-component",
+        message: "base: test/marker: expected { u: number }",
+        entity: "base",
+      },
+    ]);
+  });
+
+  it("refuses a component no module of the editor has", () => {
+    const editor = createEditor({ actor: "test" });
+    editor.dispatch({ type: "CreateEntity", id: "a" });
+    expect(
+      codesOf(
+        editor.dispatch({
+          type: "SetDomainComponent",
+          entity: "a",
+          component: "test/note",
+          value: "a",
+        }),
+      ),
+    ).toEqual(["unknown-component"]);
+    expect(
+      codesOf(
+        editorWithBase().dispatch({
+          type: "SetDomainComponent",
+          entity: "base",
+          component: "test/other",
+          value: 1,
+        }),
+      ),
+    ).toEqual(["unknown-component"]);
+  });
+
+  it("runs the module's behaviours", () => {
+    const editor = editorWithBase();
+    expect(
+      editor.dispatch({
+        type: "AttachBehaviour",
+        entity: "base",
+        behaviour: { type: "test/limit", max: 2 },
+      }).ok,
+    ).toBe(true);
+    const set = (u: number) =>
+      editor.dispatch({
+        type: "SetDomainComponent",
+        entity: "base",
+        component: "test/marker",
+        value: { u },
+      });
+    expect(set(1).ok).toBe(true);
+    expect(codesOf(set(3))).toEqual(["too-far"]);
+  });
+
+  it("is undone like any action", () => {
+    const editor = editorWithBase();
+    editor.dispatch({
+      type: "SetDomainComponent",
+      entity: "base",
+      component: "test/note",
+      value: "a",
+    });
+    expect(editor.undo().ok).toBe(true);
+    expect(editor.model.entities.get("base")?.components.ext).toBeUndefined();
+    expect(editor.redo().ok).toBe(true);
+    expect(editor.model.entities.get("base")?.components.ext).toEqual({
+      "test/note": "a",
+    });
+  });
+});
+
+describe("CreateEntity with domain components", () => {
+  it("stores parsed components and refuses invalid ones", () => {
+    const editor = editorWithBase();
+    expect(
+      editor.dispatch({
+        type: "CreateEntity",
+        id: "a",
+        ext: { "test/note": " x " },
+      }).ok,
+    ).toBe(true);
+    expect(editor.model.entities.get("a")?.components.ext).toEqual({
+      "test/note": "x",
+    });
+    expect(
+      codesOf(
+        editor.dispatch({
+          type: "CreateEntity",
+          id: "b",
+          ext: { "test/note": 5, "test/what": 1 },
+        }),
+      ),
+    ).toEqual(["invalid-component", "unknown-component"]);
+  });
+});
+
+describe("Placement by a module", () => {
+  it("places a child without a transform where the module says", () => {
+    const editor = editorWithBase();
+    expect(
+      editor.dispatch({
+        type: "CreateEntity",
+        id: "m",
+        parent: "base",
+        ext: { "test/marker": { u: 2 } },
+      }).ok,
+    ).toBe(true);
+    expect(
+      editor.model.entities.get("m")?.components.transform,
+    ).toBeUndefined();
+    expect(worldTransform(editor.model, "m")).toEqual({
+      position: [12, 0, 0],
+      yaw: 0,
+    });
+
+    // What moves with it follows when the component changes.
+    editor.dispatch({
+      type: "CreateEntity",
+      id: "child",
+      parent: "m",
+      transform: { position: [0, 1, 0] },
+    });
+    editor.dispatch({
+      type: "SetDomainComponent",
+      entity: "m",
+      component: "test/marker",
+      value: { u: 5 },
+    });
+    expect(worldTransform(editor.model, "child").position).toEqual([15, 1, 0]);
+  });
+
+  it("still asks for a transform when no module places the entity", () => {
+    const editor = editorWithBase();
+    expect(
+      codesOf(
+        editor.dispatch({
+          type: "CreateEntity",
+          id: "n",
+          parent: "base",
+          ext: { "test/note": "no place" },
+        }),
+      ),
+    ).toEqual(["transform-required"]);
+  });
+
+  it("lets a transform win over the module", () => {
+    const editor = editorWithBase();
+    editor.dispatch({
+      type: "CreateEntity",
+      id: "m",
+      parent: "base",
+      transform: { position: [0, 0, 1] },
+      ext: { "test/marker": { u: 2 } },
+    });
+    expect(worldTransform(editor.model, "m").position).toEqual([10, 0, 1]);
+  });
+
+  it("gives a parent without a transform to an entity the module places", () => {
+    const editor = editorWithBase();
+    editor.dispatch({
+      type: "CreateEntity",
+      id: "m",
+      transform: { position: [0, 0, 7] },
+      ext: { "test/marker": { u: 3 } },
+    });
+    const result = editor.dispatch({
+      type: "SetParent",
+      entity: "m",
+      parent: "base",
+    });
+    expect(result.ok).toBe(true);
+    expect(
+      editor.model.entities.get("m")?.components.transform,
+    ).toBeUndefined();
+    expect(worldTransform(editor.model, "m").position).toEqual([13, 0, 0]);
+  });
+});
+
+describe("Derived connectors", () => {
+  it("can be mated, and place what is mated to them", () => {
+    const editor = editorWithBase();
+    expect(editor.install(catalog).ok).toBe(true);
+    editor.dispatch({
+      type: "CreateEntity",
+      id: "m",
+      parent: "base",
+      ext: { "test/marker": { u: 4 } },
+    });
+    editor.dispatch({ type: "CreateEntity", id: "p", instanceOf: "plug@1" });
+    const result = editor.dispatch({
+      type: "Connect",
+      from: { entity: "p", connector: "socket" },
+      to: { entity: "m", connector: "mark" },
+    });
+    expect(result.ok).toBe(true);
+    expect(worldTransform(editor.model, "p").position).toEqual([14, 0, 0]);
+  });
+
+  it("are unknown on an entity the module derives none for", () => {
+    const editor = editorWithBase();
+    editor.install(catalog);
+    editor.dispatch({ type: "CreateEntity", id: "p", instanceOf: "plug@1" });
+    expect(
+      codesOf(
+        editor.dispatch({
+          type: "Connect",
+          from: { entity: "p", connector: "socket" },
+          to: { entity: "base", connector: "mark" },
+        }),
+      ),
+    ).toContain("unknown-connector");
+  });
+});
+
+describe("An editor without the module", () => {
+  it("replays stored changes and reads the components as data, but does not write", () => {
+    const writer = editorWithBase();
+    writer.dispatch({
+      type: "CreateEntity",
+      id: "m",
+      parent: "base",
+      ext: { "test/marker": { u: 2 } },
+    });
+
+    const reader = createEditor({ actor: "reader" });
+    expect(reader.follow(writer.log).ok).toBe(true);
+    expect(reader.model.entities.get("m")?.components.ext).toEqual({
+      "test/marker": { u: 2 },
+    });
+    // Without the module nothing places the marker.
+    expect(() => worldTransform(reader.model, "m")).toThrow(/not placed/);
+    expect(
+      codesOf(
+        reader.dispatch({
+          type: "SetDomainComponent",
+          entity: "m",
+          component: "test/marker",
+          value: { u: 3 },
+        }),
+      ),
+    ).toEqual(["unknown-component"]);
+  });
+});
+
+describe("parseCommand", () => {
+  it("reads SetDomainComponent and CreateEntity with components", () => {
+    expect(
+      parseCommand({
+        type: "SetDomainComponent",
+        entity: "a",
+        component: "test/marker",
+        value: { u: 1, tags: ["x", null, true] },
+      }),
+    ).toEqual({
+      type: "SetDomainComponent",
+      entity: "a",
+      component: "test/marker",
+      value: { u: 1, tags: ["x", null, true] },
+    });
+    expect(
+      parseCommand({
+        type: "SetDomainComponent",
+        entity: "a",
+        component: "test/marker",
+      }),
+    ).toEqual({
+      type: "SetDomainComponent",
+      entity: "a",
+      component: "test/marker",
+    });
+    expect(
+      parseCommand({
+        type: "CreateEntity",
+        id: "a",
+        ext: { "test/note": "x" },
+      }),
+    ).toEqual({ type: "CreateEntity", id: "a", ext: { "test/note": "x" } });
+  });
+
+  it("refuses names without a namespace and values that are not JSON", () => {
+    expect(() =>
+      parseCommand({
+        type: "SetDomainComponent",
+        entity: "a",
+        component: "marker",
+        value: 1,
+      }),
+    ).toThrow(ParseError);
+    expect(() =>
+      parseCommand({
+        type: "SetDomainComponent",
+        entity: "a",
+        component: "test/marker",
+        value: { u: Number.NaN },
+      }),
+    ).toThrow("command.value.u: expected a number");
+    expect(() =>
+      parseCommand({ type: "CreateEntity", id: "a", ext: { plain: 1 } }),
+    ).toThrow(ParseError);
+  });
+});
