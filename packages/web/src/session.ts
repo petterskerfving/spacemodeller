@@ -49,6 +49,7 @@ export {
   type ActionResult,
   type AttachResult,
   attach,
+  breakTemplate,
   deleteSlotType,
   pushSlotType,
   type RemoveResult,
@@ -471,6 +472,11 @@ export const rotate = turnAction;
 
 /** How far a dragged assembly moves along the floor in one step (metres). */
 export const DRAG_FLOOR_STEP = 0.01;
+
+/** Whether `entity` is a group placed from a template, such as a dining set. */
+export function isTemplateGroup(model: Model, entity: EntityId): boolean {
+  return templateOf(model, entity) !== undefined;
+}
 
 /** The way `entity` faces in the world (its +z), flat on the floor, or undefined if unplaced. */
 export function facingOf(model: Model, entity: EntityId): Vec3 | undefined {
