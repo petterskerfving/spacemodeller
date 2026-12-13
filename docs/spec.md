@@ -407,11 +407,11 @@ The domain defines part types with connectors, connection kinds (fixed, sliding,
 Example rules expressed as behaviours on part types:
 
 - A shelf spans exactly one standard width.
-- A rail must be mounted to a wall surface.
+- A rail must be mounted to a wall surface (through the wall–floor junction or another of the room's connector kinds; see "Placing things against the room").
 - A bracket has a maximum load.
 - Parts may not overlap.
 
-A subassembly, such as one shelving column, is a non-physical group entity and can be saved as a composite type. Once rooms exist, storage is placed into them by connecting a rail to a wall face, which tests whether the two domains truly share one core.
+A subassembly, such as one shelving column, is a non-physical group entity and can be saved as a composite type. Once rooms exist, storage is placed into them by mating a connector at the back of its frame, at floor level, with the linear wall–floor junction of a room, which tests whether the two domains truly share one core.
 
 ## Furniture domain: dining
 
@@ -463,33 +463,106 @@ Article data, compositions and packages are catalog data, versioned like part ty
 
 ## Architecture domain: rooms and construction
 
-Rooms are authored first and may stay open; walls emerge from them as more becomes known. The domain's friendly commands compile into core operations.
+Revised with the owner 13 Dec 2026, in a discussion ahead of the phase 4 card. Rooms are authored first and may stay open; walls emerge from them as more becomes known. The domain's friendly actions compile into core commands. How the user works with the model must stay flexible: a client may limit what it offers to make a gesture easier, such as walls that are always vertical, but the model is never limited by that.
 
-### Spaces
+### Surfaces are planes
 
-A space is a non-physical entity created when the user starts, in its own local coordinate frame. Its boundary is an ordered chain of segments that may be open. Each segment is a wall surface, an opening, an open boundary (an open-plan transition) or unknown. Closed, partially known and unplaced are computed statuses.
+- **A surface is a plane in the space** (decided with the owner 13 Dec 2026). Walls, floors, ceilings and any other surface of a space are planes in the space's own frame: a normal and an offset, the normal pointing into the space. A plane has any orientation; walls are not assumed to be vertical, nor floors level.
+- **Each plane is an entity with an id** (decided with the owner 13 Dec 2026), whose parent is its space. Openings (doors, windows) are children of the plane that hosts them.
+- **A plane has a role** (proposed 13 Dec 2026): floor, wall, ceiling and so on, stored rather than read from its normal, since a wall may lean and a ceiling may slope. Connector kinds such as the wall–floor junction depend on it.
+- **Corners, edges and measurements are derived** (decided with the owner 13 Dec 2026). Where two planes meet there is an edge (see "Which planes meet: edges"), such as a corner between two walls or the junction of a wall and the floor; where three meet, a point. Until another plane bounds it, a plane extends without end, so a space can be just one corner, with its walls and floor running on indefinitely. A measurement only exists once intersecting planes give it ends.
+- **A space need not be closed** (decided with the owner 13 Dec 2026). Closed, partially known and unplaced are computed statuses, shown like the incomplete list, never validation errors.
+- **What a measurement is** (proposed 13 Dec 2026): the distance between two parallel planes (a room's width), or the length of an edge between the two points that end it (a wall's length). Stating a measurement is an action that moves a plane (for example the one opposite), and may record whether it was measured, estimated or assumed (see "Partial knowledge").
 
-### Wall surfaces before walls
+### Which planes meet: edges
 
-From inside a room the user knows a wall's inner face, not its thickness. Boundary segments therefore describe surfaces. A physical wall element, with thickness and a wall type, is created when the thickness is stated or when the room on the other side is connected. Across rooms, walls and their junctions form a graph per storey: junctions are nodes shared by meeting walls, so moving one moves all connected walls.
+Decided with the owner 13 Dec 2026. The planes alone do not say what the room is: the six wall lines of an L-shaped room cut its floor into a grid of cells, and the room is three of them, which no set of planes or point inside can tell. So which planes meet is stored, and the geometry is derived from it.
+
+- **An edge is an entity** whose parent is the space. It holds the two planes that meet (`planes: [a, b]`) and `corner: "convex" | "concave"`, which says which half of each plane is the surface: at a convex corner each plane stops at the other, at a concave one (the inside corner of an L) each carries on past it.
+- **The flag is stored because the normals cannot tell.** At a convex corner and at a concave one the two planes face the same ways (with walls x = 0 facing +x and z = 0 facing +z, the room is the quarter x > 0, z > 0 in one case and the three other quarters in the other); only which halves are the walls differs. Once a face is bounded all round, its outline is a polygon and the geometry does tell, so the domain checks the flag against it then and reports a mismatch as a warning, like a mismatch of measurements.
+- **Derived, not stored:** an edge's line (where its planes intersect) and its ends (where other edges cut it, or none, so it runs on without end); corner points, where three planes meet pairwise through edges; a face's outline, the edges around it in order; and an edge's connector kind, from the roles of its planes, such as `wall-floor-junction` for a wall and a floor, the linear connector storage mates with.
+- **A plane entity is one connected face.** Two pieces of wall in one geometric plane, such as either side of a niche, are two planes, so two planes meet in at most one edge. Keeping such pieces coplanar can come later as a constraint.
+- **Rules:** an edge's planes belong to the same space and are not parallel, or the action is refused; deleting a plane deletes its edges in the same action; moving a plane keeps its edges and changes only the derived geometry, and a move that makes an edge's planes parallel is refused. Connecting two rooms is not an edge: it creates a wall between spaces (see "Connecting rooms").
+- **Why an entity, not data on the planes:** a mate to the junction names a real entity and connector rather than a pair of planes; the edge can carry things of its own later (a skirting board, a measured length); and nothing has to agree across two entities, as "A meets B" written on both planes would.
+- **Naming:** "edge" is the entity inside a space; "junction" stays for where physical walls meet in a storey's graph, and in connector kind names such as `wall-floor-junction`.
+
+### Walls emerge when rooms connect
+
+From inside a room the user knows a wall's inner face, not its thickness, so a wall plane is a surface only. The thickness of walls is ignored until rooms start to be connected (decided with the owner 13 Dec 2026). A physical wall element, with thickness and a wall type, is created when the room on the other side is connected or the thickness is stated. Across rooms, walls and their junctions form a graph per storey, so moving one moves all connected walls.
 
 ### Connecting rooms
 
-Connecting two rooms states that two wall surfaces are the two sides of one wall, or that a door joins them. This is a mate in core terms. It aligns the rooms' frames, creates the shared wall and records any mismatch between measurements as a visible warning instead of rejecting the command.
+Connecting two rooms states that two wall planes are the two sides of one wall, or that a door joins them. This is a mate in core terms. It aligns the rooms' frames, creates the shared wall and records any mismatch between measurements as a visible warning instead of rejecting the command. Which room moves depends on the order the user picked them in: the one picked first stays where it is (decided with the owner 13 Dec 2026).
+
+### Placing things against the room: linear connectors
+
+Decided with the owner 13 Dec 2026, for the phase 4 exit (a rail on a wall):
+
+- **The core gets a linear connector**: a connector that is a line rather than a point and frame, infinite or a segment once planes bound it. A point connector mated to it may slide along it; where along the line it sits is stored on the mate.
+- **The architecture domain exposes connector kinds** for the edges of a space, such as `wall-floor-junction`, running along the line where a wall plane meets a floor plane.
+- **Storage meets the room through the kind's name only.** A storage frame has a connector at the back, at floor level, compatible with `wall-floor-junction`, and mates with the junction. The storage domain knows the naming convention of architecture's connector kinds and nothing else of it, so neither domain imports the other. This answers, for the wall, the question of which domains others may depend on: they meet through shared connector kinds (see "Which domains may other domains depend on?").
+- Proposed with it, for the core: such a mate keeps the frame upright (see "Gravity is special"): its up is the world's up, its back faces the wall's normal flattened to horizontal, and its connector sits on the junction line, sliding along it, so on a sloping floor it rises as it slides. A junction's connector is derived from the planes, not declared on a type in a catalog, so the core needs a way for a domain to supply connectors worked out from an entity's own data, and they move when the planes move; whatever is mated to them follows by walking the mate graph from the anchored space.
+
+### Gravity is special
+
+Decided with the owner 13 Dec 2026. Everything the core places stands upright; everything tilted is a surface or lies in one.
+
+- **The core places things upright: a position and a yaw.** `Transform` keeps `{ position, yaw? }`. Furniture and storage stand upright under gravity even against a leaning wall or on a sloping floor, and spaces share gravity, so connecting rooms only turns about the vertical and moves. A tilt that does not match across a connection (one room's wall measured leaning, its other side not) is a measurement mismatch, shown as a warning.
+- **A plane has no `Transform`.** It is a normal and an offset in its space's frame.
+- **Things in a surface are placed in the surface's own 2D coordinates** by the domain that owns it. An opening stores its position `(u, v)` and size in its plane as architecture data; its frame in the world, tilted or not, is derived by the domain.
+- **A plane's axes:** u runs horizontally along the plane and v up its slope; for a level plane (a floor or a flat ceiling) u follows the space's x axis. Openings in floors and ceilings, such as a stair opening or a skylight, use the same rule.
+- **An opening is a child of its plane without a core transform.** It moves and is deleted with its plane through `parent`, but the core does not place it, so the core needs a way to let a domain supply where an entity is (today `SetParent` without a transform is refused as `transform-required`). This belongs with the domain extension mechanism, next to derived connectors, and views ask the domain for such an entity's frame.
+- **When full rotation comes to the core:** when a catalog part must sit tilted and take part in mates or no-overlap, such as a solar panel mated on a roof, or a roof window that is a product with connectors rather than a hole. Until then a product fitted into a tilted opening is drawn by the view from the opening's derived frame.
 
 ### Openings, floors and types
 
-Doors and windows are hosted by a wall: transform parent is the wall, position is an offset along it plus a sill height. A door also creates a connects-to relation between the two spaces. Slabs are polygons with thickness at a storey's elevation; snap-to-floor uses the slab top. Wall, door and window types carry shared properties such as thickness, layer build-up and fire rating. Construction elements store parameters only; geometry is generated by projections.
+Doors and windows are hosted by a plane, as its children, with a position in the plane's own coordinates (see "Gravity is special"). A door also creates a connects-to relation between the two spaces. Floors are planes like walls; a slab's thickness, like a wall's, comes when storeys or rooms below are connected, and snap-to-floor uses the floor plane. Wall, door and window types carry shared properties such as thickness, layer build-up and fire rating. Construction elements store parameters only; geometry is generated from them.
+
+### Domains register their own components and behaviours
+
+Decided with the owner 13 Dec 2026. Architecture is the first domain that needs state and code of its own, and the core must not know rooms (ground rule 2), so a domain hands the core one module, and every editor is created with the modules it needs.
+
+```ts
+interface DomainModule {
+  name: string;                                             // "architecture"
+  components: Record<string, (value: unknown) => unknown>;  // parse and validate, by component name
+  behaviours?: readonly Behaviour[];                        // such as keeping an opening in its plane
+  connectors?(model: Model, id: EntityId): DerivedConnector[]; // such as an edge's junction line
+  place?(model: Model, id: EntityId): Frame | undefined;       // such as an opening's frame in the world
+}
+
+createEditor({ actor, modules: [architecture] })
+```
+
+- **One component per concept, namespaced.** `Components` gets `ext?: { [component: string]: JSON }`, keyed by names such as `architecture/plane`, `architecture/edge` and `architecture/opening`, so what an entity is still follows from its components. The core's `set` and `unset` changes carry them, so the log and replay are unchanged.
+- **A command of its own.** `SetDomainComponent { entity, component, value? }` sets one entry, or removes it when `value` is left out, and `CreateEntity` can take entries too. The core runs the module's parse function on the value, then the behaviours as usual.
+- **Placement and connectors.** The placement solver asks a module where an entity it places is (an opening; see "Gravity is special"), and connector lookup adds a module's derived connectors (an edge's junction line). Connector kinds, such as `wall-floor-junction`, stay catalog data.
+- **Pure.** Everything in a module is pure and deterministic, as behaviours are (ground rule 4).
+- **Without the module, an editor reads but refuses to write.** Replay applies stored changes without running code, so a model with architecture data loads, shows its basics and keeps its log in any editor. Writing a component of a module the editor does not have is refused as `unknown-component`.
+- **Modules are code bundled when clients and the server are built**, re-exported from `products`, so clients still reach domains only through `products`. The server loads the modules it validates with; it still knows no catalogs, but it does know domain code. Loading module code at run time, as catalogs are, is left open (see the open questions).
+- **The server's verdict wins** when a client and the server run different versions of a module, as for any optimistic action: a refused action is taken back and the client is told. Stored data does not shift, since the log keeps effects. A version handshake can come later if mismatches turn out to be common.
+- **Templates stay in the core and authoring layer.** Templates, slots and slot types name no kind of thing and are shared by every furniture domain, like groups and mates. The rule of thumb: a concept that can be explained without naming a kind of thing (a room, a chair, a shelf) belongs in the core; one that cannot belongs in a domain module's components.
+
+### The 2D plan
+
+The plan is a view of the model, and probably not the architecture domain's own (the owner, 13 Dec 2026): a horizontal cut through all geometry at a height, whichever domain it comes from. It starts in the architecture package and may move to a package of views later.
 
 ### Example session
 
-1. `CreateSpace(living-room)` in its own frame.
-2. `AddBoundarySegment(wall surface, 4.2 m)`, then `AddBoundarySegment(wall surface, 3.1 m, 90°)`: a corner, still open.
-3. More segments, a window and a door, then `CloseBoundary`.
-4. `SetWallThickness` on one segment creates a physical wall.
-5. `ConnectSpaces(living-room.seg3, hallway.seg1)` aligns frames, creates the shared wall and reports any mismatch.
+The action names are illustrative; none is decided.
+
+1. Create the living room, a space in its own frame, and a floor plane in it.
+2. Add a wall plane: the floor and the wall meet in a junction line, both running on without end.
+3. Add a second wall plane at right angles: a corner, with a junction to the floor; still open, no lengths yet.
+4. Add the other walls; once the opposite wall exists the room's width is a measurement. Add a window to one wall plane.
+5. Connect a wall plane of the living room to one of the hallway's: the hallway (picked second) moves, the shared wall is created with a thickness, and any mismatch is reported.
+6. Mount a storage frame on the wall–floor junction and slide it along the wall.
 
 Buildings and storeys are optional; a room can float until it is placed in one. Containment rules: walls, slabs and junctions belong to the storey; furniture belongs to a space.
+
+### Still open
+
+- **Drawing planes without end.** The 3D view and camera framing need finite boxes, so an unbounded plane is drawn clipped, for example a few metres past its known edges. The model keeps it unbounded.
 
 ## Clients and API
 
@@ -676,7 +749,7 @@ space-model/
     core/        # entities, components, commands, behaviours, projections
     storage/     # assembly domain: parts, connectors, catalogs
     dining/      # furniture domain: dining table and chairs, with glTF assets
-    architecture/ # spaces, boundaries, walls, openings, slabs
+    architecture/ # spaces, planes, junctions, walls, openings
     server/
     authoring/   # actions turned into commands; shared by clients, domain-free
     web/         # browser view; first version builds the demo shelf
@@ -691,7 +764,7 @@ Build in vertical slices; each phase ends with something usable and a clear exit
 1. **Core and storage slice.** Entities, components, the three hierarchies, types, connectors and mates, the command pipeline with log, a behaviour registry with snap-to-grid, connector compatibility and no-overlap, the text and bill-of-materials projections, a small shelving catalog, and a CLI working on local files. Exit: a shelving unit is assembled, validated and described in text from the CLI, with tests.
 2. **Server and 3D viewer.** Postgres storage, the HTTP API with its OpenAPI spec, CLI actions against a model stored on the server, a read-only 3D viewer. Exit: the same unit is viewed in 3D in the browser.
 3. **Direct manipulation.** Picking, drag previews, optimistic commands with server confirmation, groups and composite types. Exit: a user drags a shelf to a new position and invalid placements show before drop.
-4. **Architecture domain.** Spaces with open boundaries, wall surfaces, walls and junctions, openings, connecting rooms, the 2D plan projection, placing storage against a wall. Exit: a user models one room from a corner, closes it, connects a second room and mounts a rail on a wall.
+4. **Architecture domain.** Spaces of planes that may stay open, walls and junctions, linear connectors, openings, connecting rooms, the 2D plan projection, placing storage against a wall. Exit: a user models one room from a corner, closes it, connects a second room and mounts a rail on a wall.
 5. **Users and sharing.** OIDC login, ownership, access entries, groups and roles, broadcast of commands to open viewers. Exit: two users in a group view and edit a shared model with different rights.
 6. **Native clients.** Generated SDKs and a first native viewer using glTF.
 
@@ -708,9 +781,10 @@ Phase 1 is built: the core, the storage domain with a demo catalog, and a CLI on
 - [x] When the user drags in the 3D view, which level moves: the part under the pointer, or the outermost assembly it is in? Design tools commonly select the outermost group on a click and enter it on a double-click. Answered 11 Dec 2026 with the owner: a drag moves the selection, and only when pressed on it. A click selects a part, a double-click its assembly (see "Move" and "Drag" under "First web view"), so the user says which level before dragging.
 - [ ] Should native clients embed the core for offline editing, or always rely on the server?
 - [x] Fastify or Hono for the server? Decided 11 Dec 2026 with the owner: Hono. It is small, built on the web-standard `Request` and `Response`, so it runs on Node and elsewhere, its routes are typed through to a TypeScript client, OpenAPI can come from the route definitions (`@hono/zod-openapi`), and it supports server-sent events and WebSockets for broadcasting to viewers.
-- [ ] When does the model need full 3D rotation instead of yaw?
+- [ ] When does the model need full 3D rotation instead of yaw? Partly answered 13 Dec 2026 with the owner (see "Gravity is special"): not for walls that lean, since everything the core places stands upright and things in a tilted surface take the surface's own coordinates. It is needed when a catalog part must sit tilted and take part in mates or no-overlap, such as a solar panel on a roof.
 - [x] How are entity ids generated, and by whom? Today whoever writes a command chooses the id. The core cannot generate ids, because it must be deterministic, so clients must; candidates are unique sortable ids (ULID, UUID v7) with labels for people. Needed before the CLI and the browser both create entities in one model. Decided 11 Dec 2026 with the owner: each client makes ULIDs for the entities it creates, so two clients never pick the same id and no round trip to a server is needed before a preview. People see an entity's `label` (such as "Shelf 2"), not its id. Since authoring actions are pure (no clocks or randomness), the client gives the authoring session its source of new ids, and tests give one that counts; the core still takes whatever id a command names. The demo's readable ids (`shelf-2`) change to ULIDs with labels when the web view starts writing to a server.
-- [ ] How do domains add their own component types? `Components` is a fixed list in `api.ts`, so a domain component such as wall thickness or door colour needs a change to the core.
+- [x] How do domains add their own component types? `Components` is a fixed list in `api.ts`, so a domain component such as wall thickness or door colour needs a change to the core. Decided 13 Dec 2026 with the owner: a domain hands the core a module with its namespaced components, behaviours, derived connectors and placement, and `SetDomainComponent` writes them (see "Domains register their own components and behaviours").
+- [ ] Should domain module code be loaded at run time, as catalogs are, rather than bundled when clients and the server are built? It would let a range's team ship code apart from the platform, as the micro-frontend direction suggests, but needs signing, sandboxing and deterministic results across versions. Raised 13 Dec 2026; bundled for now.
 - [ ] Should mates and group members be stored as relations in the model instead of as components? Mates are written on both entities and must stay in agreement; members are stored on the group only.
 - [ ] Should a group be allowed to contain itself indirectly (A contains B, B contains A)? Today it is allowed; only direct self-membership is rejected.
 - [x] Should the core let a client ask "would this command be accepted?" without applying it? Decided 11 Dec 2026 with the owner: `editor.fork()` makes a new editor from the current model and log, with the same actor and behaviours, and the two go their own ways. Trying a command means dispatching it to a fork. It is cheap because models are replaced, never mutated. The authoring actions (attach and its attempts, delete, move, add to assembly) now start from a fork of the session's editor instead of replaying the log; replay made the web view sluggish (attach, run for every hover preview, took 241 ms with six shelves and 31 ms with forks). Undo still replays once; keeping the model after each step can follow if it gets slow. Lighting only connectors where a part truly fits would now be affordable, but is not done.
@@ -756,7 +830,7 @@ Phase 1 is built: the core, the storage domain with a demo catalog, and a CLI on
   - What can move is derived where possible: a group of the placed model that has no mates to the rest (the island) can be moved on its own; the range's team can lock or expose more than that.
   - The room stores where: a moved island is an override on the placed instance, recorded in the room's log, not written back to the kitchen model. The kitchen says what is in it; the room says where it stands in this room, so a preconfigured kitchen stays unchanged (see the question on editing a preconfigured model) and undo of the move happens in the room.
   - Chairs fit the table's place in the room: placed next to a wall, a table's chairs rearrange to the best fit. As a pure behaviour this needs to know what is around the table (walls, other furniture, room to pull a chair out), which depends on the question below on which domains others may depend on. Still open: whether a chair placed by hand takes part in the rearrangement, and what happens to chairs that no longer fit.
-- [ ] Which domains may other domains depend on? Direction from the owner 11 Dec 2026: the architecture domain could be one that other domains may depend on, or perhaps only its most basic parts that never change, such as the basic properties of floors and walls. Furniture then knows what a wall or a floor is (a table against a wall, a kitchen run in a corner) without each domain defining it. Ground rule 2 in `CLAUDE.md` today says only that `core` and `authoring` never import a domain package; a domain depending on another domain is not yet covered. Proposed: a small, stable base package of building elements (floor, wall surface, opening), which the architecture domain builds on and furniture domains depend on, so the larger architecture domain can change without moving every furniture domain with it. Dependencies would still never point from the base back to the domains using it.
+- [ ] Which domains may other domains depend on? Direction from the owner 11 Dec 2026: the architecture domain could be one that other domains may depend on, or perhaps only its most basic parts that never change, such as the basic properties of floors and walls. Furniture then knows what a wall or a floor is (a table against a wall, a kitchen run in a corner) without each domain defining it. Ground rule 2 in `CLAUDE.md` today says only that `core` and `authoring` never import a domain package; a domain depending on another domain is not yet covered. Proposed: a small, stable base package of building elements (floor, wall surface, opening), which the architecture domain builds on and furniture domains depend on, so the larger architecture domain can change without moving every furniture domain with it. Dependencies would still never point from the base back to the domains using it. Partly answered 13 Dec 2026 with the owner: storage meets a wall through a shared connector kind (`wall-floor-junction`) that the architecture domain exposes, knowing only its name, so no package dependency is needed for that (see "Placing things against the room"). A base package may still be needed where furniture must know more, such as chairs rearranging next to a wall.
 - [ ] Where does a type go that belongs in more than one room? Furniture domains are split by room (see "Furniture domain: dining"), but a chair can be at home at a dining table, a desk and a kitchen island. Options: each room domain has its own types; a shared furniture catalog that room domains reuse; or one domain depending on another, which the rule that dependencies point towards the core does not yet cover. Raised 11 Dec 2026; not needed for the first dining catalog.
 - [ ] When more than one part type could support a required connector (a metal and a plastic pin), how is the default chosen? The web view's supporting-parts gesture refuses today. A kit or article in the catalog (see "Commerce domain"), naming the parts that come together, is the likely answer. A related question: can two required connectors share one supporting part? Today each gets its own.
-- [ ] How do parts whose size depends on their neighbours work, such as walls bounded by the walls they meet and rails or shelves spanning between two supports? Options: continuous (a length parameter with limits, derived from mates; a violation when out of range), discrete (variants, changed by an explicit swap command, never silently), or both. A telescopic rail could be two parts with a sliding mate. The principle is to store relationships and derive geometry. This needs a step beyond tree placement plus loop checks, since a part held at both ends is a loop, and it is closely related to moving an anchored part after mates exist. Phases 3 and 4.
+- [ ] How do parts whose size depends on their neighbours work, such as walls bounded by the walls they meet and rails or shelves spanning between two supports? Options: continuous (a length parameter with limits, derived from mates; a violation when out of range), discrete (variants, changed by an explicit swap command, never silently), or both. A telescopic rail could be two parts with a sliding mate. The principle is to store relationships and derive geometry. This needs a step beyond tree placement plus loop checks, since a part held at both ends is a loop, and it is closely related to moving an anchored part after mates exist. Phases 3 and 4. For walls, partly answered 13 Dec 2026: surfaces are planes and their extents are derived from where they meet other planes (see "Surfaces are planes").
