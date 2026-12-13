@@ -17,7 +17,7 @@ import {
   type PendingItem,
   type Remote,
 } from "./remote.js";
-import { parts, type Spot, shifted, spots } from "./scene.js";
+import { parts, rooms, type Spot, shifted, spots } from "./scene.js";
 import {
   type ActionResult,
   type AttachResult,
@@ -438,6 +438,7 @@ function Builder({
   }, [remote, outbox]);
 
   const drawn = useMemo(() => parts(model), [model]);
+  const roomsDrawn = useMemo(() => rooms(model), [model]);
   // The chosen part or assembly with everything that moves with it, drawn outlined.
   const outlined = useMemo(
     () =>
@@ -1457,6 +1458,7 @@ function Builder({
       <main className="stage">
         <Viewport
           parts={drawn}
+          rooms={roomsDrawn}
           spots={shown}
           hovered={hovered?.key}
           snug={snug}

@@ -2,6 +2,14 @@
 
 import { type Place, placement, placesFor } from "@space-model/authoring";
 import type { EntityId, Model, TypeRef, Vec3 } from "@space-model/core";
+import {
+  type FloorOutline,
+  type Reach,
+  spacesIn,
+  spaceView,
+  type WallSpan,
+} from "@space-model/products/modules";
+import { ShapeUtils, Vector2 } from "three";
 
 /** A connector the picked part could attach to, where it is in the world. */
 export type Spot = Place;
@@ -158,4 +166,191 @@ export function frameView(
     target[2] + (direction[2] / length) * distance,
   ];
   return { target, position, distance };
+}
+
+// Rooms: what the architecture domain says to draw for each space, in the space's frame,
+// and the triangles for it. Walls have no height in the model until a ceiling bounds
+// them, so they are drawn WALL_HEIGHT high; unbounded planes are cut ROOM_REACH past
+// what is known, and fade out towards the cut. See "Drawing rooms" in the spec.
+
+/** How high walls are drawn (metres): a drawing height only, never stored. */
+export const WALL_HEIGHT = 2.4;
+/** How far rooms are drawn past what is known: past a corner, and with none. */
+export const ROOM_REACH: Reach = { past: 2, lone: 3 };
+
+export interface RoomView {
+  readonly space: EntityId;
+  /** Where the space's frame is in the world. */
+  readonly position: Vec3;
+  readonly yaw: number;
+  readonly walls: readonly WallSpan[];
+  readonly floors: readonly FloorOutline[];
+}
+
+/** The placed spaces, each with what to draw for it. */
+export function rooms(model: Model): RoomView[] {
+  const out: RoomView[] = [];
+  for (const space of spacesIn(model)) {
+    const at = placement(model, space);
+    if (!at) continue;
+    const view = spaceView(model, space, ROOM_REACH);
+    out.push({
+      space,
+      position: at.position,
+      yaw: at.yaw,
+      walls: view.walls,
+      floors: view.floors,
+    });
+  }
+  return out;
+}
+
+/** Triangles to draw: positions (x, y, z), colours (r, g, b, a), three indices each. */
+export interface Mesh {
+  readonly positions: number[];
+  readonly colours: number[];
+  readonly indices: number[];
+}
+
+const plus = (a: Vec3, b: Vec3): Vec3 => [
+  a[0] + b[0],
+  a[1] + b[1],
+  a[2] + b[2],
+];
+const minus = (a: Vec3, b: Vec3): Vec3 => [
+  a[0] - b[0],
+  a[1] - b[1],
+  a[2] - b[2],
+];
+const times = (a: Vec3, k: number): Vec3 => [a[0] * k, a[1] * k, a[2] * k];
+const dot3 = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross3 = (a: Vec3, b: Vec3): Vec3 => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+
+/** From a wall's foot to its top: WALL_HEIGHT up, along the wall's own slope. */
+export function wallRise(span: WallSpan): Vec3 {
+  const steep = span.up[1];
+  return times(span.up, steep > 0.2 ? WALL_HEIGHT / steep : WALL_HEIGHT);
+}
+
+/** Orders each triangle's corners so it faces along `normal`: drawn from that side only. */
+function facing(mesh: Mesh, normal: Vec3): Mesh {
+  const at = (i: number): Vec3 => [
+    mesh.positions[3 * i] as number,
+    mesh.positions[3 * i + 1] as number,
+    mesh.positions[3 * i + 2] as number,
+  ];
+  const indices = [...mesh.indices];
+  for (let t = 0; t < indices.length; t += 3) {
+    const [a, b, c] = [indices[t], indices[t + 1], indices[t + 2]] as [
+      number,
+      number,
+      number,
+    ];
+    const n = cross3(minus(at(b), at(a)), minus(at(c), at(a)));
+    if (dot3(n, normal) < 0) {
+      indices[t + 1] = c;
+      indices[t + 2] = b;
+    }
+  }
+  return { ...mesh, indices };
+}
+
+/**
+ * A wall's face, seen from inside the space only: solid between corners, fading out to
+ * nothing towards an end that is cut rather than ended by a corner.
+ */
+export function wallMesh(span: WallSpan, rgb: Vec3): Mesh {
+  const rise = wallRise(span);
+  const feet: [Vec3, number][] = [[span.from, span.openFrom ? 0 : 1]];
+  if (span.openFrom && span.openTo) {
+    feet.push([times(plus(span.from, span.to), 0.5), 1]);
+  }
+  feet.push([span.to, span.openTo ? 0 : 1]);
+  const positions: number[] = [];
+  const colours: number[] = [];
+  for (const [foot, alpha] of feet) {
+    for (const p of [foot, plus(foot, rise)]) {
+      positions.push(...p);
+      colours.push(...rgb, alpha);
+    }
+  }
+  const indices: number[] = [];
+  for (let i = 0; i + 1 < feet.length; i++) {
+    const [b0, t0, b1, t1] = [2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 3];
+    indices.push(b0, b1, t1, b0, t1, t0);
+  }
+  return facing({ positions, colours, indices }, span.normal);
+}
+
+/** A floor's face, seen from above only. */
+export function floorMesh(
+  outline: FloorOutline,
+  rgba: readonly number[],
+): Mesh {
+  const normal = outline.normal;
+  // Triangulated in the plane's own axes, so a floor that is not level works too.
+  const a = cross3(normal, Math.abs(normal[0]) < 0.9 ? [1, 0, 0] : [0, 0, 1]);
+  const b = cross3(normal, a);
+  const flat = outline.points.map((p) => new Vector2(dot3(p, a), dot3(p, b)));
+  const triangles = ShapeUtils.triangulateShape(flat, []);
+  return facing(
+    {
+      positions: outline.points.flatMap((p) => [...p]),
+      colours: outline.points.flatMap(() => [...rgba]),
+      indices: triangles.flat(),
+    },
+    normal,
+  );
+}
+
+function turned(v: Vec3, yaw: number): Vec3 {
+  return rotateY(v, yaw);
+}
+
+/** The world box around what the rooms draw, or undefined for none. */
+export function roomBounds(rooms: readonly RoomView[]): Bounds | undefined {
+  const points: Vec3[] = [];
+  for (const room of rooms) {
+    const world = (p: Vec3) => plus(room.position, turned(p, room.yaw));
+    for (const w of room.walls) {
+      const rise = wallRise(w);
+      for (const p of [w.from, w.to])
+        points.push(world(p), world(plus(p, rise)));
+    }
+    for (const f of room.floors)
+      for (const p of f.points) points.push(world(p));
+  }
+  if (points.length === 0) return undefined;
+  return {
+    min: [0, 1, 2].map((i) =>
+      Math.min(...points.map((p) => p[i] as number)),
+    ) as unknown as Vec3,
+    max: [0, 1, 2].map((i) =>
+      Math.max(...points.map((p) => p[i] as number)),
+    ) as unknown as Vec3,
+  };
+}
+
+/** The box around both, or whichever there is. */
+export function unionBounds(
+  a: Bounds | undefined,
+  b: Bounds | undefined,
+): Bounds | undefined {
+  if (!a || !b) return a ?? b;
+  return {
+    min: [
+      Math.min(a.min[0], b.min[0]),
+      Math.min(a.min[1], b.min[1]),
+      Math.min(a.min[2], b.min[2]),
+    ],
+    max: [
+      Math.max(a.max[0], b.max[0]),
+      Math.max(a.max[1], b.max[1]),
+      Math.max(a.max[2], b.max[2]),
+    ],
+  };
 }

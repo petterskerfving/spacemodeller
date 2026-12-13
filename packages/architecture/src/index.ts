@@ -26,6 +26,7 @@ export {
   JUNCTION,
   WALL_FLOOR_JUNCTION,
 } from "./module.js";
+export * from "./view.js";
 
 /** The architecture domain's connector kinds: the wall–floor junction and what mates it. */
 export const architectureCatalog: Catalog = parseCatalog(
