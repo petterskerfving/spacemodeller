@@ -1,6 +1,7 @@
 import type {
   BehaviourSpec,
   Catalog,
+  CatalogTemplate,
   CatalogType,
   Command,
   ConnectorDef,
@@ -164,16 +165,15 @@ function catalogType(value: unknown, path: string): CatalogType {
   const rec = record(value, path, [
     "id",
     "label",
+    "categories",
     "connectors",
     "envelope",
     "behaviours",
   ]);
-  const id = string(rec.id, `${path}.id`);
-  if (!/^[^@\s]+@[^@\s]+$/.test(id))
-    fail(`${path}.id`, 'a versioned id such as "shelf@1"');
   return {
-    id,
+    id: versionedId(rec.id, `${path}.id`),
     ...maybe("label", optional(rec, "label", path, string)),
+    ...maybe("categories", optional(rec, "categories", path, strings)),
     ...maybe(
       "connectors",
       optional(rec, "connectors", path, (v, p) =>
@@ -202,9 +202,51 @@ function catalogType(value: unknown, path: string): CatalogType {
   };
 }
 
+function versionedId(value: unknown, path: string): string {
+  const id = string(value, path);
+  if (!/^[^@\s]+@[^@\s]+$/.test(id))
+    fail(path, 'a versioned id such as "shelf@1"');
+  return id;
+}
+
+function strings(value: unknown, path: string): string[] {
+  return array(value, path).map((v, i) => string(v, `${path}[${i}]`));
+}
+
+function catalogTemplate(value: unknown, path: string): CatalogTemplate {
+  const rec = record(value, path, [
+    "id",
+    "label",
+    "slots",
+    "anchor",
+    "joinDistance",
+  ]);
+  return {
+    id: versionedId(rec.id, `${path}.id`),
+    ...maybe("label", optional(rec, "label", path, string)),
+    slots: array(rec.slots, `${path}.slots`).map((v, i) => {
+      const p = `${path}.slots[${i}]`;
+      const slot = record(v, p, ["id", "categories", "fill", "transform"]);
+      return {
+        id: string(slot.id, `${p}.id`),
+        categories: strings(slot.categories, `${p}.categories`),
+        ...maybe("fill", optional(slot, "fill", p, versionedId)),
+        transform: transform(slot.transform, `${p}.transform`),
+      };
+    }),
+    ...maybe("anchor", optional(rec, "anchor", path, string)),
+    ...maybe("joinDistance", optional(rec, "joinDistance", path, positive)),
+  };
+}
+
 /** Reads a catalog from JSON data, or throws a `ParseError` saying what is wrong and where. */
 export function parseCatalog(value: unknown, path = "catalog"): Catalog {
-  const rec = record(value, path, ["name", "connectorKinds", "types"]);
+  const rec = record(value, path, [
+    "name",
+    "connectorKinds",
+    "types",
+    "templates",
+  ]);
   const kinds = record(rec.connectorKinds, `${path}.connectorKinds`);
   const connectorKinds: Record<string, ConnectorKind> = {};
   for (const [name, kind] of Object.entries(kinds)) {
@@ -222,6 +264,12 @@ export function parseCatalog(value: unknown, path = "catalog"): Catalog {
     types: array(rec.types, `${path}.types`).map((t, i) =>
       catalogType(t, `${path}.types[${i}]`),
     ),
+    ...maybe(
+      "templates",
+      optional(rec, "templates", path, (v, p) =>
+        array(v, p).map((t, i) => catalogTemplate(t, `${p}[${i}]`)),
+      ),
+    ),
   };
 }
 
@@ -231,7 +279,15 @@ export function parseCommand(value: unknown, path = "command"): Command {
   const only = (...keys: string[]) => record(rec, path, ["type", ...keys]);
   switch (rec.type) {
     case "CreateEntity":
-      only("id", "label", "instanceOf", "transform", "container", "parent");
+      only(
+        "id",
+        "label",
+        "instanceOf",
+        "transform",
+        "container",
+        "parent",
+        "template",
+      );
       return {
         type: "CreateEntity",
         id: string(rec.id, `${path}.id`),
@@ -240,6 +296,7 @@ export function parseCommand(value: unknown, path = "command"): Command {
         ...maybe("transform", optional(rec, "transform", path, transform)),
         ...maybe("container", optional(rec, "container", path, string)),
         ...maybe("parent", optional(rec, "parent", path, string)),
+        ...maybe("template", optional(rec, "template", path, string)),
       };
     case "SetContainer":
       only("entity", "container");
@@ -257,11 +314,12 @@ export function parseCommand(value: unknown, path = "command"): Command {
         ...maybe("transform", optional(rec, "transform", path, transform)),
       };
     case "AddToGroup":
-      only("group", "member");
+      only("group", "member", "slot");
       return {
         type: "AddToGroup",
         group: string(rec.group, `${path}.group`),
         member: string(rec.member, `${path}.member`),
+        ...maybe("slot", optional(rec, "slot", path, string)),
       };
     case "RemoveFromGroup":
       only("group", "member");

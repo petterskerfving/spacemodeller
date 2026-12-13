@@ -1,4 +1,6 @@
 import type {
+  CatalogTemplate,
+  CatalogType,
   Change,
   Command,
   Components,
@@ -28,6 +30,91 @@ function sameKind(a: readonly string[], b: readonly string[]): boolean {
   return JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 }
 
+/** The slots of a group without `member`, or undefined if it filled none of them. */
+function withoutMember(
+  slots: Readonly<Record<string, EntityId>> | undefined,
+  member: EntityId,
+): Record<string, EntityId> | undefined {
+  if (!slots || !Object.values(slots).includes(member)) return undefined;
+  return Object.fromEntries(
+    Object.entries(slots).filter(([, filler]) => filler !== member),
+  );
+}
+
+/** Why `member` cannot fill `slot` of the group with these components, if it cannot. */
+function slotViolations(
+  model: Model,
+  group: Readonly<Components>,
+  slot: string,
+  member: EntityId,
+): Violation[] {
+  const template = group.template
+    ? model.templates.get(group.template)
+    : undefined;
+  const def = template?.slots.find((s) => s.id === slot);
+  if (!def) {
+    return [
+      violation(
+        "unknown-slot",
+        `The group has no slot ${slot}${group.template ? ` in ${group.template}` : " (it has no template)"}`,
+        member,
+      ),
+    ];
+  }
+  const filler = group.slots?.[slot];
+  if (filler !== undefined) {
+    return [
+      violation("slot-filled", `Slot ${slot} is filled by ${filler}`, member),
+    ];
+  }
+  const typeRef = model.entities.get(member)?.components.instanceOf;
+  const categories = typeRef
+    ? (model.types.get(typeRef)?.categories ?? [])
+    : [];
+  if (!categories.some((c) => def.categories.includes(c))) {
+    return [
+      violation(
+        "slot-category",
+        `${member} is not ${def.categories.join(" or ")}, as slot ${slot} requires`,
+        member,
+      ),
+    ];
+  }
+  return [];
+}
+
+/** What is wrong with a template being installed beside `types`. */
+function templateProblems(
+  model: Model,
+  types: readonly CatalogType[],
+  template: CatalogTemplate,
+): Violation[] {
+  const problems: string[] = [];
+  const ids = new Set<string>();
+  for (const slot of template.slots) {
+    if (ids.has(slot.id)) problems.push(`slot ${slot.id} is defined twice`);
+    ids.add(slot.id);
+    if (slot.fill === undefined) continue;
+    const type =
+      types.find((t) => t.id === slot.fill) ?? model.types.get(slot.fill);
+    if (!type) {
+      problems.push(`slot ${slot.id} is filled by unknown type ${slot.fill}`);
+    } else if (
+      !(type.categories ?? []).some((c) => slot.categories.includes(c))
+    ) {
+      problems.push(
+        `slot ${slot.id} is filled by ${slot.fill}, which is not ${slot.categories.join(" or ")}`,
+      );
+    }
+  }
+  if (template.anchor !== undefined && !ids.has(template.anchor)) {
+    problems.push(`anchor ${template.anchor} is not a slot`);
+  }
+  return problems.map((p) =>
+    violation("invalid-template", `${template.id}: ${p}`),
+  );
+}
+
 /** Validates a command against a model and resolves it to concrete changes. Pure. */
 export function resolve(model: Model, command: Command): DispatchResult {
   switch (command.type) {
@@ -54,6 +141,25 @@ export function resolve(model: Model, command: Command): DispatchResult {
           ),
         );
       }
+      if (command.template !== undefined) {
+        if (command.instanceOf !== undefined) {
+          violations.push(
+            violation(
+              "template-on-part",
+              `${command.id} is a part (${command.instanceOf}); only a group can have a template`,
+              command.id,
+            ),
+          );
+        } else if (!model.templates.has(command.template)) {
+          violations.push(
+            violation(
+              "unknown-template",
+              `Template ${command.template} is not installed`,
+              command.id,
+            ),
+          );
+        }
+      }
       violations.push(...createLinkViolations(model, command));
       if (violations.length > 0) return { ok: false, violations };
 
@@ -63,6 +169,7 @@ export function resolve(model: Model, command: Command): DispatchResult {
       if (command.transform !== undefined) set.transform = command.transform;
       if (command.container !== undefined) set.container = command.container;
       if (command.parent !== undefined) set.parent = command.parent;
+      if (command.template !== undefined) set.template = command.template;
       return { ok: true, changes: [{ kind: "set", entity: command.id, set }] };
     }
 
@@ -111,17 +218,25 @@ export function resolve(model: Model, command: Command): DispatchResult {
           ),
         );
       }
+      if (command.slot !== undefined && groupEntity) {
+        violations.push(
+          ...slotViolations(
+            model,
+            groupEntity.components,
+            command.slot,
+            member,
+          ),
+        );
+      }
       if (violations.length > 0) return { ok: false, violations };
-      return {
-        ok: true,
-        changes: [
-          {
-            kind: "set",
-            entity: group,
-            set: { members: [...members, member] },
-          },
-        ],
-      };
+      const set: Components = { members: [...members, member] };
+      if (command.slot !== undefined) {
+        set.slots = {
+          ...groupEntity?.components.slots,
+          [command.slot]: member,
+        };
+      }
+      return { ok: true, changes: [{ kind: "set", entity: group, set }] };
     }
 
     case "RemoveFromGroup": {
@@ -157,16 +272,10 @@ export function resolve(model: Model, command: Command): DispatchResult {
         );
       }
       if (violations.length > 0) return { ok: false, violations };
-      return {
-        ok: true,
-        changes: [
-          {
-            kind: "set",
-            entity: group,
-            set: { members: members.filter((m) => m !== member) },
-          },
-        ],
-      };
+      const set: Components = { members: members.filter((m) => m !== member) };
+      const slots = withoutMember(groupEntity?.components.slots, member);
+      if (slots) set.slots = slots;
+      return { ok: true, changes: [{ kind: "set", entity: group, set }] };
     }
 
     case "InstallCatalog": {
@@ -217,6 +326,23 @@ export function resolve(model: Model, command: Command): DispatchResult {
         seen.add(type.id);
         changes.push({ kind: "type-added", type });
       }
+      const seenTemplates = new Set<string>();
+      for (const template of catalog.templates ?? []) {
+        if (
+          model.templates.has(template.id) ||
+          seenTemplates.has(template.id)
+        ) {
+          violations.push(
+            violation(
+              "template-exists",
+              `Template ${template.id} is already defined`,
+            ),
+          );
+        }
+        seenTemplates.add(template.id);
+        violations.push(...templateProblems(model, catalog.types, template));
+        changes.push({ kind: "template-added", template });
+      }
       if (violations.length > 0) return { ok: false, violations };
       return { ok: true, changes };
     }
@@ -259,6 +385,8 @@ export function resolve(model: Model, command: Command): DispatchResult {
         const members = other.components.members;
         if (members?.includes(id)) {
           set.members = members.filter((m) => m !== id);
+          const slots = withoutMember(other.components.slots, id);
+          if (slots) set.slots = slots;
         }
         if (Object.keys(set).length > 0) {
           changes.push({ kind: "set", entity: otherId, set });

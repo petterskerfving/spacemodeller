@@ -1,0 +1,116 @@
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import {
+  moveMember,
+  placeTemplate,
+  startSession,
+} from "@space-model/authoring";
+import { createEditor } from "@space-model/core";
+// The GLB reader is the dining package's tooling, used here by tests only.
+import { bounds, readGlb } from "@space-model/dining/glb";
+import { describe, expect, it } from "vitest";
+import { assetFor, assetManifest, livingCatalog } from "../src/index.js";
+
+/** How far an asset may reach past its type's envelope, or fall short of it (metres). */
+const TOLERANCE = 0.005;
+
+const assetPath = (file: string) =>
+  resolve(import.meta.dirname, "../assets", file);
+
+describe("the living catalog", () => {
+  it("installs four types, each kept apart by no-overlap, and the lounge", () => {
+    const editor = createEditor({ actor: "test" });
+    expect(editor.install(livingCatalog).ok).toBe(true);
+    expect([...editor.model.types.keys()]).toEqual([
+      "sofa@1",
+      "armchair@1",
+      "coffee-table@1",
+      "floor-lamp@1",
+    ]);
+    for (const type of livingCatalog.types)
+      expect(type.behaviours?.map((b) => b.type)).toEqual(["no-overlap"]);
+    expect(editor.model.templates.get("lounge@1")?.label).toBe("Lounge");
+  });
+});
+
+describe("the lounge template", () => {
+  const start = () => startSession(livingCatalog, [], { actor: "test" });
+
+  it("places the coffee table, sofa, armchair and lamp without overlapping", () => {
+    const result = placeTemplate(start(), "lounge@1", { position: [0, 0, 0] });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.step.label).toBe("Add Lounge 1");
+    expect(
+      result.session.editor.model.entities.get("lounge-1")?.components.slots,
+    ).toEqual({
+      table: "coffee-table-1",
+      sofa: "sofa-1",
+      armchair: "armchair-1",
+      lamp: "floor-lamp-1",
+    });
+  });
+
+  it("keeps every article within its join distance of the coffee table", () => {
+    // Each placed article can be nudged without leaving the lounge.
+    const placed = placeTemplate(start(), "lounge@1", { position: [0, 0, 0] });
+    if (!placed.ok) throw new Error("not placed");
+    const moved = moveMember(placed.session, "floor-lamp-1", {
+      position: [1.6, 0, -1.45],
+    });
+    expect(moved.ok && moved.step.label).toBe("Move floor-lamp-1");
+  });
+
+  it("lets the armchair leave and come back to its slot", () => {
+    const placed = placeTemplate(start(), "lounge@1", { position: [0, 0, 0] });
+    if (!placed.ok) throw new Error("not placed");
+    const away = moveMember(placed.session, "armchair-1", {
+      position: [4, 0, 0],
+    });
+    expect(away.ok && away.step.label).toBe("Move armchair-1 out of Lounge 1");
+    if (!away.ok) return;
+    const back = moveMember(away.session, "armchair-1", {
+      position: [1.7, 0, 0],
+      yaw: -Math.PI / 2,
+    });
+    expect(back.ok && back.step.label).toBe("Move armchair-1 to Lounge 1");
+  });
+});
+
+describe("the asset manifest", () => {
+  it("names a file for every type, with its licence, all in the package", () => {
+    expect(existsSync(assetPath("License.txt"))).toBe(true);
+    for (const type of livingCatalog.types) {
+      expect(assetFor(type.id, "proxy"), type.id).toBeDefined();
+      expect(assetFor(type.id, "real-time"), type.id).toBeDefined();
+    }
+    for (const entry of assetManifest) {
+      expect(existsSync(assetPath(entry.file)), entry.file).toBe(true);
+      expect(entry.licence).toBe("CC0-1.0");
+    }
+  });
+});
+
+describe.each(assetManifest)("$file", (entry) => {
+  const glb = readGlb(readFileSync(assetPath(entry.file)));
+  const envelope = livingCatalog.types.find(
+    (t) => t.id === entry.type,
+  )?.envelope;
+
+  it("fits its type's envelope, with the origin at the bottom centre", () => {
+    expect(envelope).toBeDefined();
+    if (!envelope) return;
+    const { min, max } = bounds(glb.json);
+    const low = envelope.min ?? [0, 0, 0];
+    for (let k = 0; k < 3; k++) {
+      const lo = low[k] ?? 0;
+      const hi = lo + (envelope.size[k] ?? 0);
+      expect(Math.abs((min[k] ?? 0) - lo), `min[${k}]`).toBeLessThan(TOLERANCE);
+      expect(Math.abs((max[k] ?? 0) - hi), `max[${k}]`).toBeLessThan(TOLERANCE);
+    }
+  });
+
+  it("uses lit materials only", () => {
+    expect(glb.json.extensionsUsed ?? []).not.toContain("KHR_materials_unlit");
+  });
+});

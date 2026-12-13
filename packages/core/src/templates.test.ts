@@ -1,0 +1,293 @@
+import { describe, expect, it } from "vitest";
+import {
+  applyChanges,
+  type Catalog,
+  type CatalogTemplate,
+  createEditor,
+  emptyModel,
+  ParseError,
+  parseCatalog,
+  parseCommand,
+} from "./index.js";
+
+// A desk with a slot for a seat and a slot for a lamp: generic data, no domain.
+const pair: CatalogTemplate = {
+  id: "pair@1",
+  label: "Pair",
+  anchor: "desk",
+  joinDistance: 1,
+  slots: [
+    {
+      id: "desk",
+      categories: ["desk"],
+      fill: "desk@1",
+      transform: { position: [0, 0, 0] },
+    },
+    {
+      id: "seat",
+      categories: ["seat"],
+      fill: "stool@1",
+      transform: { position: [0, 0, 1] },
+    },
+    { id: "spare", categories: ["seat"], transform: { position: [1, 0, 1] } },
+  ],
+};
+
+const catalog: Catalog = {
+  name: "test",
+  connectorKinds: {},
+  types: [
+    { id: "desk@1", categories: ["desk"] },
+    { id: "stool@1", categories: ["seat", "stool"] },
+    { id: "box@1" },
+  ],
+  templates: [pair],
+};
+
+/** A pair group with a desk and a stool in their slots, and a loose box and stool. */
+function placed() {
+  const editor = createEditor({ actor: "test" });
+  expect(editor.install(catalog).ok).toBe(true);
+  const result = editor.dispatchAction({
+    label: "Place",
+    commands: [
+      { type: "CreateEntity", id: "g", template: "pair@1" },
+      {
+        type: "CreateEntity",
+        id: "desk",
+        instanceOf: "desk@1",
+        parent: "g",
+        transform: { position: [0, 0, 0] },
+      },
+      { type: "AddToGroup", group: "g", member: "desk", slot: "desk" },
+      { type: "CreateEntity", id: "stool", instanceOf: "stool@1" },
+      { type: "AddToGroup", group: "g", member: "stool", slot: "seat" },
+      { type: "CreateEntity", id: "box", instanceOf: "box@1" },
+      { type: "CreateEntity", id: "stool-2", instanceOf: "stool@1" },
+    ],
+  });
+  expect(result).toMatchObject({ ok: true });
+  return editor;
+}
+
+const codes = (r: { ok: boolean; violations?: readonly { code: string }[] }) =>
+  r.ok ? [] : (r.violations ?? []).map((v) => v.code);
+
+describe("installing templates", () => {
+  it("makes a catalog's templates known to the model", () => {
+    const editor = createEditor({ actor: "test" });
+    expect(editor.install(catalog).ok).toBe(true);
+    expect(editor.model.templates.get("pair@1")).toEqual(pair);
+  });
+
+  it("replays template-added changes", () => {
+    const editor = createEditor({ actor: "test" });
+    editor.install(catalog);
+    const replayed = editor.log.reduce(
+      (m, e) => applyChanges(m, e.changes),
+      emptyModel(),
+    );
+    expect(replayed.templates.get("pair@1")).toEqual(pair);
+  });
+
+  it("refuses a template installed twice", () => {
+    const editor = createEditor({ actor: "test" });
+    editor.install(catalog);
+    const again = editor.install({
+      name: "again",
+      connectorKinds: {},
+      types: [],
+      templates: [pair],
+    });
+    expect(codes(again)).toEqual(["template-exists"]);
+  });
+
+  it("checks slots, fills and the anchor", () => {
+    const editor = createEditor({ actor: "test" });
+    const bad: CatalogTemplate = {
+      id: "bad@1",
+      anchor: "nowhere",
+      slots: [
+        {
+          id: "a",
+          categories: ["seat"],
+          fill: "desk@1",
+          transform: { position: [0, 0, 0] },
+        },
+        { id: "a", categories: ["seat"], transform: { position: [0, 0, 0] } },
+        {
+          id: "b",
+          categories: ["seat"],
+          fill: "ghost@1",
+          transform: { position: [0, 0, 0] },
+        },
+      ],
+    };
+    const result = editor.install({ ...catalog, templates: [bad] });
+    expect(result.ok).toBe(false);
+    const messages = result.ok ? [] : result.violations.map((v) => v.message);
+    expect(codes(result)).toEqual(Array(4).fill("invalid-template"));
+    expect(messages.join("\n")).toMatch(/desk@1, which is not seat/);
+    expect(messages.join("\n")).toMatch(/slot a is defined twice/);
+    expect(messages.join("\n")).toMatch(/unknown type ghost@1/);
+    expect(messages.join("\n")).toMatch(/anchor nowhere is not a slot/);
+  });
+
+  it("accepts a fill installed earlier", () => {
+    const editor = createEditor({ actor: "test" });
+    editor.install({ ...catalog, templates: [] });
+    const later = editor.install({
+      name: "later",
+      connectorKinds: {},
+      types: [],
+      templates: [pair],
+    });
+    expect(later.ok).toBe(true);
+  });
+
+  it("cannot be undone", () => {
+    const editor = createEditor({ actor: "test" });
+    editor.install({ name: "types", connectorKinds: {}, types: catalog.types });
+    editor.install({
+      name: "t",
+      connectorKinds: {},
+      types: [],
+      templates: [pair],
+    });
+    expect(codes(editor.undo())).toEqual(["not-undoable"]);
+  });
+});
+
+describe("a group placed from a template", () => {
+  it("records the template and the member in each slot", () => {
+    const g = placed().model.entities.get("g")?.components;
+    expect(g?.template).toBe("pair@1");
+    expect(g?.slots).toEqual({ desk: "desk", seat: "stool" });
+    expect(g?.members).toEqual(["desk", "stool"]);
+  });
+
+  it("refuses an unknown template, or one on a part", () => {
+    const editor = placed();
+    expect(
+      codes(
+        editor.dispatch({ type: "CreateEntity", id: "x", template: "nope@1" }),
+      ),
+    ).toEqual(["unknown-template"]);
+    expect(
+      codes(
+        editor.dispatch({
+          type: "CreateEntity",
+          id: "x",
+          instanceOf: "box@1",
+          template: "pair@1",
+        }),
+      ),
+    ).toEqual(["template-on-part"]);
+  });
+
+  it("fills an empty slot with an article of an allowed category", () => {
+    const editor = placed();
+    expect(
+      editor.dispatch({
+        type: "AddToGroup",
+        group: "g",
+        member: "stool-2",
+        slot: "spare",
+      }).ok,
+    ).toBe(true);
+    expect(editor.model.entities.get("g")?.components.slots).toEqual({
+      desk: "desk",
+      seat: "stool",
+      spare: "stool-2",
+    });
+  });
+
+  it("refuses a filled slot, an unknown slot and the wrong category", () => {
+    const editor = placed();
+    const add = (member: string, slot: string) =>
+      codes(editor.dispatch({ type: "AddToGroup", group: "g", member, slot }));
+    expect(add("stool-2", "seat")).toEqual(["slot-filled"]);
+    expect(add("stool-2", "roof")).toEqual(["unknown-slot"]);
+    expect(add("box", "spare")).toEqual(["slot-category"]);
+  });
+
+  it("refuses a slot in a group without a template", () => {
+    const editor = placed();
+    editor.dispatch({ type: "CreateEntity", id: "plain" });
+    expect(
+      codes(
+        editor.dispatch({
+          type: "AddToGroup",
+          group: "plain",
+          member: "stool-2",
+          slot: "seat",
+        }),
+      ),
+    ).toEqual(["unknown-slot"]);
+  });
+
+  it("lets a member join without a slot", () => {
+    const editor = placed();
+    expect(
+      editor.dispatch({ type: "AddToGroup", group: "g", member: "box" }).ok,
+    ).toBe(true);
+    const g = editor.model.entities.get("g")?.components;
+    expect(g?.members).toContain("box");
+    expect(g?.slots).toEqual({ desk: "desk", seat: "stool" });
+  });
+
+  it("empties the slot of a member taken out", () => {
+    const editor = placed();
+    editor.dispatch({ type: "RemoveFromGroup", group: "g", member: "stool" });
+    expect(editor.model.entities.get("g")?.components.slots).toEqual({
+      desk: "desk",
+    });
+  });
+
+  it("empties the slot of a member deleted", () => {
+    const editor = placed();
+    editor.dispatch({ type: "DeleteEntity", entity: "stool" });
+    expect(editor.model.entities.get("g")?.components.slots).toEqual({
+      desk: "desk",
+    });
+  });
+
+  it("undoes a slot change", () => {
+    const editor = placed();
+    editor.dispatch({ type: "RemoveFromGroup", group: "g", member: "stool" });
+    expect(editor.undo().ok).toBe(true);
+    expect(editor.model.entities.get("g")?.components.slots).toEqual({
+      desk: "desk",
+      seat: "stool",
+    });
+  });
+});
+
+describe("parsing", () => {
+  it("reads templates, categories and slot commands", () => {
+    const parsed = parseCatalog(JSON.parse(JSON.stringify(catalog)));
+    expect(parsed).toEqual(catalog);
+    expect(
+      parseCommand({
+        type: "AddToGroup",
+        group: "g",
+        member: "m",
+        slot: "seat",
+      }),
+    ).toEqual({ type: "AddToGroup", group: "g", member: "m", slot: "seat" });
+    expect(
+      parseCommand({ type: "CreateEntity", id: "g", template: "pair@1" }),
+    ).toEqual({ type: "CreateEntity", id: "g", template: "pair@1" });
+  });
+
+  it("says where a template is wrong", () => {
+    const broken = {
+      ...catalog,
+      templates: [{ id: "pair@1", slots: [{ id: "a", categories: "seat" }] }],
+    };
+    expect(() => parseCatalog(broken)).toThrow(ParseError);
+    expect(() => parseCatalog(broken)).toThrow(
+      /templates\[0\]\.slots\[0\]\.categories/,
+    );
+  });
+});

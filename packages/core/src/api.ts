@@ -32,12 +32,45 @@ export interface Catalog {
   readonly name: string;
   readonly connectorKinds: Readonly<Record<string, ConnectorKind>>;
   readonly types: readonly CatalogType[];
+  /** Recurring arrangements of articles (see "Templates" in the spec). */
+  readonly templates?: readonly CatalogTemplate[];
+}
+
+/**
+ * A recurring arrangement, such as a dining set: slots that articles of given categories
+ * fill, placed as a whole as a group. Plain data; nothing in the code names a template.
+ */
+export interface CatalogTemplate {
+  /** Versioned id, such as "dining-set@1". */
+  readonly id: TypeRef;
+  readonly label?: string;
+  readonly slots: readonly TemplateSlot[];
+  /** The slot whose article anchors the arrangement: dragging it moves the whole group. */
+  readonly anchor?: string;
+  /**
+   * Metres from the anchor's footprint on the floor within which an article stays in the
+   * group or joins it. Leaving and joining by distance need both this and `anchor`.
+   */
+  readonly joinDistance?: number;
+}
+
+export interface TemplateSlot {
+  /** Unique within its template. */
+  readonly id: string;
+  /** An article fits the slot when its type has any of these categories. */
+  readonly categories: readonly string[];
+  /** The article that fills the slot when the template is placed; without one it starts empty. */
+  readonly fill?: TypeRef;
+  /** Where the slot's article stands, relative to the template's origin. */
+  readonly transform: Transform;
 }
 
 export interface CatalogType {
   /** Versioned id, such as "shelf@1". */
   readonly id: TypeRef;
   readonly label?: string;
+  /** Flat tags such as "chair" or "dining-chair"; template slots allow articles by them. */
+  readonly categories?: readonly string[];
   readonly connectors?: readonly ConnectorDef[];
   /**
    * An axis-aligned box in the part's local axes, spanning [min, min + size] from the
@@ -119,9 +152,12 @@ export type Command =
       container?: EntityId;
       /** The entity it moves with. */
       parent?: EntityId;
+      /** Makes it a group placed from this template; not allowed with `instanceOf`. */
+      template?: TypeRef;
     }
-  | { type: "AddToGroup"; group: EntityId; member: EntityId }
-  /** Takes a member out of a group. Its parent and transform are left as they are. */
+  /** Adds a member, filling `slot` of the group's template when given. */
+  | { type: "AddToGroup"; group: EntityId; member: EntityId; slot?: string }
+  /** Takes a member out of a group, emptying its slot. Its parent and transform are left as they are. */
   | { type: "RemoveFromGroup"; group: EntityId; member: EntityId }
   /** Puts an entity in a container, or takes it out of its container when omitted. */
   | { type: "SetContainer"; entity: EntityId; container?: EntityId }
@@ -175,6 +211,10 @@ export interface Components {
   instanceOf?: TypeRef;
   /** Logical membership: the entities in this group. */
   members?: readonly EntityId[];
+  /** On a group: the template it was placed from. */
+  template?: TypeRef;
+  /** On a group with a template: the member filling each slot. A slot not here is empty. */
+  slots?: Readonly<Record<string, EntityId>>;
   /** Mates this entity takes part in, recorded on both sides. */
   mates?: readonly Mate[];
   /** Behaviours attached to this entity itself, after those of its type. */
@@ -199,6 +239,7 @@ export interface Entity {
 export interface Model {
   readonly entities: ReadonlyMap<EntityId, Entity>;
   readonly types: ReadonlyMap<TypeRef, CatalogType>;
+  readonly templates: ReadonlyMap<TypeRef, CatalogTemplate>;
   readonly connectorKinds: ReadonlyMap<string, ConnectorKind>;
 }
 
@@ -218,6 +259,7 @@ export type Change =
   /** Removes an entity. */
   | { kind: "removed"; entity: EntityId }
   | { kind: "type-added"; type: CatalogType }
+  | { kind: "template-added"; template: CatalogTemplate }
   | { kind: "connector-kind-added"; name: string; definition: ConnectorKind };
 
 /**

@@ -1,5 +1,4 @@
-import { placement, startSession } from "@space-model/authoring";
-import { tableOf } from "@space-model/dining";
+import { anchorOf, placement, startSession } from "@space-model/authoring";
 import { demoShelfCatalog } from "@space-model/storage";
 import { describe, expect, it } from "vitest";
 import {
@@ -8,13 +7,13 @@ import {
   DRAG_FLOOR_STEP,
   demoCatalog,
   demoSeed,
-  diningSets,
   dragAxis,
+  furnitureIn,
   movesOnFloor,
   moveTarget,
-  placeSetAt,
+  onEmptyFloor,
+  placeOnFloorAt,
   type Session,
-  setOnEmptyFloor,
   shift,
   startDemoSession,
 } from "./session.js";
@@ -28,7 +27,7 @@ function ok(result: ActionResult): Session {
 /** The demo with a dining set placed 3 m in front of the bookcase. */
 function withSet() {
   const session = ok(
-    placeSetAt(startDemoSession(), "dining-set@1", [0.304, 0, 3.006]),
+    placeOnFloorAt(startDemoSession(), "dining-set@1", [0.304, 0, 3.006]),
   );
   const model = session.editor.model;
   const set = [...model.entities.keys()].find(
@@ -36,7 +35,7 @@ function withSet() {
   );
   if (!set) throw new Error("no set");
   const members = model.entities.get(set)?.components.members ?? [];
-  const table = tableOf(model, set);
+  const table = anchorOf(model, set);
   const chair = members.find((m) => m !== table);
   if (!table || !chair) throw new Error("no table or chair");
   return { session, set, table, chair };
@@ -50,18 +49,33 @@ describe("the demo's catalog", () => {
     expect(attachableTypes).toContain("shelf@1");
   });
 
-  it("offers a dining set only where the model has its types", () => {
-    expect(diningSets(startDemoSession().editor.model)).toEqual([
-      { id: "dining-set@1", label: "Dining set" },
+  it("offers the installed templates as sets, then every article", () => {
+    const items = furnitureIn(startDemoSession().editor.model);
+    expect(items.filter((f) => f.kind === "set").map((f) => f.id)).toEqual([
+      "dining-set@1",
+      "dining-set-round@1",
+      "dining-set-glass@1",
+      "dining-set-benches@1",
+      "lounge@1",
     ]);
+    const articles = items.filter((f) => f.kind === "article");
+    expect(articles.map((f) => f.id)).toEqual(
+      expect.arrayContaining([
+        "chair@1",
+        "chair-rounded@1",
+        "stool-bar@1",
+        "sofa@1",
+      ]),
+    );
+    expect(articles.map((f) => f.id)).not.toContain("shelf@1");
     const shelfOnly = startSession(demoShelfCatalog, demoSeed, {
       actor: "web",
     });
-    expect(diningSets(shelfOnly.editor.model)).toEqual([]);
+    expect(furnitureIn(shelfOnly.editor.model)).toEqual([]);
   });
 });
 
-describe("placeSetAt", () => {
+describe("placeOnFloorAt", () => {
   it("places the set on the floor at whole floor steps, facing +z", () => {
     const { session, set } = withSet();
     const at = placement(session.editor.model, set);
@@ -73,16 +87,29 @@ describe("placeSetAt", () => {
   });
 
   it("is refused where it would overlap the bookcase", () => {
-    const result = placeSetAt(startDemoSession(), "dining-set@1", [0.3, 0, 0]);
+    const result = placeOnFloorAt(
+      startDemoSession(),
+      "dining-set@1",
+      [0.3, 0, 0],
+    );
     expect(result.ok).toBe(false);
   });
 
+  it("places a single chair, joining a set whose empty slot it fits", () => {
+    const { session, chair } = withSet();
+    const at = placement(session.editor.model, chair);
+    if (!at) throw new Error("not placed");
+    const away = ok(shift(session, chair, [4, 0, 0]));
+    const result = placeOnFloorAt(away, "chair-modern@1", at.position);
+    expect(result.ok && result.step.label).toMatch(/^Add .* to Dining set 1$/);
+  });
+
   it("can still be drawn where it is refused, from an empty floor", () => {
-    expect(setOnEmptyFloor("dining-set@1", [0.3, 0, 0])).toHaveLength(7);
+    expect(onEmptyFloor("dining-set@1", [0.3, 0, 0])).toHaveLength(7);
   });
 });
 
-describe("moving dining parts", () => {
+describe("moving the articles of a template", () => {
   it("drags a chair along the floor, and a table moves its set", () => {
     const { session, set, table, chair } = withSet();
     const model = session.editor.model;
@@ -113,6 +140,20 @@ describe("moving dining parts", () => {
     expect(model.entities.get(chair)?.components.parent).toBeUndefined();
     expect(model.entities.get(set)?.components.members).not.toContain(chair);
     expect(moved.editor.history.undo).toMatch(/out of Dining set 1$/);
+  });
+
+  it("places a lounge and moves its armchair out of it, with no lounge code", () => {
+    const placed = ok(
+      placeOnFloorAt(startDemoSession(), "lounge@1", [4, 0, 3]),
+    );
+    const model = placed.editor.model;
+    const armchair = [...model.entities.keys()].find(
+      (id) => model.entities.get(id)?.components.instanceOf === "armchair@1",
+    );
+    if (!armchair) throw new Error("no armchair");
+    expect(movesOnFloor(model, armchair)).toBe(true);
+    const moved = ok(shift(placed, armchair, [3, 0, 0]));
+    expect(moved.editor.history.undo).toMatch(/out of Lounge 1$/);
   });
 
   it("still nudges a shelf part as before", () => {

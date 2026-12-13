@@ -1,19 +1,57 @@
-// Where the view finds the asset drawn for a type: the dining package's manifest names
-// the file, and Vite serves it. Types without an asset are drawn as their envelope.
+// Where the view finds the asset drawn for a type: the furniture packages' manifests name
+// the file, and Vite serves every GLB in their assets folders. Types without an asset are
+// drawn as their envelope.
 
 import type { TypeRef } from "@space-model/core";
-import { assetFor } from "@space-model/dining";
-import chairUrl from "@space-model/dining/assets/chair.glb?url";
-import tableUrl from "@space-model/dining/assets/table.glb?url";
+import { assetFor as diningAsset } from "@space-model/dining";
+import { assetFor as livingAsset } from "@space-model/living";
 
-/** The URL of each asset file the view can draw, by its name in the manifest. */
-const urls: Readonly<Record<string, string>> = {
-  "chair.glb": chairUrl,
-  "table.glb": tableUrl,
-};
+type Urls = Record<string, string>;
+
+/** The URL of each GLB in a package's assets folder, by file name. */
+function byFile(urls: Urls): Urls {
+  return Object.fromEntries(
+    Object.entries(urls).map(([path, url]) => [
+      path.split("/").pop() ?? path,
+      url,
+    ]),
+  );
+}
+
+const packages = [
+  {
+    assetFor: diningAsset,
+    urls: byFile(
+      import.meta.glob<string>(
+        "../node_modules/@space-model/dining/assets/*.glb",
+        {
+          query: "?url",
+          import: "default",
+          eager: true,
+        },
+      ),
+    ),
+  },
+  {
+    assetFor: livingAsset,
+    urls: byFile(
+      import.meta.glob<string>(
+        "../node_modules/@space-model/living/assets/*.glb",
+        {
+          query: "?url",
+          import: "default",
+          eager: true,
+        },
+      ),
+    ),
+  },
+];
 
 /** The real-time asset's URL for `type`, or undefined to draw its envelope box. */
 export function assetUrl(type: TypeRef): string | undefined {
-  const file = assetFor(type, "real-time");
-  return file === undefined ? undefined : urls[file];
+  for (const { assetFor, urls } of packages) {
+    const file = assetFor(type, "real-time");
+    if (file !== undefined) return urls[file];
+  }
+  return undefined;
 }
