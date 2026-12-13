@@ -43,7 +43,9 @@ export {
 } from "./session.js";
 export {
   anchorOf,
+  breakTemplate,
   categoriesOf,
+  deleteSlotType,
   dragTarget,
   emptySlotAt,
   fits,
@@ -53,6 +55,7 @@ export {
   moveMember,
   placeArticle,
   placeTemplate,
+  pushSlotType,
   relativeTo,
   replaceArticle,
   replaceSlotType,
@@ -64,4 +67,5 @@ export {
   templateGroupOf,
   templateOf,
   turn,
+  turnSlotType,
 } from "./templates.js";

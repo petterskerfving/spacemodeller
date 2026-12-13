@@ -752,3 +752,218 @@ export function turn(
     entity: target,
   }));
 }
+
+/** The articles of `slotType` in `group` and its template, or a refusal. */
+function slotTypeArticles(model: Model, group: EntityId, slotType: string) {
+  if (!model.entities.has(group))
+    return refuse("unknown-entity", `Entity ${group} does not exist`, group);
+  if (!templateOf(model, group))
+    return refuse(
+      "not-a-template-group",
+      `${label(model, group)} is not placed from a template`,
+      group,
+    );
+  const members = slotTypeMembers(model, group, slotType);
+  if (members.length === 0)
+    return refuse(
+      "empty-slot-type",
+      `${label(model, group)} has no ${slotType} following its slot type`,
+      group,
+    );
+  return { ok: true as const, members };
+}
+
+/** The label of a slot type's articles, such as "Chair ×6 in Dining set 1". */
+function slotTypeLabel(model: Model, group: EntityId, slotType: string) {
+  const type = slotTypeArticle(model, group, slotType);
+  const name = type ? typeLabel(model, type) : slotType;
+  const count = slotTypeMembers(model, group, slotType).length;
+  return `${name} ×${count} in ${label(model, group)}`;
+}
+
+/**
+ * Moves each article of `slotType` in `group` (those following it) by its own new world
+ * transform from `next`, as one step labelled `text`. The articles stay in the group and
+ * their slots whatever the distance (see "Moving a whole slot type" in the spec); the
+ * core refuses the step if any would overlap.
+ */
+function reposition(
+  session: Session,
+  group: EntityId,
+  slotType: string,
+  next: (world: Transform) => Transform,
+  text: (what: string) => string,
+): ActionResult {
+  const model = session.editor.model;
+  const found = slotTypeArticles(model, group, slotType);
+  if (!found.ok) return found;
+  const commands: Command[] = [];
+  for (const member of found.members) {
+    const at = placement(model, member);
+    if (!at)
+      return refuse(
+        "not-placed",
+        `${label(model, member)} is not placed`,
+        member,
+      );
+    const world = next({ position: at.position, yaw: at.yaw });
+    const parent = model.entities.get(member)?.components.parent;
+    const frame = parent === undefined ? undefined : placement(model, parent);
+    if (parent !== undefined && !frame)
+      return refuse(
+        "not-placed",
+        `${label(model, parent)} is not placed`,
+        parent,
+      );
+    commands.push({
+      type: "MoveEntity",
+      entity: member,
+      transform: frame
+        ? relativeTo(frame, world)
+        : { position: world.position, yaw: normaliseYaw(world.yaw ?? 0) },
+    });
+  }
+  return act(session, (editor) => {
+    for (const command of commands) {
+      const result = editor.dispatch(command);
+      if (!result.ok) return result;
+    }
+    return {
+      ok: true,
+      commands,
+      label: text(slotTypeLabel(model, group, slotType)),
+      entity: group,
+    };
+  });
+}
+
+/**
+ * Moves every article of `slotType` in `group` that follows it `by` metres along its own
+ * facing (its +z), as one step: positive pushes each in towards what it faces, such as a
+ * chair towards its table, negative pulls each back. They stay in the group whatever the
+ * distance (see "Moving a whole slot type" in the spec).
+ */
+export function pushSlotType(
+  session: Session,
+  group: EntityId,
+  slotType: string,
+  by: number,
+): ActionResult {
+  return reposition(
+    session,
+    group,
+    slotType,
+    (world) => {
+      const step = rotateY([0, 0, by], world.yaw ?? 0);
+      return {
+        position: [
+          world.position[0] + step[0],
+          world.position[1] + step[1],
+          world.position[2] + step[2],
+        ],
+        yaw: world.yaw ?? 0,
+      };
+    },
+    (what) => `${by > 0 ? "Push in" : "Pull back"} ${what}`,
+  );
+}
+
+/**
+ * Turns every article of `slotType` in `group` that follows it `by` radians
+ * (anticlockwise seen from above) about its own origin where it stands, as one step.
+ */
+export function turnSlotType(
+  session: Session,
+  group: EntityId,
+  slotType: string,
+  by: number,
+): ActionResult {
+  return reposition(
+    session,
+    group,
+    slotType,
+    (world) => ({ position: world.position, yaw: (world.yaw ?? 0) + by }),
+    (what) => `Turn ${what}`,
+  );
+}
+
+/**
+ * Deletes every article of `slotType` in `group` that follows it, as one step, leaving
+ * their slots empty; the group and its other members stay.
+ */
+export function deleteSlotType(
+  session: Session,
+  group: EntityId,
+  slotType: string,
+): ActionResult {
+  const model = session.editor.model;
+  const found = slotTypeArticles(model, group, slotType);
+  if (!found.ok) return found;
+  const commands: Command[] = found.members.map((entity) => ({
+    type: "DeleteEntity",
+    entity,
+  }));
+  return act(session, (editor) => {
+    for (const command of commands) {
+      const result = editor.dispatch(command);
+      if (!result.ok) return result;
+    }
+    return {
+      ok: true,
+      commands,
+      label: `Delete ${slotTypeLabel(model, group, slotType)}`,
+      entity: group,
+    };
+  });
+}
+
+/**
+ * Breaks up the template group `group`, as one step labelled "Break up …": each of its
+ * members is taken out of it and stands free exactly where it stood, facing the same
+ * way, and the group is deleted with its slots and slot types (see "Breaking a
+ * template" in the spec). Refused for anything that is not a group placed from a
+ * template.
+ */
+export function breakTemplate(session: Session, group: EntityId): ActionResult {
+  const model = session.editor.model;
+  if (!model.entities.has(group))
+    return refuse("unknown-entity", `Entity ${group} does not exist`, group);
+  if (!templateOf(model, group))
+    return refuse(
+      "not-a-template-group",
+      `${label(model, group)} is not placed from a template`,
+      group,
+    );
+  const members = model.entities.get(group)?.components.members ?? [];
+  const commands: Command[] = [];
+  for (const member of members) {
+    commands.push({ type: "RemoveFromGroup", group, member });
+    if (model.entities.get(member)?.components.parent === group) {
+      const at = placement(model, member);
+      if (!at)
+        return refuse(
+          "not-placed",
+          `${label(model, member)} is not placed`,
+          member,
+        );
+      commands.push({
+        type: "SetParent",
+        entity: member,
+        transform: { position: at.position, yaw: normaliseYaw(at.yaw) },
+      });
+    }
+  }
+  commands.push({ type: "DeleteEntity", entity: group });
+  return act(session, (editor) => {
+    for (const command of commands) {
+      const result = editor.dispatch(command);
+      if (!result.ok) return result;
+    }
+    return {
+      ok: true,
+      commands,
+      label: `Break up ${label(model, group)}`,
+      entity: group,
+    };
+  });
+}
