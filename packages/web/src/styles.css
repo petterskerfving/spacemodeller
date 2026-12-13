@@ -232,3 +232,8 @@ td.num {
 .loading.error {
   color: #b42318;
 }
+
+/* A pending action, shown but not yet confirmed by the server. */
+.steps .sending {
+  opacity: 0.5;
+}
