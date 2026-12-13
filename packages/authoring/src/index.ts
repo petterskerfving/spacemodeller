@@ -43,6 +43,7 @@ export {
 } from "./session.js";
 export {
   anchorOf,
+  breakTemplate,
   categoriesOf,
   deleteSlotType,
   dragTarget,
