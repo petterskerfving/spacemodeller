@@ -1,14 +1,15 @@
 // Assemblies (see the spec, "Assemblies"): a group that is an ancestor of all its members,
 // and moving an entity with everything under it, re-plugging what must stay plugged in.
 
-import type {
-  Command,
-  ConnectorRef,
-  Editor,
-  EntityId,
-  Model,
-  Transform,
-  Violation,
+import {
+  type Command,
+  type ConnectorRef,
+  connectorDefinition,
+  type Editor,
+  type EntityId,
+  type Model,
+  type Transform,
+  type Violation,
 } from "@space-model/core";
 import {
   compatibleKinds,
@@ -100,7 +101,7 @@ function isRequired(model: Model, ref: ConnectorRef): boolean {
 /**
  * Moves `entity` to `transform` (relative to its parent, if any) with everything under
  * it, as the user means it. Mates between what moves and what stays are taken apart
- * first. Afterwards every required connector among them, such as a pin's peg, is
+ * first, except those of a line that moves: what hangs on it goes along. Afterwards every required connector among them, such as a pin's peg, is
  * plugged into an open connector it lands on, nearest first; if one finds none, the
  * move fails. Other mates stay apart, so a frame moved away from its neighbour splits
  * from it. Sends the commands to `editor`, which is left part-way on failure.
@@ -116,11 +117,17 @@ export function moveOn(
   }
   const moving = subtree(model, entity);
 
-  // Mates that cross from what moves to what stays, seen from the moving side.
+  // Mates that cross from what moves to what stays, seen from the moving side. A part
+  // hung on a line that moves is placed from it and goes along, so that mate stays.
   const crossing: { mine: ConnectorRef; theirs: ConnectorRef }[] = [];
   for (const id of moving) {
     for (const mate of model.entities.get(id)?.components.mates ?? []) {
       if (moving.has(mate.other.entity)) continue;
+      const mine = connectorDefinition(model, {
+        entity: id,
+        connector: mate.connector,
+      });
+      if (mine?.line) continue;
       crossing.push({
         mine: refOf(id, mate.connector, mate.at),
         theirs: mate.other,

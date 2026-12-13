@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyChanges,
   type Catalog,
+  connectorDefinition,
   createEditor,
   type DispatchResult,
   type DomainModule,
@@ -450,5 +451,121 @@ describe("a line a domain module derives", () => {
       editor.dispatch({ type: "Slide", from: back, to: track, along: 4 }).ok,
     ).toBe(true);
     expectAt(worldTransform(editor.model, "h").position, [0, 0, 4.1]);
+  });
+});
+
+describe("lines that cannot be used", () => {
+  const withLine = (line: Record<string, unknown>): Catalog =>
+    ({
+      name: "bad",
+      connectorKinds: {
+        track: { matesWith: ["hook"] },
+        hook: { matesWith: ["track"] },
+      },
+      types: [
+        {
+          id: "bad@1",
+          connectors: [
+            {
+              name: "track",
+              kind: "track",
+              frame: { position: [0, 0, 0] },
+              line,
+            },
+          ],
+        },
+      ],
+    }) as unknown as Catalog;
+
+  it("refuses installing a line with no direction, or a length of 0 or less", () => {
+    for (const line of [
+      { direction: [0, 0, 0] },
+      { direction: [1, 0, 0], length: 0 },
+      { direction: [1, 0, 0], length: -1 },
+      { direction: [Number.NaN, 0, 0] },
+    ]) {
+      const editor = createEditor({ actor: "test" });
+      expect(codes(editor.install(withLine(line)))).toContain(
+        "invalid-connector",
+      );
+    }
+  });
+
+  it("refuses mating with a derived line that has no direction", () => {
+    const flat: DomainModule = {
+      name: "test",
+      components: { "test/flat": () => true },
+      connectors: (model, id) =>
+        model.entities.get(id)?.components.ext?.["test/flat"]
+          ? [
+              {
+                name: "track",
+                kind: "track",
+                frame: { position: [0, 0, 0] },
+                line: { direction: [0, 0, 0] },
+              },
+            ]
+          : [],
+    };
+    const editor = createEditor({ actor: "test", modules: [flat] });
+    editor.install(catalog);
+    editor.dispatch({
+      type: "CreateEntity",
+      id: "edge",
+      transform: { position: [0, 0, 0] },
+      ext: { "test/flat": true },
+    });
+    editor.dispatch({ type: "CreateEntity", id: "h", instanceOf: "hook@1" });
+    const result = editor.dispatch({
+      type: "Connect",
+      from: { entity: "h", connector: "back" },
+      to: { entity: "edge", connector: "track" },
+      along: 1,
+    });
+    expect(codes(result)).toContain("invalid-connector");
+  });
+
+  it("refuses a place along that is not a finite number", () => {
+    const { hook } = setup({ position: [0, 0, 0] });
+    expect(codes(hook("a", Number.POSITIVE_INFINITY))).toContain(
+      "invalid-along",
+    );
+    expect(codes(hook("b", Number.NaN))).toContain("invalid-along");
+  });
+});
+
+describe("connectorDefinition", () => {
+  it("gives a lattice's definition with or without its coordinates", () => {
+    const editor = createEditor({ actor: "test" });
+    editor.install({
+      name: "plates",
+      connectorKinds: { hole: { matesWith: ["hole"] } },
+      types: [
+        {
+          id: "plate@1",
+          connectors: [
+            {
+              name: "hole",
+              kind: "hole",
+              frame: { position: [0, 0, 0] },
+              grid: { pitch: 0.032, columns: 2, rows: 3 },
+            },
+          ],
+        },
+      ],
+    });
+    editor.dispatch({ type: "CreateEntity", id: "p", instanceOf: "plate@1" });
+    for (const ref of [
+      { entity: "p", connector: "hole" },
+      { entity: "p", connector: "hole", at: [1, 2] as const },
+    ]) {
+      expect(connectorDefinition(editor.model, ref)?.grid?.rows).toBe(3);
+    }
+    expect(
+      connectorDefinition(editor.model, { entity: "p", connector: "none" }),
+    ).toBeUndefined();
+    expect(
+      connectorDefinition(editor.model, { entity: "gone", connector: "hole" }),
+    ).toBeUndefined();
   });
 });

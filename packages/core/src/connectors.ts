@@ -1,5 +1,6 @@
 import type {
   ConnectorDef,
+  ConnectorLine,
   ConnectorRef,
   Frame,
   Model,
@@ -88,6 +89,13 @@ export function alongProblem(
           entity,
         );
   }
+  if (along !== undefined && !Number.isFinite(along)) {
+    return violation(
+      "invalid-along",
+      `${along} is not a finite number of metres along ${refLabel(line.ref)}`,
+      entity,
+    );
+  }
   if (along === undefined) {
     return violation(
       "along-required",
@@ -113,6 +121,35 @@ function violation(code: string, message: string, entity: string): Violation {
   return { code, message, entity };
 }
 
+/** The definition of an entity's connector, from its type or else its modules. */
+function definitionOf(
+  model: Model,
+  entity: string,
+  connector: string,
+): ConnectorDef | undefined {
+  const typeRef = model.entities.get(entity)?.components.instanceOf;
+  return (
+    (typeRef
+      ? model.types.get(typeRef)?.connectors?.find((c) => c.name === connector)
+      : undefined) ?? derivedConnector(model, entity, connector)
+  );
+}
+
+/**
+ * Why a line cannot be used, or undefined when it can: its direction must be finite and
+ * not zero, and its length, if any, finite and above 0.
+ */
+export function lineProblem(line: ConnectorLine): string | undefined {
+  const { direction, length } = line;
+  if (!direction.every(Number.isFinite) || direction.every((c) => c === 0)) {
+    return "its direction must be finite and not zero";
+  }
+  if (length !== undefined && !(Number.isFinite(length) && length > 0)) {
+    return "its length must be a finite number above 0";
+  }
+  return undefined;
+}
+
 /**
  * Looks up a connector reference in the model, among its type's connectors and then those
  * its domain modules derive, and validates its lattice coordinates.
@@ -132,23 +169,28 @@ export function lookupConnector(
       ),
     };
   }
-  const typeRef = entity.components.instanceOf;
   const clash = connectorClashes(model, ref.entity).find(
     (c) => c.connector === ref.connector,
   );
   if (clash) return { ok: false, violation: clash.violation };
-  const def =
-    (typeRef
-      ? model.types
-          .get(typeRef)
-          ?.connectors?.find((c) => c.name === ref.connector)
-      : undefined) ?? derivedConnector(model, ref.entity, ref.connector);
+  const def = definitionOf(model, ref.entity, ref.connector);
   if (!def) {
     return {
       ok: false,
       violation: violation(
         "unknown-connector",
         `${ref.entity} has no connector ${ref.connector}`,
+        ref.entity,
+      ),
+    };
+  }
+  const badLine = def.line && lineProblem(def.line);
+  if (badLine) {
+    return {
+      ok: false,
+      violation: violation(
+        "invalid-connector",
+        `${refLabel(ref)} is a line, but ${badLine}`,
         ref.entity,
       ),
     };
@@ -189,16 +231,17 @@ function latticeProblem(
 
 /**
  * A connector's definition, from the entity's type or derived by a domain module, or
- * undefined when it has none (or the name clashes). For actions and views that need to
- * know what a connector is, such as whether it is a line.
+ * undefined when it has none or the name clashes. For a lattice, the definition of the
+ * whole lattice, whatever `at` says. For actions and views that need to know what a
+ * connector is, such as whether it is a line.
  */
 export function connectorDefinition(
   model: Model,
   ref: ConnectorRef,
 ): ConnectorDef | undefined {
-  const found = lookupConnector(model, {
-    entity: ref.entity,
-    connector: ref.connector,
-  });
-  return found.ok ? found.def : undefined;
+  if (!model.entities.has(ref.entity)) return undefined;
+  const clash = connectorClashes(model, ref.entity).some(
+    (c) => c.connector === ref.connector,
+  );
+  return clash ? undefined : definitionOf(model, ref.entity, ref.connector);
 }

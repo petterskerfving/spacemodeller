@@ -69,6 +69,7 @@ export function nearestAlong(
   ];
   const [x, y, z] = rotateY(def.line.direction, at.yaw);
   const size = Math.hypot(x, y, z);
+  if (!(size > 0 && Number.isFinite(size))) return undefined;
   const along =
     ((point[0] - origin[0]) * x +
       (point[1] - origin[1]) * y +
