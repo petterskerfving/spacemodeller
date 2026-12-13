@@ -49,7 +49,7 @@ import {
   TURN_STEP_LARGE,
   undo,
 } from "./session.js";
-import { Viewport } from "./Viewport.js";
+import { type FrameRequest, Viewport } from "./Viewport.js";
 
 const COLOURS = ["#d8b48a", "#8e9aa6", "#a8744a", "#7fa37f", "#b07fb0"];
 
@@ -265,6 +265,9 @@ function Builder({
   // the floor. Only while no palette part is picked.
   const [placing, setPlacing] = useState<string | undefined>();
   const [floorAt, setFloorAt] = useState<Vec3 | undefined>();
+  // Framing the camera: once when the page opens, then on F or "Fit view" (see
+  // "Framing the camera" in the spec).
+  const [frame, setFrame] = useState<FrameRequest>({ seq: 0, keep: false });
   // How far the template being placed is turned (radians); each placing starts at 0.
   const [placingYaw, setPlacingYaw] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new pick starts unturned.
@@ -414,6 +417,17 @@ function Builder({
         : new Set<string>(),
     [model, chosen, slotLevel],
   );
+  /** Frames the camera on the selection, or on everything, keeping its angle. */
+  const outlinedRef = useRef(outlined);
+  outlinedRef.current = outlined;
+  const frameOn = useCallback((what: "selection" | "all") => {
+    const only = what === "selection" ? outlinedRef.current : undefined;
+    setFrame((f) => ({
+      seq: f.seq + 1,
+      keep: true,
+      ...(only && only.size > 0 ? { only } : {}),
+    }));
+  }, []);
   const spotsByType = useMemo(
     () => new Map(attachable.map((t) => [t.id, spots(model, t.id)] as const)),
     [model, attachable],
@@ -982,6 +996,14 @@ function Builder({
       } else if (e.key.startsWith("Arrow") && chosen && !selected && !placing) {
         e.preventDefault();
         moveChosen(e.key, e.shiftKey, e.repeat);
+      } else if (
+        (e.key === "f" || e.key === "F") &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey
+      ) {
+        e.preventDefault();
+        frameOn(chosen && !selected && !placing ? "selection" : "all");
       } else if (e.key === "Backspace" || e.key === "Delete") {
         e.preventDefault();
         deleteChosen();
@@ -1005,6 +1027,7 @@ function Builder({
     deleteChosen,
     moveChosen,
     turnChosen,
+    frameOn,
     chosen,
     selected,
     placing,
@@ -1218,8 +1241,8 @@ function Builder({
           shelf a hole row, Backspace deletes it. Double-click selects the whole
           unit; drag it or use the arrow keys to move it along the floor.
           Option/Alt + ←/→ turns a set or a piece of furniture 90°, with Shift
-          15°. Drag elsewhere to orbit, scroll to zoom. Esc lets go, ⌘Z / Ctrl+Z
-          undoes.
+          15°. Drag elsewhere to orbit, scroll to zoom, F frames the selection
+          or everything. Esc lets go, ⌘Z / Ctrl+Z undoes.
         </p>
       </aside>
 
@@ -1238,6 +1261,7 @@ function Builder({
           onSelect={selected || placing ? undefined : clickPart}
           onSelectAssembly={selected || placing ? undefined : chooseAssembly}
           camera={camera}
+          frame={frame}
           drag={dragProps}
           faded={faded}
           ghostsRejected={drag?.result?.ok === false || placement?.ok === false}
@@ -1245,6 +1269,14 @@ function Builder({
             placing ? { onHover: setFloorAt, onPick: placeSet } : undefined
           }
         />
+        <button
+          type="button"
+          className="fit"
+          onClick={() => frameOn("all")}
+          title="Frame everything in the model (F frames the selection)"
+        >
+          Fit view
+        </button>
         <div className={`status ${shownStatus.tone}`}>{shownStatus.text}</div>
       </main>
 

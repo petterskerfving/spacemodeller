@@ -1,18 +1,39 @@
 import { Edges, Grid, OrbitControls, useGLTF } from "@react-three/drei";
 import { Canvas, type ThreeEvent, useThree } from "@react-three/fiber";
-import type { TypeRef, Vec3 } from "@space-model/core";
+import type { EntityId, TypeRef, Vec3 } from "@space-model/core";
 import {
   type MutableRefObject,
   Suspense,
   useEffect,
   useMemo,
   useRef,
+  useState,
 } from "react";
 import { type Camera, Plane, Raycaster, Vector2, Vector3 } from "three";
 import { assetUrl } from "./assets.js";
-import type { PartView, Spot } from "./scene.js";
+import {
+  boundsOf,
+  EMPTY_BOUNDS,
+  frameView,
+  OPENING_DIRECTION,
+  type PartView,
+  type Spot,
+} from "./scene.js";
+
+/**
+ * A request to frame the camera (see "Framing the camera" in the spec): each new `seq`
+ * frames the parts in `only`, or all of them, from the opening angle or, with `keep`,
+ * from the angle the camera has now.
+ */
+export interface FrameRequest {
+  readonly seq: number;
+  readonly only?: ReadonlySet<EntityId>;
+  readonly keep: boolean;
+}
 
 interface Props {
+  /** When to frame the camera, and on what. */
+  frame: FrameRequest;
   parts: readonly PartView[];
   spots: readonly Spot[];
   /** The key of the spot under the pointer, as the app knows it. */
@@ -146,6 +167,59 @@ function DragController({
       start.current = undefined;
     };
   }, [camera, canvas, controls, start]);
+  return null;
+}
+
+/**
+ * Frames the camera on the parts for each new frame request: re-aims the orbit and
+ * moves the camera back along the opening angle or the one it has. Says how far back
+ * it went, so the floor's fade can follow.
+ */
+function CameraFramer({
+  frame,
+  parts,
+  onFramed,
+}: {
+  frame: FrameRequest;
+  parts: readonly PartView[];
+  onFramed: (distance: number) => void;
+}) {
+  const camera = useThree((state) => state.camera);
+  const controls = useThree((state) => state.controls) as unknown as {
+    target: Vector3;
+    update: () => void;
+  } | null;
+  const size = useThree((state) => state.size);
+  // Only a new request frames: parts changing, or the window resizing, never moves it.
+  const latest = useRef({ parts, frame, size, onFramed });
+  latest.current = { parts, frame, size, onFramed };
+  const seq = frame.seq;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: framing follows `seq` alone.
+  useEffect(() => {
+    if (!controls) return;
+    const { parts, frame, size, onFramed } = latest.current;
+    const bounds =
+      boundsOf(parts, frame.only) ?? boundsOf(parts) ?? EMPTY_BOUNDS;
+    const direction: Vec3 = frame.keep
+      ? [
+          camera.position.x - controls.target.x,
+          camera.position.y - controls.target.y,
+          camera.position.z - controls.target.z,
+        ]
+      : OPENING_DIRECTION;
+    const fov = "fov" in camera ? (camera.fov as number) : 40;
+    const view = frameView(
+      bounds,
+      direction,
+      fov,
+      size.width / Math.max(1, size.height),
+    );
+    controls.target.set(...view.target);
+    camera.position.set(...view.position);
+    camera.lookAt(...view.target);
+    controls.update();
+    onFramed(view.distance);
+  }, [seq, controls, camera]);
   return null;
 }
 
@@ -465,9 +539,11 @@ export function Viewport(props: Props) {
   const pressed = useRef<[number, number]>([0, 0]);
   const startDrag = useRef<StartDrag | undefined>(undefined);
   const press: StartDrag = (from, screen) => startDrag.current?.(from, screen);
+  // The floor grid fades out at this distance, further when the camera frames from afar.
+  const [fade, setFade] = useState(4);
   return (
     <Canvas
-      camera={{ position: [1.3, 1.0, -1.45], fov: 40, near: 0.01, far: 50 }}
+      camera={{ position: [1.3, 1.0, -1.45], fov: 40, near: 0.01, far: 200 }}
       onPointerDown={(e) => {
         pressed.current = [e.clientX, e.clientY];
       }}
@@ -480,6 +556,11 @@ export function Viewport(props: Props) {
       }}
     >
       <CameraRef to={props.camera} />
+      <CameraFramer
+        frame={props.frame}
+        parts={props.parts}
+        onFramed={(d) => setFade(Math.max(4, d * 3))}
+      />
       <DragController drag={props.drag} start={startDrag} />
       <color attach="background" args={["#f4f4f2"]} />
       <ambientLight intensity={0.7} />
@@ -492,7 +573,7 @@ export function Viewport(props: Props) {
         sectionSize={0.32}
         cellColor="#dddddd"
         sectionColor="#bbbbbb"
-        fadeDistance={4}
+        fadeDistance={fade}
         infiniteGrid
       />
       {props.parts.map((p) => (
@@ -529,7 +610,7 @@ export function Viewport(props: Props) {
           onPick={props.onPick}
         />
       ))}
-      <OrbitControls target={[0.32, 0.36, 0.14]} makeDefault />
+      <OrbitControls makeDefault />
     </Canvas>
   );
 }
