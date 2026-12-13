@@ -7,6 +7,7 @@ export {
   type Commands,
   moveOn,
 } from "./assembly.js";
+export { addCatalogs, missingFrom } from "./catalogs.js";
 export {
   attachingConnectors,
   distance,

@@ -5,14 +5,15 @@ import {
   type TypeRef,
   type Vec3,
 } from "@space-model/core";
+import { createProducts } from "@space-model/products";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Camera, Vector3 } from "three";
 import { ulid } from "./ids.js";
+import { type Opened, openWith } from "./opening.js";
 import {
   catchUp,
   type Intent,
   listen,
-  open,
   perform,
   type Remote,
   travel,
@@ -23,15 +24,13 @@ import {
   type AttachResult,
   assemblyOf,
   attach,
-  attachableTypes,
   canReplace,
   type DragAxis,
-  demoCatalog,
-  demoSeed,
   dragAxis,
   followSlotType,
   furnitureIn,
   isArticle,
+  isAttachable,
   movesOnFloor,
   moveTarget,
   onEmptyFloor,
@@ -45,7 +44,6 @@ import {
   slotInfo,
   snapDrag,
   snugSpots,
-  startDemoSession,
   subtree,
   UNIT,
   undo,
@@ -176,22 +174,12 @@ function remoteFromLocation(): Remote | undefined {
  */
 export function App() {
   const remote = useMemo(remoteFromLocation, []);
-  const [opened, setOpened] = useState<Session | Error | undefined>(() =>
-    remote ? undefined : startDemoSession(),
-  );
+  const [opened, setOpened] = useState<Opened | Error | undefined>();
   useEffect(() => {
-    if (!remote) return;
     let current = true;
-    open(remote, demoCatalog, demoSeed).then(
-      (editor) => {
-        if (current)
-          setOpened(
-            startDemoSession({
-              actor: remote.actor,
-              editor,
-              newId: () => ulid(),
-            }),
-          );
+    openPage(remote).then(
+      (o) => {
+        if (current) setOpened(o);
       },
       (error: Error) => {
         if (current) setOpened(error);
@@ -204,15 +192,39 @@ export function App() {
   if (opened instanceof Error) {
     return (
       <div className="loading error">
-        Could not open the shared model {remote?.model}: {opened.message}. Is
-        the server running (pnpm server)?
+        {remote
+          ? `Could not open the shared model ${remote.model}: ${opened.message}. Is the server running (pnpm server)?`
+          : `Could not load the catalogs: ${opened.message}.`}
       </div>
     );
   }
   if (opened === undefined) {
-    return <div className="loading">Opening {remote?.model}…</div>;
+    return (
+      <div className="loading">
+        {remote ? `Opening ${remote.model}…` : "Loading the catalogs…"}
+      </div>
+    );
   }
-  return <Builder initial={opened} remote={remote} />;
+  return (
+    <Builder
+      initial={opened.session}
+      remote={remote}
+      {...(opened.notice === undefined ? {} : { notice: opened.notice })}
+    />
+  );
+}
+
+/**
+ * The products SDK, reading the published catalogs beside the page. The page knows only
+ * this address, not whether a server, a CDN or the dev server answers it.
+ */
+const products = createProducts({
+  url: new URL("products/", window.location.href).href,
+});
+
+/** Loads the catalogs on offer, then opens the local demo or the shared model. */
+async function openPage(remote: Remote | undefined): Promise<Opened> {
+  return openWith(await products.catalogs(), remote);
 }
 
 /** A status line for something the core or the server refused. */
@@ -230,8 +242,11 @@ const REDONE =
 function Builder({
   initial,
   remote,
+  notice,
 }: {
   initial: Session;
+  /** Shown first with the usual hint, such as catalogs added on opening. */
+  notice?: Opened["notice"];
   /** The shared model, or undefined for the local demo. */
   remote: Remote | undefined;
 }) {
@@ -239,8 +254,10 @@ function Builder({
   const [selected, setSelected] = useState<TypeRef | undefined>();
   const [hovered, setHovered] = useState<Spot | undefined>();
   const [status, setStatus] = useState<Status>({
-    tone: "info",
-    text: "Pick a part on the left. The places it fits light up.",
+    tone: notice?.tone ?? "info",
+    text: notice
+      ? `${notice.text} Pick a part on the left. The places it fits light up.`
+      : "Pick a part on the left. The places it fits light up.",
   });
   const [highlight, setHighlight] = useState<string | undefined>();
   // A template picked in the palette to place on the floor, and where the pointer is on
@@ -281,10 +298,7 @@ function Builder({
     setDragState(next);
   }, []);
   const types = session.catalog.types;
-  const attachable = useMemo(
-    () => types.filter((t) => attachableTypes.includes(t.id)),
-    [types],
-  );
+  const attachable = useMemo(() => types.filter(isAttachable), [types]);
   const furniture = useMemo(() => furnitureIn(model), [model]);
   // The article an article picked under Furniture replaces: the chosen one, if any.
   const replacing =

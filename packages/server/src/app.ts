@@ -60,6 +60,12 @@ export interface AppOptions {
    * at the root so one server gives both the page and the API it talks to.
    */
   site?: string;
+  /**
+   * The published catalog files the products SDK reads, by path, served under
+   * /products/. They never change once published, so they may be cached for good, as a
+   * CDN would; only the index is read afresh. The server does not look inside them.
+   */
+  products?: ReadonlyMap<string, string | Uint8Array>;
 }
 
 export function createApp(hub: Hub, options: AppOptions = {}): Hono {
@@ -141,6 +147,27 @@ export function createApp(hub: Hub, options: AppOptions = {}): Hono {
       stop();
     });
   });
+
+  const products = options.products;
+  if (products !== undefined) {
+    app.get("/products/*", (c) => {
+      const path = c.req.path.slice("/products/".length);
+      const file = products.get(path);
+      if (file === undefined) return c.json({ error: "not found" }, 404);
+      const type = path.endsWith(".json")
+        ? "application/json"
+        : path.endsWith(".glb")
+          ? "model/gltf-binary"
+          : "application/octet-stream";
+      return c.body(file as Uint8Array<ArrayBuffer> | string, 200, {
+        "content-type": type,
+        "cache-control":
+          path === "index.json"
+            ? "no-cache"
+            : "public, max-age=31536000, immutable",
+      });
+    });
+  }
 
   if (options.site !== undefined) {
     // Anything not under /api is a file of the site; /api never falls through to it.

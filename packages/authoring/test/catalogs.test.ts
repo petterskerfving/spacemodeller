@@ -1,0 +1,70 @@
+import type { Catalog } from "@space-model/core";
+import { describe, expect, it } from "vitest";
+import { addCatalogs, missingFrom, startSession } from "../src/index.js";
+
+const base: Catalog = {
+  name: "base",
+  connectorKinds: {},
+  types: [{ id: "box@1" }],
+};
+const extra: Catalog = {
+  name: "extra",
+  connectorKinds: {},
+  types: [{ id: "seat@1", categories: ["seat"] }],
+  templates: [
+    {
+      id: "pair@1",
+      slots: [
+        { id: "a", categories: ["seat"], transform: { position: [0, 0, 0] } },
+      ],
+    },
+  ],
+};
+
+describe("adding catalogs to a model that exists", () => {
+  it("finds only what the model lacks, and nothing for what it has", () => {
+    const s = startSession(base, [], { actor: "test" });
+    expect(missingFrom(s.editor.model, base)).toBeUndefined();
+    const newer: Catalog = {
+      ...base,
+      types: [{ id: "box@1" }, { id: "box@2" }],
+    };
+    expect(missingFrom(s.editor.model, newer)?.types).toEqual([
+      { id: "box@2" },
+    ]);
+  });
+
+  it("installs the missing catalogs as one step, once", () => {
+    const s = startSession(base, [], { actor: "test" });
+    const result = addCatalogs(s, [base, extra]);
+    expect(result.ok && result.step.label).toBe("Add catalog extra");
+    if (!result.ok) return;
+    const model = result.session.editor.model;
+    expect(model.types.has("seat@1")).toBe(true);
+    expect(model.templates.has("pair@1")).toBe(true);
+    expect(addCatalogs(result.session, [base, extra]).ok).toBe(false);
+  });
+
+  it("adds a type two catalogs both offer once, from the first", () => {
+    const s = startSession(base, [], { actor: "test" });
+    const also: Catalog = {
+      name: "also",
+      connectorKinds: {},
+      types: [{ id: "seat@1", categories: ["seat"] }, { id: "stool@1" }],
+    };
+    const result = addCatalogs(s, [extra, also]);
+    expect(result.ok && result.step.label).toBe("Add catalogs extra and also");
+    if (!result.ok) return;
+    expect(result.session.editor.model.types.has("stool@1")).toBe(true);
+  });
+
+  it("names every catalog it adds", () => {
+    const s = startSession(
+      { name: "none", connectorKinds: {}, types: [] },
+      [],
+      { actor: "test" },
+    );
+    const result = addCatalogs(s, [base, extra]);
+    expect(result.ok && result.step.label).toBe("Add catalogs base and extra");
+  });
+});

@@ -3,13 +3,13 @@ import { demoShelfCatalog } from "@space-model/storage";
 import { describe, expect, it } from "vitest";
 import {
   type ActionResult,
-  attachableTypes,
   canReplace,
   DRAG_FLOOR_STEP,
   demoCatalog,
   demoSeed,
   dragAxis,
   furnitureIn,
+  isAttachable,
   movesOnFloor,
   moveTarget,
   onEmptyFloor,
@@ -46,10 +46,13 @@ function withSet() {
 
 describe("the demo's catalog", () => {
   it("has the shelf parts and the dining furniture", () => {
-    const ids = demoCatalog.types.map((t) => t.id);
+    const ids = demoCatalog().types.map((t) => t.id);
     expect(ids).toEqual(expect.arrayContaining(["shelf@1", "table@1"]));
-    expect(attachableTypes).not.toContain("table@1");
-    expect(attachableTypes).toContain("shelf@1");
+    const attachable = demoCatalog()
+      .types.filter(isAttachable)
+      .map((t) => t.id);
+    expect(attachable).not.toContain("table@1");
+    expect(attachable).toContain("shelf@1");
   });
 
   it("offers the installed templates as sets, then every article", () => {

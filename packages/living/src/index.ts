@@ -23,6 +23,9 @@ export interface AssetEntry {
   readonly licence: string;
 }
 
+/** The folder holding this package's asset files, for tools that publish them. */
+export const assetsFolder: URL = new URL("../assets/", import.meta.url);
+
 /** The assets in this package, by type version and purpose. */
 export const assetManifest: readonly AssetEntry[] = manifestJson.assets;
 

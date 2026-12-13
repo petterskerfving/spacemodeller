@@ -138,7 +138,9 @@ describe("new", () => {
     const model = join(dir, "m.json");
     const result = await cli("new", model, "--catalog", "ikea");
     expect(result.code).toBe(1);
-    expect(result.err).toMatch(/unknown catalog ikea \(known: demo-shelf\)/);
+    expect(result.err).toMatch(
+      /unknown catalog ikea \(known: demo-shelf, dining, living\)/,
+    );
     expect((await cli("get", model)).code).toBe(1); // no file
   });
 });

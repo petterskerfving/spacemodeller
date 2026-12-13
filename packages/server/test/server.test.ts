@@ -537,3 +537,33 @@ describe("serving the web view", () => {
     expect((await app.request("/")).status).toBe(404);
   });
 });
+
+describe("the published catalog files", () => {
+  const products = new Map<string, string | Uint8Array>([
+    ["index.json", '{"catalogs":[{"name":"c","file":"catalogs/c.abc.json"}]}'],
+    ["catalogs/c.abc.json", '{"catalog":{},"assets":[]}'],
+    ["assets/0123456789abcdef.glb", new Uint8Array([1, 2, 3])],
+  ]);
+  const app = createApp(createHub(memoryStore()), { products });
+
+  it("serves them under /products/, caching all but the index for good", async () => {
+    const index = await app.request("/products/index.json");
+    expect(index.status).toBe(200);
+    expect(index.headers.get("cache-control")).toBe("no-cache");
+    expect(await index.json()).toEqual({
+      catalogs: [{ name: "c", file: "catalogs/c.abc.json" }],
+    });
+    const asset = await app.request("/products/assets/0123456789abcdef.glb");
+    expect(asset.headers.get("content-type")).toBe("model/gltf-binary");
+    expect(asset.headers.get("cache-control")).toContain("immutable");
+    expect(new Uint8Array(await asset.arrayBuffer())).toEqual(
+      new Uint8Array([1, 2, 3]),
+    );
+  });
+
+  it("answers 404 for a file that was never published", async () => {
+    expect((await app.request("/products/catalogs/nope.json")).status).toBe(
+      404,
+    );
+  });
+});
