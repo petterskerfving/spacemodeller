@@ -237,3 +237,10 @@ td.num {
 .steps .sending {
   opacity: 0.5;
 }
+
+/* Frames the camera on everything in the model. */
+.stage .fit {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+}
