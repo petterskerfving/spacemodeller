@@ -519,12 +519,28 @@ Doors and windows are hosted by a plane, as its children, with a position in the
 
 ### Domains register their own components and behaviours
 
-Raised 13 Dec 2026: architecture is the first domain that needs state and code of its own, and the core must not know rooms (ground rule 2). Direction from the owner: domains register their components with the core. Proposed with it, not yet decided:
+Decided with the owner 13 Dec 2026. Architecture is the first domain that needs state and code of its own, and the core must not know rooms (ground rule 2), so a domain hands the core one module, and every editor is created with the modules it needs.
 
-- `Components` gets one generic entry for domains, such as `ext: { [domain]: JSON }`. A domain registers a parse and validate function for its own entry, so the core stores and checks the data without knowing what it means.
-- A domain registers its behaviours (such as keeping openings inside their plane) in the same registry as the core's own, its derived connectors, and where the entities it places are (see "Gravity is special").
-- The server loads the domain code it validates with, so its verdict matches the client's (ground rule 4). The server still knows no catalogs, but it does know domain code.
-- **Templates stay in the core and authoring layer** (proposed 13 Dec 2026, after the owner asked whether they should move). Templates, slots and slot types name no kind of thing and are shared by every furniture domain, like groups and mates. The rule of thumb: a concept that can be explained without naming a kind of thing (a room, a chair, a shelf) belongs in the core; one that cannot belongs in a domain's own entry.
+```ts
+interface DomainModule {
+  name: string;                                             // "architecture"
+  components: Record<string, (value: unknown) => unknown>;  // parse and validate, by component name
+  behaviours?: readonly Behaviour[];                        // such as keeping an opening in its plane
+  connectors?(model: Model, id: EntityId): DerivedConnector[]; // such as an edge's junction line
+  place?(model: Model, id: EntityId): Frame | undefined;       // such as an opening's frame in the world
+}
+
+createEditor({ actor, modules: [architecture] })
+```
+
+- **One component per concept, namespaced.** `Components` gets `ext?: { [component: string]: JSON }`, keyed by names such as `architecture/plane`, `architecture/edge` and `architecture/opening`, so what an entity is still follows from its components. The core's `set` and `unset` changes carry them, so the log and replay are unchanged.
+- **A command of its own.** `SetDomainComponent { entity, component, value? }` sets one entry, or removes it when `value` is left out, and `CreateEntity` can take entries too. The core runs the module's parse function on the value, then the behaviours as usual.
+- **Placement and connectors.** The placement solver asks a module where an entity it places is (an opening; see "Gravity is special"), and connector lookup adds a module's derived connectors (an edge's junction line). Connector kinds, such as `wall-floor-junction`, stay catalog data.
+- **Pure.** Everything in a module is pure and deterministic, as behaviours are (ground rule 4).
+- **Without the module, an editor reads but refuses to write.** Replay applies stored changes without running code, so a model with architecture data loads, shows its basics and keeps its log in any editor. Writing a component of a module the editor does not have is refused as `unknown-component`.
+- **Modules are code bundled when clients and the server are built**, re-exported from `products`, so clients still reach domains only through `products`. The server loads the modules it validates with; it still knows no catalogs, but it does know domain code. Loading module code at run time, as catalogs are, is left open (see the open questions).
+- **The server's verdict wins** when a client and the server run different versions of a module, as for any optimistic action: a refused action is taken back and the client is told. Stored data does not shift, since the log keeps effects. A version handshake can come later if mismatches turn out to be common.
+- **Templates stay in the core and authoring layer.** Templates, slots and slot types name no kind of thing and are shared by every furniture domain, like groups and mates. The rule of thumb: a concept that can be explained without naming a kind of thing (a room, a chair, a shelf) belongs in the core; one that cannot belongs in a domain module's components.
 
 ### The 2D plan
 
@@ -765,7 +781,8 @@ Phase 1 is built: the core, the storage domain with a demo catalog, and a CLI on
 - [x] Fastify or Hono for the server? Decided 11 Dec 2026 with the owner: Hono. It is small, built on the web-standard `Request` and `Response`, so it runs on Node and elsewhere, its routes are typed through to a TypeScript client, OpenAPI can come from the route definitions (`@hono/zod-openapi`), and it supports server-sent events and WebSockets for broadcasting to viewers.
 - [ ] When does the model need full 3D rotation instead of yaw? Partly answered 13 Dec 2026 with the owner (see "Gravity is special"): not for walls that lean, since everything the core places stands upright and things in a tilted surface take the surface's own coordinates. It is needed when a catalog part must sit tilted and take part in mates or no-overlap, such as a solar panel on a roof.
 - [x] How are entity ids generated, and by whom? Today whoever writes a command chooses the id. The core cannot generate ids, because it must be deterministic, so clients must; candidates are unique sortable ids (ULID, UUID v7) with labels for people. Needed before the CLI and the browser both create entities in one model. Decided 11 Dec 2026 with the owner: each client makes ULIDs for the entities it creates, so two clients never pick the same id and no round trip to a server is needed before a preview. People see an entity's `label` (such as "Shelf 2"), not its id. Since authoring actions are pure (no clocks or randomness), the client gives the authoring session its source of new ids, and tests give one that counts; the core still takes whatever id a command names. The demo's readable ids (`shelf-2`) change to ULIDs with labels when the web view starts writing to a server.
-- [ ] How do domains add their own component types? `Components` is a fixed list in `api.ts`, so a domain component such as wall thickness or door colour needs a change to the core. Direction from the owner 13 Dec 2026: domains register their components with the core; the proposed shape is under "Domains register their own components and behaviours".
+- [x] How do domains add their own component types? `Components` is a fixed list in `api.ts`, so a domain component such as wall thickness or door colour needs a change to the core. Decided 13 Dec 2026 with the owner: a domain hands the core a module with its namespaced components, behaviours, derived connectors and placement, and `SetDomainComponent` writes them (see "Domains register their own components and behaviours").
+- [ ] Should domain module code be loaded at run time, as catalogs are, rather than bundled when clients and the server are built? It would let a range's team ship code apart from the platform, as the micro-frontend direction suggests, but needs signing, sandboxing and deterministic results across versions. Raised 13 Dec 2026; bundled for now.
 - [ ] Should mates and group members be stored as relations in the model instead of as components? Mates are written on both entities and must stay in agreement; members are stored on the group only.
 - [ ] Should a group be allowed to contain itself indirectly (A contains B, B contains A)? Today it is allowed; only direct self-membership is rejected.
 - [x] Should the core let a client ask "would this command be accepted?" without applying it? Decided 11 Dec 2026 with the owner: `editor.fork()` makes a new editor from the current model and log, with the same actor and behaviours, and the two go their own ways. Trying a command means dispatching it to a fork. It is cheap because models are replaced, never mutated. The authoring actions (attach and its attempts, delete, move, add to assembly) now start from a fork of the session's editor instead of replaying the log; replay made the web view sluggish (attach, run for every hover preview, took 241 ms with six shelves and 31 ms with forks). Undo still replays once; keeping the model after each step can follow if it gets slow. Lighting only connectors where a part truly fits would now be affordable, but is not done.
