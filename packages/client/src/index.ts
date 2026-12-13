@@ -1,4 +1,10 @@
 export {
+  createOutbox,
+  type Outbox,
+  type OutboxListener,
+  type PendingItem,
+} from "./outbox.js";
+export {
   catchUp,
   fetchLog,
   follow,

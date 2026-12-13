@@ -10,12 +10,11 @@ import { type Camera, Vector3 } from "three";
 import { ulid } from "./ids.js";
 import { type Opened, openWith } from "./opening.js";
 import {
-  catchUp,
+  createOutbox,
   type Intent,
   listen,
-  perform,
+  type PendingItem,
   type Remote,
-  travel,
 } from "./remote.js";
 import { parts, type Spot, shifted, spots } from "./scene.js";
 import {
@@ -333,14 +332,40 @@ function Builder({
     [],
   );
 
-  // In a shared model one action is sent at a time; input meanwhile is ignored.
-  const busy = useRef(false);
-  const [saving, setSaving] = useState(false);
+  // A shared model: actions are shown at once and wait in the outbox for the server
+  // (see "Pending actions are shown at once" in the spec). What waits is listed in the
+  // steps panel; the view is the server's log with them on top.
+  const [pending, setPending] = useState<readonly PendingItem[]>([]);
+  const [outbox] = useState(() =>
+    remote
+      ? createOutbox(remote, initial, {
+          changed: () => outboxChanged.current(),
+          dropped: (label, violations) =>
+            setStatus(refusal(`Took back ${label}`, violations)),
+          lost: () =>
+            setStatus({
+              tone: "error",
+              text: "Lost track of the shared model; reload the page.",
+            }),
+        })
+      : undefined,
+  );
+  const outboxChanged = useRef(() => {});
+  outboxChanged.current = () => {
+    if (!outbox) return;
+    const view = outbox.view();
+    if (view !== latest.current) commit(view);
+    setPending(outbox.pending());
+    setChosen((c) =>
+      c !== undefined && !view.editor.model.entities.has(c) ? undefined : c,
+    );
+  };
   /**
    * Carries out a user action. Locally, `done` (worked out already, as a hover preview
-   * is) or the intent is committed. Shared, the intent is sent to the server, worked out
-   * again if others wrote first (see `perform`), and the session follows what was
-   * accepted. `report` says what happened; a refusal is reported with `refused`.
+   * is) or the intent is committed. Shared, the intent is worked out on what the user
+   * sees, shown at once and queued for the server; if the server later refuses it, it
+   * is taken back and the status says why. `report` says what happened; a refusal is
+   * reported with `refused`.
    */
   const act = useCallback(
     async (
@@ -362,37 +387,21 @@ function Builder({
         report(result, false);
         return;
       }
-      if (busy.current) return;
-      busy.current = true;
-      setSaving(true);
-      try {
-        const performed = await perform(remote, () => latest.current, intent);
-        commit(performed.session);
-        if (!performed.ok) setStatus(refusal(refused, performed.violations));
-        else report(performed.result, performed.redone);
-      } finally {
-        busy.current = false;
-        setSaving(false);
-      }
+      if (!outbox) return;
+      const result = outbox.submit(intent);
+      if (!result.ok) setStatus(refusal(refused, result.violations));
+      else report(result, false);
     },
-    [remote, commit],
+    [remote, commit, outbox],
   );
 
   // A shared model: take in what others send, as it is accepted.
   useEffect(() => {
-    if (!remote) return;
-    return listen(remote, latest.current.editor.log.length, (entries) => {
-      const next = catchUp(latest.current, entries);
-      if (next === undefined) {
-        setStatus({
-          tone: "error",
-          text: "Lost track of the shared model; reload the page.",
-        });
-      } else if (next !== latest.current) {
-        commit(next);
-      }
-    });
-  }, [remote, commit]);
+    if (!remote || !outbox) return;
+    return listen(remote, outbox.followed().editor.log.length, (entries) =>
+      outbox.receive(entries),
+    );
+  }, [remote, outbox]);
 
   const drawn = useMemo(() => parts(model), [model]);
   // The chosen part or assembly with everything that moves with it, drawn outlined.
@@ -419,13 +428,25 @@ function Builder({
   const bom = useMemo(() => billOfMaterials(model), [model]);
   // The actions in the log, one line each, and what undo and redo would act on.
   const actions = useMemo(() => {
-    const out: { action: number; label: string; actor: string }[] = [];
+    const out: {
+      action: number;
+      label: string;
+      actor: string;
+      sending: boolean;
+    }[] = [];
+    // Entries past the server's log are the user's pending actions.
+    const confirmed = outbox?.followed().editor.log.length ?? Infinity;
     for (const e of session.editor.log) {
       if (out.at(-1)?.action !== e.action)
-        out.push({ action: e.action, label: e.label, actor: e.actor });
+        out.push({
+          action: e.action,
+          label: e.label,
+          actor: e.actor,
+          sending: e.seq > confirmed,
+        });
     }
     return out;
-  }, [session]);
+  }, [session, outbox]);
   const history = session.editor.history;
   const gaps = useMemo(() => gapsIn(model), [model]);
   // Placing a template: what the core makes of putting it where the pointer is.
@@ -576,28 +597,17 @@ function Builder({
     async (which: "undo" | "redo") => {
       const current = latest.current;
       const label = current.editor.history[which];
-      if (label === undefined || busy.current) return;
+      if (label === undefined) return;
       let next: Session;
-      if (remote) {
-        busy.current = true;
-        setSaving(true);
-        try {
-          const result = await travel(remote, current, which);
-          commit(result.session);
-          if (!result.ok) {
-            setStatus(
-              refusal(
-                `Not ${which === "undo" ? "undone" : "redone"}`,
-                result.violations,
-              ),
-            );
-            return;
-          }
-          next = result.session;
-        } finally {
-          busy.current = false;
-          setSaving(false);
-        }
+      if (outbox) {
+        // Queued behind the pending actions, and shown once the server confirms it.
+        hold.current = undefined;
+        outbox.travel(which);
+        setStatus({
+          tone: "info",
+          text: `${which === "undo" ? "Undoing" : "Redoing"}: ${label}…`,
+        });
+        return;
       } else {
         next = which === "undo" ? undo(current) : redo(current);
         commit(next);
@@ -613,7 +623,7 @@ function Builder({
         text: `${which === "undo" ? "Undid" : "Redid"}: ${label}.`,
       });
     },
-    [remote, commit],
+    [outbox, commit],
   );
   const undoLast = useCallback(
     () => void travelHistory("undo"),
@@ -1010,7 +1020,7 @@ function Builder({
         {remote ? (
           <p className="shared small">
             Shared model <strong>{remote.model}</strong>; you are {remote.actor}
-            .{saving ? " Saving…" : ""}
+            .{pending.length > 0 ? ` Sending ${pending.length}…` : ""}
           </p>
         ) : (
           <p className="muted small">
@@ -1290,7 +1300,7 @@ function Builder({
             <button
               type="button"
               onClick={undoLast}
-              disabled={history.undo === undefined || saving}
+              disabled={history.undo === undefined}
               title={history.undo ? `Undo ${history.undo}` : undefined}
             >
               Undo
@@ -1298,7 +1308,7 @@ function Builder({
             <button
               type="button"
               onClick={redoLast}
-              disabled={history.redo === undefined || saving}
+              disabled={history.redo === undefined}
               title={history.redo ? `Redo ${history.redo}` : undefined}
             >
               Redo
@@ -1306,16 +1316,30 @@ function Builder({
           </div>
           <ol className="steps">
             {actions.map((a) => (
-              <li key={a.action}>
+              <li key={a.action} className={a.sending ? "sending" : undefined}>
                 {a.label}
                 {remote && (
                   <span className="muted small">
                     {" "}
-                    · {a.actor === remote.actor ? "you" : a.actor}
+                    ·{" "}
+                    {a.sending
+                      ? "sending"
+                      : a.actor === remote.actor
+                        ? "you"
+                        : a.actor}
                   </span>
                 )}
               </li>
             ))}
+            {pending
+              .filter((p) => p.kind !== "action")
+              .map((p, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: queued undo and redo have no id.
+                <li key={`queued-${i}`} className="sending">
+                  {p.label}
+                  <span className="muted small"> · sending</span>
+                </li>
+              ))}
           </ol>
           <p className="muted small">
             {session.editor.log.length} commands in {actions.length} actions in

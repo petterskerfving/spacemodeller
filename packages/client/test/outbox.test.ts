@@ -1,0 +1,262 @@
+// The outbox against the real server app in-process. Answers can be held back by a gate,
+// so a test decides what others write while an action waits for its answer.
+
+import {
+  placeArticle,
+  type Session,
+  startSession,
+} from "@space-model/authoring";
+import type { Catalog, Command, LogEntry, Violation } from "@space-model/core";
+import { createApp, createHub, memoryStore } from "@space-model/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  createOutbox,
+  fetchLog,
+  follow,
+  type Outbox,
+  type Remote,
+  start,
+} from "../src/index.js";
+
+const catalog: Catalog = {
+  name: "test",
+  connectorKinds: {},
+  types: [
+    {
+      id: "box@1",
+      label: "Box",
+      categories: ["box"],
+      envelope: { size: [1, 1, 1], min: [-0.5, 0, -0.5] },
+      behaviours: [{ type: "no-overlap" }],
+    },
+  ],
+};
+const me: Remote = { model: "m", actor: "me", application: "test" };
+
+let app: ReturnType<typeof createApp>;
+let opened: Promise<void> | undefined;
+let holding: "request" | "answer" = "request";
+let release: () => void = () => {};
+/**
+ * Holds back fetches until `open` is called: the requests themselves, so others can
+ * write first, or with "answer" only the server's answers to requests it has taken.
+ */
+function shut(what: "request" | "answer" = "request") {
+  holding = what;
+  opened = new Promise((r) => {
+    release = r;
+  });
+}
+function open() {
+  release();
+  opened = undefined;
+}
+
+beforeEach(() => {
+  app = createApp(createHub(memoryStore()));
+  vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
+    if (holding === "request") await opened;
+    const res = await app.request(address, init);
+    if (holding === "answer") await opened;
+    return res;
+  });
+});
+afterEach(() => {
+  open();
+  vi.unstubAllGlobals();
+});
+
+/** Another client writing straight to the server, past the gate. */
+async function others(label: string, commands: Command[]): Promise<LogEntry[]> {
+  const log = (await (await app.request("/api/models/m")).json()) as {
+    entries: LogEntry[];
+  };
+  const res = await app.request("/api/models/m/actions", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      after: log.entries.length,
+      actor: "other",
+      application: "test",
+      label,
+      commands,
+    }),
+  });
+  expect(res.status).toBe(200);
+  return ((await res.json()) as { entries: LogEntry[] }).entries;
+}
+
+const box = (id: string, x: number): Command[] => [
+  {
+    type: "CreateEntity",
+    id,
+    instanceOf: "box@1",
+    label: id,
+    transform: { position: [x, 0, 0] },
+  },
+];
+
+let counter = 0;
+async function setUp(listener: Parameters<typeof createOutbox>[2] = {}) {
+  counter = 0;
+  await start(me, {
+    label: "Set the scene",
+    commands: [{ type: "InstallCatalog", catalog }],
+  });
+  const editor = follow("me", (await fetchLog(me)) ?? []);
+  const session: Session = startSession(catalog, [], {
+    actor: "me",
+    editor,
+    newId: () => `id-${++counter}`,
+  });
+  return createOutbox(me, session, listener);
+}
+
+const place = (x: number) => (s: Session) =>
+  placeArticle(s, "box@1", { position: [x, 0, 0] });
+const entities = (o: Outbox) => [...o.view().editor.model.entities.keys()];
+const labels = (entries: readonly LogEntry[]) => [
+  ...new Set(entries.map((e) => e.label)),
+];
+
+describe("the outbox", () => {
+  it("shows an action at once, then follows the server's log with it", async () => {
+    const outbox = await setUp();
+    shut();
+    const shown = outbox.submit(place(0));
+    expect(shown.ok).toBe(true);
+    expect(entities(outbox)).toEqual(["id-1"]);
+    expect(outbox.pending()).toEqual([{ label: "Add Box 1", kind: "action" }]);
+    expect(outbox.followed().editor.model.entities.size).toBe(0);
+    open();
+    await outbox.idle();
+    expect(outbox.pending()).toEqual([]);
+    expect(entities(outbox)).toEqual(["id-1"]);
+    expect(outbox.view()).toBe(outbox.followed());
+    expect(labels((await fetchLog(me)) ?? [])).toEqual([
+      "Set the scene",
+      "Add Box 1",
+    ]);
+  });
+
+  it("queues a refusal from the core nowhere", async () => {
+    const outbox = await setUp();
+    outbox.submit(place(0));
+    const refused = outbox.submit(place(0.5));
+    expect(refused.ok).toBe(false);
+    await outbox.idle();
+    expect(labels((await fetchLog(me)) ?? [])).toEqual([
+      "Set the scene",
+      "Add Box 1",
+    ]);
+  });
+
+  it("sends actions one at a time, in order, without waiting to show them", async () => {
+    const outbox = await setUp();
+    shut();
+    outbox.submit(place(0));
+    outbox.submit(place(2));
+    outbox.submit(place(4));
+    expect(entities(outbox)).toEqual(["id-1", "id-2", "id-3"]);
+    expect(outbox.pending()).toHaveLength(3);
+    open();
+    await outbox.idle();
+    const log = (await fetchLog(me)) ?? [];
+    expect(labels(log)).toEqual([
+      "Set the scene",
+      "Add Box 1",
+      "Add Box 2",
+      "Add Box 3",
+    ]);
+    expect(entities(outbox)).toEqual(["id-1", "id-2", "id-3"]);
+  });
+
+  it("works a stale action out again on what others wrote, keeping its ids", async () => {
+    const outbox = await setUp();
+    shut();
+    outbox.submit(place(0));
+    await others("Theirs", box("theirs", 3));
+    open();
+    await outbox.idle();
+    expect(entities(outbox).sort()).toEqual(["id-1", "theirs"]);
+    expect(labels((await fetchLog(me)) ?? [])).toEqual([
+      "Set the scene",
+      "Theirs",
+      "Add Box 1",
+    ]);
+  });
+
+  it("drops an action others' writes refuse, and works the later ones out again", async () => {
+    const dropped: [string, readonly Violation[]][] = [];
+    const outbox = await setUp({ dropped: (l, v) => dropped.push([l, v]) });
+    shut();
+    outbox.submit(place(0));
+    outbox.submit(place(3));
+    // Someone puts a box where the first one goes, before ours reaches the server.
+    await others("Theirs", box("theirs", 0.2));
+    open();
+    await outbox.idle();
+    expect(dropped.map(([label]) => label)).toEqual(["Add Box 1"]);
+    expect(dropped[0]?.[1][0]?.code).toBe("parts-overlap");
+    expect(entities(outbox).sort()).toEqual(["id-2", "theirs"]);
+    expect(labels((await fetchLog(me)) ?? [])).toEqual([
+      "Set the scene",
+      "Theirs",
+      "Add Box 1",
+    ]);
+  });
+
+  it("shows what others send with the pending actions on top", async () => {
+    const outbox = await setUp();
+    shut();
+    outbox.submit(place(0));
+    const theirs = await others("Theirs", box("theirs", 3));
+    // The event stream brings theirs while ours waits: it is held until our answer.
+    outbox.receive(theirs);
+    expect(entities(outbox)).toEqual(["id-1"]);
+    open();
+    await outbox.idle();
+    expect(entities(outbox).sort()).toEqual(["id-1", "theirs"]);
+    // And once nothing is waiting, events show at once.
+    outbox.receive(await others("More", box("more", 6)));
+    expect(entities(outbox).sort()).toEqual(["id-1", "more", "theirs"]);
+  });
+
+  it("never shows an action twice when the stream brings it before the answer", async () => {
+    const outbox = await setUp();
+    shut("answer");
+    outbox.submit(place(0));
+    // Let the server take it; the answer is held, but the stream has the entries.
+    await vi.waitFor(async () => {
+      const res = await app.request("/api/models/m");
+      const { entries } = (await res.json()) as { entries: LogEntry[] };
+      expect(entries).toHaveLength(2);
+    });
+    const res = await app.request("/api/models/m");
+    const { entries } = (await res.json()) as { entries: LogEntry[] };
+    outbox.receive(entries.slice(1));
+    open();
+    await outbox.idle();
+    expect(labels(outbox.view().editor.log)).toEqual([
+      "Set the scene",
+      "Add Box 1",
+    ]);
+  });
+
+  it("queues undo behind pending actions and shows it once confirmed", async () => {
+    const outbox = await setUp();
+    shut();
+    outbox.submit(place(0));
+    outbox.travel("undo");
+    expect(outbox.pending().map((p) => p.kind)).toEqual(["action", "undo"]);
+    expect(entities(outbox)).toEqual(["id-1"]);
+    open();
+    await outbox.idle();
+    expect(entities(outbox)).toEqual([]);
+    expect(labels((await fetchLog(me)) ?? [])).toEqual([
+      "Set the scene",
+      "Add Box 1",
+      "Undo Add Box 1",
+    ]);
+  });
+});
