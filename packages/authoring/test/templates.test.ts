@@ -7,12 +7,18 @@ import { describe, expect, it } from "vitest";
 import {
   type ActionResult,
   dragTarget,
+  followSlotType,
+  follows,
   footprintDistance,
   moveMember,
   placeArticle,
   placeTemplate,
+  replaceArticle,
+  replaceSlotType,
   type Session,
   slotOf,
+  slotTypeArticle,
+  slotTypeMembers,
   startSession,
   templateGroupOf,
   undo,
@@ -43,6 +49,27 @@ const catalog: Catalog = {
       behaviours: [{ type: "no-overlap" }],
     },
     {
+      id: "stool@1",
+      label: "Stool",
+      categories: ["seat"],
+      envelope: centred(0.3, 0.5, 0.3),
+      behaviours: [{ type: "no-overlap" }],
+    },
+    {
+      id: "lounger@1",
+      label: "Lounger",
+      categories: ["seat"],
+      envelope: centred(0.4, 0.5, 0.8),
+      behaviours: [{ type: "no-overlap" }],
+    },
+    {
+      id: "round-table@1",
+      label: "Round table",
+      categories: ["table"],
+      envelope: centred(1.8, 0.7, 1),
+      behaviours: [{ type: "no-overlap" }],
+    },
+    {
       id: "crate@1",
       label: "Crate",
       envelope: centred(0.4, 0.4, 0.4),
@@ -67,17 +94,20 @@ const catalog: Catalog = {
           categories: ["seat"],
           fill: "seat@1",
           transform: { position: [0, 0, 0.8], yaw: Math.PI },
+          slotType: "seats",
         },
         {
           id: "back",
           categories: ["seat"],
           fill: "seat@1",
           transform: { position: [0, 0, -0.8] },
+          slotType: "seats",
         },
         {
           id: "end",
           categories: ["seat"],
           transform: { position: [1.3, 0, 0], yaw: -Math.PI / 2 },
+          slotType: "seats",
         },
       ],
     },
@@ -324,5 +354,160 @@ describe("a group whose anchor is gone", () => {
     const moved = ok(result);
     expect(result.ok && result.step.label).toBe("Move seat-1 out of Nook 1");
     expect(templateGroupOf(moved.editor.model, "seat-1")).toBeUndefined();
+  });
+});
+
+describe("replacing", () => {
+  const model = (s: Session) => s.editor.model;
+  const typeOf = (s: Session, id: string | undefined) =>
+    id ? model(s).entities.get(id)?.components.instanceOf : undefined;
+  const slotted = (s: Session, slot: string) =>
+    model(s).entities.get("nook-1")?.components.slots?.[slot];
+
+  it("replaces every following article of a slot type, where each stood", () => {
+    const s = withNook({ position: [2, 0, 2], yaw: 0.5 });
+    const before = worldTransform(model(s), "seat-1");
+    const result = replaceSlotType(s, "nook-1", "seats", "stool@1");
+    const after = ok(result);
+    expect(result.ok && result.step.label).toBe(
+      "Replace 2 articles in Nook 1 with Stool",
+    );
+    expect(typeOf(after, slotted(after, "front"))).toBe("stool@1");
+    expect(typeOf(after, slotted(after, "back"))).toBe("stool@1");
+    expect(slotted(after, "end")).toBeUndefined();
+    expect(slotTypeArticle(model(after), "nook-1", "seats")).toBe("stool@1");
+    expectAt(after, slotted(after, "front") ?? "", before);
+    expect(undo(after).editor.model).toEqual(s.editor.model);
+  });
+
+  it("replaces one article, turning its slot's flag off", () => {
+    const s = withNook();
+    const result = replaceArticle(s, "seat-1", "stool@1");
+    const after = ok(result);
+    expect(result.ok && result.step.label).toBe("Replace seat-1 with Stool");
+    expect(typeOf(after, slotted(after, "front"))).toBe("stool@1");
+    expect(follows(model(after), "nook-1", "front")).toBe(false);
+    // A later slot type replacement passes it by.
+    const all = ok(replaceSlotType(after, "nook-1", "seats", "seat@1"));
+    expect(typeOf(all, slotted(all, "front"))).toBe("stool@1");
+  });
+
+  it("turns the flag on when one is replaced with its slot type's own article", () => {
+    const s = ok(replaceArticle(withNook(), "seat-1", "stool@1"));
+    const back = ok(replaceArticle(s, slotted(s, "front") ?? "", "seat@1"));
+    expect(follows(model(back), "nook-1", "front")).toBe(true);
+  });
+
+  it("makes a slot follow again, taking its slot type's article", () => {
+    const s = ok(replaceArticle(withNook(), "seat-1", "stool@1"));
+    const result = followSlotType(s, slotted(s, "front") ?? "");
+    const after = ok(result);
+    expect(result.ok && result.step.label).toMatch(
+      /^Make stool-1 follow Nook 1 again$/,
+    );
+    expect(follows(model(after), "nook-1", "front")).toBe(true);
+    expect(typeOf(after, slotted(after, "front"))).toBe("seat@1");
+    expect(codes(followSlotType(after, slotted(after, "front") ?? ""))).toEqual(
+      ["already-follows"],
+    );
+    expect(codes(followSlotType(after, "table-1"))).toEqual([
+      "already-follows",
+    ]);
+  });
+
+  it("refuses the whole step if any new article would overlap", () => {
+    const s = withNook();
+    expect(codes(replaceSlotType(s, "nook-1", "seats", "lounger@1"))).toContain(
+      "parts-overlap",
+    );
+    expect(codes(replaceArticle(s, "seat-1", "lounger@1"))).toContain(
+      "parts-overlap",
+    );
+  });
+
+  it("refuses an article the slot does not allow", () => {
+    const s = withNook();
+    expect(codes(replaceSlotType(s, "nook-1", "seats", "crate@1"))).toEqual([
+      "slot-category",
+    ]);
+    expect(codes(replaceArticle(s, "seat-1", "crate@1"))).toEqual([
+      "slot-category",
+    ]);
+  });
+
+  it("replaces a free article in place", () => {
+    const s = ok(
+      moveMember(withNook(), "seat-1", { position: [5, 0, 5], yaw: 1 }),
+    );
+    const after = ok(replaceArticle(s, "seat-1", "stool@1"));
+    const stool = [...model(after).entities.keys()].find(
+      (id) => typeOf(after, id) === "stool@1",
+    );
+    expectAt(after, stool ?? "", { position: [5, 0, 5], yaw: 1 });
+    expect(templateGroupOf(model(after), stool ?? "")).toBeUndefined();
+  });
+});
+
+describe("the anchor slot", () => {
+  it("takes no extra member, so a second table dropped near stays free", () => {
+    const s = ok(
+      placeArticle(withNook(), "table@1", { position: [0, 0, 2.2] }),
+    );
+    expect(templateGroupOf(s.editor.model, "table-2")).toBeUndefined();
+  });
+
+  it("leaves a group nothing to join by once it is empty", () => {
+    const s = withNook();
+    s.editor.dispatch({ type: "DeleteEntity", entity: "table-1" });
+    // With no table the nook has no anchor to measure from, so nothing joins by distance.
+    const after = ok(placeArticle(s, "table@1", { position: [0, 0, 0] }));
+    expect(templateGroupOf(after.editor.model, "table-2")).toBeUndefined();
+  });
+});
+
+describe("replacing, after review", () => {
+  const model = (s: Session) => s.editor.model;
+  const slotted = (s: Session, slot: string) =>
+    model(s).entities.get("nook-1")?.components.slots?.[slot];
+  const typeOf = (s: Session, id: string | undefined) =>
+    id ? model(s).entities.get(id)?.components.instanceOf : undefined;
+
+  it("replaces the article of a slot alone in its slot type, which keeps following", () => {
+    const after = ok(replaceArticle(withNook(), "table-1", "round-table@1"));
+    expect(typeOf(after, slotted(after, "table"))).toBe("round-table@1");
+    expect(follows(model(after), "nook-1", "table")).toBe(true);
+    expect(slotTypeArticle(model(after), "nook-1", "table")).toBe(
+      "round-table@1",
+    );
+  });
+
+  it("leaves members already of the new type alone", () => {
+    const s = withNook();
+    const before = slotted(s, "front");
+    const result = replaceSlotType(s, "nook-1", "seats", "seat@1");
+    expect(result.ok && result.step.label).toBe(
+      "Replace 0 articles in Nook 1 with Seat",
+    );
+    expect(slotted(ok(result), "front")).toBe(before);
+  });
+
+  it("deletes every old article before placing the new ones", () => {
+    const result = replaceSlotType(withNook(), "nook-1", "seats", "stool@1");
+    const kinds = result.ok ? result.step.commands.map((c) => c.type) : [];
+    const lastDelete = kinds.lastIndexOf("DeleteEntity");
+    expect(lastDelete).toBeGreaterThan(0);
+    expect(kinds.indexOf("CreateEntity")).toBeGreaterThan(lastDelete);
+  });
+
+  it("detaches an article of another type joining a slot, so replacing all passes it by", () => {
+    const s = ok(moveMember(withNook(), "seat-1", { position: [5, 0, 5] }));
+    const joined = ok(
+      placeArticle(s, "stool@1", { position: [0, 0, 0.8], yaw: Math.PI }),
+    );
+    expect(typeOf(joined, slotted(joined, "front"))).toBe("stool@1");
+    expect(follows(model(joined), "nook-1", "front")).toBe(false);
+    expect(slotTypeMembers(model(joined), "nook-1", "seats")).toEqual([
+      slotted(joined, "back"),
+    ]);
   });
 });

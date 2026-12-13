@@ -8,6 +8,9 @@ import {
   categoriesOf,
   distance,
   dragTarget,
+  fits,
+  followSlotType,
+  follows,
   kindsMatingWith,
   move,
   moveMember,
@@ -16,9 +19,16 @@ import {
   placeArticle,
   placement,
   placeTemplate,
+  replaceArticle,
+  replaceSlotType,
   type Session,
+  slotOf,
+  slotTypeMembers,
+  slotTypeOf,
   startSession,
   supportedAttachments,
+  templateGroupOf,
+  templateOf,
 } from "@space-model/authoring";
 import type {
   Catalog,
@@ -487,3 +497,70 @@ export function snapDrag(axis: DragAxis, raw: Vec3): Vec3 {
   const s = axis.step;
   return [Math.round(raw[0] / s) * s + 0, 0, Math.round(raw[2] / s) * s + 0];
 }
+
+/** Where an article stands in a template group: its group, slot, slot type and flag. */
+export interface SlotInfo {
+  readonly group: EntityId;
+  readonly slot: string;
+  readonly slotType: string;
+  /** Whether the slot takes its slot type's replacements. */
+  readonly follows: boolean;
+  /** The articles of the slot type whose flag is on, this one among them if it follows. */
+  readonly members: readonly EntityId[];
+}
+
+/** The slot `entity` fills in a template group, if it fills one. */
+export function slotInfo(model: Model, entity: EntityId): SlotInfo | undefined {
+  const group = templateGroupOf(model, entity);
+  const slot = group ? slotOf(model, group, entity) : undefined;
+  const template = group ? templateOf(model, group) : undefined;
+  if (!group || !slot || !template) return undefined;
+  const slotType = slotTypeOf(template, slot);
+  return {
+    group,
+    slot,
+    slotType,
+    follows: follows(model, group, slot),
+    members: slotTypeMembers(model, group, slotType),
+  };
+}
+
+/**
+ * True if an article of `type` may replace `entity`: any article, for one in no slot;
+ * else one with a category of every slot it would fill (its own, or with `all`, every
+ * slot of its slot type).
+ */
+export function canReplace(
+  model: Model,
+  entity: EntityId,
+  type: TypeRef,
+  all: boolean,
+): boolean {
+  const info = slotInfo(model, entity);
+  const categories = model.types.get(type)?.categories ?? [];
+  if (!info) return categories.length > 0;
+  const template = templateOf(model, info.group);
+  return (template?.slots ?? [])
+    .filter((s) =>
+      all ? (s.slotType ?? s.id) === info.slotType : s.id === info.slot,
+    )
+    .every((s) => fits(categories, s));
+}
+
+/**
+ * Replaces `entity` with an article of `type`, as one step: with `all`, every article
+ * of its slot type whose flag is on; otherwise it alone, turning its flag off.
+ */
+export function replaceWith(
+  session: Session,
+  entity: EntityId,
+  type: TypeRef,
+  all: boolean,
+): ActionResult {
+  const info = all ? slotInfo(session.editor.model, entity) : undefined;
+  return info
+    ? replaceSlotType(session, info.group, info.slotType, type)
+    : replaceArticle(session, entity, type);
+}
+
+export { followSlotType };

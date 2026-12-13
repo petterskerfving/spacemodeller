@@ -249,7 +249,8 @@
           "transform": {
             "position": [-0.45, 0, 0.7285],
             "yaw": 3.141592653589793
-          }
+          },
+          "slotType": "chair"
         },
         {
           "id": "chair-2",
@@ -258,7 +259,8 @@
           "transform": {
             "position": [0.45, 0, 0.7285],
             "yaw": 3.141592653589793
-          }
+          },
+          "slotType": "chair"
         },
         {
           "id": "chair-3",
@@ -267,7 +269,8 @@
           "transform": {
             "position": [-0.45, 0, -0.7285],
             "yaw": 0
-          }
+          },
+          "slotType": "chair"
         },
         {
           "id": "chair-4",
@@ -276,7 +279,8 @@
           "transform": {
             "position": [0.45, 0, -0.7285],
             "yaw": 0
-          }
+          },
+          "slotType": "chair"
         },
         {
           "id": "chair-5",
@@ -285,7 +289,8 @@
           "transform": {
             "position": [-1.1715, 0, 0],
             "yaw": 1.5707963267948966
-          }
+          },
+          "slotType": "chair"
         },
         {
           "id": "chair-6",
@@ -294,7 +299,8 @@
           "transform": {
             "position": [1.1715, 0, 0],
             "yaw": -1.5707963267948966
-          }
+          },
+          "slotType": "chair"
         }
       ]
     },
@@ -319,7 +325,8 @@
           "transform": {
             "position": [0, 0, 1.125],
             "yaw": 3.141592653589793
-          }
+          },
+          "slotType": "chair"
         },
         {
           "id": "chair-2",
@@ -328,7 +335,8 @@
           "transform": {
             "position": [0, 0, -1.125],
             "yaw": 0
-          }
+          },
+          "slotType": "chair"
         },
         {
           "id": "chair-3",
@@ -337,7 +345,8 @@
           "transform": {
             "position": [-1.0044, 0, 0],
             "yaw": 1.5707963267948966
-          }
+          },
+          "slotType": "chair"
         },
         {
           "id": "chair-4",
@@ -346,7 +355,8 @@
           "transform": {
             "position": [1.0044, 0, 0],
             "yaw": -1.5707963267948966
-          }
+          },
+          "slotType": "chair"
         }
       ]
     },
@@ -371,7 +381,8 @@
           "transform": {
             "position": [-0.45, 0, 0.7285],
             "yaw": 3.141592653589793
-          }
+          },
+          "slotType": "chair"
         },
         {
           "id": "chair-2",
@@ -380,7 +391,8 @@
           "transform": {
             "position": [0.45, 0, 0.7285],
             "yaw": 3.141592653589793
-          }
+          },
+          "slotType": "chair"
         },
         {
           "id": "chair-3",
@@ -389,7 +401,8 @@
           "transform": {
             "position": [-0.45, 0, -0.7285],
             "yaw": 0
-          }
+          },
+          "slotType": "chair"
         },
         {
           "id": "chair-4",
@@ -398,7 +411,8 @@
           "transform": {
             "position": [0.45, 0, -0.7285],
             "yaw": 0
-          }
+          },
+          "slotType": "chair"
         },
         {
           "id": "chair-5",
@@ -407,7 +421,8 @@
           "transform": {
             "position": [-1.1717, 0, 0],
             "yaw": 1.5707963267948966
-          }
+          },
+          "slotType": "chair"
         },
         {
           "id": "chair-6",
@@ -416,7 +431,8 @@
           "transform": {
             "position": [1.1717, 0, 0],
             "yaw": -1.5707963267948966
-          }
+          },
+          "slotType": "chair"
         }
       ]
     },
@@ -441,7 +457,8 @@
           "transform": {
             "position": [-0.48, 0, 0.7283],
             "yaw": 3.141592653589793
-          }
+          },
+          "slotType": "bench"
         },
         {
           "id": "bench-2",
@@ -450,7 +467,8 @@
           "transform": {
             "position": [0.48, 0, 0.7283],
             "yaw": 3.141592653589793
-          }
+          },
+          "slotType": "bench"
         },
         {
           "id": "bench-3",
@@ -459,7 +477,8 @@
           "transform": {
             "position": [-0.48, 0, -0.7283],
             "yaw": 0
-          }
+          },
+          "slotType": "bench"
         },
         {
           "id": "bench-4",
@@ -468,7 +487,8 @@
           "transform": {
             "position": [0.48, 0, -0.7283],
             "yaw": 0
-          }
+          },
+          "slotType": "bench"
         }
       ]
     }

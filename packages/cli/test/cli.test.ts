@@ -308,6 +308,25 @@ describe("history lines", () => {
     ).toBe("SetContainer chair -> kitchen");
   });
 
+  it("describes a slot type's article and a slot's follows flag", () => {
+    expect(
+      describeCommand({
+        type: "SetSlotTypeArticle",
+        group: "set",
+        slotType: "chair",
+        article: "chair-modern@1",
+      }),
+    ).toBe("SetSlotTypeArticle set chair = chair-modern@1");
+    expect(
+      describeCommand({
+        type: "SetSlotFollows",
+        group: "set",
+        slot: "chair-2",
+        follows: false,
+      }),
+    ).toBe("SetSlotFollows set chair-2 off");
+  });
+
   it("tells taking a member out of a group from adding it", () => {
     expect(
       describeCommand({ type: "AddToGroup", group: "set", member: "chair" }),

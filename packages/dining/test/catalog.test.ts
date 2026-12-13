@@ -1,6 +1,7 @@
 import {
   moveMember,
   placeTemplate,
+  replaceSlotType,
   startSession,
 } from "@space-model/authoring";
 import { createEditor } from "@space-model/core";
@@ -168,5 +169,48 @@ describe("the dining set template", () => {
       yaw: -Math.PI / 2,
     });
     expect(back.ok && back.step.label).toBe("Move chair-6 to Dining set 1");
+  });
+});
+
+describe("replacing in a dining set", () => {
+  it("replaces all six chairs with modern ones as one step", () => {
+    const placed = placeTemplate(
+      startSession(diningCatalog, [], { actor: "test" }),
+      "dining-set@1",
+      { position: [0, 0, 0] },
+    );
+    if (!placed.ok) throw new Error("not placed");
+    const result = replaceSlotType(
+      placed.session,
+      "dining-set-1",
+      "chair",
+      "chair-modern@1",
+    );
+    expect(result.ok && result.step.label).toBe(
+      "Replace 6 articles in Dining set 1 with Modern chair",
+    );
+    if (!result.ok) return;
+    const model = result.session.editor.model;
+    const slots = model.entities.get("dining-set-1")?.components.slots ?? {};
+    const types = Object.entries(slots).map(
+      ([, id]) => model.entities.get(id)?.components.instanceOf,
+    );
+    expect(types.filter((t) => t === "chair-modern@1")).toHaveLength(6);
+  });
+
+  it("refuses benches in the chair slots", () => {
+    const placed = placeTemplate(
+      startSession(diningCatalog, [], { actor: "test" }),
+      "dining-set@1",
+      { position: [0, 0, 0] },
+    );
+    if (!placed.ok) throw new Error("not placed");
+    const result = replaceSlotType(
+      placed.session,
+      "dining-set-1",
+      "chair",
+      "bench@1",
+    );
+    expect(result.ok).toBe(false);
   });
 });
