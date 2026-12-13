@@ -5,7 +5,6 @@ import {
   type TypeRef,
   type Vec3,
 } from "@space-model/core";
-import { demoShelfCatalog } from "@space-model/storage";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Camera, Vector3 } from "three";
 import { ulid } from "./ids.js";
@@ -24,14 +23,21 @@ import {
   type AttachResult,
   assemblyOf,
   attach,
+  attachableTypes,
   type DragAxis,
+  demoCatalog,
   demoSeed,
+  diningSets,
   dragAxis,
-  nudge,
+  movesOnFloor,
+  moveTarget,
+  placeSetAt,
   redo,
   remove,
   rowPitch,
   type Session,
+  setOnEmptyFloor,
+  shift,
   snapDrag,
   snugSpots,
   startDemoSession,
@@ -92,6 +98,17 @@ function distanceMoved(axis: DragAxis | undefined, total: Vec3): string {
   return `${Math.round(Math.hypot(total[0], total[2]) * 100)} cm`;
 }
 
+/**
+ * What a step's label says beyond moving `label`, such as "out of Dining set 1" for a
+ * chair that left its set, or nothing.
+ */
+function whereTo(stepLabel: string, label: string): string {
+  const prefix = `Move ${label} `;
+  return stepLabel.startsWith(prefix)
+    ? ` ${stepLabel.slice(prefix.length)}`
+    : "";
+}
+
 /** The status after a move: what moved, how far, and what came along. */
 function movedStatus(
   entity: string,
@@ -105,7 +122,7 @@ function movedStatus(
   const commands = result.step.commands.length;
   return {
     tone: "ok",
-    text: `Moved ${label} ${distanceMoved(axis, total)}${followed > 0 ? `, with the ${followed} part${followed === 1 ? "" : "s"} under it` : ""} (${commands} command${commands === 1 ? "" : "s"}).`,
+    text: `Moved ${label} ${distanceMoved(axis, total)}${whereTo(result.step.label, label)}${followed > 0 ? `, with the ${followed} part${followed === 1 ? "" : "s"} under it` : ""} (${commands} command${commands === 1 ? "" : "s"}).`,
   };
 }
 
@@ -160,7 +177,7 @@ export function App() {
   useEffect(() => {
     if (!remote) return;
     let current = true;
-    open(remote, demoShelfCatalog, demoSeed).then(
+    open(remote, demoCatalog, demoSeed).then(
       (editor) => {
         if (current)
           setOpened(
@@ -221,6 +238,10 @@ function Builder({
     text: "Pick a part on the left. The places it fits light up.",
   });
   const [highlight, setHighlight] = useState<string | undefined>();
+  // A dining set picked in the palette to place on the floor, and where the pointer is on
+  // the floor. Only while no palette part is picked.
+  const [placing, setPlacing] = useState<string | undefined>();
+  const [floorAt, setFloorAt] = useState<Vec3 | undefined>();
   // A part or assembly chosen in the scene, to move or delete. Only while no palette part
   // is picked.
   const [chosen, setChosen] = useState<string | undefined>();
@@ -251,6 +272,11 @@ function Builder({
     setDragState(next);
   }, []);
   const types = session.catalog.types;
+  const attachable = useMemo(
+    () => types.filter((t) => attachableTypes.includes(t.id)),
+    [types],
+  );
+  const sets = useMemo(() => diningSets(model), [model]);
   const colourOf = useCallback(
     (type: TypeRef) =>
       COLOURS[types.findIndex((t) => t.id === type) % COLOURS.length] ??
@@ -339,8 +365,8 @@ function Builder({
     [model, chosen],
   );
   const spotsByType = useMemo(
-    () => new Map(types.map((t) => [t.id, spots(model, t.id)] as const)),
-    [model, types],
+    () => new Map(attachable.map((t) => [t.id, spots(model, t.id)] as const)),
+    [model, attachable],
   );
   const shown = selected ? (spotsByType.get(selected) ?? []) : [];
   // Spots where the part would also complete something, found by asking the core.
@@ -348,7 +374,8 @@ function Builder({
     () => (selected ? snugSpots(session, selected, shown) : new Set<string>()),
     [session, selected, shown],
   );
-  const bom = useMemo(() => billOfMaterials(model, { root: UNIT }), [model]);
+  // Everything in the model, the bookcase and the furniture.
+  const bom = useMemo(() => billOfMaterials(model), [model]);
   // The actions in the log, one line each, and what undo and redo would act on.
   const actions = useMemo(() => {
     const out: { action: number; label: string; actor: string }[] = [];
@@ -360,6 +387,12 @@ function Builder({
   }, [session]);
   const history = session.editor.history;
   const gaps = useMemo(() => incomplete(model, { root: UNIT }), [model]);
+  // Placing a dining set: what the core makes of putting it where the pointer is.
+  const placement: ActionResult | undefined = useMemo(
+    () =>
+      placing && floorAt ? placeSetAt(session, placing, floorAt) : undefined,
+    [session, placing, floorAt],
+  );
 
   // Hovering a spot asks the core what attaching there would do. Nothing is committed.
   const preview: AttachResult | undefined = useMemo(
@@ -384,11 +417,21 @@ function Builder({
         drag.offset,
       );
     }
+    if (placement) {
+      // The set where it would go, red if the core refuses it there.
+      if (placement.ok) {
+        const created = new Set(placement.step.created);
+        return parts(placement.session.editor.model).filter((p) =>
+          created.has(p.id),
+        );
+      }
+      return placing && floorAt ? setOnEmptyFloor(placing, floorAt) : [];
+    }
     if (!preview?.ok) return [];
     // The part and the supporting parts it brings.
     const created = new Set(preview.step.created);
     return parts(preview.session.editor.model).filter((p) => created.has(p.id));
-  }, [preview, drag, drawn, faded]);
+  }, [preview, drag, drawn, faded, placement, placing, floorAt]);
 
   // While a spot is hovered, the status says what the core would make of it.
   const hoverStatus: Status | undefined =
@@ -409,13 +452,41 @@ function Builder({
       : drag.result.ok
         ? {
             tone: "info",
-            text: `Drop to move ${model.entities.get(drag.entity)?.components.label ?? drag.entity} ${distanceMoved(drag.axis, drag.offset)}. Esc cancels.`,
+            text: `Drop to move ${nameOf(drag.entity)} ${distanceMoved(drag.axis, drag.offset)}${whereTo(drag.result.step.label, nameOf(drag.entity))}. Esc cancels.`,
           }
         : {
             tone: "error",
             text: `Won't move here: ${drag.result.violations[0]?.message ?? ""}`,
           };
-  const shownStatus = dragStatus ?? hoverStatus ?? status;
+  const placeStatus: Status | undefined =
+    placing && placement
+      ? placement.ok
+        ? { tone: "info", text: "Click to place the dining set here." }
+        : refusal("Won't fit here", placement.violations)
+      : undefined;
+  const shownStatus = dragStatus ?? placeStatus ?? hoverStatus ?? status;
+
+  const placeSet = useCallback(
+    (point: Vec3) => {
+      if (!placing) return;
+      const set = placing;
+      void act(
+        (s) => placeSetAt(s, set, point),
+        undefined,
+        "Won't fit here",
+        (result, redone) => {
+          setPlacing(undefined);
+          setFloorAt(undefined);
+          setHighlight(undefined);
+          setStatus({
+            tone: "ok",
+            text: `${result.step.label}, with ${result.step.created.length - 2} chairs (${result.step.commands.length} commands). Double-click it to select the set; drag a chair to move it.${redone ? REDONE : ""}`,
+          });
+        },
+      );
+    },
+    [placing, act],
+  );
 
   const pick = useCallback(
     (spot: Spot) => {
@@ -516,6 +587,20 @@ function Builder({
         });
         return;
       }
+      if (movesOnFloor(model, entity)) {
+        setStatus({
+          tone: "info",
+          text: `Selected ${e?.components.label ?? entity}. Drag it along the floor, or use the arrow keys; dropped more than 1 m from its table it stands on its own, and near a table it joins that set. Double-click selects its set; Esc lets go.`,
+        });
+        return;
+      }
+      if (moveTarget(model, entity) !== entity) {
+        setStatus({
+          tone: "info",
+          text: `Selected ${e?.components.label ?? entity}. Dragging it, or the arrow keys, move its whole set. Esc lets go.`,
+        });
+        return;
+      }
       const pitch = rowPitch(model, entity);
       const moves =
         pitch === undefined
@@ -566,9 +651,10 @@ function Builder({
       if (!chosen) return;
       const current = latest.current;
       const model = current.editor.model;
-      const e = model.entities.get(chosen);
+      // A table moves its set.
+      const target = moveTarget(model, chosen);
       let by: Vec3;
-      if (e?.components.members !== undefined) {
+      if (movesOnFloor(model, target)) {
         const step = fine ? FINE_STEP : FLOOR_STEP;
         const d = floorDirection(camera.current, key);
         by = [d[0] * step, 0, d[2] * step];
@@ -590,12 +676,12 @@ function Builder({
         }
         by = [0, key === "ArrowUp" ? pitch : -pitch, 0];
       }
-      const axis = dragAxis(model, chosen);
-      const entity = chosen;
+      const axis = dragAxis(model, target);
+      const entity = target;
       if (remote) {
         // Shared: each press is an action of its own, sent from the newest state.
         void act(
-          (s) => nudge(s, entity, by),
+          (s) => shift(s, entity, by),
           undefined,
           "Won't move",
           (result, redone) => {
@@ -611,7 +697,7 @@ function Builder({
       // Locally, a held key keeps adding to one move from where the hold began; a new
       // press starts a new step.
       const held =
-        repeat && hold.current?.entity === chosen ? hold.current : undefined;
+        repeat && hold.current?.entity === entity ? hold.current : undefined;
       const base = held?.base ?? current;
       const before = held?.total ?? [0, 0, 0];
       const total: Vec3 = [
@@ -619,36 +705,44 @@ function Builder({
         before[1] + by[1],
         before[2] + by[2],
       ];
-      const result = nudge(base, chosen, total);
+      const result = shift(base, entity, total);
       if (!result.ok) {
         setStatus(refusal("Won't move", result.violations));
         return;
       }
-      hold.current = { entity: chosen, base, total };
+      hold.current = { entity, base, total };
       commit(result.session);
       setHighlight(undefined);
-      setStatus(movedStatus(chosen, axis, total, result));
+      setStatus(movedStatus(entity, axis, total, result));
     },
     [chosen, commit, remote, act, nameOf],
   );
 
   // Dragging the chosen part or assembly: each new snapped offset is tried through the
   // authoring move from where the drag began; the drop commits the last one.
+  // What a drag on the chosen part moves: itself, or the set of a table.
+  const chosenTarget = useMemo(
+    () =>
+      chosen && !selected && !placing && model.entities.has(chosen)
+        ? moveTarget(model, chosen)
+        : undefined,
+    [model, chosen, selected, placing],
+  );
   const chosenAxis = useMemo(
-    () => (chosen && !selected ? dragAxis(model, chosen) : undefined),
-    [model, chosen, selected],
+    () => (chosenTarget ? dragAxis(model, chosenTarget) : undefined),
+    [model, chosenTarget],
   );
   const dragStart = useCallback(() => {
-    if (!chosen || !chosenAxis) return;
+    if (!chosenTarget || !chosenAxis) return;
     hold.current = undefined;
     setDrag({
-      entity: chosen,
+      entity: chosenTarget,
       axis: chosenAxis,
       base: latest.current,
       offset: [0, 0, 0],
       result: undefined,
     });
-  }, [chosen, chosenAxis, setDrag]);
+  }, [chosenTarget, chosenAxis, setDrag]);
   const dragMove = useCallback(
     (raw: Vec3) => {
       const d = dragRef.current;
@@ -657,7 +751,7 @@ function Builder({
       if (offset.every((v, i) => v === d.offset[i])) return;
       const result = isZero(offset)
         ? undefined
-        : nudge(d.base, d.entity, offset);
+        : shift(d.base, d.entity, offset);
       setDrag({ ...d, offset, result });
     },
     [setDrag],
@@ -677,7 +771,7 @@ function Builder({
     // Locally the session changed under the drag only by its own previews, so the base
     // is still the latest one committed. Shared, the move is sent from the newest state.
     void act(
-      (s) => nudge(s, d.entity, d.offset),
+      (s) => shift(s, d.entity, d.offset),
       remote ? undefined : d.result,
       "Not moved",
       (result, redone) => {
@@ -745,7 +839,7 @@ function Builder({
         e.preventDefault();
         if (e.shiftKey) redoLast();
         else undoLast();
-      } else if (e.key.startsWith("Arrow") && chosen && !selected) {
+      } else if (e.key.startsWith("Arrow") && chosen && !selected && !placing) {
         e.preventDefault();
         moveChosen(e.key, e.shiftKey, e.repeat);
       } else if (e.key === "Backspace" || e.key === "Delete") {
@@ -755,6 +849,8 @@ function Builder({
         setDrag(undefined);
         setStatus({ tone: "info", text: "Drag cancelled; nothing moved." });
       } else if (e.key === "Escape") {
+        setPlacing(undefined);
+        setFloorAt(undefined);
         setSelected(undefined);
         setHovered(undefined);
         setChosen(undefined);
@@ -763,7 +859,16 @@ function Builder({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undoLast, redoLast, deleteChosen, moveChosen, chosen, selected, setDrag]);
+  }, [
+    undoLast,
+    redoLast,
+    deleteChosen,
+    moveChosen,
+    chosen,
+    selected,
+    placing,
+    setDrag,
+  ]);
 
   return (
     <div className="app">
@@ -783,7 +888,7 @@ function Builder({
         )}
         <h2>Parts</h2>
         <ul>
-          {types.map((t) => {
+          {attachable.map((t) => {
             const count = spotsByType.get(t.id)?.length ?? 0;
             return (
               <li key={t.id}>
@@ -793,6 +898,8 @@ function Builder({
                   onClick={() => {
                     const picking = t.id !== selected;
                     setSelected(picking ? t.id : undefined);
+                    setPlacing(undefined);
+                    setFloorAt(undefined);
                     setHovered(undefined);
                     setChosen(undefined);
                     setStatus({
@@ -820,6 +927,42 @@ function Builder({
             );
           })}
         </ul>
+        {sets.length > 0 && (
+          <>
+            <h2>Furniture</h2>
+            <ul>
+              {sets.map((set) => (
+                <li key={set.id}>
+                  <button
+                    type="button"
+                    className={set.id === placing ? "part selected" : "part"}
+                    onClick={() => {
+                      const picking = set.id !== placing;
+                      setPlacing(picking ? set.id : undefined);
+                      setFloorAt(undefined);
+                      setSelected(undefined);
+                      setHovered(undefined);
+                      setChosen(undefined);
+                      setStatus({
+                        tone: "info",
+                        text: picking
+                          ? `${set.label}: point at the floor to see where it goes, click to place it. Esc puts it down.`
+                          : "Put down.",
+                      });
+                    }}
+                  >
+                    <span
+                      className="swatch"
+                      style={{ background: colourOf("table@1") }}
+                    />
+                    <span className="name">{set.label}</span>
+                    <span className="muted small">on the floor</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
         <p className="muted small">
           Orange spots also complete something already there. With no part
           picked, click a part in the scene: drag it or press ↑/↓ to move a
@@ -841,12 +984,15 @@ function Builder({
           onHover={setHovered}
           onPick={pick}
           selected={outlined}
-          onSelect={selected ? undefined : clickPart}
-          onSelectAssembly={selected ? undefined : chooseAssembly}
+          onSelect={selected || placing ? undefined : clickPart}
+          onSelectAssembly={selected || placing ? undefined : chooseAssembly}
           camera={camera}
           drag={dragProps}
           faded={faded}
-          ghostsRejected={drag?.result?.ok === false}
+          ghostsRejected={drag?.result?.ok === false || placement?.ok === false}
+          floor={
+            placing ? { onHover: setFloorAt, onPick: placeSet } : undefined
+          }
         />
         <div className={`status ${shownStatus.tone}`}>{shownStatus.text}</div>
       </main>

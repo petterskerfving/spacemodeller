@@ -16,6 +16,7 @@
     "@space-model/authoring": "workspace:*",
     "@space-model/client": "workspace:*",
     "@space-model/core": "workspace:*",
+    "@space-model/dining": "workspace:*",
     "@space-model/storage": "workspace:*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

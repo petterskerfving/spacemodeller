@@ -58,11 +58,19 @@ function normaliseYaw(yaw: number): number {
 const typeOf = (model: Model, id: EntityId) =>
   model.entities.get(id)?.components.instanceOf;
 
-function isTable(data: DiningData, type: TypeRef | undefined): boolean {
+/** True for a table type of a dining set. */
+export function isTable(
+  type: TypeRef | undefined,
+  data: DiningData = diningData,
+): boolean {
   return type !== undefined && data.chairSpots.has(type);
 }
 
-function isChair(data: DiningData, type: TypeRef | undefined): boolean {
+/** True for the chair type of a dining set. */
+export function isChair(
+  type: TypeRef | undefined,
+  data: DiningData = diningData,
+): boolean {
   return type !== undefined && data.sets.some((s) => s.chair === type);
 }
 
@@ -88,7 +96,7 @@ export function tableOf(
 ): EntityId | undefined {
   return model.entities
     .get(set)
-    ?.components.members?.find((m) => isTable(data, typeOf(model, m)));
+    ?.components.members?.find((m) => isTable(typeOf(model, m), data));
 }
 
 /**
@@ -119,7 +127,7 @@ export function dragTarget(
   entity: EntityId,
   data: DiningData = diningData,
 ): EntityId {
-  if (!isTable(data, typeOf(model, entity))) return entity;
+  if (!isTable(typeOf(model, entity), data)) return entity;
   return setOf(model, entity, data) ?? entity;
 }
 
@@ -194,7 +202,7 @@ export function setForChairAt(
     return own;
   let best: { set: EntityId; d: number } | undefined;
   for (const [id, entity] of model.entities) {
-    if (!isTable(data, entity.components.instanceOf)) continue;
+    if (!isTable(entity.components.instanceOf, data)) continue;
     const set = setOf(model, id, data);
     if (!set || set === own) continue;
     const d = footprintDistance(model, id, point);
@@ -220,7 +228,7 @@ export function moveChair(
   const model = session.editor.model;
   if (!model.entities.has(chair))
     return refuse("unknown-entity", `Entity ${chair} does not exist`, chair);
-  if (!isChair(data, typeOf(model, chair)))
+  if (!isChair(typeOf(model, chair), data))
     return refuse("not-a-chair", `${chair} is not a chair`, chair);
   const name = (id: EntityId) => model.entities.get(id)?.components.label ?? id;
   const from = setOf(model, chair, data);

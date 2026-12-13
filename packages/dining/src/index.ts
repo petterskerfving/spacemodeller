@@ -137,6 +137,8 @@ export function assetFor(type: TypeRef, purpose: string): string | undefined {
 export {
   dragTarget,
   footprintDistance,
+  isChair,
+  isTable,
   LEAVE_DISTANCE,
   moveChair,
   placeDiningSet,
