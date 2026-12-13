@@ -6,6 +6,7 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   type ActionResult,
+  deleteSlotType,
   dragTarget,
   followSlotType,
   follows,
@@ -13,6 +14,7 @@ import {
   moveMember,
   placeArticle,
   placeTemplate,
+  pushSlotType,
   replaceArticle,
   replaceSlotType,
   type Session,
@@ -22,6 +24,7 @@ import {
   startSession,
   templateGroupOf,
   turn,
+  turnSlotType,
   undo,
 } from "../src/index.js";
 
@@ -559,5 +562,86 @@ describe("turn", () => {
     );
     expect(codes(turn(s, crate ?? "", Math.PI / 2))).toEqual(["not-turnable"]);
     expect(codes(turn(s, "ghost", 1))).toEqual(["unknown-entity"]);
+  });
+});
+
+describe("moving a whole slot type", () => {
+  it("pulls each article back along its own facing, as one step, keeping them in the group", () => {
+    const result = pushSlotType(
+      withNook({ position: [2, 0, 0] }),
+      "nook-1",
+      "seats",
+      -1,
+    );
+    const s = ok(result);
+    expect(result.ok && result.step).toMatchObject({
+      label: "Pull back Seat ×2 in Nook 1",
+      entity: "nook-1",
+    });
+    // The front seat faces -z, so pulling it back moves it to +z; the back one the other way.
+    expectAt(s, "seat-1", { position: [2, 0, 1.8], yaw: Math.PI });
+    expectAt(s, "seat-2", { position: [2, 0, -1.8], yaw: 0 });
+    // Beyond the join distance, still in the group and their slots.
+    expect(slotOf(s.editor.model, "nook-1", "seat-1")).toBe("front");
+    expect(slotOf(s.editor.model, "nook-1", "seat-2")).toBe("back");
+    expectAt(undo(s), "seat-2", { position: [2, 0, -0.8], yaw: 0 });
+  });
+
+  it("pushes them in, follows the group's own turn, and refuses an overlap", () => {
+    let s = ok(turn(withNook(), "nook-1", Math.PI / 2));
+    s = ok(pushSlotType(s, "nook-1", "seats", 0.05));
+    // The front seat, at +0.8 x facing -x after the turn, moves in to +0.75 x.
+    expectAt(s, "seat-1", { position: [0.75, 0, 0], yaw: -Math.PI / 2 });
+    expect(codes(pushSlotType(s, "nook-1", "seats", 0.1))).toContain(
+      "parts-overlap",
+    );
+  });
+
+  it("moves only the articles following the slot type", () => {
+    let s = ok(replaceArticle(withNook(), "seat-1", "stool@1"));
+    const stool = slotTypeMembers(s.editor.model, "nook-1", "seats");
+    expect(stool).toEqual(["seat-2"]);
+    const front = [...s.editor.model.entities.keys()].find((id) =>
+      id.startsWith("stool"),
+    );
+    s = ok(pushSlotType(s, "nook-1", "seats", -0.5));
+    expectAt(s, "seat-2", { position: [0, 0, -1.3], yaw: 0 });
+    expectAt(s, front ?? "", { position: [0, 0, 0.8], yaw: Math.PI });
+  });
+
+  it("turns each where it stands, as one step", () => {
+    const result = turnSlotType(withNook(), "nook-1", "seats", Math.PI / 12);
+    const s = ok(result);
+    expect(result.ok && result.step.label).toBe("Turn Seat ×2 in Nook 1");
+    expectAt(s, "seat-1", {
+      position: [0, 0, 0.8],
+      yaw: -Math.PI + Math.PI / 12,
+    });
+    expectAt(s, "seat-2", { position: [0, 0, -0.8], yaw: Math.PI / 12 });
+  });
+
+  it("deletes them all, leaving their slots empty and the group standing", () => {
+    const result = deleteSlotType(withNook(), "nook-1", "seats");
+    const s = ok(result);
+    expect(result.ok && result.step.label).toBe("Delete Seat ×2 in Nook 1");
+    const model = s.editor.model;
+    expect(model.entities.has("seat-1")).toBe(false);
+    expect(model.entities.has("seat-2")).toBe(false);
+    expect(model.entities.has("table-1")).toBe(true);
+    expect(group(s, "nook-1")?.slots).toEqual({ table: "table-1" });
+    expect(undo(s).editor.model.entities.has("seat-1")).toBe(true);
+  });
+
+  it("refuses an empty slot type, a group not from a template and an unknown group", () => {
+    const s = ok(deleteSlotType(withNook(), "nook-1", "seats"));
+    expect(codes(pushSlotType(s, "nook-1", "seats", 0.1))).toEqual([
+      "empty-slot-type",
+    ]);
+    expect(codes(turnSlotType(s, "table-1", "seats", 1))).toEqual([
+      "not-a-template-group",
+    ]);
+    expect(codes(deleteSlotType(s, "nope", "seats"))).toEqual([
+      "unknown-entity",
+    ]);
   });
 });

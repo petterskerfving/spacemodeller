@@ -66,7 +66,8 @@ interface Props {
   drag:
     | {
         along: "vertical" | "floor";
-        onStart: () => void;
+        /** The drag began, with `part` the part pressed. */
+        onStart: (part: string) => void;
         onMove: (offset: Vec3) => void;
         onDrop: () => void;
       }
@@ -87,8 +88,12 @@ interface Props {
     | undefined;
 }
 
-/** Begins a drag from a world point and the pointer's screen position. */
-type StartDrag = (from: Vector3, screen: [number, number]) => void;
+/** Begins a drag of the part pressed from a world point and the pointer's screen position. */
+type StartDrag = (
+  from: Vector3,
+  screen: [number, number],
+  part: string,
+) => void;
 
 /**
  * Drags the selection: takes the pointer from the orbit controls while a drag lasts,
@@ -111,7 +116,7 @@ function DragController({
   const latest = useRef(drag);
   latest.current = drag;
   useEffect(() => {
-    start.current = (from, [x0, y0]) => {
+    start.current = (from, [x0, y0], part) => {
       const along = latest.current?.along;
       if (along === undefined) return;
       const plane = new Plane();
@@ -134,7 +139,7 @@ function DragController({
           if (Math.hypot(e.clientX - x0, e.clientY - y0) <= CLICK_SLOP) return;
           moving = true;
           document.body.style.cursor = "grabbing";
-          latest.current?.onStart();
+          latest.current?.onStart(part);
         }
         const rect = canvas.getBoundingClientRect();
         ndc.set(
@@ -325,7 +330,7 @@ function Part({
               onPointerDown: (e: ThreeEvent<PointerEvent>) => {
                 if (e.button !== 0) return;
                 e.stopPropagation();
-                onPress(e.point.clone(), [e.clientX, e.clientY]);
+                onPress(e.point.clone(), [e.clientX, e.clientY], part.id);
               },
               onPointerOver: () => {
                 if (document.body.style.cursor === "")
@@ -538,7 +543,8 @@ export function Viewport(props: Props) {
   // Where the last press was, so a drag that orbits is not taken for a click on nothing.
   const pressed = useRef<[number, number]>([0, 0]);
   const startDrag = useRef<StartDrag | undefined>(undefined);
-  const press: StartDrag = (from, screen) => startDrag.current?.(from, screen);
+  const press: StartDrag = (from, screen, part) =>
+    startDrag.current?.(from, screen, part);
   // The floor grid fades out at this distance, further when the camera frames from afar.
   const [fade, setFade] = useState(4);
   return (

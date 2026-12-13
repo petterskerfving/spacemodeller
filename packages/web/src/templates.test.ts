@@ -5,23 +5,28 @@ import {
   type ActionResult,
   canReplace,
   DRAG_FLOOR_STEP,
+  deleteSlotType,
   demoCatalog,
   demoSeed,
   dragAxis,
+  facingOf,
   furnitureIn,
   isAttachable,
   movesOnFloor,
   moveTarget,
   onEmptyFloor,
   placeOnFloorAt,
+  pushSlotType,
   replaceWith,
   rotate,
   type Session,
   shift,
   slotInfo,
+  snapAlong,
   startDemoSession,
   TURN_STEP,
   TURN_STEP_LARGE,
+  turnSlotType,
 } from "./session.js";
 
 function ok(result: ActionResult): Session {
@@ -304,5 +309,51 @@ describe("turning", () => {
       (e) => e.components.label === "Dining set 1",
     );
     expect(set?.components.transform?.yaw).toBeCloseTo(Math.PI / 2);
+  });
+});
+
+describe("moving all the chairs of a set", () => {
+  it("knows which way each chair faces: towards the table", () => {
+    const { session, table, chair: one } = withSet();
+    const model = session.editor.model;
+    const at = placement(model, table);
+    const chairs = slotInfo(model, one)?.members ?? [];
+    expect(chairs).toHaveLength(6);
+    for (const chair of chairs) {
+      const facing = facingOf(model, chair);
+      const from = placement(model, chair);
+      if (!facing || !from || !at) throw new Error("not placed");
+      // Facing the table: a step along the facing comes closer to it.
+      const before = Math.hypot(
+        from.position[0] - at.position[0],
+        from.position[2] - at.position[2],
+      );
+      const after = Math.hypot(
+        from.position[0] + facing[0] * 0.01 - at.position[0],
+        from.position[2] + facing[2] * 0.01 - at.position[2],
+      );
+      expect(after).toBeLessThan(before);
+    }
+  });
+
+  it("measures a drag along the pressed chair's facing, in whole drag steps", () => {
+    expect(snapAlong([0.3, 0, -0.123], [0, 0, -1])).toBeCloseTo(0.12, 9);
+    expect(snapAlong([0.3, 0, -0.123], [1, 0, 0])).toBeCloseTo(0.3, 9);
+    expect(snapAlong([0.004, 0, 0], [1, 0, 0])).toBe(0);
+    expect(Object.is(snapAlong([-0.004, 0, 0], [1, 0, 0]), -0)).toBe(false);
+    expect(DRAG_FLOOR_STEP).toBe(0.01);
+  });
+
+  it("pulls back, turns and deletes all the chairs, each one step", () => {
+    const { session, set, table, chair } = withSet();
+    let s = ok(pushSlotType(session, set, "chair", -0.3));
+    expect(s.steps.at(-1)?.label).toBe("Pull back Chair ×6 in Dining set 1");
+    // Still all six in the set, now further out.
+    expect(slotInfo(s.editor.model, chair)?.members).toHaveLength(6);
+    s = ok(turnSlotType(s, set, "chair", TURN_STEP));
+    expect(s.steps.at(-1)?.label).toBe("Turn Chair ×6 in Dining set 1");
+    s = ok(deleteSlotType(s, set, "chair"));
+    expect(s.editor.model.entities.has(chair)).toBe(false);
+    expect(s.editor.model.entities.has(table)).toBe(true);
   });
 });
