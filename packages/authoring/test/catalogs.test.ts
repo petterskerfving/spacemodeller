@@ -45,6 +45,19 @@ describe("adding catalogs to a model that exists", () => {
     expect(addCatalogs(result.session, [base, extra]).ok).toBe(false);
   });
 
+  it("adds a type two catalogs both offer once, from the first", () => {
+    const s = startSession(base, [], { actor: "test" });
+    const also: Catalog = {
+      name: "also",
+      connectorKinds: {},
+      types: [{ id: "seat@1", categories: ["seat"] }, { id: "stool@1" }],
+    };
+    const result = addCatalogs(s, [extra, also]);
+    expect(result.ok && result.step.label).toBe("Add catalogs extra and also");
+    if (!result.ok) return;
+    expect(result.session.editor.model.types.has("stool@1")).toBe(true);
+  });
+
   it("names every catalog it adds", () => {
     const s = startSession(
       { name: "none", connectorKinds: {}, types: [] },

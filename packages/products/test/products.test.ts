@@ -105,4 +105,23 @@ describe("the SDK", () => {
     );
     expect(merged.templates?.map((t) => t.id)).toContain("lounge@1");
   });
+
+  it("refuses to merge a connector kind two catalogs define differently", () => {
+    const a = {
+      name: "a",
+      connectorKinds: { hole: { matesWith: ["pin"] } },
+      types: [],
+    };
+    const b = {
+      name: "b",
+      connectorKinds: { hole: { matesWith: ["peg"] } },
+      types: [],
+    };
+    expect(() => mergeCatalogs("ab", [a, b])).toThrow(
+      /hole is already defined differently/,
+    );
+    expect(mergeCatalogs("aa", [a, a]).connectorKinds).toEqual(
+      a.connectorKinds,
+    );
+  });
 });

@@ -1,4 +1,3 @@
-import { addCatalogs, missingFrom } from "@space-model/authoring";
 import {
   billOfMaterials,
   type Gap,
@@ -9,13 +8,12 @@ import {
 import { createProducts } from "@space-model/products";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Camera, Vector3 } from "three";
-import { setAssetCatalogs } from "./assets.js";
 import { ulid } from "./ids.js";
+import { type Opened, openWith } from "./opening.js";
 import {
   catchUp,
   type Intent,
   listen,
-  open,
   perform,
   type Remote,
   travel,
@@ -28,8 +26,6 @@ import {
   attach,
   canReplace,
   type DragAxis,
-  demoCatalog,
-  demoSeed,
   dragAxis,
   followSlotType,
   furnitureIn,
@@ -44,12 +40,10 @@ import {
   replaceWith,
   rowPitch,
   type Session,
-  setDemoCatalogs,
   shift,
   slotInfo,
   snapDrag,
   snugSpots,
-  startDemoSession,
   subtree,
   UNIT,
   undo,
@@ -228,37 +222,9 @@ const products = createProducts({
   url: new URL("products/", window.location.href).href,
 });
 
-interface Opened {
-  session: Session;
-  /** What opening did besides, such as adding catalogs the model lacked. */
-  notice?: string;
-}
-
-/**
- * Loads the catalogs on offer, then opens the local demo or the shared model; a shared
- * model made before a catalog was offered gets what it lacks, as one step.
- */
+/** Loads the catalogs on offer, then opens the local demo or the shared model. */
 async function openPage(remote: Remote | undefined): Promise<Opened> {
-  const loaded = await products.catalogs();
-  const catalogs = loaded.map((l) => l.catalog);
-  setDemoCatalogs(catalogs);
-  setAssetCatalogs(loaded);
-  if (!remote) return { session: startDemoSession() };
-  const editor = await open(remote, demoCatalog(), demoSeed);
-  const session = startDemoSession({
-    actor: remote.actor,
-    editor,
-    newId: () => ulid(),
-  });
-  if (!catalogs.some((c) => missingFrom(editor.model, c))) return { session };
-  const performed = await perform(
-    remote,
-    () => session,
-    (s) => addCatalogs(s, catalogs),
-  );
-  return performed.ok
-    ? { session: performed.session, notice: `${performed.result.step.label}.` }
-    : { session: performed.session };
+  return openWith(await products.catalogs(), remote);
 }
 
 /** A status line for something the core or the server refused. */
@@ -279,8 +245,8 @@ function Builder({
   notice,
 }: {
   initial: Session;
-  /** Shown first instead of the usual hint, such as catalogs added on opening. */
-  notice?: string;
+  /** Shown first with the usual hint, such as catalogs added on opening. */
+  notice?: Opened["notice"];
   /** The shared model, or undefined for the local demo. */
   remote: Remote | undefined;
 }) {
@@ -288,9 +254,9 @@ function Builder({
   const [selected, setSelected] = useState<TypeRef | undefined>();
   const [hovered, setHovered] = useState<Spot | undefined>();
   const [status, setStatus] = useState<Status>({
-    tone: "info",
+    tone: notice?.tone ?? "info",
     text: notice
-      ? `${notice} Pick a part on the left. The places it fits light up.`
+      ? `${notice.text} Pick a part on the left. The places it fits light up.`
       : "Pick a part on the left. The places it fits light up.",
   });
   const [highlight, setHighlight] = useState<string | undefined>();

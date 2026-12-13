@@ -130,9 +130,24 @@ export function mergeCatalogs(
   name: string,
   catalogs: readonly Catalog[],
 ): Catalog {
+  const connectorKinds: Record<string, Catalog["connectorKinds"][string]> = {};
+  for (const catalog of catalogs) {
+    for (const [kind, definition] of Object.entries(catalog.connectorKinds)) {
+      const existing = connectorKinds[kind];
+      if (
+        existing !== undefined &&
+        JSON.stringify(existing) !== JSON.stringify(definition)
+      ) {
+        throw new Error(
+          `${catalog.name}: connector kind ${kind} is already defined differently`,
+        );
+      }
+      connectorKinds[kind] = definition;
+    }
+  }
   return {
     name,
-    connectorKinds: Object.assign({}, ...catalogs.map((c) => c.connectorKinds)),
+    connectorKinds,
     types: catalogs.flatMap((c) => c.types),
     templates: catalogs.flatMap((c) => c.templates ?? []),
   };

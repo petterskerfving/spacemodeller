@@ -1,0 +1,97 @@
+// Opening a shared model with the catalogs on offer, with the real server app in-process
+// (see remote.test.ts): a model made before a catalog was offered gets what it lacks.
+
+import { createProducts, type LoadedCatalog } from "@space-model/products";
+import { publish } from "@space-model/products/publish";
+import { createApp, createHub, memoryStore } from "@space-model/server";
+import { demoShelfCatalog } from "@space-model/storage";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { openWith } from "./opening.js";
+import { open } from "./remote.js";
+import { demoSeed } from "./session.js";
+
+let loaded: readonly LoadedCatalog[];
+beforeAll(async () => {
+  loaded = await createProducts({ files: publish() }).catalogs();
+});
+
+beforeEach(() => {
+  const app = createApp(createHub(memoryStore()));
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    app.request(url, init),
+  );
+});
+afterEach(() => vi.unstubAllGlobals());
+
+let counter = 0;
+const newId = () => `id-${++counter}`;
+const remote = (actor: string) => ({ model: "old", actor, application: "web" });
+const labels = (o: Awaited<ReturnType<typeof openWith>>) => [
+  ...new Set(o.session.editor.log.map((e) => e.label)),
+];
+
+describe("opening a shared model", () => {
+  it("adds the catalogs a model made with fewer lacks, as one step, once", async () => {
+    // As a page before the products domain made it: the shelf catalog only.
+    await open(remote("old-web"), demoShelfCatalog, demoSeed);
+    const first = await openWith(loaded, remote("web-a"), newId);
+    expect(first.notice).toEqual({
+      tone: "ok",
+      text: "Add catalogs dining and living.",
+    });
+    expect(first.session.editor.model.types.has("chair@1")).toBe(true);
+    const again = await openWith(loaded, remote("web-b"), newId);
+    expect(again.notice).toBeUndefined();
+    expect(labels(again)).toEqual([
+      "Set the scene",
+      "Add catalogs dining and living",
+    ]);
+  });
+
+  it("adds nothing to a model made with every catalog on offer", async () => {
+    const made = await openWith(loaded, remote("web-a"), newId);
+    expect(made.notice).toBeUndefined();
+    expect(labels(made)).toEqual(["Set the scene"]);
+  });
+
+  it("says so when adding the catalogs is refused", async () => {
+    await open(remote("old-web"), demoShelfCatalog, demoSeed);
+    // A catalog on offer that the core refuses: its template fills a slot with a type
+    // no catalog has.
+    const [shelf] = loaded;
+    if (!shelf) throw new Error("no catalogs");
+    const broken: LoadedCatalog = {
+      catalog: {
+        name: "broken",
+        connectorKinds: {},
+        types: [],
+        templates: [
+          {
+            id: "ghost-set@1",
+            slots: [
+              {
+                id: "a",
+                categories: ["ghost"],
+                fill: "ghost@1",
+                transform: { position: [0, 0, 0] },
+              },
+            ],
+          },
+        ],
+      },
+      assetUrl: () => undefined,
+    };
+    const opened = await openWith([shelf, broken], remote("web-a"), newId);
+    expect(opened.notice?.tone).toBe("error");
+    expect(opened.notice?.text).toMatch(/Could not add the catalogs/);
+    expect(labels(opened)).toEqual(["Set the scene"]);
+  });
+});

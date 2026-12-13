@@ -35,9 +35,22 @@ export function addCatalogs(
   session: Session,
   catalogs: readonly Catalog[],
 ): ActionResult {
+  // What each catalog adds, leaving out what an earlier one in this step already adds.
+  const taken = new Set<string>();
   const missing = catalogs.flatMap((c) => {
     const part = missingFrom(session.editor.model, c);
-    return part ? [part] : [];
+    if (!part) return [];
+    const types = part.types.filter((t) => !taken.has(t.id));
+    const templates = (part.templates ?? []).filter((t) => !taken.has(t.id));
+    for (const item of [...types, ...templates]) taken.add(item.id);
+    if (types.length === 0 && templates.length === 0) return [];
+    return [
+      {
+        ...part,
+        types,
+        ...(templates.length === 0 ? {} : { templates }),
+      },
+    ];
   });
   if (missing.length === 0) {
     return {

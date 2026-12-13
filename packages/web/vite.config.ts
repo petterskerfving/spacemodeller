@@ -11,10 +11,18 @@ function products(): Plugin {
   return {
     name: "space-model-products",
     configureServer(server) {
-      server.middlewares.use("/products/", (req, res, next) => {
+      // Published afresh when the index is read, so edits to a catalog show on reload;
+      // the hashed files the index names come from that same publishing.
+      let files = publish();
+      server.middlewares.use("/products/", (req, res) => {
         const path = (req.url ?? "").split("?")[0]?.replace(/^\//, "") ?? "";
-        const file = publish().get(path);
-        if (file === undefined) return next();
+        if (path === "index.json") files = publish();
+        const file = files.get(path);
+        if (file === undefined) {
+          res.statusCode = 404;
+          res.end("not found");
+          return;
+        }
         res.setHeader(
           "content-type",
           path.endsWith(".json") ? "application/json" : "model/gltf-binary",
@@ -32,8 +40,8 @@ function products(): Plugin {
 
 // Loaded with Vite's module runner (`--configLoader runner` in the scripts), since the
 // products package is TypeScript. Relative base, so the built page works from any folder
-// of a static host. In
-// development, /api goes to the model server (`pnpm server`), for shared models.
+// of a static host. In development, /api goes to the model server (`pnpm server`), for
+// shared models.
 export default defineConfig({
   base: "./",
   plugins: [react(), products()],
