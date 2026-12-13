@@ -1,0 +1,24 @@
+{
+  "name": "dining",
+  "connectorKinds": {},
+  "types": [
+    {
+      "id": "table@1",
+      "label": "Dining table",
+      "envelope": {
+        "size": [1.893, 0.735, 1.007],
+        "min": [-0.9465, 0, -0.5035]
+      },
+      "behaviours": [{ "type": "no-overlap" }]
+    },
+    {
+      "id": "chair@1",
+      "label": "Chair",
+      "envelope": {
+        "size": [0.45, 1.058, 0.45],
+        "min": [-0.225, 0, -0.225]
+      },
+      "behaviours": [{ "type": "no-overlap" }]
+    }
+  ]
+}

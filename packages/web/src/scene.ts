@@ -18,6 +18,8 @@ export interface PartView {
   readonly yaw: number;
   /** The type's envelope, drawn as a box: the spec's bounding-box representation. */
   readonly size: Vec3;
+  /** The envelope's low corner relative to the part's origin. */
+  readonly min: Vec3;
 }
 
 /** Placed parts with an envelope, in a stable order. */
@@ -25,10 +27,17 @@ export function parts(model: Model): PartView[] {
   const out: PartView[] = [];
   for (const [id, entity] of model.entities) {
     const type = entity.components.instanceOf;
-    const size = type ? model.types.get(type)?.envelope?.size : undefined;
-    const at = type && size ? placement(model, id) : undefined;
-    if (!type || !size || !at) continue;
-    out.push({ id, type, position: at.position, yaw: at.yaw, size });
+    const envelope = type ? model.types.get(type)?.envelope : undefined;
+    const at = type && envelope ? placement(model, id) : undefined;
+    if (!type || !envelope || !at) continue;
+    out.push({
+      id,
+      type,
+      position: at.position,
+      yaw: at.yaw,
+      size: envelope.size,
+      min: envelope.min ?? [0, 0, 0],
+    });
   }
   return out;
 }

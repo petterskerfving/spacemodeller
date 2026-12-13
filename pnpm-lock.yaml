@@ -64,6 +64,15 @@ importers:
 
   packages/core: {}
 
+  packages/dining:
+    dependencies:
+      '@space-model/authoring':
+        specifier: workspace:*
+        version: link:../authoring
+      '@space-model/core':
+        specifier: workspace:*
+        version: link:../core
+
   packages/server:
     dependencies:
       '@hono/node-server':
@@ -99,6 +108,9 @@ importers:
       '@space-model/core':
         specifier: workspace:*
         version: link:../core
+      '@space-model/dining':
+        specifier: workspace:*
+        version: link:../dining
       '@space-model/storage':
         specifier: workspace:*
         version: link:../storage

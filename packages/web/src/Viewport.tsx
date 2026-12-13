@@ -1,8 +1,15 @@
-import { Edges, Grid, OrbitControls } from "@react-three/drei";
+import { Edges, Grid, OrbitControls, useGLTF } from "@react-three/drei";
 import { Canvas, type ThreeEvent, useThree } from "@react-three/fiber";
 import type { TypeRef, Vec3 } from "@space-model/core";
-import { type MutableRefObject, useEffect, useRef } from "react";
+import {
+  type MutableRefObject,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+} from "react";
 import { type Camera, Plane, Raycaster, Vector2, Vector3 } from "three";
+import { assetUrl } from "./assets.js";
 import type { PartView, Spot } from "./scene.js";
 
 interface Props {
@@ -47,6 +54,16 @@ interface Props {
   faded: ReadonlySet<string>;
   /** Ghosts in red: where a part would go but the core says it cannot. */
   ghostsRejected: boolean;
+  /**
+   * When given, the floor takes the pointer, for placing something on it: where the
+   * pointer is on the floor (y = 0), and a click there.
+   */
+  floor:
+    | {
+        onHover: (point: Vec3 | undefined) => void;
+        onPick: (point: Vec3) => void;
+      }
+    | undefined;
 }
 
 /** Begins a drag from a world point and the pointer's screen position. */
@@ -166,6 +183,22 @@ function hiddenBehind(e: ThreeEvent<PointerEvent | MouseEvent>, spot: Spot) {
   });
 }
 
+/**
+ * A part's asset, drawn in place of its box. Each part gets its own copy of the loaded
+ * scene. The pointer goes to the part's box, which stays as an invisible target.
+ */
+function Asset({ url }: { url: string }) {
+  const { scene } = useGLTF(url, false);
+  const copy = useMemo(() => {
+    const c = scene.clone(true);
+    c.traverse((o) => {
+      o.raycast = () => {};
+    });
+    return c;
+  }, [scene]);
+  return <primitive object={copy} />;
+}
+
 const SELECTED = "#2f6fdf";
 const REJECTED = "#d64545";
 
@@ -199,6 +232,8 @@ function Part({
   onPress?: StartDrag | undefined;
 }) {
   const [x, y, z] = part.size;
+  const [mx, my, mz] = part.min;
+  const centre: [number, number, number] = [mx + x / 2, my + y / 2, mz + z / 2];
   // Pointer handling, shared by the box and, for tiny parts, the marker.
   const pointer = onSelect
     ? {
@@ -245,28 +280,65 @@ function Part({
       ? "#9a9a9a"
       : ghost || selected
         ? SELECTED
-        : "#3a3a3a";
+        : warm
+          ? "#f5a623"
+          : "#3a3a3a";
+  // A part with an asset is drawn by it, once loaded, unless it is a ghost or faded:
+  // those stay boxes, as reminders and previews. Its box is then only the pointer's
+  // target, outlined when it is selected or lit.
+  const asset = seeThrough ? undefined : assetUrl(part.type);
+  const box = (
+    <>
+      <boxGeometry args={[x, y, z]} />
+      {/* Keyed so a part that turns see-through gets a new material: three.js does not
+          pick up a change of `transparent` on a material already compiled. */}
+      <meshStandardMaterial
+        key={seeThrough ? "see-through" : "solid"}
+        color={rejected ? REJECTED : colour}
+        transparent={seeThrough}
+        opacity={opacity}
+        depthWrite={!seeThrough}
+        emissive={glow}
+        emissiveIntensity={shine ? 0.45 : warm ? 0.35 : 0}
+      />
+      <Edges color={edge} />
+    </>
+  );
   return (
     <group position={[...part.position]} rotation={[0, part.yaw, 0]}>
-      <mesh position={[x / 2, y / 2, z / 2]} {...pointer}>
-        <boxGeometry args={[x, y, z]} />
-        {/* Keyed so a part that turns see-through gets a new material: three.js does not
-            pick up a change of `transparent` on a material already compiled. */}
-        <meshStandardMaterial
-          key={seeThrough ? "see-through" : "solid"}
-          color={rejected ? REJECTED : colour}
-          transparent={seeThrough}
-          opacity={opacity}
-          depthWrite={!seeThrough}
-          emissive={glow}
-          emissiveIntensity={shine ? 0.45 : warm ? 0.35 : 0}
-        />
-        <Edges color={edge} />
-      </mesh>
+      {asset === undefined ? (
+        <mesh position={centre} {...pointer}>
+          {box}
+        </mesh>
+      ) : (
+        <>
+          <mesh position={centre} {...pointer}>
+            <boxGeometry args={[x, y, z]} />
+            <meshBasicMaterial
+              key="target"
+              transparent
+              opacity={0}
+              depthWrite={false}
+              colorWrite={false}
+            />
+            {(selected || warm) && <Edges color={edge} />}
+          </mesh>
+          {/* The envelope box until the asset has loaded (see "Resolution and fallback"). */}
+          <Suspense
+            fallback={
+              <mesh position={centre} raycast={() => null}>
+                {box}
+              </mesh>
+            }
+          >
+            <Asset url={asset} />
+          </Suspense>
+        </>
+      )}
       {Math.max(x, y, z) < TINY && (
         // Presentation only: a marker so millimetre parts such as pins can be seen and picked.
         <mesh
-          position={[x / 2, y / 2, z / 2]}
+          position={centre}
           {...(onSelect ? pointer : { raycast: () => null })}
         >
           <sphereGeometry args={[0.007, 16, 12]} />
@@ -348,7 +420,45 @@ function SpotMarker({
   );
 }
 
-/** The 3D view: parts as boxes from their envelopes, and spots to click. */
+/** Half the side of the square of floor that takes the pointer while placing (metres). */
+const FLOOR_REACH = 20;
+
+/** An invisible floor at y = 0 that reports where the pointer is on it, and clicks. */
+function Floor({
+  onHover,
+  onPick,
+}: {
+  onHover: (point: Vec3 | undefined) => void;
+  onPick: (point: Vec3) => void;
+}) {
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: a three.js object, not a DOM element; pointer events come from raycasting
+    <mesh
+      rotation={[-Math.PI / 2, 0, 0]}
+      onPointerMove={(e) => {
+        e.stopPropagation();
+        onHover([e.point.x, 0, e.point.z]);
+      }}
+      onPointerOut={() => onHover(undefined)}
+      onClick={(e) => {
+        e.stopPropagation();
+        // A drag that orbits the camera is not a click.
+        if (e.delta > CLICK_SLOP) return;
+        onPick([e.point.x, 0, e.point.z]);
+      }}
+    >
+      <planeGeometry args={[FLOOR_REACH * 2, FLOOR_REACH * 2]} />
+      <meshBasicMaterial
+        transparent
+        opacity={0}
+        depthWrite={false}
+        colorWrite={false}
+      />
+    </mesh>
+  );
+}
+
+/** The 3D view: parts as boxes from their envelopes or their assets, and spots to click. */
 export function Viewport(props: Props) {
   const surfaces = new Set(props.spots.map((s) => s.ref.entity));
   // Where the last press was, so a drag that orbits is not taken for a click on nothing.
@@ -408,6 +518,7 @@ export function Viewport(props: Props) {
           rejected={props.ghostsRejected}
         />
       ))}
+      {props.floor && <Floor {...props.floor} />}
       {props.spots.map((s) => (
         <SpotMarker
           key={s.key}

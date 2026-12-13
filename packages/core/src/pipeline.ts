@@ -110,6 +110,7 @@ function affectedEntities(model: Model, command: Command): Entity[] {
         },
       ];
     case "AddToGroup":
+    case "RemoveFromGroup":
       return existing(command.group, command.member);
     // Parts that move with the ones a command places or moves are affected too, so
     // behaviours such as no-overlap judge them.

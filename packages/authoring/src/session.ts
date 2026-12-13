@@ -639,6 +639,116 @@ function asStep(
   return { ok: true, session: record(session, step), step };
 }
 
+/** Makes the commands that create new entities, with ids and labels as `attach` gives them. */
+export interface Maker {
+  /**
+   * A `CreateEntity` for a new part of `type`. Its id comes from the session's source of
+   * ids, or is the next free one; with a source, it is also labelled, such as "Chair 2".
+   */
+  part(
+    type: TypeRef,
+    links?: { transform?: Transform; parent?: EntityId },
+  ): Extract<Command, { type: "CreateEntity" }>;
+  /**
+   * A `CreateEntity` for a new group, labelled with `name` and the lowest free number,
+   * such as "Dining set 1". `kind` names what it is for its id, such as "dining-set".
+   */
+  group(
+    kind: string,
+    name: string,
+    links?: { transform?: Transform; parent?: EntityId },
+  ): Extract<Command, { type: "CreateEntity" }>;
+}
+
+/** The lowest numbered label `name n` that no entity has. */
+function freeName(model: Model, name: string, taken: ReadonlySet<string>) {
+  const used = new Set(taken);
+  for (const e of model.entities.values())
+    if (e.components.label) used.add(e.components.label);
+  for (let n = 1; ; n++) if (!used.has(`${name} ${n}`)) return `${name} ${n}`;
+}
+
+function makerFor(session: Session, editor: Editor): Maker {
+  // Ids and labels handed out but perhaps not yet sent, so two in a row differ.
+  const ids = new Set<EntityId>();
+  const labels = new Set<string>();
+  const id = (type: TypeRef) => {
+    if (session.newId) {
+      const made = session.newId(type);
+      ids.add(made);
+      return made;
+    }
+    const base = type.split("@")[0] ?? type;
+    for (let n = 1; ; n++) {
+      const made = `${base}-${n}`;
+      if (!editor.model.entities.has(made) && !ids.has(made)) {
+        ids.add(made);
+        return made;
+      }
+    }
+  };
+  const label = (name: string) => {
+    const made = freeName(editor.model, name, labels);
+    labels.add(made);
+    return made;
+  };
+  return {
+    part(type, links = {}) {
+      const name = editor.model.types.get(type)?.label;
+      return {
+        type: "CreateEntity",
+        id: id(type),
+        instanceOf: type,
+        ...(session.newId ? { label: label(name ?? type) } : {}),
+        ...links,
+      };
+    },
+    group(kind, name, links = {}) {
+      return {
+        type: "CreateEntity",
+        id: id(kind),
+        label: label(name),
+        ...links,
+      };
+    },
+  };
+}
+
+/**
+ * A domain's own action, as one step: `run` sends its commands to a fork of the session's
+ * editor (making new entities with the maker) and returns them, or the violations that
+ * stopped it. The commands are then recorded as one action, so undo takes it back whole.
+ * The session is unchanged on failure. This is how a domain package adds actions without
+ * the authoring layer knowing the domain.
+ */
+export function act(
+  session: Session,
+  run: (
+    editor: Editor,
+    make: Maker,
+  ) =>
+    | {
+        ok: true;
+        commands: Command[];
+        label: string;
+        entity: EntityId;
+        created?: EntityId[];
+      }
+    | { ok: false; violations: readonly Violation[] },
+): ActionResult {
+  const editor = session.editor.fork();
+  const result = run(editor, makerFor(session, editor));
+  if (!result.ok) return result;
+  const step: Step = {
+    seq: session.steps.length + 1,
+    label: result.label,
+    entity: result.entity,
+    created: result.created ?? [],
+    commands: result.commands,
+  };
+  return { ok: true, session: record(session, step), step };
+}
+
 /** Puts `member` in the assembly `group`, as one step (see `addToAssemblyOn`). */
 export function addToAssembly(
   session: Session,

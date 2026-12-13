@@ -14,6 +14,8 @@ export function describeCommand(command: Command | HistoryCommand): string {
       return `CreateEntity ${command.id}${command.instanceOf ? ` (${command.instanceOf})` : ""}`;
     case "AddToGroup":
       return `AddToGroup ${command.member} -> ${command.group}`;
+    case "RemoveFromGroup":
+      return `RemoveFromGroup ${command.member} <- ${command.group}`;
     case "Disconnect":
       return `Disconnect ${ref(command.from)} -> ${ref(command.to)}`;
     case "MoveEntity":

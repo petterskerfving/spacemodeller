@@ -182,9 +182,16 @@ function catalogType(value: unknown, path: string): CatalogType {
     ),
     ...maybe(
       "envelope",
-      optional(rec, "envelope", path, (v, p) => ({
-        size: vec3(record(v, p, ["size"]).size, `${p}.size`, positive),
-      })),
+      optional(rec, "envelope", path, (v, p) => {
+        const env = record(v, p, ["size", "min"]);
+        return {
+          size: vec3(env.size, `${p}.size`, positive),
+          ...maybe(
+            "min",
+            optional(env, "min", p, (m, mp) => vec3(m, mp)),
+          ),
+        };
+      }),
     ),
     ...maybe(
       "behaviours",
@@ -256,6 +263,13 @@ export function parseCommand(value: unknown, path = "command"): Command {
         group: string(rec.group, `${path}.group`),
         member: string(rec.member, `${path}.member`),
       };
+    case "RemoveFromGroup":
+      only("group", "member");
+      return {
+        type: "RemoveFromGroup",
+        group: string(rec.group, `${path}.group`),
+        member: string(rec.member, `${path}.member`),
+      };
     case "Connect":
       only("from", "to");
       return {
@@ -306,7 +320,7 @@ export function parseCommand(value: unknown, path = "command"): Command {
     default:
       return fail(
         `${path}.type`,
-        "one of CreateEntity, AddToGroup, SetContainer, SetParent, Connect, Disconnect, MoveEntity, InstallCatalog, AttachBehaviour, DetachBehaviour, DeleteEntity",
+        "one of CreateEntity, AddToGroup, RemoveFromGroup, SetContainer, SetParent, Connect, Disconnect, MoveEntity, InstallCatalog, AttachBehaviour, DetachBehaviour, DeleteEntity",
       );
   }
 }

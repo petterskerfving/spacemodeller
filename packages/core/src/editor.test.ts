@@ -4,6 +4,7 @@ import {
   type Catalog,
   createEditor,
   emptyModel,
+  worldTransform,
 } from "./index.js";
 
 const catalog: Catalog = {
@@ -222,6 +223,119 @@ describe("AddToGroup", () => {
         editor.dispatch({ type: "AddToGroup", group: "unit", member: "a" }),
       ).map((v) => v.code),
     ).toEqual(["already-member"]);
+  });
+});
+
+describe("RemoveFromGroup", () => {
+  function withMembers() {
+    const editor = createEditor({ actor: "test" });
+    editor.dispatch({
+      type: "CreateEntity",
+      id: "set",
+      transform: { position: [2, 0, 1], yaw: 0 },
+    });
+    for (const id of ["a", "b", "c"]) {
+      editor.dispatch({
+        type: "CreateEntity",
+        id,
+        parent: "set",
+        transform: { position: [1, 0, 0], yaw: 0 },
+      });
+      editor.dispatch({ type: "AddToGroup", group: "set", member: id });
+    }
+    return editor;
+  }
+
+  it("takes a member out and keeps the others in order", () => {
+    const editor = withMembers();
+    expect(
+      editor.dispatch({ type: "RemoveFromGroup", group: "set", member: "b" })
+        .ok,
+    ).toBe(true);
+    expect(editor.model.entities.get("set")?.components.members).toEqual([
+      "a",
+      "c",
+    ]);
+  });
+
+  it("changes membership only, not the parent or where the member stands", () => {
+    const editor = withMembers();
+    const before = worldTransform(editor.model, "b");
+    editor.dispatch({ type: "RemoveFromGroup", group: "set", member: "b" });
+    expect(editor.model.entities.get("b")?.components.parent).toBe("set");
+    expect(worldTransform(editor.model, "b")).toEqual(before);
+  });
+
+  it("leaves the member in its other groups", () => {
+    const editor = withMembers();
+    editor.dispatch({ type: "CreateEntity", id: "zone" });
+    editor.dispatch({ type: "AddToGroup", group: "zone", member: "a" });
+    editor.dispatch({ type: "RemoveFromGroup", group: "set", member: "a" });
+    expect(editor.model.entities.get("zone")?.components.members).toEqual([
+      "a",
+    ]);
+  });
+
+  it("can be undone, and replays from the stored changes", () => {
+    const editor = withMembers();
+    editor.dispatch({ type: "RemoveFromGroup", group: "set", member: "a" });
+    const replayed = editor.log.reduce(
+      (m, entry) => applyChanges(m, entry.changes),
+      emptyModel(),
+    );
+    expect(replayed).toEqual(editor.model);
+
+    expect(editor.undo().ok).toBe(true);
+    expect(editor.model.entities.get("set")?.components.members).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
+  });
+
+  it("rejects unknown entities and a part as the group", () => {
+    const editor = createEditor({ actor: "test" });
+    editor.install(catalog);
+    editor.dispatch({ type: "CreateEntity", id: "pin", instanceOf: "pin@1" });
+    expect(
+      violationsOf(
+        editor.dispatch({
+          type: "RemoveFromGroup",
+          group: "nope",
+          member: "ghost",
+        }),
+      ),
+    ).toEqual([
+      expect.objectContaining({ code: "unknown-entity", entity: "nope" }),
+      expect.objectContaining({ code: "unknown-entity", entity: "ghost" }),
+    ]);
+    expect(
+      violationsOf(
+        editor.dispatch({
+          type: "RemoveFromGroup",
+          group: "pin",
+          member: "pin",
+        }),
+      ).map((v) => v.code),
+    ).toEqual(["not-a-group"]);
+  });
+
+  it("rejects an entity that is not a member, and changes nothing", () => {
+    const editor = withMembers();
+    editor.dispatch({ type: "CreateEntity", id: "loose" });
+    const before = editor.model;
+    expect(
+      violationsOf(
+        editor.dispatch({
+          type: "RemoveFromGroup",
+          group: "set",
+          member: "loose",
+        }),
+      ),
+    ).toEqual([
+      expect.objectContaining({ code: "not-a-member", entity: "loose" }),
+    ]);
+    expect(editor.model).toBe(before);
   });
 });
 

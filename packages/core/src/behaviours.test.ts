@@ -27,6 +27,10 @@ function catalogWith(
     },
     types: [
       t("crate@1"),
+      // Its origin at the bottom centre, as the dining domain's parts have.
+      t("centred@1", {
+        envelope: { size: [1, 1, 1], min: [-0.5, 0, -0.5] },
+      }),
       t("snapped@1", { behaviours: [{ type: "snap-to-grid", pitch: 0.5 }] }),
       t("snapped-y@1", {
         behaviours: [
@@ -314,6 +318,28 @@ describe("no-overlap", () => {
     // Moved 0.1 m closer, its corner reaches into a.
     expect(codes(create("hit", "crate@1", [0.8, 0, 1.2], Math.PI / 4))).toEqual(
       ["parts-overlap"],
+    );
+  });
+
+  it("places the box by the envelope's min, and turns it about the origin", () => {
+    const { create } = setup({
+      "crate@1": [{ type: "no-overlap" }],
+      "centred@1": [{ type: "no-overlap" }],
+    });
+    create("a", "crate@1", [0, 0, 0]); // spans x and z from 0 to 1
+    // Centred on a's corner, it reaches half a unit into a.
+    expect(codes(create("hit", "centred@1", [0, 0, 0]))).toEqual([
+      "parts-overlap",
+    ]);
+    // Centred half a unit left of a, it touches a's side.
+    expect(create("beside", "centred@1", [-0.5, 0, 0.5]).ok).toBe(true);
+    // Turned 45 degrees about its middle, a corner reaches 0.71 from it: 0.5 from a's
+    // side is too close, 0.75 is clear.
+    expect(
+      codes(create("turned", "centred@1", [1.5, 0, 0.5], Math.PI / 4)),
+    ).toEqual(["parts-overlap"]);
+    expect(create("clear", "centred@1", [1.75, 0, 0.5], Math.PI / 4).ok).toBe(
+      true,
     );
   });
 
