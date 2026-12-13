@@ -11,7 +11,7 @@ import type {
   TypeRef,
   Violation,
 } from "./api.js";
-import { resolveConnect, resolveDisconnect } from "./connect.js";
+import { resolveConnect, resolveDisconnect, resolveSlide } from "./connect.js";
 import {
   connectorClashes,
   domainPlacement,
@@ -445,6 +445,14 @@ export function resolve(model: Model, command: Command): DispatchResult {
               ),
             );
           }
+          if (def.line && (def.grid || def.required)) {
+            violations.push(
+              violation(
+                "invalid-connector",
+                `${type.id}: connector ${def.name} is a line and cannot be a lattice or required`,
+              ),
+            );
+          }
           if (def.required && def.grid) {
             violations.push(
               violation(
@@ -577,6 +585,9 @@ export function resolve(model: Model, command: Command): DispatchResult {
 
     case "Disconnect":
       return resolveDisconnect(model, command);
+
+    case "Slide":
+      return resolveSlide(model, command);
 
     case "MoveEntity":
       return resolveMoveEntity(model, command);

@@ -5,6 +5,7 @@ export {
   noOverlap,
   snapToGrid,
 } from "./behaviours/index.js";
+export { connectorDefinition } from "./connectors.js";
 export { createEditor } from "./editor.js";
 export { children, containerOf, contents, parentOf } from "./hierarchies.js";
 export { ulid } from "./ids.js";

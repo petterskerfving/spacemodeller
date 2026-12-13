@@ -156,6 +156,22 @@ export interface ConnectorDef {
     readonly columns: number;
     readonly rows: number;
   };
+  /**
+   * Makes this a linear connector: a line that point connectors mate with anywhere along
+   * it (see "Linear connectors" in the spec). Not allowed with `grid` or `required`.
+   */
+  readonly line?: ConnectorLine;
+}
+
+/**
+ * A line from a connector's frame position along `direction` (in the part's local axes,
+ * any length but not zero; it may climb). Without `length` it runs without end both ways;
+ * with one it spans 0..length metres. A point connector mated with it sits `along` metres
+ * from the start and takes the frame's yaw, so what is mated stays upright.
+ */
+export interface ConnectorLine {
+  readonly direction: Vec3;
+  readonly length?: number;
 }
 
 export type Command =
@@ -202,10 +218,18 @@ export type Command =
       parent?: EntityId;
       transform?: Transform;
     }
-  /** `from` is the part being placed; `to` is the side already in place. */
-  | { type: "Connect"; from: ConnectorRef; to: ConnectorRef }
+  /**
+   * `from` is the part being placed; `to` is the side already in place. `along` is
+   * required when one side is a linear connector, and refused otherwise.
+   */
+  | { type: "Connect"; from: ConnectorRef; to: ConnectorRef; along?: number }
   /** Removes the mate between two connectors, given in either order. */
   | { type: "Disconnect"; from: ConnectorRef; to: ConnectorRef }
+  /**
+   * Moves an existing mate with a linear connector to `along` metres from the line's
+   * start: the part slides along the line. The two connectors are given in either order.
+   */
+  | { type: "Slide"; from: ConnectorRef; to: ConnectorRef; along: number }
   /**
    * Gives an entity a new transform: relative to its parent if it has one, otherwise in the
    * world. Everything placed from it follows.
@@ -278,6 +302,8 @@ export interface DerivedConnector {
   /** Key of a connector kind in an installed catalog. */
   readonly kind: string;
   readonly frame: Transform;
+  /** Makes it a linear connector, as on a catalog connector. */
+  readonly line?: ConnectorLine;
 }
 
 /**
@@ -315,6 +341,8 @@ export interface Mate {
   at?: readonly [column: number, row: number];
   /** The connector on the other side. */
   other: ConnectorRef;
+  /** Metres along the linear connector of the mate, when one side is a line. */
+  along?: number;
 }
 
 export interface Entity {

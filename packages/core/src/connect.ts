@@ -1,4 +1,5 @@
 import type {
+  Change,
   Command,
   ConnectorRef,
   DispatchResult,
@@ -6,17 +7,21 @@ import type {
   Model,
   Violation,
 } from "./api.js";
-import { lookupConnector, refLabel } from "./connectors.js";
+import { alongProblem, lookupConnector, refLabel } from "./connectors.js";
 import { applyChanges } from "./model.js";
 import { solve } from "./placement.js";
 
 type Connect = Extract<Command, { type: "Connect" }>;
 type Disconnect = Extract<Command, { type: "Disconnect" }>;
+type Slide = Extract<Command, { type: "Slide" }>;
 
-function mateOf(mine: ConnectorRef, other: ConnectorRef): Mate {
-  return mine.at
-    ? { connector: mine.connector, at: mine.at, other }
-    : { connector: mine.connector, other };
+function mateOf(mine: ConnectorRef, other: ConnectorRef, along?: number): Mate {
+  return {
+    connector: mine.connector,
+    ...(mine.at ? { at: mine.at } : {}),
+    other,
+    ...(along === undefined ? {} : { along }),
+  };
 }
 
 function sameRef(a: ConnectorRef, b: ConnectorRef): boolean {
@@ -31,12 +36,21 @@ function sameRef(a: ConnectorRef, b: ConnectorRef): boolean {
 /** Validates a Connect and resolves it to the mates recorded on both entities. */
 export function resolveConnect(
   model: Model,
-  { from, to }: Connect,
+  { from, to, along }: Connect,
 ): DispatchResult {
   const violations: Violation[] = [];
-  for (const r of [from, to]) {
-    const found = lookupConnector(model, r);
+  const fromFound = lookupConnector(model, from);
+  const toFound = lookupConnector(model, to);
+  for (const found of [fromFound, toFound]) {
     if (!found.ok) violations.push(found.violation);
+  }
+  if (fromFound.ok && toFound.ok) {
+    const problem = alongProblem(
+      { ref: from, def: fromFound.def },
+      { ref: to, def: toFound.def },
+      along,
+    );
+    if (problem) violations.push(problem);
   }
   if (from.entity === to.entity) {
     violations.push({
@@ -49,7 +63,7 @@ export function resolveConnect(
 
   const fromMates = model.entities.get(from.entity)?.components.mates ?? [];
   const toMates = model.entities.get(to.entity)?.components.mates ?? [];
-  const mate = mateOf(from, to);
+  const mate = mateOf(from, to, along);
   if (
     fromMates.some(
       (m) =>
@@ -75,11 +89,18 @@ export function resolveConnect(
     {
       kind: "set",
       entity: to.entity,
-      set: { mates: [...toMates, mateOf(to, from)] },
+      set: { mates: [...toMates, mateOf(to, from, along)] },
     },
   ] as const;
+  return closesLoops(model, changes, from.entity);
+}
 
-  // A mate that closes a loop must agree with the placements already implied.
+/** The changes, unless a mate in them closes a loop that disagrees with placements. */
+function closesLoops(
+  model: Model,
+  changes: readonly Change[],
+  entity: string,
+): DispatchResult {
   const { inconsistencies } = solve(applyChanges(model, changes));
   if (inconsistencies.length > 0) {
     return {
@@ -87,7 +108,7 @@ export function resolveConnect(
       violations: inconsistencies.map((i) => ({
         code: "mate-loop-inconsistent",
         message: i.message,
-        entity: from.entity,
+        entity,
       })),
     };
   }
@@ -143,4 +164,68 @@ export function resolveDisconnect(
       },
     ],
   };
+}
+
+/**
+ * Validates a Slide and resolves it to the mate, on both entities, at its new place along
+ * the line. The part on the point side moves; everything placed from it follows.
+ */
+export function resolveSlide(
+  model: Model,
+  { from, to, along }: Slide,
+): DispatchResult {
+  const fromFound = lookupConnector(model, from);
+  const toFound = lookupConnector(model, to);
+  const violations: Violation[] = [];
+  for (const found of [fromFound, toFound]) {
+    if (!found.ok) violations.push(found.violation);
+  }
+  if (!fromFound.ok || !toFound.ok) return { ok: false, violations };
+
+  const isMate = (mine: ConnectorRef, other: ConnectorRef) => (m: Mate) =>
+    m.connector === mine.connector &&
+    sameAt(m, mateOf(mine, other)) &&
+    sameRef(m.other, other);
+  const fromMates = model.entities.get(from.entity)?.components.mates ?? [];
+  const toMates = model.entities.get(to.entity)?.components.mates ?? [];
+  if (!fromMates.some(isMate(from, to))) {
+    return {
+      ok: false,
+      violations: [
+        {
+          code: "not-connected",
+          message: `${refLabel(from)} is not connected to ${refLabel(to)}`,
+          entity: from.entity,
+        },
+      ],
+    };
+  }
+  const problem = alongProblem(
+    { ref: from, def: fromFound.def },
+    { ref: to, def: toFound.def },
+    along,
+  );
+  if (problem) return { ok: false, violations: [problem] };
+
+  const moved = (
+    mates: readonly Mate[],
+    mine: ConnectorRef,
+    other: ConnectorRef,
+  ) => mates.map((m) => (isMate(mine, other)(m) ? { ...m, along } : m));
+  return closesLoops(
+    model,
+    [
+      {
+        kind: "set",
+        entity: from.entity,
+        set: { mates: moved(fromMates, from, to) },
+      },
+      {
+        kind: "set",
+        entity: to.entity,
+        set: { mates: moved(toMates, to, from) },
+      },
+    ],
+    from.entity,
+  );
 }
