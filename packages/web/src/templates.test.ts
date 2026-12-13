@@ -3,6 +3,7 @@ import { demoShelfCatalog } from "@space-model/storage";
 import { describe, expect, it } from "vitest";
 import {
   type ActionResult,
+  breakTemplate,
   canReplace,
   DRAG_FLOOR_STEP,
   deleteSlotType,
@@ -12,6 +13,7 @@ import {
   facingOf,
   furnitureIn,
   isAttachable,
+  isTemplateGroup,
   movesOnFloor,
   moveTarget,
   onEmptyFloor,
@@ -355,5 +357,23 @@ describe("moving all the chairs of a set", () => {
     s = ok(deleteSlotType(s, set, "chair"));
     expect(s.editor.model.entities.has(chair)).toBe(false);
     expect(s.editor.model.entities.has(table)).toBe(true);
+  });
+});
+
+describe("breaking up a set", () => {
+  it("offers it for the set only, and leaves the table and chairs where they were", () => {
+    const { session, set, table, chair } = withSet();
+    const model = session.editor.model;
+    expect(isTemplateGroup(model, set)).toBe(true);
+    expect(isTemplateGroup(model, chair)).toBe(false);
+    const before = placement(model, chair);
+    const s = ok(breakTemplate(session, set));
+    expect(s.steps.at(-1)?.label).toBe("Break up Dining set 1");
+    expect(s.editor.model.entities.has(set)).toBe(false);
+    expect(slotInfo(s.editor.model, chair)).toBeUndefined();
+    expect(placement(s.editor.model, chair)?.position).toEqual(
+      before?.position,
+    );
+    expect(moveTarget(s.editor.model, table)).toBe(table);
   });
 });

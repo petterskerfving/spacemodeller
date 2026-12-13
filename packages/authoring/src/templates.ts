@@ -916,3 +916,54 @@ export function deleteSlotType(
     };
   });
 }
+
+/**
+ * Breaks up the template group `group`, as one step labelled "Break up …": each of its
+ * members is taken out of it and stands free exactly where it stood, facing the same
+ * way, and the group is deleted with its slots and slot types (see "Breaking a
+ * template" in the spec). Refused for anything that is not a group placed from a
+ * template.
+ */
+export function breakTemplate(session: Session, group: EntityId): ActionResult {
+  const model = session.editor.model;
+  if (!model.entities.has(group))
+    return refuse("unknown-entity", `Entity ${group} does not exist`, group);
+  if (!templateOf(model, group))
+    return refuse(
+      "not-a-template-group",
+      `${label(model, group)} is not placed from a template`,
+      group,
+    );
+  const members = model.entities.get(group)?.components.members ?? [];
+  const commands: Command[] = [];
+  for (const member of members) {
+    commands.push({ type: "RemoveFromGroup", group, member });
+    if (model.entities.get(member)?.components.parent === group) {
+      const at = placement(model, member);
+      if (!at)
+        return refuse(
+          "not-placed",
+          `${label(model, member)} is not placed`,
+          member,
+        );
+      commands.push({
+        type: "SetParent",
+        entity: member,
+        transform: { position: at.position, yaw: normaliseYaw(at.yaw) },
+      });
+    }
+  }
+  commands.push({ type: "DeleteEntity", entity: group });
+  return act(session, (editor) => {
+    for (const command of commands) {
+      const result = editor.dispatch(command);
+      if (!result.ok) return result;
+    }
+    return {
+      ok: true,
+      commands,
+      label: `Break up ${label(model, group)}`,
+      entity: group,
+    };
+  });
+}

@@ -22,6 +22,7 @@ import {
   type AttachResult,
   assemblyOf,
   attach,
+  breakTemplate,
   canReplace,
   type DragAxis,
   deleteSlotType,
@@ -32,6 +33,7 @@ import {
   gapsIn,
   isArticle,
   isAttachable,
+  isTemplateGroup,
   movesOnFloor,
   moveTarget,
   onEmptyFloor,
@@ -1490,6 +1492,38 @@ function Builder({
       </main>
 
       <aside className="panel">
+        {chosen !== undefined &&
+          !selected &&
+          !placing &&
+          !slotLevel &&
+          isTemplateGroup(model, chosen) && (
+            <section>
+              <h2>Selected</h2>
+              <p className="small">{nameOf(chosen)}</p>
+              <button
+                type="button"
+                onClick={() => {
+                  const group = chosen;
+                  hold.current = undefined;
+                  void act(
+                    (s) => breakTemplate(s, group),
+                    undefined,
+                    "Can't break up the set",
+                    (result, redone) => {
+                      setChosen(undefined);
+                      setStatus({
+                        tone: "ok",
+                        text: `${result.step.label}: its articles stand free where they were. Undo puts the set back.${redone ? REDONE : ""}`,
+                      });
+                    },
+                  );
+                }}
+                title="Leave its articles standing free where they are; undo puts the set back"
+              >
+                Break up set
+              </button>
+            </section>
+          )}
         <section>
           <h2>Bill of materials</h2>
           <table>

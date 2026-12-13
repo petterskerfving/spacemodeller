@@ -6,6 +6,7 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   type ActionResult,
+  breakTemplate,
   deleteSlotType,
   dragTarget,
   followSlotType,
@@ -643,5 +644,31 @@ describe("moving a whole slot type", () => {
     expect(codes(deleteSlotType(s, "nope", "seats"))).toEqual([
       "unknown-entity",
     ]);
+  });
+});
+
+describe("breaking a template", () => {
+  it("leaves the articles standing free where they stood, and the group gone, as one step", () => {
+    let s = ok(turn(withNook({ position: [2, 0, 1] }), "nook-1", Math.PI / 2));
+    const result = breakTemplate(s, "nook-1");
+    s = ok(result);
+    expect(result.ok && result.step.label).toBe("Break up Nook 1");
+    const model = s.editor.model;
+    expect(model.entities.has("nook-1")).toBe(false);
+    for (const id of ["table-1", "seat-1", "seat-2"]) {
+      expect(model.entities.get(id)?.components.parent).toBeUndefined();
+      expect(templateGroupOf(model, id)).toBeUndefined();
+    }
+    expectAt(s, "table-1", { position: [2, 0, 1], yaw: Math.PI / 2 });
+    expectAt(s, "seat-1", { position: [2.8, 0, 1], yaw: -Math.PI / 2 });
+    // Undone as one: the set is back with its slots.
+    const back = undo(s);
+    expect(slotOf(back.editor.model, "nook-1", "seat-1")).toBe("front");
+  });
+
+  it("refuses an article, a group not from a template and an unknown entity", () => {
+    const s = withNook();
+    expect(codes(breakTemplate(s, "seat-1"))).toEqual(["not-a-template-group"]);
+    expect(codes(breakTemplate(s, "nope"))).toEqual(["unknown-entity"]);
   });
 });
