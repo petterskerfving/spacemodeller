@@ -16,7 +16,13 @@ import type {
   Violation,
 } from "@space-model/core";
 import { placement } from "./connectors.js";
-import { type ActionResult, act, type Maker, type Session } from "./session.js";
+import {
+  type ActionResult,
+  act,
+  type Maker,
+  move,
+  type Session,
+} from "./session.js";
 
 function refuse(code: string, message: string, entity?: EntityId) {
   const violation: Violation =
@@ -691,4 +697,58 @@ export function followSlotType(
       created: id === entity ? [] : [id],
     };
   });
+}
+
+/**
+ * Turns what a drag of `entity` moves by `by` (radians, anticlockwise seen from above),
+ * as one step labelled "Turn …", adding to the facing it has (see "Turning furniture" in
+ * the spec). A group, such as a set for its anchor, turns about its own origin and
+ * carries its members; an article turns about its origin where it stands, through
+ * `moveMember`, so it keeps its group. Anything else is refused as `not-turnable`, and
+ * the core refuses a turn that would overlap.
+ */
+export function turn(
+  session: Session,
+  entity: EntityId,
+  by: number,
+): ActionResult {
+  const model = session.editor.model;
+  if (!model.entities.has(entity))
+    return refuse("unknown-entity", `Entity ${entity} does not exist`, entity);
+  const target = dragTarget(model, entity);
+  const e = model.entities.get(target);
+  let moved: ActionResult;
+  if (categoriesOf(model, target).length > 0) {
+    const at = placement(model, target);
+    if (!at)
+      return refuse(
+        "not-placed",
+        `${label(model, target)} is not placed`,
+        target,
+      );
+    moved = moveMember(session, target, {
+      position: at.position,
+      yaw: at.yaw + by,
+    });
+  } else if (e?.components.members !== undefined && e.components.transform) {
+    const t = e.components.transform;
+    moved = move(session, target, {
+      position: t.position,
+      yaw: normaliseYaw((t.yaw ?? 0) + by),
+    });
+  } else {
+    return refuse(
+      "not-turnable",
+      `${label(model, target)} is not turned on its own`,
+      target,
+    );
+  }
+  if (!moved.ok) return moved;
+  const commands = [...moved.step.commands];
+  return act(session, () => ({
+    ok: true,
+    commands,
+    label: `Turn ${label(model, target)}`,
+    entity: target,
+  }));
 }

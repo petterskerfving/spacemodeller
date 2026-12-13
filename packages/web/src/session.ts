@@ -29,6 +29,7 @@ import {
   supportedAttachments,
   templateGroupOf,
   templateOf,
+  turn as turnAction,
 } from "@space-model/authoring";
 import {
   type Catalog,
@@ -375,19 +376,21 @@ export function nudge(
 
 /**
  * Places the template or article `id` with its origin at `point` on the floor, snapped
- * to whole floor steps and facing +z. An article dropped near a set with a place for it
+ * to whole floor steps and facing +z, or turned by `yaw` (radians, anticlockwise seen
+ * from above). An article dropped near a set with a place for it
  * joins that set. One undo step.
  */
 export function placeOnFloorAt(
   session: Session,
   id: string,
   point: Vec3,
+  yaw = 0,
 ): ActionResult {
   const snap = (v: number) =>
     Math.round(v / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP + 0;
   const transform = {
     position: [snap(point[0]), 0, snap(point[2])] as Vec3,
-    yaw: 0,
+    yaw,
   };
   return session.editor.model.templates.has(id)
     ? placeTemplate(session, id, transform)
@@ -400,9 +403,9 @@ let emptyFloor: Session | undefined;
  * The parts of the template or article `id` placed at `point` on an empty floor: where
  * it would be drawn, for a ghost where the core refuses it in the model.
  */
-export function onEmptyFloor(id: string, point: Vec3): PartView[] {
+export function onEmptyFloor(id: string, point: Vec3, yaw = 0): PartView[] {
   emptyFloor ??= startSession(demoCatalog(), [], { actor: "web" });
-  const result = placeOnFloorAt(emptyFloor, id, point);
+  const result = placeOnFloorAt(emptyFloor, id, point, yaw);
   return result.ok ? parts(result.session.editor.model) : [];
 }
 
@@ -451,6 +454,17 @@ export function shift(
     yaw: at.yaw,
   });
 }
+
+/** One turn of the selection (radians): 15°, or with Option/Alt 90°. See "Turning furniture". */
+export const TURN_STEP = Math.PI / 12;
+export const TURN_STEP_LARGE = Math.PI / 2;
+
+/**
+ * Turns the selection by `by` (radians, anticlockwise seen from above), as one step: the
+ * authoring layer's `turn`, which turns a set about its origin and an article where it
+ * stands. See "Turning furniture" in the spec.
+ */
+export const rotate = turnAction;
 
 /** How far a dragged assembly moves along the floor in one step (metres). */
 export const DRAG_FLOOR_STEP = 0.01;

@@ -38,6 +38,7 @@ import {
   redo,
   remove,
   replaceWith,
+  rotate,
   rowPitch,
   type Session,
   shift,
@@ -45,6 +46,8 @@ import {
   snapDrag,
   snugSpots,
   subtree,
+  TURN_STEP,
+  TURN_STEP_LARGE,
   undo,
 } from "./session.js";
 import { Viewport } from "./Viewport.js";
@@ -263,6 +266,10 @@ function Builder({
   // the floor. Only while no palette part is picked.
   const [placing, setPlacing] = useState<string | undefined>();
   const [floorAt, setFloorAt] = useState<Vec3 | undefined>();
+  // How far the template being placed is turned (radians); each placing starts at 0.
+  const [placingYaw, setPlacingYaw] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new pick starts unturned.
+  useEffect(() => setPlacingYaw(0), [placing]);
   // A part or assembly chosen in the scene, to move or delete. Only while no palette part
   // is picked.
   const [chosen, setChosen] = useState<string | undefined>();
@@ -425,9 +432,9 @@ function Builder({
   const placement: ActionResult | undefined = useMemo(
     () =>
       placing && floorAt
-        ? placeOnFloorAt(session, placing, floorAt)
+        ? placeOnFloorAt(session, placing, floorAt, placingYaw)
         : undefined,
-    [session, placing, floorAt],
+    [session, placing, floorAt, placingYaw],
   );
 
   // Hovering a spot asks the core what attaching there would do. Nothing is committed.
@@ -461,13 +468,15 @@ function Builder({
           created.has(p.id),
         );
       }
-      return placing && floorAt ? onEmptyFloor(placing, floorAt) : [];
+      return placing && floorAt
+        ? onEmptyFloor(placing, floorAt, placingYaw)
+        : [];
     }
     if (!preview?.ok) return [];
     // The part and the supporting parts it brings.
     const created = new Set(preview.step.created);
     return parts(preview.session.editor.model).filter((p) => created.has(p.id));
-  }, [preview, drag, drawn, faded, placement, placing, floorAt]);
+  }, [preview, drag, drawn, faded, placement, placing, floorAt, placingYaw]);
 
   // While a spot is hovered, the status says what the core would make of it.
   const hoverStatus: Status | undefined =
@@ -511,7 +520,7 @@ function Builder({
       const set = placing;
       const isSet = furniture.find((f) => f.id === set)?.kind === "set";
       void act(
-        (s) => placeOnFloorAt(s, set, point),
+        (s) => placeOnFloorAt(s, set, point, placingYaw),
         undefined,
         "Won't fit here",
         (result, redone) => {
@@ -527,7 +536,7 @@ function Builder({
         },
       );
     },
-    [placing, act, furniture],
+    [placing, placingYaw, act, furniture],
   );
 
   const pick = useCallback(
@@ -626,21 +635,21 @@ function Builder({
       if (e?.components.members !== undefined) {
         setStatus({
           tone: "info",
-          text: `Selected ${e.components.label ?? entity} and all its parts. Drag it along the floor, or use the arrow keys: ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; Esc lets go.`,
+          text: `Selected ${e.components.label ?? entity} and all its parts. Drag it along the floor, or use the arrow keys: ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; Option/Alt + ←/→ turns it 90°, with Shift 15°. Esc lets go.`,
         });
         return;
       }
       if (moveTarget(model, entity) !== entity) {
         setStatus({
           tone: "info",
-          text: `Selected ${e?.components.label ?? entity}. Dragging it, or the arrow keys, move its whole group. Esc lets go.`,
+          text: `Selected ${e?.components.label ?? entity}. Dragging it, or the arrow keys, move its whole group; Option/Alt + ←/→ turns it 90°, with Shift 15°. Esc lets go.`,
         });
         return;
       }
       if (movesOnFloor(model, entity)) {
         setStatus({
           tone: "info",
-          text: `Selected ${e?.components.label ?? entity}. Drag it along the floor, or use the arrow keys; dropped too far from its group it stands on its own, and near a group with a place for it, it joins that group. Double-click selects its group; Esc lets go.`,
+          text: `Selected ${e?.components.label ?? entity}. Drag it along the floor, or use the arrow keys; dropped too far from its group it stands on its own, and near a group with a place for it, it joins that group. Option/Alt + ←/→ turns it 90°, with Shift 15°. Double-click selects its group; Esc lets go.`,
         });
         return;
       }
@@ -789,6 +798,29 @@ function Builder({
     [chosen, commit, remote, act, nameOf],
   );
 
+  // Option/Alt + ←/→ turns the chosen set or article (see "Turning furniture"), one step
+  // a press, anticlockwise for ←; with Shift a fine 15°, otherwise 90°.
+  const turnChosen = useCallback(
+    (by: number) => {
+      if (!chosen) return;
+      hold.current = undefined;
+      const entity = chosen;
+      void act(
+        (s) => rotate(s, entity, by),
+        undefined,
+        "Won't turn",
+        (result, redone) => {
+          setHighlight(undefined);
+          setStatus({
+            tone: "ok",
+            text: `${result.step.label} ${Math.round((Math.abs(by) * 180) / Math.PI)}° ${by > 0 ? "anticlockwise" : "clockwise"}.${redone ? REDONE : ""}`,
+          });
+        },
+      );
+    },
+    [chosen, act],
+  );
+
   // Dragging the chosen part or assembly: each new snapped offset is tried through the
   // authoring move from where the drag began; the drop commits the last one.
   // What a drag on the chosen part moves: itself, or the group it anchors.
@@ -926,6 +958,17 @@ function Builder({
           tone: "info",
           text: "All the articles of a slot type are selected: pick an article under Furniture to replace them, or click again to select the whole set, which moves and deletes as one.",
         });
+      } else if (
+        e.altKey &&
+        (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
+        (placing || (chosen && !selected))
+      ) {
+        e.preventDefault();
+        const by =
+          (e.key === "ArrowLeft" ? 1 : -1) *
+          (e.shiftKey ? TURN_STEP : TURN_STEP_LARGE);
+        if (placing) setPlacingYaw((y) => y + by);
+        else turnChosen(by);
       } else if (e.key.startsWith("Arrow") && chosen && !selected && !placing) {
         e.preventDefault();
         moveChosen(e.key, e.shiftKey, e.repeat);
@@ -951,6 +994,7 @@ function Builder({
     redoLast,
     deleteChosen,
     moveChosen,
+    turnChosen,
     chosen,
     selected,
     placing,
@@ -1036,7 +1080,7 @@ function Builder({
                         setStatus({
                           tone: "info",
                           text: picking
-                            ? `${set.label}: point at the floor to see where it goes, click to place it. Esc puts it down.`
+                            ? `${set.label}: point at the floor to see where it goes, click to place it; Option/Alt + ←/→ turns it (with Shift, 15°). Esc puts it down.`
                             : "Put down.",
                         });
                       }}
@@ -1132,7 +1176,7 @@ function Builder({
                           setStatus({
                             tone: "info",
                             text: picking
-                              ? `${item.label}: point at the floor to see where it goes, click to place it. Esc puts it down.`
+                              ? `${item.label}: point at the floor to see where it goes, click to place it; Option/Alt + ←/→ turns it (with Shift, 15°). Esc puts it down.`
                               : "Put down.",
                           });
                         }}
@@ -1162,8 +1206,10 @@ function Builder({
           Orange spots also complete something already there. With no part
           picked, click a part in the scene: drag it or press ↑/↓ to move a
           shelf a hole row, Backspace deletes it. Double-click selects the whole
-          unit; drag it or use the arrow keys to move it along the floor. Drag
-          elsewhere to orbit, scroll to zoom. Esc lets go, ⌘Z / Ctrl+Z undoes.
+          unit; drag it or use the arrow keys to move it along the floor.
+          Option/Alt + ←/→ turns a set or a piece of furniture 90°, with Shift
+          15°. Drag elsewhere to orbit, scroll to zoom. Esc lets go, ⌘Z / Ctrl+Z
+          undoes.
         </p>
       </aside>
 

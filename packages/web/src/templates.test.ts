@@ -15,10 +15,13 @@ import {
   onEmptyFloor,
   placeOnFloorAt,
   replaceWith,
+  rotate,
   type Session,
   shift,
   slotInfo,
   startDemoSession,
+  TURN_STEP,
+  TURN_STEP_LARGE,
 } from "./session.js";
 
 function ok(result: ActionResult): Session {
@@ -206,5 +209,100 @@ describe("replacing in the web view", () => {
         "chair-rounded@1",
     );
     expect(slotInfo(one.editor.model, swapped ?? "")?.follows).toBe(false);
+  });
+});
+
+describe("turning", () => {
+  const near = (a: readonly number[], b: readonly number[]) => {
+    expect(a.length).toBe(b.length);
+    for (const [i, v] of a.entries()) expect(v).toBeCloseTo(b[i] ?? 0, 6);
+  };
+  /** The set with `chair` pulled 20 cm back from the table, still in the set. */
+  function pulledOut() {
+    const { session, set, table, chair } = withSet();
+    const t = placement(session.editor.model, table)?.position;
+    const c = placement(session.editor.model, chair)?.position;
+    if (!t || !c) throw new Error("not placed");
+    const dx = c[0] - t[0];
+    const dz = c[2] - t[2];
+    const k = 0.2 / Math.hypot(dx, dz);
+    return {
+      set,
+      chair,
+      session: ok(shift(session, chair, [dx * k, 0, dz * k])),
+    };
+  }
+
+  it("turns a whole set about its table when the table is turned", () => {
+    const { session, set, table, chair } = withSet();
+    const model = session.editor.model;
+    const tableAt = placement(model, table);
+    const chairAt = placement(model, chair);
+    if (!tableAt || !chairAt) throw new Error("not placed");
+    const turned = ok(rotate(session, table, TURN_STEP_LARGE)).editor.model;
+    expect(turned.entities.get(set)?.components.transform?.yaw).toBeCloseTo(
+      Math.PI / 2,
+    );
+    near(placement(turned, table)?.position ?? [], tableAt.position);
+    // The chair goes round the table's middle: (dx, dz) becomes (dz, -dx).
+    const dx = chairAt.position[0] - tableAt.position[0];
+    const dz = chairAt.position[2] - tableAt.position[2];
+    near(placement(turned, chair)?.position ?? [], [
+      tableAt.position[0] + dz,
+      chairAt.position[1],
+      tableAt.position[2] - dx,
+    ]);
+    expect(turned.entities.get(set)?.components.members).toContain(chair);
+  });
+
+  it("turns an article where it stands, keeping its set, one step a press", () => {
+    const { session, set, chair } = pulledOut();
+    const before = placement(session.editor.model, chair);
+    if (!before) throw new Error("not placed");
+    const result = rotate(session, chair, -TURN_STEP);
+    const turned = ok(result).editor.model;
+    const after = placement(turned, chair);
+    near(after?.position ?? [], before.position);
+    expect(after?.yaw).toBeCloseTo(before.yaw - Math.PI / 12, 6);
+    expect(turned.entities.get(set)?.components.members).toContain(chair);
+    // One step, made of commands for that chair alone.
+    if (!result.ok) throw new Error("refused");
+    expect(
+      result.step.commands.every((c) => !("entity" in c) || c.entity === chair),
+    ).toBe(true);
+  });
+
+  it("adds to the facing it has, wrapping round", () => {
+    const { session, set, table } = withSet();
+    let s = session;
+    for (let i = 0; i < 3; i++) s = ok(rotate(s, table, TURN_STEP_LARGE));
+    s = ok(rotate(s, table, TURN_STEP));
+    expect(
+      s.editor.model.entities.get(set)?.components.transform?.yaw,
+    ).toBeCloseTo(-Math.PI / 2 + Math.PI / 12);
+  });
+
+  it("refuses a turn that would overlap, and parts that do not turn alone", () => {
+    const { session, chair } = withSet();
+    // A chair touching the table edge swings a corner into it; a quarter turn of the
+    // square chair keeps its footprint.
+    expect(rotate(session, chair, TURN_STEP).ok).toBe(false);
+    expect(rotate(session, chair, TURN_STEP_LARGE).ok).toBe(true);
+    expect(rotate(session, "panel-left", TURN_STEP).ok).toBe(false);
+  });
+
+  it("places a set turned by the given facing", () => {
+    const placed = ok(
+      placeOnFloorAt(
+        startDemoSession(),
+        "dining-set@1",
+        [0.3, 0, 3],
+        Math.PI / 2,
+      ),
+    ).editor.model;
+    const set = [...placed.entities.values()].find(
+      (e) => e.components.label === "Dining set 1",
+    );
+    expect(set?.components.transform?.yaw).toBeCloseTo(Math.PI / 2);
   });
 });
