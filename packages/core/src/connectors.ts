@@ -6,7 +6,7 @@ import type {
   Vec3,
   Violation,
 } from "./api.js";
-import { derivedConnector } from "./domains.js";
+import { connectorClashes, derivedConnector } from "./domains.js";
 
 export type { Frame } from "./api.js";
 
@@ -68,6 +68,10 @@ export function lookupConnector(
     };
   }
   const typeRef = entity.components.instanceOf;
+  const clash = connectorClashes(model, ref.entity).find(
+    (c) => c.connector === ref.connector,
+  );
+  if (clash) return { ok: false, violation: clash.violation };
   const def =
     (typeRef
       ? model.types

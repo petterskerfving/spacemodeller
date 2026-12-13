@@ -79,6 +79,35 @@ export function derivedConnector(
 }
 
 /**
+ * Derived connectors of an entity whose names its type's connectors already use: a clash
+ * is refused, never hidden (`connector-name-clash`).
+ */
+export function connectorClashes(
+  model: Model,
+  id: EntityId,
+): { connector: string; violation: Violation }[] {
+  const typeRef = model.entities.get(id)?.components.instanceOf;
+  const own = new Set(
+    (typeRef ? (model.types.get(typeRef)?.connectors ?? []) : []).map(
+      (c) => c.name,
+    ),
+  );
+  if (own.size === 0) return [];
+  return (model.modules ?? []).flatMap((module) =>
+    (module.connectors?.(model, id) ?? [])
+      .filter((c) => own.has(c.name))
+      .map((c) => ({
+        connector: c.name,
+        violation: {
+          code: "connector-name-clash",
+          message: `${id}: module ${module.name} derives a connector ${c.name}, which its type ${typeRef} already has`,
+          entity: id,
+        },
+      })),
+  );
+}
+
+/**
  * Checks a set of modules before an editor takes them: unique names, component names
  * that start with their module's name and a slash.
  */

@@ -59,6 +59,22 @@ const limit: Behaviour<{ max: number }> = {
       : [],
 };
 
+/** Refuses any domain component written elsewhere that would move this entity. */
+const frozen: Behaviour<null> = {
+  type: "test/frozen",
+  parse: () => ({ ok: true, params: null }),
+  validate: (command, entity) =>
+    command.type === "SetDomainComponent" && command.entity !== entity.id
+      ? [
+          {
+            code: "frozen",
+            message: `${entity.id} is frozen`,
+            entity: entity.id,
+          },
+        ]
+      : [],
+};
+
 const markers: DomainModule = {
   name: "test",
   components: {
@@ -68,7 +84,7 @@ const markers: DomainModule = {
       return value.trim();
     },
   },
-  behaviours: [limit],
+  behaviours: [limit, frozen],
   connectors: (model, id) =>
     markerOf(model, id)
       ? [{ name: "mark", kind: "pin", frame: { position: [0, 0, 0] } }]
@@ -467,6 +483,130 @@ describe("Derived connectors", () => {
         }),
       ),
     ).toContain("unknown-connector");
+  });
+});
+
+describe("Derived connectors that clash with the type's", () => {
+  // Derives a connector named like the plug's own, on any entity with the component.
+  const clashing: DomainModule = {
+    name: "clash",
+    components: { "clash/on": () => true },
+    connectors: (model, id) =>
+      model.entities.get(id)?.components.ext?.["clash/on"] === undefined
+        ? []
+        : [{ name: "socket", kind: "pin", frame: { position: [0, 0, 0] } }],
+  };
+
+  function editor() {
+    const e = createEditor({ actor: "test", modules: [clashing] });
+    expect(e.install(catalog).ok).toBe(true);
+    return e;
+  }
+
+  it("are refused when a component is written", () => {
+    const e = editor();
+    e.dispatch({ type: "CreateEntity", id: "p", instanceOf: "plug@1" });
+    expect(
+      codesOf(
+        e.dispatch({
+          type: "SetDomainComponent",
+          entity: "p",
+          component: "clash/on",
+          value: true,
+        }),
+      ),
+    ).toEqual(["connector-name-clash"]);
+    expect(
+      codesOf(
+        e.dispatch({
+          type: "CreateEntity",
+          id: "q",
+          instanceOf: "plug@1",
+          ext: { "clash/on": true },
+        }),
+      ),
+    ).toEqual(["connector-name-clash"]);
+  });
+
+  it("are refused when looked up, not hidden", () => {
+    // A clash stored elsewhere, followed without running the module.
+    const e = editor();
+    e.dispatch({ type: "CreateEntity", id: "p", instanceOf: "plug@1" });
+    e.dispatch({ type: "CreateEntity", id: "q", instanceOf: "plug@1" });
+    const clashed = createEditor({ actor: "other", modules: [clashing] });
+    expect(
+      clashed.follow([
+        ...e.log,
+        {
+          seq: e.log.length + 1,
+          actor: "elsewhere",
+          action: (e.log.at(-1)?.action ?? 0) + 1,
+          label: "Stored elsewhere",
+          command: {
+            type: "SetDomainComponent",
+            entity: "p",
+            component: "clash/on",
+            value: true,
+          },
+          changes: [
+            { kind: "set", entity: "p", set: { ext: { "clash/on": true } } },
+          ],
+        },
+      ]).ok,
+    ).toBe(true);
+    expect(
+      codesOf(
+        clashed.dispatch({
+          type: "Connect",
+          from: { entity: "q", connector: "socket" },
+          to: { entity: "p", connector: "socket" },
+        }),
+      ),
+    ).toContain("connector-name-clash");
+  });
+});
+
+describe("What a domain component moves", () => {
+  it("includes what is mated to the entity's derived connectors", () => {
+    const editor = editorWithBase();
+    editor.install(catalog);
+    editor.dispatch({
+      type: "CreateEntity",
+      id: "m",
+      parent: "base",
+      ext: { "test/marker": { u: 4 } },
+    });
+    editor.dispatch({ type: "CreateEntity", id: "p", instanceOf: "plug@1" });
+    editor.dispatch({
+      type: "Connect",
+      from: { entity: "p", connector: "socket" },
+      to: { entity: "m", connector: "mark" },
+    });
+    editor.dispatch({
+      type: "AttachBehaviour",
+      entity: "p",
+      behaviour: { type: "test/frozen" },
+    });
+    // The plug is neither m's child nor m itself, but moves with the marker.
+    expect(
+      codesOf(
+        editor.dispatch({
+          type: "SetDomainComponent",
+          entity: "m",
+          component: "test/marker",
+          value: { u: 5 },
+        }),
+      ),
+    ).toEqual(["frozen"]);
+    // A component that moves nothing leaves the plug out.
+    expect(
+      editor.dispatch({
+        type: "SetDomainComponent",
+        entity: "base",
+        component: "test/note",
+        value: "x",
+      }).ok,
+    ).toBe(true);
   });
 });
 

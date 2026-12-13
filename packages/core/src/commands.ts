@@ -12,7 +12,11 @@ import type {
   Violation,
 } from "./api.js";
 import { resolveConnect, resolveDisconnect } from "./connect.js";
-import { domainPlacement, parseComponent } from "./domains.js";
+import {
+  connectorClashes,
+  domainPlacement,
+  parseComponent,
+} from "./domains.js";
 import {
   createLinkViolations,
   releaseLinks,
@@ -159,6 +163,10 @@ function templateProblems(
   );
 }
 
+function withoutName(clashes: { violation: Violation }[]): Violation[] {
+  return clashes.map((c) => c.violation);
+}
+
 /** Validates a command against a model and resolves it to concrete changes. Pure. */
 export function resolve(model: Model, command: Command): DispatchResult {
   switch (command.type) {
@@ -228,6 +236,13 @@ export function resolve(model: Model, command: Command): DispatchResult {
         domainPlacement(applyChanges(model, [change]), command.id) !==
           undefined;
       violations.push(...createLinkViolations(model, command, domainPlaced));
+      if (violations.length === 0) {
+        violations.push(
+          ...withoutName(
+            connectorClashes(applyChanges(model, [change]), command.id),
+          ),
+        );
+      }
       if (violations.length > 0) return { ok: false, violations };
       return { ok: true, changes: [change] };
     }
@@ -261,16 +276,15 @@ export function resolve(model: Model, command: Command): DispatchResult {
       }
       const parsed = parseComponent(model, id, component, value);
       if (!parsed.ok) return { ok: false, violations: [parsed.violation] };
-      return {
-        ok: true,
-        changes: [
-          {
-            kind: "set",
-            entity: id,
-            set: { ext: { ...current, [component]: parsed.value } },
-          },
-        ],
+      const change: Change = {
+        kind: "set",
+        entity: id,
+        set: { ext: { ...current, [component]: parsed.value } },
       };
+      const clashes = connectorClashes(applyChanges(model, [change]), id);
+      if (clashes.length > 0)
+        return { ok: false, violations: withoutName(clashes) };
+      return { ok: true, changes: [change] };
     }
 
     case "AddToGroup": {
