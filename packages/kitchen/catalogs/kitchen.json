@@ -203,6 +203,71 @@
           },
           "line": {
             "direction": [0, 1, 0],
+            "ends": [1.4, 1.9]
+          }
+        },
+        {
+          "name": "back",
+          "kind": "wall-floor-back",
+          "frame": {
+            "position": [0, 0, -0.45]
+          },
+          "required": "when-available"
+        },
+        {
+          "name": "left",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [-0.43, 0, 0]
+          }
+        },
+        {
+          "name": "right",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [0.43, 0, 0]
+          }
+        },
+        {
+          "name": "above",
+          "kind": "wall-section-guide",
+          "frame": {
+            "position": [0, 0, -0.45]
+          },
+          "line": {
+            "direction": [0, 1, 0]
+          },
+          "snap": true
+        }
+      ],
+      "envelope": {
+        "size": [0.86, 0.9, 0.9],
+        "min": [-0.43, 0, -0.45]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "run": {
+        "back": "back",
+        "left": "left",
+        "right": "right"
+      }
+    },
+    {
+      "id": "stove@2",
+      "label": "Stove",
+      "categories": ["kitchen-section", "stove", "appliance"],
+      "connectors": [
+        {
+          "name": "hood",
+          "kind": "stove-hood-line",
+          "frame": {
+            "position": [0, 0, -0.45]
+          },
+          "line": {
+            "direction": [0, 1, 0],
             "ends": [1.65, 1.9]
           }
         },
@@ -257,6 +322,71 @@
     },
     {
       "id": "stove-electric@1",
+      "label": "Electric stove",
+      "categories": ["kitchen-section", "stove", "appliance"],
+      "connectors": [
+        {
+          "name": "hood",
+          "kind": "stove-hood-line",
+          "frame": {
+            "position": [0, 0, -0.45]
+          },
+          "line": {
+            "direction": [0, 1, 0],
+            "ends": [1.4, 1.9]
+          }
+        },
+        {
+          "name": "back",
+          "kind": "wall-floor-back",
+          "frame": {
+            "position": [0, 0, -0.45]
+          },
+          "required": "when-available"
+        },
+        {
+          "name": "left",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [-0.43, 0, 0]
+          }
+        },
+        {
+          "name": "right",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [0.43, 0, 0]
+          }
+        },
+        {
+          "name": "above",
+          "kind": "wall-section-guide",
+          "frame": {
+            "position": [0, 0, -0.45]
+          },
+          "line": {
+            "direction": [0, 1, 0]
+          },
+          "snap": true
+        }
+      ],
+      "envelope": {
+        "size": [0.86, 0.9, 0.9],
+        "min": [-0.43, 0, -0.45]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "run": {
+        "back": "back",
+        "left": "left",
+        "right": "right"
+      }
+    },
+    {
+      "id": "stove-electric@2",
       "label": "Electric stove",
       "categories": ["kitchen-section", "stove", "appliance"],
       "connectors": [
@@ -633,6 +763,23 @@
         "right": "right",
         "up": 2.23
       }
+    }
+  ],
+  "checks": [
+    {
+      "id": "sink-stove-worktop@1",
+      "advice": "Keep at least 60 cm of worktop between a sink and a stove.",
+      "spacing": { "from": "sink", "to": "stove", "atLeast": 0.6 }
+    },
+    {
+      "id": "fridge-stove-apart@1",
+      "advice": "Keep a fridge at least 50 cm from a stove, as the stove's heat wears the fridge.",
+      "spacing": { "from": "fridge", "to": "stove", "atLeast": 0.5 }
+    },
+    {
+      "id": "stove-side-wall@1",
+      "advice": "Keep a stove at least 30 cm from a wall at its side.",
+      "spacing": { "from": "stove", "toLineEnd": true, "atLeast": 0.3 }
     }
   ]
 }

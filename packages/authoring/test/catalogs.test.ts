@@ -34,6 +34,30 @@ describe("adding catalogs to a model that exists", () => {
     ]);
   });
 
+  it("adds the checks a model made before them lacks, and no check twice", () => {
+    const s = startSession(base, [], { actor: "test" });
+    const check = {
+      id: "box-apart@1",
+      advice: "Keep boxes apart.",
+      spacing: { from: "box", to: "box", atLeast: 0.1 },
+    } as const;
+    const withCheck: Catalog = { ...base, checks: [check] };
+    // The types are all there; only the check is missing.
+    expect(missingFrom(s.editor.model, withCheck)).toEqual({
+      name: "base",
+      connectorKinds: {},
+      types: [],
+      checks: [check],
+    });
+    const added = addCatalogs(s, [withCheck, { ...withCheck, name: "again" }]);
+    expect(added.ok).toBe(true);
+    if (!added.ok) return;
+    expect(added.session.editor.model.checks?.get("box-apart@1")).toEqual(
+      check,
+    );
+    expect(missingFrom(added.session.editor.model, withCheck)).toBeUndefined();
+  });
+
   it("keeps the catalog's label on what is missing", () => {
     const s = startSession(base, [], { actor: "test" });
     expect(

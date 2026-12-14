@@ -61,6 +61,7 @@ import {
 import {
   type ActionResult,
   type AttachResult,
+  adviceIn,
   assemblyOf,
   attach,
   breakTemplate,
@@ -68,6 +69,7 @@ import {
   type DragAxis,
   deleteSlotType,
   demoCatalogs,
+  describeFinding,
   dragAxis,
   type FurnitureItem,
   facingOf,
@@ -750,6 +752,7 @@ function Builder({
   }, [session, outbox]);
   const history = session.editor.history;
   const gaps = useMemo(() => gapsIn(model), [model]);
+  const advice = useMemo(() => adviceIn(model), [model]);
 
   // Hovering a spot asks the core what attaching there would do. Nothing is committed.
   const preview: AttachResult | undefined = useMemo(
@@ -2408,6 +2411,39 @@ function Builder({
                   </button>
                 </li>
               ))}
+            </ul>
+          )}
+        </section>
+
+        <section>
+          <h2>Checks</h2>
+          {advice.length === 0 ? (
+            <p className="done">Nothing to advise</p>
+          ) : (
+            <ul className="gaps">
+              {advice.map((f) => {
+                const [first, second] = f.entities;
+                const on = chosen !== undefined && f.entities.includes(chosen);
+                return (
+                  <li key={`${f.check}/${f.entities.join("/")}`}>
+                    {/* Selects the first part; again, the other one. */}
+                    <button
+                      type="button"
+                      className={on ? "gap chosen" : "gap"}
+                      onClick={() => {
+                        setSelected(undefined);
+                        choose(
+                          chosen === first && second !== undefined
+                            ? second
+                            : first,
+                        );
+                      }}
+                    >
+                      {describeFinding(model, f)}
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>

@@ -5,7 +5,9 @@ import {
   type ActionResult,
   type AttachResult,
   attach,
+  type CheckFinding,
   categoriesOf,
+  checkFindings,
   distance,
   dragTarget,
   fits,
@@ -296,6 +298,27 @@ export const UNIT = "unit";
  */
 export function gapsIn(model: Model): Gap[] {
   return incomplete(model);
+}
+
+/** Where the catalogs' advice is not followed (see "Checks" in the spec). */
+export function adviceIn(model: Model): CheckFinding[] {
+  return checkFindings(model);
+}
+
+/**
+ * A finding for people: the parts by name, how far apart they are, and the advice, such
+ * as "Sink 1 and Stove 1 are 0 cm apart. Keep at least 60 cm of worktop between a sink
+ * and a stove."
+ */
+export function describeFinding(model: Model, finding: CheckFinding): string {
+  const name = (id: string) => model.entities.get(id)?.components.label ?? id;
+  const cm = Math.round(finding.distance * 100);
+  const [a, b] = finding.entities;
+  const where =
+    b === undefined
+      ? `${name(a ?? "")} is ${cm} cm from the end of its wall.`
+      : `${name(a ?? "")} and ${name(b)} are ${cm} cm apart.`;
+  return `${where} ${finding.advice}`;
 }
 
 /**

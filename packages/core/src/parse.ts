@@ -1,6 +1,7 @@
 import type {
   BehaviourSpec,
   Catalog,
+  CatalogCheck,
   CatalogTemplate,
   CatalogType,
   Command,
@@ -383,6 +384,7 @@ export function parseCatalog(value: unknown, path = "catalog"): Catalog {
     "connectorKinds",
     "types",
     "templates",
+    "checks",
   ]);
   const kinds = record(rec.connectorKinds, `${path}.connectorKinds`);
   const connectorKinds: Record<string, ConnectorKind> = {};
@@ -408,6 +410,40 @@ export function parseCatalog(value: unknown, path = "catalog"): Catalog {
         array(v, p).map((t, i) => catalogTemplate(t, `${p}[${i}]`)),
       ),
     ),
+    ...maybe(
+      "checks",
+      optional(rec, "checks", path, (v, p) =>
+        array(v, p).map((t, i) => catalogCheck(t, `${p}[${i}]`)),
+      ),
+    ),
+  };
+}
+
+function catalogCheck(value: unknown, path: string): CatalogCheck {
+  const rec = record(value, path, ["id", "advice", "spacing"]);
+  const p = `${path}.spacing`;
+  const spacing = record(rec.spacing, p, [
+    "from",
+    "to",
+    "toLineEnd",
+    "atLeast",
+  ]);
+  const to = optional(spacing, "to", p, string);
+  const toLineEnd = optional(spacing, "toLineEnd", p, (v, q) =>
+    v === true ? (true as const) : fail(q, "true"),
+  );
+  if ((to === undefined) === (toLineEnd === undefined)) {
+    fail(p, "either `to` or `toLineEnd`");
+  }
+  return {
+    id: versionedId(rec.id, `${path}.id`),
+    advice: string(rec.advice, `${path}.advice`),
+    spacing: {
+      from: string(spacing.from, `${p}.from`),
+      ...maybe("to", to),
+      ...maybe("toLineEnd", toLineEnd),
+      atLeast: positive(spacing.atLeast, `${p}.atLeast`),
+    },
   };
 }
 
