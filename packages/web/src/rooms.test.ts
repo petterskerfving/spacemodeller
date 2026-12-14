@@ -17,6 +17,7 @@ import {
   type Mesh,
   nextRoomId,
   nextWallId,
+  planeRole,
   planeSummary,
   roomBounds,
   rooms,
@@ -170,6 +171,14 @@ describe("rooms in the 3D view", () => {
       "Wall w1 of living: open, running on without end.",
     );
     expect(planeSummary(model, "living")).toBeUndefined();
+  });
+
+  it("tells a plane's role, and nothing for what is not a plane", () => {
+    const model = room().editor.model;
+    expect(planeRole(model, "w2")).toBe("wall");
+    expect(planeRole(model, "living-floor")).toBe("floor");
+    expect(planeRole(model, "living")).toBeUndefined();
+    expect(planeRole(model, "gone")).toBeUndefined();
   });
 
   it("draws a floor from above only, over the whole outline", () => {

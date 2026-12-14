@@ -260,7 +260,13 @@ export function spaceView(
       });
       continue;
     }
-    for (const { run, closed } of chains(spans)) {
+    // A floor with walls all round is drawn from those loops only: other runs of walls on
+    // it (a partition, say) are still drawn as walls, but add no floor over the room's.
+    const found = chains(spans);
+    const runs = found.some((c) => c.closed)
+      ? found.filter((c) => c.closed)
+      : found;
+    for (const { run, closed } of runs) {
       const first = run[0] as WallSpan;
       const last = run.at(-1) as WallSpan;
       const points = closed

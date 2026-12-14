@@ -32,6 +32,7 @@ import {
   nextRoomId,
   nextWallId,
   parts,
+  planeRole,
   planeSummary,
   rooms,
   type Spot,
@@ -901,21 +902,54 @@ function Builder({
     [chosen, choose, model, slotLevel, nameOf],
   );
 
+  // The status line told for the picked plane, so it can be told again when the model
+  // changes the plane, unless something else has been said since.
+  const planeTold = useRef<string | undefined>(undefined);
+  const planeText = useCallback(
+    (plane: string) =>
+      `${planeSummary(model, plane) ?? plane} ${
+        planeOf(model, plane)?.role === "wall"
+          ? `Drag it or press ↑/↓ to move it in or out, ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; Delete removes it. `
+          : ""
+      }Esc lets go.`,
+    [model],
+  );
   const pickPlane = useCallback(
     (plane: string) => {
       choose(undefined);
       setChosenPlane(plane);
-      setStatus({
-        tone: "info",
-        text: `${planeSummary(model, plane) ?? plane} ${
-          planeOf(model, plane)?.role === "wall"
-            ? `Drag it or press ↑/↓ to move it in or out, ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; Delete removes it. `
-            : ""
-        }Esc lets go.`,
-      });
+      const text = planeText(plane);
+      planeTold.current = text;
+      setStatus({ tone: "info", text });
     },
-    [choose, model],
+    [choose, planeText],
   );
+  // The picked plane lets go when a part is chosen, a part or set is picked to place, or
+  // the plane is gone from the model; while it stays, its status line follows the model.
+  useEffect(() => {
+    if (chosenPlane === undefined) return;
+    const gone = planeRole(model, chosenPlane) === undefined;
+    if (
+      gone ||
+      chosen !== undefined ||
+      selected !== undefined ||
+      placing !== undefined
+    ) {
+      setChosenPlane(undefined);
+      const told = planeTold.current;
+      planeTold.current = undefined;
+      if (gone) {
+        const text = `${chosenPlane} is no longer in the model.`;
+        setStatus((s) => (s.text === told ? { tone: "info", text } : s));
+      }
+      return;
+    }
+    const text = planeText(chosenPlane);
+    const before = planeTold.current;
+    if (text === before) return;
+    planeTold.current = text;
+    setStatus((s) => (s.text === before ? { tone: "info", text } : s));
+  }, [chosenPlane, chosen, selected, placing, model, planeText]);
   const selectPart = useCallback(
     (entity: string | undefined, clicks?: number) => {
       setChosenPlane(undefined);
@@ -1618,7 +1652,14 @@ function Builder({
         setHovered(undefined);
         setChosen(undefined);
         setChosenPlane(undefined);
-        setStatus({ tone: "info", text: "Part put down." });
+        const role =
+          chosenPlane !== undefined && !chosen && !selected && !placing
+            ? planeRole(model, chosenPlane)
+            : undefined;
+        setStatus({
+          tone: "info",
+          text: role ? `Let go of the ${role}.` : "Part put down.",
+        });
       }
     };
     window.addEventListener("keydown", onKey);
@@ -1644,6 +1685,7 @@ function Builder({
     moveChosenWall,
     deleteChosenPlane,
     setWallDrag,
+    model,
   ]);
 
   return (
