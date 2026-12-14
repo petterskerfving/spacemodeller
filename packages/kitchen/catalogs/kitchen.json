@@ -25,6 +25,9 @@
     },
     "wall-section-guided": {
       "matesWith": ["wall-section-guide"]
+    },
+    "top-surface": {
+      "matesWith": []
     }
   },
   "types": [
@@ -65,6 +68,19 @@
             "direction": [0, 1, 0]
           },
           "snap": true
+        },
+        {
+          "name": "top",
+          "kind": "top-surface",
+          "frame": {
+            "position": [0, 0.84, 0]
+          },
+          "surface": {
+            "direction": [1, 0, 0],
+            "up": [0, 0, 1],
+            "ends": [-0.43, 0.43],
+            "upEnds": [-0.39, 0.45]
+          }
         }
       ],
       "envelope": {
@@ -119,6 +135,19 @@
             "direction": [0, 1, 0]
           },
           "snap": true
+        },
+        {
+          "name": "top",
+          "kind": "top-surface",
+          "frame": {
+            "position": [0, 0.84, 0]
+          },
+          "surface": {
+            "direction": [1, 0, 0],
+            "up": [0, 0, 1],
+            "ends": [-0.43, 0.43],
+            "upEnds": [-0.39, 0.45]
+          }
         }
       ],
       "envelope": {

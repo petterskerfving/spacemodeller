@@ -45,15 +45,16 @@ function scale(v: Vec3, by: number): Vec3 {
 /**
  * A connector's frame in its part's local axes. On a lattice, the connector at `at`; on a
  * line, the place `along` metres from its start (the start when `along` is not given); on
- * a surface, the place `along` metres along it and `up` metres up it.
+ * a surface, the place `along` metres along it and `up` metres up it, turned by `turn`.
  */
 export function localFrame(
   def: ConnectorDef,
   at?: readonly [number, number],
   along?: number,
   up?: number,
+  turn?: number,
 ): Frame {
-  const yaw = def.frame.yaw ?? 0;
+  const yaw = (def.frame.yaw ?? 0) + (def.surface ? (turn ?? 0) : 0);
   const base = def.frame.position;
   const [dx, dy, dz] =
     def.grid && at
@@ -200,6 +201,48 @@ export function alongProblem(
     return violation(
       "off-the-surface",
       `${along} m along and ${up} m up is off ${refLabel(line.ref)}, which runs ${range(surface.ends)} along and ${range(surface.upEnds)} up`,
+      entity,
+    );
+  }
+  return undefined;
+}
+
+/** Whether a surface lies level: both its directions horizontal, such as a table top. */
+export function isLevel(surface: ConnectorSurface): boolean {
+  const flat = (v: Vec3) => Math.abs(unit(v)[1]) < 1e-9;
+  return flat(surface.direction) && flat(surface.up);
+}
+
+/**
+ * Why `turn` cannot be used on this pair of connectors, or undefined when it can: a part
+ * turns only on a level surface, by a finite angle. Left out, it is always fine.
+ */
+export function turnProblem(
+  from: { ref: ConnectorRef; def: ConnectorDef },
+  to: { ref: ConnectorRef; def: ConnectorDef },
+  turn: number | undefined,
+): Violation | undefined {
+  if (turn === undefined) return undefined;
+  const entity = from.ref.entity;
+  if (!Number.isFinite(turn)) {
+    return violation(
+      "invalid-turn",
+      `${turn} is not a finite number of radians`,
+      entity,
+    );
+  }
+  const side = [from, to].find((s) => s.def.surface);
+  if (!side?.def.surface) {
+    return violation(
+      "not-a-surface",
+      `Neither ${refLabel(from.ref)} nor ${refLabel(to.ref)} is a surface, so there is nothing to turn on`,
+      entity,
+    );
+  }
+  if (!isLevel(side.def.surface)) {
+    return violation(
+      "not-level",
+      `${refLabel(side.ref)} is not level, so a part on it keeps its facing`,
       entity,
     );
   }

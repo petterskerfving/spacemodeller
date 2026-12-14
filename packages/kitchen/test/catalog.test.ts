@@ -197,6 +197,101 @@ describe("the kitchen catalog", () => {
   });
 });
 
+describe("the tops of the base sections", () => {
+  // A test accessory: a 0.2 m box standing on its bottom, which mates with any top.
+  const cupCatalog: Catalog = {
+    name: "cups",
+    connectorKinds: { "cup-bottom": { matesWith: ["top-surface"] } },
+    types: [
+      {
+        id: "cup@1",
+        connectors: [
+          {
+            name: "bottom",
+            kind: "cup-bottom",
+            frame: { position: [0, 0, 0] },
+          },
+        ],
+        envelope: { size: [0.2, 0.2, 0.2], min: [-0.1, 0, -0.1] },
+        behaviours: [{ type: "no-overlap" }],
+      },
+    ],
+  };
+
+  function counter(section = "base-cabinet@1") {
+    const editor = createEditor({ actor: "test" });
+    expect(editor.install(kitchenCatalog).ok).toBe(true);
+    expect(editor.install(cupCatalog).ok).toBe(true);
+    expect(
+      editor.dispatch({
+        type: "CreateEntity",
+        id: "base",
+        instanceOf: section,
+        transform: { position: [1, 0, 2], yaw: Math.PI / 2 },
+      }).ok,
+    ).toBe(true);
+    const cup = (id: string, along: number, up: number, turn?: number) => {
+      editor.dispatch({ type: "CreateEntity", id, instanceOf: "cup@1" });
+      return editor.dispatch({
+        type: "Connect",
+        from: { entity: id, connector: "bottom" },
+        to: { entity: "base", connector: "top" },
+        along,
+        up,
+        ...(turn === undefined ? {} : { turn }),
+      });
+    };
+    return { editor, cup };
+  }
+
+  it("has a level top on the cabinets, the counter in front of the upstand", () => {
+    for (const id of ["base-cabinet@1", "drawer-cabinet@1"]) {
+      const top = kitchenCatalog.types
+        .find((t) => t.id === id)
+        ?.connectors?.find((c) => c.name === "top");
+      expect(top, id).toMatchObject({
+        kind: "top-surface",
+        frame: { position: [0, 0.84, 0] },
+        surface: {
+          direction: [1, 0, 0],
+          up: [0, 0, 1],
+          ends: [-0.43, 0.43],
+          upEnds: [-0.39, 0.45],
+        },
+      });
+    }
+  });
+
+  it("has no top on the sink, the stoves or the fridge", () => {
+    for (const type of baseTypes) {
+      if (["base-cabinet@1", "drawer-cabinet@1"].includes(type.id)) continue;
+      expect(
+        type.connectors?.some((c) => c.surface),
+        type.id,
+      ).toBeFalsy();
+    }
+  });
+
+  it("stands a part on the counter, below the upstand, turned with the section", () => {
+    const { editor, cup } = counter();
+    expect(cup("c", 0.2, -0.3, 0.5).ok).toBe(true);
+    // The section faces +x, so along its top runs towards -z and up it towards +x.
+    const at = worldTransform(editor.model, "c");
+    expect(at.position[0]).toBeCloseTo(0.7, 9);
+    expect(at.position[1]).toBeCloseTo(0.84, 9);
+    expect(at.position[2]).toBeCloseTo(1.8, 9);
+    expect(at.yaw).toBeCloseTo(Math.PI / 2 + 0.5, 9);
+  });
+
+  it("keeps parts on the counter apart, and on it", () => {
+    const { cup } = counter("drawer-cabinet@1");
+    expect(cup("a", 0, 0).ok).toBe(true);
+    expect(cup("b", 0.1, 0).ok).toBe(false);
+    expect(cup("c", 0.2, 0).ok).toBe(true);
+    expect(cup("d", 0, 0.5).ok).toBe(false);
+  });
+});
+
 describe("the kitchen assets", () => {
   it("has an asset for every section, each fitting its envelope at the bottom centre", () => {
     for (const type of kitchenCatalog.types) {

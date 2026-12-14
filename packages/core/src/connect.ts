@@ -8,7 +8,12 @@ import type {
   SlideMove,
   Violation,
 } from "./api.js";
-import { alongProblem, lookupConnector, refLabel } from "./connectors.js";
+import {
+  alongProblem,
+  lookupConnector,
+  refLabel,
+  turnProblem,
+} from "./connectors.js";
 import { applyChanges } from "./model.js";
 import { solve } from "./placement.js";
 
@@ -21,6 +26,7 @@ function mateOf(
   other: ConnectorRef,
   along?: number,
   up?: number,
+  turn?: number,
 ): Mate {
   return {
     connector: mine.connector,
@@ -28,6 +34,7 @@ function mateOf(
     other,
     ...(along === undefined ? {} : { along }),
     ...(up === undefined ? {} : { up }),
+    ...(turn ? { turn } : {}),
   };
 }
 
@@ -43,7 +50,7 @@ function sameRef(a: ConnectorRef, b: ConnectorRef): boolean {
 /** Validates a Connect and resolves it to the mates recorded on both entities. */
 export function resolveConnect(
   model: Model,
-  { from, to, along, up }: Connect,
+  { from, to, along, up, turn }: Connect,
 ): DispatchResult {
   const violations: Violation[] = [];
   const fromFound = lookupConnector(model, from);
@@ -71,6 +78,12 @@ export function resolveConnect(
       up,
     );
     if (problem) violations.push(problem);
+    const badTurn = turnProblem(
+      { ref: from, def: fromFound.def },
+      { ref: to, def: toFound.def },
+      turn,
+    );
+    if (badTurn) violations.push(badTurn);
   }
   if (from.entity === to.entity) {
     violations.push({
@@ -83,7 +96,7 @@ export function resolveConnect(
 
   const fromMates = model.entities.get(from.entity)?.components.mates ?? [];
   const toMates = model.entities.get(to.entity)?.components.mates ?? [];
-  const mate = mateOf(from, to, along, up);
+  const mate = mateOf(from, to, along, up, turn);
   if (
     fromMates.some(
       (m) =>
@@ -109,7 +122,7 @@ export function resolveConnect(
     {
       kind: "set",
       entity: to.entity,
-      set: { mates: [...toMates, mateOf(to, from, along, up)] },
+      set: { mates: [...toMates, mateOf(to, from, along, up, turn)] },
     },
   ] as const;
   return closesLoops(model, changes, from.entity);
@@ -206,7 +219,7 @@ export function resolveSlide(model: Model, slide: Slide): DispatchResult {
 
 function resolveSlideMove(
   model: Model,
-  { from, to, along, up }: SlideMove,
+  { from, to, along, up, turn }: SlideMove,
 ): DispatchResult {
   const fromFound = lookupConnector(model, from);
   const toFound = lookupConnector(model, to);
@@ -234,16 +247,28 @@ function resolveSlideMove(
       ],
     };
   }
-  // On a surface, a slide that leaves `up` out keeps the part's height.
-  const height = up ?? fromMates.find(isMate(from, to))?.up;
-  const problem = alongProblem(
-    { ref: from, def: fromFound.def },
-    { ref: to, def: toFound.def },
-    along,
-    height,
-    true,
-  );
+  // On a surface, a slide that leaves `up` or `turn` out keeps the part's height or turn.
+  const current = fromMates.find(isMate(from, to));
+  const height = up ?? current?.up;
+  const problem =
+    alongProblem(
+      { ref: from, def: fromFound.def },
+      { ref: to, def: toFound.def },
+      along,
+      height,
+      true,
+    ) ??
+    turnProblem(
+      { ref: from, def: fromFound.def },
+      { ref: to, def: toFound.def },
+      turn,
+    );
   if (problem) return { ok: false, violations: [problem] };
+  const turned = (m: Mate): Mate => {
+    if (turn === undefined) return m;
+    const { turn: _was, ...rest } = m;
+    return turn ? { ...rest, turn } : rest;
+  };
 
   const moved = (
     mates: readonly Mate[],
@@ -252,7 +277,11 @@ function resolveSlideMove(
   ) =>
     mates.map((m) =>
       isMate(mine, other)(m)
-        ? { ...m, along, ...(height === undefined ? {} : { up: height }) }
+        ? turned({
+            ...m,
+            along,
+            ...(height === undefined ? {} : { up: height }),
+          })
         : m,
     );
   return closesLoops(

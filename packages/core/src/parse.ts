@@ -551,7 +551,7 @@ export function parseCommand(value: unknown, path = "command"): Command {
       };
     }
     case "Connect":
-      only("from", "to", "along", "up");
+      only("from", "to", "along", "up", "turn");
       return {
         type: "Connect",
         from: connectorRef(rec.from, `${path}.from`),
@@ -564,9 +564,13 @@ export function parseCommand(value: unknown, path = "command"): Command {
           "up",
           optional(rec, "up", path, (v, p) => number(v, p)),
         ),
+        ...maybe(
+          "turn",
+          optional(rec, "turn", path, (v, p) => number(v, p)),
+        ),
       };
     case "Slide": {
-      only("from", "to", "along", "up", "with");
+      only("from", "to", "along", "up", "turn", "with");
       const move = (r: Rec, at: string) => ({
         from: connectorRef(r.from, `${at}.from`),
         to: connectorRef(r.to, `${at}.to`),
@@ -575,11 +579,15 @@ export function parseCommand(value: unknown, path = "command"): Command {
           "up",
           optional(r, "up", at, (v, p) => number(v, p)),
         ),
+        ...maybe(
+          "turn",
+          optional(r, "turn", at, (v, p) => number(v, p)),
+        ),
       });
       const others = optional(rec, "with", path, (v, p) =>
         array(v, p).map((item, i) =>
           move(
-            record(item, `${p}[${i}]`, ["from", "to", "along", "up"]),
+            record(item, `${p}[${i}]`, ["from", "to", "along", "up", "turn"]),
             `${p}[${i}]`,
           ),
         ),
