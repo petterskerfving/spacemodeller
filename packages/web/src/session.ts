@@ -467,8 +467,8 @@ export function movesOnFloor(model: Model, entity: EntityId): boolean {
  * the template move, which keeps it in its group, takes it out, or puts it in another,
  * by where it lands; it keeps its facing. A part that lines up along a wall, such as a
  * kitchen section, slides along its wall by the part of `by` along it, or turns onto
- * another wall once moved nearer to it: alone, taken out of its row if it is at an end, or
- * with `wholeRun` its whole row (see "Runs along a line" in the spec). Anything else is nudged.
+ * another wall once moved nearer to it: alone, to another place in its row or out of it
+ * (`in-place` where its place does not change), or with `wholeRun` its whole row (see "Runs along a line" in the spec). Anything else is nudged.
  */
 export function shift(
   session: Session,

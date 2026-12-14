@@ -372,6 +372,10 @@ function settle(
   along: number,
 ): Commands {
   const model = editor.model;
+  if (moving.parts.size === 1) {
+    const inserted = insertInto(editor, moving, line, along);
+    if (inserted) return inserted;
+  }
   along = clearOfFronts(model, line, moving, along);
   const ends = freeEnds(model, line, moving.parts);
   const leftAt = along + moving.offsetLeft;
@@ -434,6 +438,62 @@ function settle(
     if (failed) return failed;
   }
   return { ok: true, commands };
+}
+
+/**
+ * Puts the single part `moving` into a run on `line` whose span its back falls within
+ * (decided with the owner 14 Dec 2026): after every part whose back it has passed, the
+ * parts after it yielding by its width while the run keeps its first part where it is.
+ * Before the first part's back it goes in front of the run, and past the last one's
+ * behind it, the run staying put. Undefined where no run on the line spans `along`.
+ */
+function insertInto(
+  editor: Editor,
+  moving: Moving,
+  line: ConnectorRef,
+  along: number,
+): Commands | undefined {
+  const model = editor.model;
+  const roots = new Set<EntityId>();
+  for (const id of model.entities.keys()) {
+    if (moving.parts.has(id) || !isRunPart(model, id)) continue;
+    const root = runRootOf(model, id);
+    if (root && sameRef(root.line, line)) roots.add(root.root);
+  }
+  for (const rootId of roots) {
+    const root = runRootOf(model, rootId);
+    const parts = root ? laidOut(model, rootId, line) : undefined;
+    const first = parts?.[0];
+    const last = parts?.at(-1);
+    if (!root || !parts || !first || !last) continue;
+    if (!(along > first.left && along < last.right)) continue;
+    const run = runConnectorsOf(model, moving.root);
+    if (!run) return refuse("not-a-run-part", "Not a run part", moving.root);
+    const self: Laid = {
+      id: moving.root,
+      run,
+      back: 0,
+      left: moving.offsetLeft,
+      right: moving.offsetRight,
+    };
+    const k = parts.filter((p) => p.back < along).length;
+    const order = [...parts.slice(0, k), self, ...parts.slice(k)];
+    const from = k === 0 ? first.left - (self.right - self.left) : first.left;
+    const commands: Command[] = [];
+    const all: Command[] = [
+      ...(moving.onLine
+        ? [{ type: "Disconnect", from: moving.back, to: line } as const]
+        : []),
+      ...unchain(parts, root),
+      ...chain(order, line, from),
+    ];
+    for (const command of all) {
+      const failed = apply(editor, commands, command);
+      if (failed) return failed;
+    }
+    return { ok: true, commands };
+  }
+  return undefined;
 }
 
 /** The run of `entity` as a whole, ready to settle somewhere else on its line. */
@@ -609,13 +669,103 @@ export function slideRun(
   });
 }
 
+/** A part of a run as it stands along its line: where its back and sides are. */
+interface Laid {
+  readonly id: EntityId;
+  readonly run: RunConnectors;
+  readonly back: number;
+  readonly left: number;
+  readonly right: number;
+}
+
+/** The parts of `entity`'s run as they stand along `line`, from its start. */
+function laidOut(
+  model: Model,
+  entity: EntityId,
+  line: ConnectorRef,
+): Laid[] | undefined {
+  const out: Laid[] = [];
+  for (const id of runOf(model, entity)) {
+    const run = runConnectorsOf(model, id);
+    if (!run) return undefined;
+    const at = (connector: string) =>
+      connectorAlong(model, line, { entity: id, connector });
+    const back = at(run.back);
+    const left = at(run.left);
+    const right = at(run.right);
+    if (back === undefined || left === undefined || right === undefined)
+      return undefined;
+    out.push({ id, run, back, left, right });
+  }
+  return out.sort((a, b) => a.left - b.left);
+}
+
+/** The commands that let go of every mate holding the run `parts` together and on `line`. */
+function unchain(parts: readonly Laid[], root: RunRoot): Command[] {
+  const out: Command[] = [];
+  const rootRun = parts.find((p) => p.id === root.root)?.run;
+  if (rootRun) {
+    out.push({
+      type: "Disconnect",
+      from: { entity: root.root, connector: rootRun.back },
+      to: root.line,
+    });
+  }
+  for (let i = 1; i < parts.length; i++) {
+    const a = parts[i - 1] as Laid;
+    const b = parts[i] as Laid;
+    out.push({
+      type: "Disconnect",
+      from: { entity: b.id, connector: b.run.left },
+      to: { entity: a.id, connector: a.run.right },
+    });
+  }
+  return out;
+}
+
 /**
- * Takes `entity` out of its run and slides it alone along the line so that its back is
- * `along` metres from the line's start; it stays on the line, or, given another `line`,
- * turns to stand on that one. Only a part at an end of its run can leave it
- * (`middle-of-run` otherwise); a part alone simply slides. Dropped near the free end of a
- * run, its own included, it snaps to it and joins it; it stops against the front of
- * something facing along the line. One step labelled "Move …".
+ * The commands that stand `parts` side by side on `line` in this order, the first with
+ * its left side `from` metres from the line's start and the rest hanging on it.
+ */
+function chain(
+  parts: readonly Laid[],
+  line: ConnectorRef,
+  from: number,
+): Command[] {
+  const first = parts[0];
+  if (!first) return [];
+  const out: Command[] = [
+    {
+      type: "Connect",
+      from: { entity: first.id, connector: first.run.back },
+      to: line,
+      along: from + (first.back - first.left),
+    },
+  ];
+  for (let i = 1; i < parts.length; i++) {
+    const a = parts[i - 1] as Laid;
+    const b = parts[i] as Laid;
+    out.push({
+      type: "Connect",
+      from: { entity: b.id, connector: b.run.left },
+      to: { entity: a.id, connector: a.run.right },
+    });
+  }
+  return out;
+}
+
+/**
+ * Moves `entity` alone, so that its back is `along` metres from the start of its line,
+ * or, given another `line`, of that one. Any part of a run can move, the middle ones too
+ * (decided with the owner 14 Dec 2026):
+ * - **Within its row** (on its own line, no further than `RUN_SNAP` from the rest of the
+ *   row): it swaps with a neighbour once its back passes the neighbour's, the others
+ *   shifting to make room; the row keeps its place. Where its place does not change it is refused as `in-place`.
+ * - **Out of its row** (further away, or onto another line): the rest of the row closes
+ *   up behind it, keeping its first part where it is, and the part stands where it is
+ *   taken, snapping to the free end of a run near it and stopping against the front of
+ *   something facing along the line.
+ * A part alone simply moves. One step labelled "Move …".
  */
 export function slideRunPart(
   session: Session,
@@ -624,7 +774,6 @@ export function slideRunPart(
   line?: ConnectorRef,
 ): ActionResult {
   const model = session.editor.model;
-  const parts = runOf(model, entity);
   const root = runRootOf(model, entity);
   if (!root) {
     return refuse(
@@ -633,69 +782,93 @@ export function slideRunPart(
       entity,
     );
   }
-  if (parts.length > 1 && parts[0] !== entity && parts.at(-1) !== entity) {
-    return refuse(
-      "middle-of-run",
-      `${nameOf(model, entity)} is in the middle of its run; only a part at an end can be taken out`,
-      entity,
-    );
+  const target = line ?? root.line;
+  const label = `Move ${nameOf(model, entity)}`;
+  const parts = laidOut(model, entity, root.line);
+  const self = parts?.find((p) => p.id === entity);
+  if (!parts || !self) {
+    return refuse("not-in-a-run", "The run is not placed", entity);
   }
-  return act(session, (editor) => {
-    const m = editor.model;
-    const own = runConnectorsOf(m, entity);
-    if (!own) return refuse("not-in-a-run", "Not a run part", entity);
-    const commands: Command[] = [];
-    const side: Side =
-      parts[0] === entity && parts.length > 1 ? "right" : "left";
-    const neighbour =
-      parts.length > 1 ? neighbourOf(m, entity, side) : undefined;
-    if (neighbour !== undefined) {
-      const theirs = runConnectorsOf(m, neighbour);
-      if (!theirs) return refuse("not-in-a-run", "Not a run part", neighbour);
-      const back = { entity: neighbour, connector: theirs.back };
-      const neighbourAt = connectorAlong(m, root.line, back);
-      const ownAt = connectorAlong(m, root.line, {
+  const rest = parts.filter((p) => p.id !== entity);
+  const width = (p: Laid) => p.right - p.left;
+  const restFrom = rest[0]?.left ?? 0;
+  const restTo = restFrom + rest.reduce((sum, p) => sum + width(p), 0);
+  const from = along + (self.left - self.back);
+  const to = along + (self.right - self.back);
+  const inRow =
+    rest.length > 0 &&
+    sameRef(target, root.line) &&
+    to > restFrom - RUN_SNAP &&
+    from < restTo + RUN_SNAP;
+  if (inRow) {
+    // Its place in the row: after every other part whose back it has passed. The row
+    // keeps its first part's left side.
+    const rowFrom = parts[0]?.left ?? 0;
+    const best = rest.filter((p) => p.back < along).length;
+    if (best === parts.indexOf(self)) {
+      return refuse(
+        "in-place",
+        `${nameOf(model, entity)} keeps its place in its row`,
         entity,
-        connector: own.back,
-      });
-      if (neighbourAt === undefined || ownAt === undefined) {
-        return refuse("not-in-a-run", "The run is not placed", entity);
-      }
-      const detach: Command[] = [
-        {
-          type: "Disconnect",
-          from: { entity, connector: own[side] },
-          to: {
-            entity: neighbour,
-            connector: side === "right" ? theirs.left : theirs.right,
-          },
-        },
-      ];
-      if (root.root === entity) {
-        // The rest of the run loses its root: the neighbour stands on the line where it is.
-        detach.push({
-          type: "Connect",
-          from: back,
-          to: root.line,
-          along: neighbourAt,
-        });
-      } else {
-        // The part itself was held by its neighbour: it stands on the line where it is.
-        detach.push({
-          type: "Connect",
-          from: { entity, connector: own.back },
-          to: root.line,
-          along: ownAt,
-        });
-      }
-      for (const command of detach) {
+      );
+    }
+    const order = [...rest.slice(0, best), self, ...rest.slice(best)];
+    return act(session, (editor) => {
+      const commands: Command[] = [];
+      for (const command of [
+        ...unchain(parts, root),
+        ...chain(order, root.line, rowFrom),
+      ]) {
         const failed = apply(editor, commands, command);
         if (failed) return failed;
       }
+      return { ok: true, commands, label, entity };
+    });
+  }
+  return act(session, (editor) => {
+    const commands: Command[] = [];
+    if (rest.length > 0) {
+      // Out of the row: the rest closes up behind it, its first part staying put.
+      for (const command of [
+        ...unchain(parts, root),
+        ...chain(rest, root.line, restFrom),
+      ]) {
+        const failed = apply(editor, commands, command);
+        if (failed) return failed;
+      }
+      const type = editor.model.entities.get(entity)?.components.instanceOf;
+      const offsets = type
+        ? sideOffsets(editor.model, type, target)
+        : undefined;
+      if (!type || !offsets) {
+        return refuse("no-line", "The line is not placed", entity);
+      }
+      const settled = settle(
+        editor,
+        {
+          parts: new Set([entity]),
+          root: entity,
+          back: { entity, connector: self.run.back },
+          left: { entity, connector: self.run.left },
+          right: { entity, connector: self.run.right },
+          offsetLeft: offsets.left,
+          offsetRight: offsets.right,
+          onLine: false,
+          depth: depthOf(editor.model, [type]),
+        },
+        target,
+        along,
+      );
+      if (!settled.ok) return settled;
+      return {
+        ok: true,
+        commands: [...commands, ...settled.commands],
+        label,
+        entity,
+      };
     }
     const found = movingRun(editor.model, entity);
     if (!found) return refuse("not-in-a-run", "The part is not placed", entity);
-    const target = line ?? root.line;
     const moving = ontoLine(editor, commands, found, root.line, target);
     if ("ok" in moving) return moving;
     const settled = settle(editor, moving, target, along);
@@ -703,7 +876,7 @@ export function slideRunPart(
     return {
       ok: true,
       commands: [...commands, ...settled.commands],
-      label: `Move ${nameOf(model, entity)}`,
+      label,
       entity,
     };
   });

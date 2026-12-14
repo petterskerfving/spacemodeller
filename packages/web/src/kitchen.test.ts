@@ -71,11 +71,28 @@ describe("kitchen sections in the web view", () => {
       0.5, 1.36, 2.22,
     ]);
 
-    // The end part leaves its row; the middle one does not move alone.
+    // The end part leaves its row.
     const alone = done(shift(s, "k3", [2, 0, 0]));
     expect(runOf(alone.editor.model, "k1")).toEqual(["k1", "k2"]);
     expect(x(alone, "k3")).toBe(3.72);
-    expect(shift(s, "k2", [2, 0, 0]).ok).toBe(false);
+
+    // The middle one, dragged past the stove's middle, swaps with it; a little way, it
+    // keeps its place.
+    const swapped = done(shift(s, "k2", [0.9, 0, 0]));
+    expect(runOf(swapped.editor.model, "k1")).toEqual(["k1", "k3", "k2"]);
+    expect(["k1", "k3", "k2"].map((id) => x(swapped, id))).toEqual([
+      0, 0.86, 1.72,
+    ]);
+    const kept = shift(s, "k2", [0.3, 0, 0]);
+    expect(kept.ok ? [] : kept.violations.map((v) => v.code)).toEqual([
+      "in-place",
+    ]);
+
+    // Dragged clear of the row, it leaves and the row closes up behind it.
+    const out = done(shift(s, "k2", [3, 0, 0]));
+    expect(runOf(out.editor.model, "k1")).toEqual(["k1", "k3"]);
+    expect(x(out, "k3")).toBe(0.86);
+    expect(x(out, "k2")).toBe(3.86);
   });
 
   it("turn round a corner onto the wall they are dragged nearer to", () => {

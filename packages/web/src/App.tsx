@@ -892,9 +892,7 @@ function Builder({
         const how =
           row.length === 1
             ? "Drag it along its wall, or use the arrow keys; dropped near the end of a row, it joins that row."
-            : row[0] === entity || row.at(-1) === entity
-              ? `Drag it along its wall, or use the arrow keys, to take it out of its row of ${row.length}; dropped near the end of a row, it joins that row. Click again to select the whole row.`
-              : `It is in the middle of its row of ${row.length}, so it moves with the row: click again to select the whole row.`;
+            : `Drag it along its row of ${row.length} to change its place in it, or further away to take it out; the row closes up behind it. Click again to select the whole row.`;
         setStatus({
           tone: "info",
           text: `Selected ${name}. ${how} Delete removes it; Esc lets go.`,
@@ -1478,9 +1476,14 @@ function Builder({
       if (!d) return;
       const offset = snapDrag(d.axis, raw);
       if (offset.every((v, i) => v === d.offset[i])) return;
-      const result = isZero(offset)
+      const tried = isZero(offset)
         ? undefined
         : shift(d.base, d.entity, offset, d.whole);
+      // Still in its own place in its row: nothing to show or do.
+      const result =
+        tried && !tried.ok && tried.violations[0]?.code === "in-place"
+          ? undefined
+          : tried;
       setDrag({ ...d, offset, result });
     },
     [setDrag],

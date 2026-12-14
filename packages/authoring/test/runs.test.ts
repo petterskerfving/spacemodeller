@@ -135,10 +135,45 @@ describe("runs along a line", () => {
     expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2"]);
   });
 
-  it("refuses a part that would overlap a run without snapping to it", () => {
-    const session = withSections(1);
-    const result = placeInRun(session, "section@1", foot, 1.2);
-    expect(result.ok).toBe(false);
+  it("puts a part placed over a run's end in front of it or behind it", () => {
+    // s1 spans 0.7..1.3. Placed at 0.9, before s1's back, s2 goes in front of it.
+    let session = ok(placeInRun(withSections(1), "section@1", foot, 0.9));
+    expect(runOf(session.editor.model, "s1")).toEqual(["s2", "s1"]);
+    expect(x(session, "s2")).toBeCloseTo(0.4, 9);
+    expect(x(session, "s1")).toBeCloseTo(1, 9);
+    // Placed at 1.2, past s1's back, it goes behind it.
+    session = ok(placeInRun(withSections(1), "section@1", foot, 1.2));
+    expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2"]);
+    expect(x(session, "s2")).toBeCloseTo(1.6, 9);
+  });
+
+  it("inserts a part dropped in the middle of a row, the parts after it yielding", () => {
+    // A row of three at 1, 1.6 and 2.2, and s4 alone at 4, dragged in at 1.5.
+    let session = withSections(1, 1.6, 2.2, 4);
+    session = ok(slideRunPart(session, "s4", 1.5));
+    const model = session.editor.model;
+    expect(runOf(model, "s1")).toEqual(["s1", "s4", "s2", "s3"]);
+    expect(["s1", "s4", "s2", "s3"].map((id) => x(session, id))).toEqual([
+      expect.closeTo(1, 9),
+      expect.closeTo(1.6, 9),
+      expect.closeTo(2.2, 9),
+      expect.closeTo(2.8, 9),
+    ]);
+    // A new part placed in the middle yields the same way.
+    session = ok(placeInRun(withSections(1, 1.6), "section@1", foot, 1.35));
+    expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s3", "s2"]);
+    expect(x(session, "s2")).toBeCloseTo(2.2, 9);
+  });
+
+  it("takes an end part of one row into the middle of another", () => {
+    // Rows s1–s2 (1, 1.6) and s3–s4 (4, 4.6); s4 dragged into the first at 1.4.
+    let session = withSections(1, 1.6, 4, 4.6);
+    session = ok(slideRunPart(session, "s4", 1.4));
+    const model = session.editor.model;
+    expect(runOf(model, "s1")).toEqual(["s1", "s4", "s2"]);
+    expect(runOf(model, "s3")).toEqual(["s3"]);
+    expect(x(session, "s3")).toBeCloseTo(4, 9);
+    expect(x(session, "s2")).toBeCloseTo(2.2, 9);
   });
 
   it("joins two runs when a part fills the gap between them", () => {
@@ -174,13 +209,44 @@ describe("runs along a line", () => {
     expect(x(session, "s1")).toBeCloseTo(1.4, 9);
   });
 
-  it("refuses to take a part out of the middle of its run", () => {
-    const session = withSections(1, 1.6, 2.2);
-    const result = slideRunPart(session, "s2", 5);
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.violations.map((v) => v.code)).toEqual(["middle-of-run"]);
+  it("takes a part out of the middle of its run, the rest closing up", () => {
+    const session = ok(slideRunPart(withSections(1, 1.6, 2.2), "s2", 5));
+    const model = session.editor.model;
+    expect(runOf(model, "s1")).toEqual(["s1", "s3"]);
+    expect(runOf(model, "s2")).toEqual(["s2"]);
+    expect(x(session, "s1")).toBeCloseTo(1, 9);
+    expect(x(session, "s3")).toBeCloseTo(1.6, 9);
+    expect(x(session, "s2")).toBeCloseTo(5, 9);
+  });
+
+  it("reorders a row once a part's back passes a neighbour's", () => {
+    // s1 dragged right: just short of s2's back it keeps its place; past it, it swaps.
+    const short = slideRunPart(withSections(1, 1.6, 2.2), "s1", 1.55);
+    expect(short.ok).toBe(false);
+    if (!short.ok) {
+      expect(short.violations.map((v) => v.code)).toEqual(["in-place"]);
     }
+    let session = ok(slideRunPart(withSections(1, 1.6, 2.2), "s1", 1.65));
+    expect(runOf(session.editor.model, "s1")).toEqual(["s2", "s1", "s3"]);
+    expect([x(session, "s2"), x(session, "s1"), x(session, "s3")]).toEqual([
+      expect.closeTo(1, 9),
+      expect.closeTo(1.6, 9),
+      expect.closeTo(2.2, 9),
+    ]);
+    // Past s3's back too, it goes to the end; dragged back to the front, it is first again.
+    session = ok(slideRunPart(withSections(1, 1.6, 2.2), "s1", 2.25));
+    expect(runOf(session.editor.model, "s1")).toEqual(["s2", "s3", "s1"]);
+    session = ok(slideRunPart(session, "s1", 0.9));
+    expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2", "s3"]);
+    expect(x(session, "s1")).toBeCloseTo(1, 9);
+    expect(x(session, "s3")).toBeCloseTo(2.2, 9);
+  });
+
+  it("moves a part in the middle to the front of its row", () => {
+    const session = ok(slideRunPart(withSections(1, 1.6, 2.2), "s3", 0.8));
+    expect(runOf(session.editor.model, "s1")).toEqual(["s3", "s1", "s2"]);
+    expect(x(session, "s3")).toBeCloseTo(1, 9);
+    expect(x(session, "s2")).toBeCloseTo(2.2, 9);
   });
 
   it("takes an end part out of its run, keeping it on the line", () => {
@@ -205,10 +271,12 @@ describe("runs along a line", () => {
     ).toEqual([-2, 1.6, 2.2]);
   });
 
-  it("puts an end part back in its run when it is dropped near it", () => {
-    const session = ok(slideRunPart(withSections(1, 1.6), "s2", 1.67));
-    expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2"]);
-    expect(x(session, "s2")).toBeCloseTo(1.6, 9);
+  it("leaves an end part in its row when it is dropped near it", () => {
+    const result = slideRunPart(withSections(1, 1.6), "s2", 1.67);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.violations.map((v) => v.code)).toEqual(["in-place"]);
+    }
   });
 
   it("deletes a part in the middle, the parts beside it staying where they are", () => {
