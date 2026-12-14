@@ -18,6 +18,7 @@ export {
   fetchLog,
   follow,
   type Intent,
+  MissingModel,
   MODEL_NAME,
   open,
   type Performed,

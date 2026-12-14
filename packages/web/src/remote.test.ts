@@ -2,12 +2,20 @@
 // Hono's `app.request`, so no port is opened. Events are not used here; a session that
 // has not caught up plays a browser that has not heard of the other's change yet.
 
+import { sceneAction } from "@space-model/authoring";
 import type { ConnectorRef } from "@space-model/core";
 import { createApp, createHub, memoryStore } from "@space-model/server";
 import { demoShelfCatalog } from "@space-model/storage";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ulid } from "./ids.js";
-import { catchUp, open, perform, type Remote, travel } from "./remote.js";
+import {
+  catchUp,
+  open,
+  perform,
+  type Remote,
+  start,
+  travel,
+} from "./remote.js";
 import {
   attach,
   bookcaseSeed,
@@ -37,7 +45,9 @@ async function browser(
   actor: string,
 ): Promise<{ remote: Remote; session: Session }> {
   const remote = { model: "demo", actor, application: "web" };
-  const editor = await open(remote, demoShelfCatalog, bookcaseSeed);
+  // The first browser starts the model; the second finds it started.
+  await start(remote, sceneAction(demoShelfCatalog, bookcaseSeed));
+  const editor = await open(remote);
   return { remote, session: startDemoSession({ actor, editor, newId }) };
 }
 

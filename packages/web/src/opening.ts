@@ -1,5 +1,5 @@
 // Opening the page: the catalogs on offer, loaded through the products SDK, then the local
-// demo or a shared model. A shared model made before a catalog was offered gets what it
+// demo or a shared model, which must exist. A shared model made before a catalog was offered gets what it
 // lacks as one step (see "Products domain: catalogs behind an API" in the spec).
 
 import { addCatalogs, missingFrom } from "@space-model/authoring";
@@ -7,13 +7,7 @@ import type { LoadedCatalog } from "@space-model/products";
 import { setAssetCatalogs } from "./assets.js";
 import { ulid } from "./ids.js";
 import { open, perform, type Remote } from "./remote.js";
-import {
-  demoCatalog,
-  demoSeed,
-  type Session,
-  setDemoCatalogs,
-  startDemoSession,
-} from "./session.js";
+import { type Session, setDemoCatalogs, startDemoSession } from "./session.js";
 
 export interface Opened {
   session: Session;
@@ -31,7 +25,8 @@ export async function openWith(
   setDemoCatalogs(catalogs);
   setAssetCatalogs(loaded);
   if (!remote) return { session: startDemoSession() };
-  const editor = await open(remote, demoCatalog(), demoSeed);
+  // A model that does not exist is not made here: `open` throws `MissingModel`.
+  const editor = await open(remote);
   const session = startDemoSession({ actor: remote.actor, editor, newId });
   if (!catalogs.some((c) => missingFrom(editor.model, c))) return { session };
   const performed = await perform(

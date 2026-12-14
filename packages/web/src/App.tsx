@@ -36,6 +36,7 @@ import {
   createOutbox,
   type Intent,
   listen,
+  MissingModel,
   type PendingItem,
   type Remote,
 } from "./remote.js";
@@ -340,8 +341,8 @@ function remoteFromLocation(): Remote | undefined {
 const models = createModels();
 
 /**
- * The local demo, or a shared model from the server: opened by following its log, and
- * started with the demo scene if it does not exist yet.
+ * The local demo, or a shared model from the server, opened by following its log. A
+ * model that does not exist is not made; the page says so.
  */
 export function App() {
   const remote = useMemo(remoteFromLocation, []);
@@ -360,6 +361,16 @@ export function App() {
       current = false;
     };
   }, [remote]);
+  if (opened instanceof MissingModel) {
+    return (
+      <div className="loading error">
+        There is no model called <strong>{opened.model}</strong> on the server;
+        it may have been deleted.{" "}
+        <a href={pageFor(undefined)}>Open the local demo</a>, where the Models
+        section lists the models there are and saves new ones.
+      </div>
+    );
+  }
   if (opened instanceof Error) {
     return (
       <div className="loading error">
