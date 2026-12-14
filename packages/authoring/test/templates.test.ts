@@ -542,7 +542,7 @@ describe("membersMoveAlone", () => {
     expect(movesAlone(anchorless.editor.model, "seat-1")).toBe(true);
   });
 
-  it("holds the members when false: only the group turns", () => {
+  it("holds the members when false: they neither move nor turn alone", () => {
     const s = ok(
       placeTemplate(variant({ membersMoveAlone: false }), "nook@1", {
         position: [0, 0, 0],
@@ -550,6 +550,9 @@ describe("membersMoveAlone", () => {
     );
     expect(movesAlone(s.editor.model, "seat-1")).toBe(false);
     expect(codes(turn(s, "seat-1", Math.PI / 2))).toEqual(["not-turnable"]);
+    expect(
+      codes(moveMember(s, "seat-1", { position: [0, 0, 1.2], yaw: Math.PI })),
+    ).toEqual(["held-by-template"]);
     // The table is the anchor, so turning it turns the whole nook.
     expect(turn(s, "table-1", Math.PI / 2).ok).toBe(true);
   });

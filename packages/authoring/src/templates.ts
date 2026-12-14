@@ -309,6 +309,8 @@ export function placeTemplate(
  * the group and in the slot it fills. Further away it leaves, its slot emptying, and
  * stands free where it was dropped, or joins the group it was dropped near: in the
  * nearest empty slot it fits, or at the top level holding no slot if none is empty.
+ * An article whose template holds its members (`membersMoveAlone: false`) is refused as
+ * `held-by-template`: it moves only with its group.
  */
 export function moveMember(
   session: Session,
@@ -321,6 +323,19 @@ export function moveMember(
   if (typeOf(model, entity) === undefined)
     return refuse("not-an-article", `${entity} is not an article`, entity);
   const from = templateGroupOf(model, entity);
+  // An article its template holds (`membersMoveAlone: false`) moves only with its group,
+  // as a bookcase's side panel does. Parts without categories, such as the bookcase's
+  // shelves, are not held: they move by the assembly move along their holes.
+  if (
+    from !== undefined &&
+    !movesAlone(model, entity) &&
+    categoriesOf(model, entity).length > 0
+  )
+    return refuse(
+      "held-by-template",
+      `${label(model, entity)} moves only with ${label(model, from)}`,
+      entity,
+    );
   const to = templateGroupAt(model, entity, transform.position);
   const world: Transform = {
     position: transform.position,

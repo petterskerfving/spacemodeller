@@ -14,6 +14,7 @@ import {
   addToAssembly,
   attach,
   move,
+  moveMember,
   placeTemplate,
   type RemoveResult,
   remove,
@@ -192,6 +193,64 @@ describe("attaching to a frame placed from a template", () => {
       before[2],
     ]);
     expect(incomplete(session.editor.model)).toEqual([]);
+  });
+});
+
+describe("a frame that holds its panels", () => {
+  /** A frame with a shelf on the holes of row 6 of its left panel. */
+  function framedShelf() {
+    let session = startSession(framed, [], { actor: "test" });
+    session = ok(placeTemplate(session, "frame@1", { position: [0, 0, 0] }));
+    const panel =
+      session.editor.model.entities.get("frame-1")?.components.slots?.left ??
+      "";
+    const result = attach(session, "shelf@1", hole(panel, 2, 6));
+    return {
+      session: ok(result),
+      panel,
+      shelf: result.ok ? result.step.entity : "",
+    };
+  }
+
+  it("refuses to move a panel alone, and changes nothing", () => {
+    const { session, panel } = framedShelf();
+    const result = moveMember(session, panel, { position: [0, 0, 1] });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.violations[0]?.code).toBe("held-by-template");
+    expect(worldTransform(session.editor.model, panel).position).toEqual([
+      0, 0, 0,
+    ]);
+  });
+
+  it("still moves a shelf along the holes, its pins plugged in at the new row", () => {
+    const { session, shelf } = framedShelf();
+    const model = session.editor.model;
+    const local = model.entities.get(shelf)?.components.transform;
+    if (!local) throw new Error("the shelf has no transform");
+    const moved = ok(
+      move(session, shelf, {
+        position: [
+          local.position[0],
+          local.position[1] + 3 * PITCH,
+          local.position[2],
+        ],
+        yaw: local.yaw ?? 0,
+      }),
+    );
+    const after = moved.editor.model;
+    expect(incomplete(after)).toEqual([]);
+    expect(worldTransform(after, shelf).position[1]).toBeCloseTo(
+      worldTransform(model, shelf).position[1] + 3 * PITCH,
+      9,
+    );
+    for (const pin of supportingParts(after, shelf)) {
+      const peg = after.entities
+        .get(pin)
+        ?.components.mates?.find((m) => m.connector === "peg");
+      expect(peg?.other.at?.[1]).toBe(9);
+    }
+    // The shelf is still the frame's.
+    expect(parentOf(after, shelf)).toBe("frame-1");
   });
 });
 
