@@ -384,7 +384,7 @@ function addSupports(attempt: Attempt, id: EntityId, type: TypeRef): Tried {
  * Attaches a new part of `type` at `target`, a connector on a part already placed, with
  * the supporting parts it needs (see the spec, "Supporting parts come with the part").
  * The new parts join the assembly `target` is in (see `assemblyAt`), else the
- * session's group.
+ * session's group if `target` is one of its members.
  * The part attaches by one of its own connectors, or through a new supporting part put
  * at `target` (a shelf through a pin in a hole). Each way is tried from the current
  * state; the one that ends with the most mates on the part is kept, and the core rejects
@@ -398,7 +398,9 @@ export function attach(
 ): AttachResult {
   const model = session.editor.model;
   const label = labelOf(session.editor, type);
-  const group = assemblyAt(model, target.entity) ?? session.group;
+  const group =
+    assemblyAt(model, target.entity) ??
+    memberOf(model, target.entity, session.group);
 
   // Each way, as the commands that put the part (and maybe one support) in place.
   const ways: ((attempt: Attempt) => Tried)[] = [];
@@ -517,7 +519,8 @@ export function attach(
  * The assembly a part attached to `entity` joins: the nearest group among `entity` and
  * its ancestors in the parent tree (see the spec, "Assemblies"), so a shelf attached to
  * a panel of the second bookcase joins that bookcase. Undefined for a part in no
- * assembly, such as a panel of a flat unit; the session's group is used then.
+ * assembly, such as a panel of a flat unit; the session's group is used then, if the
+ * part is its member (see `memberOf`).
  */
 export function assemblyAt(
   model: Model,
@@ -530,6 +533,22 @@ export function assemblyAt(
     at = e?.components.parent;
   }
   return undefined;
+}
+
+/**
+ * `group` if `entity` is one of its members, else undefined. A part attached to
+ * something in no assembly joins the session's group only through a member of it, such
+ * as a panel of the flat phase 1 unit. A side panel standing on its own is no member, so
+ * what is attached to it stays free rather than joining a bookcase it is not part of.
+ */
+function memberOf(
+  model: Model,
+  entity: EntityId,
+  group: EntityId | undefined,
+): EntityId | undefined {
+  if (group === undefined) return undefined;
+  const members = model.entities.get(group)?.components.members ?? [];
+  return members.includes(entity) ? group : undefined;
 }
 
 /**

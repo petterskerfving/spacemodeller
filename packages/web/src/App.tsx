@@ -57,10 +57,11 @@ import {
   followSlotType,
   furnitureIn,
   gapsIn,
+  heldBy,
+  howToMove,
   isArticle,
   isAttachable,
   isTemplateGroup,
-  movesAlone,
   movesOnFloor,
   moveTarget,
   onEmptyFloor,
@@ -438,13 +439,15 @@ function Builder({
   const types = session.catalog.types;
   const attachable = useMemo(() => types.filter(isAttachable), [types]);
   const furniture = useMemo(() => furnitureIn(model), [model]);
-  // The article an article picked under Furniture replaces: the chosen one, if any.
+  // The article an article picked under Furniture replaces: the chosen one, if any. One
+  // its template holds, such as a bookcase's side panel, is not replaced on its own.
   const replacing =
     chosen !== undefined &&
     !placing &&
     !selected &&
     model.entities.has(chosen) &&
-    isArticle(model, chosen)
+    isArticle(model, chosen) &&
+    heldBy(model, chosen) === undefined
       ? chosen
       : undefined;
   const replacingSlot = replacing ? slotInfo(model, replacing) : undefined;
@@ -751,7 +754,7 @@ function Builder({
           setStatus({
             tone: "ok",
             text: isSet
-              ? `${result.step.label}, with ${result.step.created.length - 1} parts (${result.step.commands.length} commands). Double-click it to select the whole group${result.step.created.slice(1).some((id) => movesAlone(result.session.editor.model, id)) ? "; drag a part to move it" : ", and drag it to move it"}.${redone ? REDONE : ""}`
+              ? `${result.step.label}, with ${result.step.created.length - 1} parts (${result.step.commands.length} commands). ${howToMove(result.session.editor.model, result.step.created)}${redone ? REDONE : ""}`
               : `${result.step.label}. Drag it to move it; dropped near a set with a place for it, it joins that set.${redone ? REDONE : ""}`,
           });
         },

@@ -185,7 +185,7 @@ describe("dragging in the web view", () => {
     // Pins in row 6 of 0..rows-1: six rows down to the bottom, the rest up to the top.
     const axis = dragAxis(model, "shelf-1");
     const rows = model.types
-      .get("side-panel@1")
+      .get("side-panel@2")
       ?.connectors?.find((c) => c.name === "hole")?.grid?.rows;
     expect(axis).toEqual({
       along: "rows",

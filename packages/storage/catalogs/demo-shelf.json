@@ -18,6 +18,35 @@
     {
       "id": "side-panel@1",
       "label": "Side panel",
+      "envelope": {
+        "size": [0.018, 0.8, 0.288]
+      },
+      "behaviours": [
+        {
+          "type": "connector-compatibility"
+        },
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "connectors": [
+        {
+          "name": "hole",
+          "kind": "hole",
+          "frame": {
+            "position": [0.018, 0, 0]
+          },
+          "grid": {
+            "pitch": 0.032,
+            "columns": 9,
+            "rows": 25
+          }
+        }
+      ]
+    },
+    {
+      "id": "side-panel@2",
+      "label": "Side panel",
       "categories": ["side-panel"],
       "envelope": {
         "size": [0.018, 0.8, 0.288]
@@ -131,14 +160,14 @@
   ],
   "templates": [
     {
-      "id": "bookcase@1",
+      "id": "bookcase@2",
       "label": "Bookcase",
       "membersMoveAlone": false,
       "slots": [
         {
           "id": "left",
           "categories": ["side-panel"],
-          "fill": "side-panel@1",
+          "fill": "side-panel@2",
           "transform": {
             "position": [0, 0, 0]
           }
@@ -146,7 +175,7 @@
         {
           "id": "right",
           "categories": ["side-panel"],
-          "fill": "side-panel@1",
+          "fill": "side-panel@2",
           "transform": {
             "position": [0.636, 0, 0.288],
             "yaw": 3.141592653589793

@@ -494,12 +494,15 @@ describe("edit actions", () => {
   it("refuses to move a panel of a bookcase placed from its template, but moves its shelf", async () => {
     const model = join(dir, "bookcase.json");
     await cli("new", model, "--catalog", "demo-shelf");
-    // The example's unit, placed from bookcase@1: its panels fill the template's slots.
+    // The example's unit, placed from bookcase@2: its panels, of the type the template
+    // fills its slots with, fill the template's slots.
     const commands = (
       JSON.parse(readFileSync(example, "utf8")) as Record<string, unknown>[]
     ).map((c) => {
       if (c.type === "CreateEntity" && c.id === "unit")
-        return { ...c, template: "bookcase@1" };
+        return { ...c, template: "bookcase@2" };
+      if (c.type === "CreateEntity" && c.instanceOf === "side-panel@1")
+        return { ...c, instanceOf: "side-panel@2" };
       if (c.type === "AddToGroup" && c.member === "panel-left")
         return { ...c, slot: "left" };
       if (c.type === "AddToGroup" && c.member === "panel-right")
