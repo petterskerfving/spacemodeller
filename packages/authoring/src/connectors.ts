@@ -100,7 +100,7 @@ export function attachingConnectors(
   type: TypeRef,
 ): ConnectorDef[] {
   const plain = (model.types.get(type)?.connectors ?? []).filter(
-    (c) => !c.grid && !c.line,
+    (c) => !c.grid && !c.line && !c.surface,
   );
   const required = plain.filter((c) => c.required === true);
   return required.length > 0 ? required : plain;
@@ -142,9 +142,9 @@ export function openConnectors(
   for (const [id, entity] of model.entities) {
     const typeRef = entity.components.instanceOf;
     const defs = typeRef ? (model.types.get(typeRef)?.connectors ?? []) : [];
-    // Lines are left out: attaching a part to a line (choosing where along it) is not
-    // built yet; parts are mated with lines by Connect and moved along them by slide.
-    const relevant = defs.filter((d) => !d.line && keep(d.kind));
+    // Lines and surfaces are left out: attaching a part to one (choosing where on it) is
+    // not built yet; parts are mated with lines by Connect and moved along them by slide.
+    const relevant = defs.filter((d) => !d.line && !d.surface && keep(d.kind));
     if (relevant.length === 0) continue;
     const at = placement(model, id);
     if (!at) continue;

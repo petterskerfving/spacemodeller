@@ -1,11 +1,13 @@
 // Runs along a line (see "Runs along a line" in the spec): parts whose type has `run`
 // connectors, such as kitchen sections, stand side by side along a line such as a room's
-// wall–floor junction. One part of a run, its root, is mated with the line; each other
+// wall–floor junction, or hang side by side on a surface such as the wall above it, at a
+// height of their own (see "Surface connectors" in the spec). One part of a run, its root, is mated with the line; each other
 // part hangs on its neighbour by its side, so sliding the root moves the whole run along
 // the line. A part placed or dropped near the free end of a run snaps to it and joins it.
 // Names no domain: what a run is follows from the catalog's `run` connectors.
 
 import {
+  alongLine,
   type Command,
   type ConnectorRef,
   connectorDefinition,
@@ -20,7 +22,7 @@ import {
 } from "@space-model/core";
 import type { Commands } from "./assembly.js";
 import { connectorPosition, placement } from "./connectors.js";
-import { lineMatesOf, nearestAlong } from "./lines.js";
+import { lineMatesOf, nearestAlong, nearestUp } from "./lines.js";
 import type { ActionResult, Session } from "./session.js";
 import { act } from "./session.js";
 
@@ -33,7 +35,29 @@ export const RUN_SNAP = 0.3;
 /** Where `line` starts and ends along it, or undefined for a line without end. */
 function spanOf(model: Model, line: ConnectorRef) {
   const def = connectorDefinition(model, line);
-  return def?.line ? lineSpan(def.line) : undefined;
+  const along = def && alongLine(def);
+  return along ? lineSpan(along) : undefined;
+}
+
+/** True when `line` is a surface, such as a wall, which parts hang on at a height. */
+function isSurface(model: Model, line: ConnectorRef): boolean {
+  return connectorDefinition(model, line)?.surface !== undefined;
+}
+
+/** How far up `line` a part's connector is, when `line` is a surface; else undefined. */
+function connectorUp(
+  model: Model,
+  line: ConnectorRef,
+  ref: ConnectorRef,
+): number | undefined {
+  if (!isSurface(model, line)) return undefined;
+  const p = connectorPosition(model, ref);
+  return p ? nearestUp(model, line, p) : undefined;
+}
+
+/** `{ up }` for a command on a surface, nothing on a line. */
+function upField(up: number | undefined): { up?: number } {
+  return up === undefined ? {} : { up };
 }
 
 /**
@@ -143,7 +167,7 @@ export function runOf(model: Model, entity: EntityId): EntityId[] {
   return [...left, entity, ...right];
 }
 
-/** A run's root: the part mated with the line, and the line. */
+/** A run's root: the part mated with the line, and the line (or surface). */
 export interface RunRoot {
   readonly root: EntityId;
   readonly line: ConnectorRef;
@@ -180,6 +204,17 @@ function connectorAlong(
   return alongOf(model, line, connectorPosition(model, ref));
 }
 
+/**
+ * How far up the surface its run hangs on `entity`'s back connector is, such as the top
+ * line of a row of wall cabinets; undefined for a run on a line or not placed.
+ */
+export function runPartUp(model: Model, entity: EntityId): number | undefined {
+  const root = runRootOf(model, entity);
+  const run = runConnectorsOf(model, entity);
+  if (!root || !run) return undefined;
+  return connectorUp(model, root.line, { entity, connector: run.back });
+}
+
 /** Where `entity`'s back connector is along the line its run stands on. */
 export function runPartAlong(
   model: Model,
@@ -203,8 +238,9 @@ function sideOffsets(
   const t = model.types.get(type);
   const run = t?.run;
   const lineDef = connectorDefinition(model, line);
+  const along = lineDef && alongLine(lineDef);
   const lineAt = placement(model, line.entity);
-  if (!t || !run || !lineDef?.line || !lineAt) return undefined;
+  if (!t || !run || !lineDef || !along || !lineAt) return undefined;
   const find = (name: string) => t.connectors?.find((c) => c.name === name);
   const back = find(run.back);
   const left = find(run.left);
@@ -212,7 +248,7 @@ function sideOffsets(
   if (!back || !left || !right) return undefined;
   // The part takes the line frame's yaw at its back connector (see "Linear connectors").
   const yaw = lineAt.yaw + (lineDef.frame.yaw ?? 0) - (back.frame.yaw ?? 0);
-  const d = rotateY(lineDef.line.direction, lineAt.yaw);
+  const d = rotateY(along.direction, lineAt.yaw);
   const size = Math.hypot(d[0], d[1], d[2]);
   const offset = (c: typeof back) => {
     const p = rotateY(
@@ -233,6 +269,8 @@ interface FreeEnd {
   readonly ref: ConnectorRef;
   readonly side: Side;
   readonly along: number;
+  /** On a surface, how far up it the end's side connector is. */
+  readonly up?: number;
   readonly root: EntityId;
 }
 
@@ -260,7 +298,9 @@ function freeEnds(
       if (end === undefined || !run) continue;
       const ref = { entity: end, connector: run[side] };
       const along = connectorAlong(model, line, ref);
-      if (along !== undefined) out.push({ ref, side, along, root: root.root });
+      const up = connectorUp(model, line, ref);
+      if (along !== undefined)
+        out.push({ ref, side, along, ...upField(up), root: root.root });
     }
   }
   return out;
@@ -281,6 +321,11 @@ interface Moving {
   readonly onLine: boolean;
   /** How far the parts reach out from the line, nearest and furthest (metres). */
   readonly depth: readonly [number, number];
+  /**
+   * On a surface, how far up it the root's back connector is to go; on a line, undefined.
+   * Its sides are as high (a row hangs from one line, such as its top).
+   */
+  readonly up?: number;
 }
 
 /**
@@ -301,8 +346,35 @@ function depthOf(model: Model, types: readonly (TypeRef | undefined)[]) {
   return Number.isFinite(near) ? ([near, far] as const) : ([0, 0] as const);
 }
 
+/**
+ * How far parts of these types reach below and above their back connector: their
+ * envelopes' extent in height, measured from it.
+ */
+function heightOf(model: Model, types: readonly (TypeRef | undefined)[]) {
+  let low = Number.POSITIVE_INFINITY;
+  let high = Number.NEGATIVE_INFINITY;
+  for (const ref of types) {
+    const t = ref === undefined ? undefined : model.types.get(ref);
+    const back = t?.connectors?.find((c) => c.name === t.run?.back);
+    if (!t?.envelope || !back) continue;
+    const min = t.envelope.min?.[1] ?? 0;
+    low = Math.min(low, min - back.frame.position[1]);
+    high = Math.max(high, min + t.envelope.size[1] - back.frame.position[1]);
+  }
+  return Number.isFinite(low) ? ([low, high] as const) : undefined;
+}
+
 /** Within this much, boxes that only touch do not count as in each other's way. */
 const TOUCH = 1e-6;
+
+/** How much a metre up a surface rises in the world (1 for an upright wall). */
+function upwards(
+  def: NonNullable<ReturnType<typeof connectorDefinition>>,
+): number {
+  if (!def.surface) return 0;
+  const u = def.surface.up;
+  return u[1] / Math.hypot(u[0], u[1], u[2]);
+}
 
 /**
  * Where along `line` the run `moving` can stand nearest `along` without running into the
@@ -317,10 +389,11 @@ function clearOfFronts(
   along: number,
 ): number {
   const def = connectorDefinition(model, line);
+  const axis = def && alongLine(def);
   const lineAt = placement(model, line.entity);
   const start = pointAlong(model, line, 0);
-  if (!def?.line || !lineAt || !start) return along;
-  const d = rotateY(def.line.direction, lineAt.yaw);
+  if (!def || !axis || !lineAt || !start) return along;
+  const d = rotateY(axis.direction, lineAt.yaw);
   const flat = Math.hypot(d[0], d[2]);
   if (!(flat > 0)) return along;
   const ux = d[0] / flat;
@@ -328,6 +401,13 @@ function clearOfFronts(
   const facing = lineAt.yaw + (def.frame.yaw ?? 0);
   const nx = Math.sin(facing);
   const nz = Math.cos(facing);
+  // Only what is level with the moving parts is in their way: a wall cabinet passes over
+  // the front of a base section.
+  const band = heightOf(
+    model,
+    [...moving.parts].map((p) => model.entities.get(p)?.components.instanceOf),
+  );
+  const backY = start[1] + (def.surface ? (moving.up ?? 0) * upwards(def) : 0);
   type Block = { from: number; to: number; towards: 1 | -1 };
   const blocks: Block[] = [];
   for (const [id, entity] of model.entities) {
@@ -338,8 +418,14 @@ function clearOfFronts(
     if (!envelope || !at) continue;
     const c = Math.sin(at.yaw) * ux + Math.cos(at.yaw) * uz;
     if (Math.abs(c) < 0.7) continue;
-    const [x0, , z0] = envelope.min ?? [0, 0, 0];
-    const [sx, , sz] = envelope.size;
+    const [x0, y0, z0] = envelope.min ?? [0, 0, 0];
+    const [sx, sy, sz] = envelope.size;
+    if (
+      band &&
+      (at.position[1] + y0 >= backY + band[1] - TOUCH ||
+        at.position[1] + y0 + sy <= backY + band[0] + TOUCH)
+    )
+      continue;
     let u0 = Number.POSITIVE_INFINITY;
     let u1 = Number.NEGATIVE_INFINITY;
     let v0 = Number.POSITIVE_INFINITY;
@@ -453,7 +539,13 @@ function settleOn(
     const overlap = end.side === "right" ? shift : -shift;
     const fits =
       overlap <= 0 ? -overlap <= RUN_SNAP : overlap <= (rightAt - leftAt) / 2;
-    if (fits && mates(model, own, end.ref)) {
+    // On a surface, only a row about as high (decided with the owner 14 Dec 2026): the
+    // part takes the row's height.
+    const level =
+      end.up === undefined ||
+      moving.up === undefined ||
+      Math.abs(end.up - moving.up) <= RUN_SNAP;
+    if (fits && level && mates(model, own, end.ref)) {
       snaps.push({ end, own, shift });
     }
   }
@@ -465,8 +557,20 @@ function settleOn(
       editor,
       commands,
       moving.onLine
-        ? { type: "Slide", from: moving.back, to: line, along }
-        : { type: "Connect", from: moving.back, to: line, along },
+        ? {
+            type: "Slide",
+            from: moving.back,
+            to: line,
+            along,
+            ...upField(moving.up),
+          }
+        : {
+            type: "Connect",
+            from: moving.back,
+            to: line,
+            along,
+            ...upField(moving.up),
+          },
     );
     return done ?? { ok: true, commands };
   }
@@ -475,7 +579,10 @@ function settleOn(
     (s) =>
       s.end.side !== first.end.side &&
       s.end.root !== first.end.root &&
-      Math.abs(s.shift - first.shift) <= RUN_SNAP,
+      Math.abs(s.shift - first.shift) <= RUN_SNAP &&
+      (s.end.up === undefined ||
+        first.end.up === undefined ||
+        Math.abs(s.end.up - first.end.up) <= RUN_SNAP),
   );
   const lineMate = (root: EntityId): ConnectorRef | undefined => {
     const back = runConnectorsOf(model, root)?.back;
@@ -528,6 +635,17 @@ function insertInto(
     const last = parts?.at(-1);
     if (!root || !parts || !first || !last) continue;
     if (!(along > first.left && along < last.right)) continue;
+    // On a surface, only a row about as high; the part takes its height.
+    const rowUp = connectorUp(model, line, {
+      entity: first.id,
+      connector: first.run.back,
+    });
+    if (
+      rowUp !== undefined &&
+      moving.up !== undefined &&
+      Math.abs(rowUp - moving.up) > RUN_SNAP
+    )
+      continue;
     const run = runConnectorsOf(model, moving.root);
     if (!run) return refuse("not-a-run-part", "Not a run part", moving.root);
     const self: Laid = {
@@ -564,7 +682,7 @@ function insertInto(
           ? [{ type: "Disconnect", from: moving.back, to: line } as const]
           : []),
         ...unchain(parts, root),
-        ...chain(order, line, from),
+        ...chain(order, line, from, rowUp),
       ];
       const trial = editor.fork();
       const tried: Command[] = [];
@@ -609,7 +727,9 @@ function movingRun(model: Model, entity: EntityId): Moving | undefined {
   const l = connectorAlong(model, root.line, left);
   const r = connectorAlong(model, root.line, right);
   if (at === undefined || l === undefined || r === undefined) return undefined;
+  const up = connectorUp(model, root.line, back);
   return {
+    ...upField(up),
     parts: new Set(parts),
     root: root.root,
     back,
@@ -648,9 +768,12 @@ function ontoLine(
     moving.parts.size === 1 && type
       ? sideOffsets(editor.model, type, to)
       : undefined;
+  const { up, ...rest } = moving;
   return {
-    ...moving,
+    ...rest,
     onLine: false,
+    // Its height goes with it onto another surface, such as round a corner.
+    ...upField(isSurface(editor.model, to) ? up : undefined),
     ...(offsets
       ? { offsetLeft: offsets.left, offsetRight: offsets.right }
       : {}),
@@ -659,14 +782,17 @@ function ontoLine(
 
 /**
  * Places a new part of `type`, which lines up in runs, with its back `along` metres from
- * the start of `line`, such as a room's wall–floor junction. Near the free end of a run
- * on the line it snaps to it and joins it. One step labelled "Add …".
+ * the start of `line`, such as a room's wall–floor junction. On a surface, such as the wall
+ * above it, its back goes `up` metres up it, or as high as its type's `run.up` says. Near
+ * the free end of a run on the line (on a surface, one about as high) it snaps to it and
+ * joins it. One step labelled "Add …".
  */
 export function placeInRun(
   session: Session,
   type: TypeRef,
   line: ConnectorRef,
   along: number,
+  up?: number,
 ): ActionResult {
   const model = session.editor.model;
   const run = model.types.get(type)?.run;
@@ -678,10 +804,18 @@ export function placeInRun(
         : `Type ${type} is not installed`,
     );
   }
-  if (!connectorDefinition(model, line)?.line) {
+  const lineDef = connectorDefinition(model, line);
+  if (!lineDef || !alongLine(lineDef)) {
     return refuse(
       "not-a-line",
       `${line.entity}/${line.connector} is not a line`,
+    );
+  }
+  const height = lineDef.surface ? (up ?? run.up) : undefined;
+  if (lineDef.surface && height === undefined) {
+    return refuse(
+      "up-required",
+      `${type} hangs on a surface: say how high, or give its type a run height`,
     );
   }
   return act(session, (editor, make) => {
@@ -702,6 +836,7 @@ export function placeInRun(
         offsetRight: offsets.right,
         onLine: false,
         depth: depthOf(editor.model, [type]),
+        ...upField(height),
       },
       line,
       along,
@@ -720,20 +855,25 @@ export function placeInRun(
 /**
  * Slides the whole run of `entity` along its line so that `entity`'s back is `along`
  * metres from the line's start; given another `line`, such as the junction of the wall
- * round a corner, the run turns to stand on that one instead. Near the free end of another
- * run it snaps to it and the two become one; it stops against the front of something
- * facing along the line. One step labelled "Move …".
+ * round a corner, the run turns to stand on that one instead. On a surface, given `up`,
+ * the run is raised or lowered so that `entity`'s back is `up` metres up it; left out, it
+ * keeps its height. Near the free end of another run it snaps to it and the two become
+ * one; it stops against the front of something facing along the line. One step labelled
+ * "Move …".
  */
 export function slideRun(
   session: Session,
   entity: EntityId,
   along: number,
   line?: ConnectorRef,
+  up?: number,
 ): ActionResult {
   const model = session.editor.model;
   const root = runRootOf(model, entity);
   const now = runPartAlong(model, entity);
+  const nowUp = runPartUp(model, entity);
   const rootAt = root ? runPartAlong(model, root.root) : undefined;
+  const rootUp = root ? runPartUp(model, root.root) : undefined;
   if (!root || now === undefined || rootAt === undefined) {
     return refuse(
       "not-in-a-run",
@@ -746,8 +886,15 @@ export function slideRun(
     if (!found) return refuse("not-in-a-run", "The run is not placed", entity);
     const target = line ?? root.line;
     const commands: Command[] = [];
-    const moving = ontoLine(editor, commands, found, root.line, target);
-    if ("ok" in moving) return moving;
+    const onto = ontoLine(editor, commands, found, root.line, target);
+    if ("ok" in onto) return onto;
+    const moving =
+      up !== undefined &&
+      onto.up !== undefined &&
+      nowUp !== undefined &&
+      rootUp !== undefined
+        ? { ...onto, up: rootUp + (up - nowUp) }
+        : onto;
     const settled = settle(editor, moving, target, rootAt + (along - now));
     if (!settled.ok) return settled;
     const parts = moving.parts.size;
@@ -819,12 +966,14 @@ function unchain(parts: readonly Laid[], root: RunRoot): Command[] {
 
 /**
  * The commands that stand `parts` side by side on `line` in this order, the first with
- * its left side `from` metres from the line's start and the rest hanging on it.
+ * its left side `from` metres from the line's start (and, on a surface, its back `up`
+ * metres up it) and the rest hanging on it.
  */
 function chain(
   parts: readonly Laid[],
   line: ConnectorRef,
   from: number,
+  up?: number,
 ): Command[] {
   const first = parts[0];
   if (!first) return [];
@@ -834,6 +983,7 @@ function chain(
       from: { entity: first.id, connector: first.run.back },
       to: line,
       along: from + (first.back - first.left),
+      ...upField(up),
     },
   ];
   for (let i = 1; i < parts.length; i++) {
@@ -866,6 +1016,7 @@ export function slideRunPart(
   entity: EntityId,
   along: number,
   line?: ConnectorRef,
+  up?: number,
 ): ActionResult {
   const model = session.editor.model;
   const root = runRootOf(model, entity);
@@ -889,11 +1040,18 @@ export function slideRunPart(
   const restTo = restFrom + rest.reduce((sum, p) => sum + width(p), 0);
   const from = along + (self.left - self.back);
   const to = along + (self.right - self.back);
+  // On a surface: the row's height, and where the part is to go up it.
+  const rowUp = runPartUp(model, root.root);
+  const ownUp = runPartUp(model, entity);
+  const toUp = up ?? ownUp;
   const inRow =
     rest.length > 0 &&
     sameRef(target, root.line) &&
     to > restFrom - RUN_SNAP &&
-    from < restTo + RUN_SNAP;
+    from < restTo + RUN_SNAP &&
+    (toUp === undefined ||
+      ownUp === undefined ||
+      Math.abs(toUp - ownUp) <= RUN_SNAP);
   if (inRow) {
     // Its place in the row: after every other part whose back it has passed. The row
     // keeps its first part's left side.
@@ -911,7 +1069,7 @@ export function slideRunPart(
       const commands: Command[] = [];
       for (const command of [
         ...unchain(parts, root),
-        ...chain(order, root.line, rowFrom),
+        ...chain(order, root.line, rowFrom, rowUp),
       ]) {
         const failed = apply(editor, commands, command);
         if (failed) return failed;
@@ -927,7 +1085,7 @@ export function slideRunPart(
       // Out of the row: the rest closes up behind it, its first part staying put.
       for (const command of [
         ...unchain(parts, root),
-        ...chain(rest, root.line, restFrom),
+        ...chain(rest, root.line, restFrom, rowUp),
       ]) {
         const failed = apply(editor, commands, command);
         if (failed) return failed;
@@ -951,6 +1109,7 @@ export function slideRunPart(
           offsetRight: offsets.right,
           onLine: false,
           depth: depthOf(editor.model, [type]),
+          ...upField(isSurface(editor.model, target) ? toUp : undefined),
         },
         target,
         along,
@@ -965,8 +1124,10 @@ export function slideRunPart(
     }
     const found = movingRun(editor.model, entity);
     if (!found) return refuse("not-in-a-run", "The part is not placed", entity);
-    const moving = ontoLine(editor, commands, found, root.line, target);
-    if ("ok" in moving) return moving;
+    const onto = ontoLine(editor, commands, found, root.line, target);
+    if ("ok" in onto) return onto;
+    const moving =
+      up !== undefined && onto.up !== undefined ? { ...onto, up } : onto;
     const settled = settle(editor, moving, target, along);
     if (!settled.ok) return settled;
     return {
@@ -1022,7 +1183,13 @@ export function removeRunPart(
             connector: side === "left" ? theirs.right : theirs.left,
           },
         });
-        steps.push({ type: "Connect", from: back, to: root.line, along: at });
+        steps.push({
+          type: "Connect",
+          from: back,
+          to: root.line,
+          along: at,
+          ...upField(connectorUp(m, root.line, back)),
+        });
       }
     }
     steps.push({ type: "DeleteEntity", entity });
@@ -1046,6 +1213,11 @@ export interface LineNear {
   readonly along: number;
   /** How far the point is from the line, along the floor (metres). */
   readonly distance: number;
+  /**
+   * For a surface, such as a wall, how far up it the point is (kept within its ends);
+   * undefined for a line.
+   */
+  readonly up?: number;
 }
 
 /**
@@ -1073,16 +1245,18 @@ export function linesNear(
       (m) => m.connectors?.(model, id) ?? [],
     );
     for (const def of [...own, ...derived]) {
-      if (!def.line || !fits(def.kind)) continue;
+      if (!alongLine(def) || !fits(def.kind)) continue;
       const line = { entity: id, connector: def.name };
       const along = alongOf(model, line, point);
       if (along === undefined) continue;
       const on = pointAlong(model, line, along);
       if (!on) continue;
+      const up = def.surface ? nearestUp(model, line, point) : undefined;
       out.push({
         line,
         along,
         distance: Math.hypot(point[0] - on[0], point[2] - on[2]),
+        ...upField(up),
       });
     }
   }
@@ -1096,10 +1270,11 @@ function pointAlong(
   along: number,
 ): Vec3 | undefined {
   const def = connectorDefinition(model, line);
+  const axis = def && alongLine(def);
   const at = placement(model, line.entity);
-  if (!def?.line || !at) return undefined;
+  if (!def || !axis || !at) return undefined;
   const start = rotateY(def.frame.position, at.yaw);
-  const d = rotateY(def.line.direction, at.yaw);
+  const d = rotateY(axis.direction, at.yaw);
   const size = Math.hypot(d[0], d[1], d[2]);
   return [
     at.position[0] + start[0] + (d[0] / size) * along,
@@ -1118,6 +1293,7 @@ export function placeInRunNear(
   type: TypeRef,
   point: Vec3,
   reach: number,
+  up?: number,
 ): ActionResult {
   const near = linesNear(session.editor.model, type, point)[0];
   if (!near || near.distance > reach) {
@@ -1126,7 +1302,7 @@ export function placeInRunNear(
       `${session.editor.model.types.get(type)?.label ?? type} stands against a wall; there is none within ${reach} m`,
     );
   }
-  return placeInRun(session, type, near.line, near.along);
+  return placeInRun(session, type, near.line, near.along, up);
 }
 
 /**
@@ -1185,6 +1361,8 @@ export function removeRun(session: Session, entity: EntityId): ActionResult {
 export interface RunTarget {
   readonly line: ConnectorRef;
   readonly along: number;
+  /** On a surface, how far up it the back is to go; undefined on a line. */
+  readonly up?: number;
 }
 
 /**
@@ -1211,16 +1389,34 @@ export function runMoveTarget(
   const lines = linesNear(model, type, middle);
   const own = lines.find((l) => sameRef(l.line, root.line));
   const nearest = lines[0];
+  // On a surface the part keeps its height, raised or lowered by the move.
+  const run = runConnectorsOf(model, entity);
+  const back = run && connectorPosition(model, { entity, connector: run.back });
+  const raised: Vec3 | undefined = back && [
+    back[0] + by[0],
+    back[1] + by[1],
+    back[2] + by[2],
+  ];
+  const upOn = (line: ConnectorRef) =>
+    raised && isSurface(model, line)
+      ? nearestUp(model, line, raised)
+      : undefined;
   if (
     nearest &&
     !sameRef(nearest.line, root.line) &&
     nearest.distance <= reach &&
     (own === undefined || nearest.distance < own.distance)
   ) {
-    return { line: nearest.line, along: nearest.along };
+    return {
+      line: nearest.line,
+      along: nearest.along,
+      ...upField(upOn(nearest.line)),
+    };
   }
   const along = runPartAlongAfter(model, entity, by);
-  return along === undefined ? undefined : { line: root.line, along };
+  return along === undefined
+    ? undefined
+    : { line: root.line, along, ...upField(upOn(root.line)) };
 }
 
 /** Where `point` is along `line` from its start, in metres, not held within its ends. */
@@ -1284,7 +1480,9 @@ export function keepRunsWithinLines(editor: Editor): Commands {
       }
     }
     if (at === undefined || !Number.isFinite(left)) continue;
-    const key = `${root.line.entity}/${root.line.connector}`;
+    // On a surface, rows at different heights do not push each other along.
+    const up = connectorUp(model, root.line, back);
+    const key = `${root.line.entity}/${root.line.connector}${up === undefined ? "" : `@${up.toFixed(3)}`}`;
     const entry = byLine.get(key) ?? { line: root.line, runs: [] };
     entry.runs.push({ root: root.root, back, at, left, right });
     byLine.set(key, entry);
@@ -1362,6 +1560,16 @@ const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 /** The horizontal distance of `v` from a line along the unit vector `axis`. */
 const across = (v: Vec3, axis: Vec3) =>
   Math.abs(v[0] * axis[2] - v[2] * axis[0]);
+
+/**
+ * True for a type whose back must always be mated (`required: true`), such as a wall
+ * cabinet: it never stands free on the floor (decided with the owner 14 Dec 2026).
+ */
+export function needsALine(model: Model, type: TypeRef): boolean {
+  const t = model.types.get(type);
+  const back = t?.connectors?.find((c) => c.name === t.run?.back);
+  return back?.required === true;
+}
 
 /** True for a run part none of whose run stands on a line: it stands on the floor. */
 export function isFreeRun(model: Model, entity: EntityId): boolean {
@@ -1768,6 +1976,12 @@ export function placeFree(
       model.types.has(type)
         ? `${type} does not line up in runs`
         : `Type ${type} is not installed`,
+    );
+  }
+  if (needsALine(model, type)) {
+    return refuse(
+      "needs-a-line",
+      `${model.types.get(type)?.label ?? type} cannot stand on the floor: it hangs on a line or surface, and there is none`,
     );
   }
   return act(session, (editor, make) => {

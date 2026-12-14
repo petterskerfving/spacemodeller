@@ -6,6 +6,7 @@ import {
   architectureCatalog,
   architectureModule,
   JUNCTION,
+  WALL,
 } from "@space-model/architecture";
 import {
   type ActionResult,
@@ -28,7 +29,7 @@ const TOLERANCE = 0.005;
 const assetPath = (file: string) =>
   resolve(import.meta.dirname, "../assets", file);
 
-const SECTIONS = [
+const BASE = [
   "base-cabinet@1",
   "drawer-cabinet@1",
   "sink-cabinet@1",
@@ -36,16 +37,39 @@ const SECTIONS = [
   "stove-electric@1",
   "fridge-built-in@1",
 ];
+const WALL_SECTIONS = [
+  "wall-cabinet@1",
+  "wall-cabinet-double@1",
+  "wall-cabinet-low@1",
+  "hood-modern@1",
+  "hood-large@1",
+];
+const SECTIONS = [...BASE, ...WALL_SECTIONS];
+const baseTypes = kitchenCatalog.types.filter((t) => BASE.includes(t.id));
+const wallTypes = kitchenCatalog.types.filter((t) =>
+  WALL_SECTIONS.includes(t.id),
+);
 
 describe("the kitchen catalog", () => {
-  it("installs six base sections that line up in runs", () => {
+  it("installs six base sections and five wall sections that line up in runs", () => {
     const editor = createEditor({ actor: "test" });
     expect(editor.install(kitchenCatalog).ok).toBe(true);
     expect([...editor.model.types.keys()]).toEqual(SECTIONS);
-    for (const type of kitchenCatalog.types) {
+    for (const type of baseTypes) {
       expect(type.behaviours?.map((b) => b.type)).toEqual(["no-overlap"]);
       expect(type.categories).toContain("kitchen-section");
       expect(type.run).toEqual({ back: "back", left: "left", right: "right" });
+    }
+    for (const type of wallTypes) {
+      expect(type.behaviours?.map((b) => b.type)).toEqual(["no-overlap"]);
+      expect(type.categories).toContain("kitchen-wall-section");
+      // Hung by its top: a row's top line, 2.23 m up the wall unless placed otherwise.
+      expect(type.run).toEqual({
+        back: "back",
+        left: "left",
+        right: "right",
+        up: 2.23,
+      });
     }
   });
 
@@ -55,8 +79,24 @@ describe("the kitchen catalog", () => {
     expect(editor.install(kitchenCatalog).ok).toBe(true);
   });
 
+  it("has every wall section 0.86 m wide, its back and sides along the top of its back", () => {
+    for (const type of wallTypes) {
+      const [w, h, d] = type.envelope?.size ?? [0, 0, 0];
+      expect(w).toBe(0.86);
+      const at = (name: string) =>
+        type.connectors?.find((c) => c.name === name);
+      expect(at("back")?.frame.position).toEqual([0, h, -d / 2]);
+      expect(at("back")?.kind).toBe("wall-surface-back");
+      expect(at("back")?.required).toBe(true);
+      // At the back, so a deeper hood and a cabinet both stand flat against the wall.
+      expect(at("left")?.frame.position).toEqual([-0.43, h, -d / 2]);
+      expect(at("right")?.frame.position).toEqual([0.43, h, -d / 2]);
+      expect(at("left")?.kind).toBe("kitchen-wall-side");
+    }
+  });
+
   it("has every section 0.86 m wide and 0.9 m deep, its back and sides on its box", () => {
-    for (const type of kitchenCatalog.types) {
+    for (const type of baseTypes) {
       expect(type.envelope?.size[0]).toBe(0.86);
       expect(type.envelope?.size[2]).toBe(0.9);
       const at = (name: string) =>
@@ -127,6 +167,31 @@ describe("kitchen sections in a room", () => {
     );
   }
   const junction = { entity: "w1~kitchen-floor", connector: JUNCTION };
+  const wall = { entity: "w1~kitchen-floor", connector: WALL };
+
+  it("hangs wall cabinets with their bottom 1.45 m up, over the base sections", () => {
+    let session = ok(placeInRun(room(), "sink-cabinet@1", junction, 1));
+    session = ok(placeInRun(session, "wall-cabinet@1", wall, 1));
+    session = ok(placeInRun(session, "hood-modern@1", wall, 1.86));
+    session = ok(placeInRun(session, "wall-cabinet-low@1", wall, 2.72));
+    expect(runOf(session.editor.model, "k2")).toEqual(["k2", "k3", "k4"]);
+    const at = (id: string) =>
+      worldTransform(session.editor.model, id).position.map(
+        (v) => Math.round(v * 1e6) / 1e6 + 0,
+      );
+    expect(at("k2")).toEqual([1, 1.45, -1.78]);
+    // Tops aligned at 2.23 m: the hood 0.8 m high, the low cabinet 0.39 m.
+    expect(at("k3")).toEqual([1.86, 1.43, -1.715]);
+    expect(at("k4")).toEqual([2.72, 1.84, -1.78]);
+    // The sink's row and the cabinets' row are apart.
+    expect(runOf(session.editor.model, "k1")).toEqual(["k1"]);
+  });
+
+  it("refuses a wall cabinet over the fridge unless it is hung higher", () => {
+    const session = ok(placeInRun(room(), "fridge-built-in@1", junction, 1));
+    expect(placeInRun(session, "wall-cabinet@1", wall, 1).ok).toBe(false);
+    expect(placeInRun(session, "wall-cabinet-low@1", wall, 1).ok).toBe(true);
+  });
 
   it("stands a section against the wall, facing into the room", () => {
     const session = ok(placeInRun(room(), "sink-cabinet@1", junction, 1));

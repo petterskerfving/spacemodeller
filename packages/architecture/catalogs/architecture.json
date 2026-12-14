@@ -6,6 +6,12 @@
     },
     "wall-floor-back": {
       "matesWith": ["wall-floor-junction"]
+    },
+    "wall-surface": {
+      "matesWith": ["wall-surface-back"]
+    },
+    "wall-surface-back": {
+      "matesWith": ["wall-surface"]
     }
   },
   "types": []

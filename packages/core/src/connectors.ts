@@ -2,6 +2,7 @@ import type {
   ConnectorDef,
   ConnectorLine,
   ConnectorRef,
+  ConnectorSurface,
   Frame,
   Model,
   Vec3,
@@ -43,12 +44,14 @@ function scale(v: Vec3, by: number): Vec3 {
 
 /**
  * A connector's frame in its part's local axes. On a lattice, the connector at `at`; on a
- * line, the place `along` metres from its start (the start when `along` is not given).
+ * line, the place `along` metres from its start (the start when `along` is not given); on
+ * a surface, the place `along` metres along it and `up` metres up it.
  */
 export function localFrame(
   def: ConnectorDef,
   at?: readonly [number, number],
   along?: number,
+  up?: number,
 ): Frame {
   const yaw = def.frame.yaw ?? 0;
   const base = def.frame.position;
@@ -57,8 +60,31 @@ export function localFrame(
       ? rotateY([0, at[1] * def.grid.pitch, at[0] * def.grid.pitch], yaw)
       : def.line && along !== undefined
         ? scale(unit(def.line.direction), along)
-        : ([0, 0, 0] as const);
+        : def.surface && along !== undefined
+          ? add(
+              scale(unit(def.surface.direction), along),
+              scale(unit(def.surface.up), up ?? 0),
+            )
+          : ([0, 0, 0] as const);
   return { position: [base[0] + dx, base[1] + dy, base[2] + dz], yaw };
+}
+
+function add(a: Vec3, b: Vec3): Vec3 {
+  return [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+}
+
+/**
+ * The line a connector offers along it: a line connector's own, or a surface's along
+ * axis at its foot, with the surface's `ends`. For what works the same on both, such as
+ * runs along a wall.
+ */
+export function alongLine(def: ConnectorDef): ConnectorLine | undefined {
+  if (def.line) return def.line;
+  if (!def.surface) return undefined;
+  return {
+    direction: def.surface.direction,
+    ...(def.surface.ends ? { ends: def.surface.ends } : {}),
+  };
 }
 
 /** How far a place along a line may lie past its ends and still count as on it (metres). */
@@ -75,28 +101,41 @@ export function lineSpan(
   return line.length === undefined ? undefined : [0, line.length];
 }
 
-/** Why `along` cannot be used on this pair of connectors, or undefined when it can. */
+/**
+ * Why `along` and `up` cannot be used on this pair of connectors, or undefined when they
+ * can: on a line `along` is required and `up` refused; on a surface both are required,
+ * except that a slide may leave `up` out (`keepUp`); with neither, both are refused.
+ */
 export function alongProblem(
   from: { ref: ConnectorRef; def: ConnectorDef },
   to: { ref: ConnectorRef; def: ConnectorDef },
   along: number | undefined,
+  up?: number,
+  keepUp = false,
 ): Violation | undefined {
   const entity = from.ref.entity;
-  const lines = [from, to].filter((side) => side.def.line);
+  const lines = [from, to].filter((side) => side.def.line || side.def.surface);
   if (lines.length === 2) {
     return violation(
       "line-to-line",
-      `${refLabel(from.ref)} and ${refLabel(to.ref)} are both lines; a line mates with a point connector`,
+      `${refLabel(from.ref)} and ${refLabel(to.ref)} are both lines or surfaces; they mate with a point connector`,
       entity,
     );
   }
   const line = lines[0];
   if (!line) {
-    return along === undefined
+    if (along !== undefined) {
+      return violation(
+        "not-a-line",
+        `Neither ${refLabel(from.ref)} nor ${refLabel(to.ref)} is a line, so there is nothing to place along`,
+        entity,
+      );
+    }
+    return up === undefined
       ? undefined
       : violation(
-          "not-a-line",
-          `Neither ${refLabel(from.ref)} nor ${refLabel(to.ref)} is a line, so there is nothing to place along`,
+          "not-a-surface",
+          `Neither ${refLabel(from.ref)} nor ${refLabel(to.ref)} is a surface, so there is nothing to place up`,
           entity,
         );
   }
@@ -110,18 +149,57 @@ export function alongProblem(
   if (along === undefined) {
     return violation(
       "along-required",
-      `${refLabel(line.ref)} is a line: say how far along it`,
+      `${refLabel(line.ref)} is a ${line.def.surface ? "surface" : "line"}: say how far along it`,
       entity,
     );
   }
-  const span = line.def.line ? lineSpan(line.def.line) : undefined;
-  if (
-    span !== undefined &&
-    (along < span[0] - LINE_TOLERANCE || along > span[1] + LINE_TOLERANCE)
-  ) {
+  const surface = line.def.surface;
+  if (!surface) {
+    if (up !== undefined) {
+      return violation(
+        "not-a-surface",
+        `${refLabel(line.ref)} is a line, not a surface, so there is nothing to place up`,
+        entity,
+      );
+    }
+    const span = line.def.line ? lineSpan(line.def.line) : undefined;
+    if (
+      span !== undefined &&
+      (along < span[0] - LINE_TOLERANCE || along > span[1] + LINE_TOLERANCE)
+    ) {
+      return violation(
+        "off-the-line",
+        `${along} m is off ${refLabel(line.ref)}, which runs from ${span[0]} to ${span[1]} m`,
+        entity,
+      );
+    }
+    return undefined;
+  }
+  if (up === undefined) {
+    return keepUp
+      ? undefined
+      : violation(
+          "up-required",
+          `${refLabel(line.ref)} is a surface: say how far up it`,
+          entity,
+        );
+  }
+  if (!Number.isFinite(up)) {
     return violation(
-      "off-the-line",
-      `${along} m is off ${refLabel(line.ref)}, which runs from ${span[0]} to ${span[1]} m`,
+      "invalid-up",
+      `${up} is not a finite number of metres up ${refLabel(line.ref)}`,
+      entity,
+    );
+  }
+  const outside = (v: number, span?: readonly [number, number]) =>
+    span !== undefined &&
+    (v < span[0] - LINE_TOLERANCE || v > span[1] + LINE_TOLERANCE);
+  if (outside(along, surface.ends) || outside(up, surface.upEnds)) {
+    const range = (span?: readonly [number, number]) =>
+      span ? `${span[0]} to ${span[1]} m` : "without end";
+    return violation(
+      "off-the-surface",
+      `${along} m along and ${up} m up is off ${refLabel(line.ref)}, which runs ${range(surface.ends)} along and ${range(surface.upEnds)} up`,
       entity,
     );
   }
@@ -157,6 +235,37 @@ export function lineProblem(line: ConnectorLine): string | undefined {
   }
   if (length !== undefined && !(Number.isFinite(length) && length > 0)) {
     return "its length must be a finite number above 0";
+  }
+  return undefined;
+}
+
+/**
+ * Why a surface cannot be used, or undefined when it can: its directions must be finite,
+ * not zero and not parallel, and each pair of ends rising (the upper `upEnds` may be
+ * `Infinity` on a derived surface).
+ */
+export function surfaceProblem(surface: ConnectorSurface): string | undefined {
+  const { direction, up } = surface;
+  for (const [name, v] of [
+    ["direction", direction],
+    ["up", up],
+  ] as const) {
+    if (!v.every(Number.isFinite) || v.every((c) => c === 0)) {
+      return `its ${name} must be finite and not zero`;
+    }
+  }
+  const a = unit(direction);
+  const b = unit(up);
+  const cross = Math.hypot(
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  );
+  if (cross < 1e-9) return "its direction and up must not be parallel";
+  for (const span of [surface.ends, surface.upEnds]) {
+    if (span && !(span[1] > span[0] && Number.isFinite(span[0]))) {
+      return "each of its ends must run from a finite number to a higher one";
+    }
   }
   return undefined;
 }
@@ -202,6 +311,17 @@ export function lookupConnector(
       violation: violation(
         "invalid-connector",
         `${refLabel(ref)} is a line, but ${badLine}`,
+        ref.entity,
+      ),
+    };
+  }
+  const badSurface = def.surface && surfaceProblem(def.surface);
+  if (badSurface) {
+    return {
+      ok: false,
+      violation: violation(
+        "invalid-connector",
+        `${refLabel(ref)} is a surface, but ${badSurface}`,
         ref.entity,
       ),
     };

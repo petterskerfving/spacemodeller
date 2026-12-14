@@ -27,6 +27,7 @@ export {
   type LineMate,
   lineMatesOf,
   nearestAlong,
+  nearestUp,
   slide,
   slideOn,
 } from "./lines.js";
@@ -37,6 +38,7 @@ export {
   type LineNear,
   linesNear,
   moveFree,
+  needsALine,
   neighbourOf,
   placeFree,
   placeInRun,
@@ -52,6 +54,7 @@ export {
   runOf,
   runPartAlong,
   runPartAlongAfter,
+  runPartUp,
   runRootOf,
   type Side,
   slideRun,

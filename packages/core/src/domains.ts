@@ -94,6 +94,7 @@ export function derivedConnector(
         kind: found.kind,
         frame: found.frame,
         ...(found.line ? { line: found.line } : {}),
+        ...(found.surface ? { surface: found.surface } : {}),
       };
   }
   return undefined;

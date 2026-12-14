@@ -121,6 +121,12 @@ export interface RunConnectors {
   readonly back: string;
   readonly left: string;
   readonly right: string;
+  /**
+   * Where the back connector goes up a surface it is hung on, in metres from the
+   * surface's start, when nothing else says: such as the top line of a row of wall
+   * cabinets. Only parts that hang on a surface need it.
+   */
+  readonly up?: number;
 }
 
 /** A behaviour attached as data: its registry key and its parameters. */
@@ -185,6 +191,27 @@ export interface ConnectorDef {
    * it (see "Linear connectors" in the spec). Not allowed with `grid` or `required`.
    */
   readonly line?: ConnectorLine;
+  /**
+   * Makes this a surface connector: a surface that point connectors mate with anywhere
+   * along and up it, such as a wall above its junction with the floor (see "Surface
+   * connectors" in the spec). Not allowed with `line`, `grid` or `required`.
+   */
+  readonly surface?: ConnectorSurface;
+}
+
+/**
+ * A surface from a connector's frame position, spanned by `direction` and `up` (in the
+ * part's local axes, neither zero, not parallel). A point connector mated with it sits
+ * `along` metres along `direction` and `up` metres along `up` from the start, and takes the
+ * frame's yaw, so what is mated stays upright. `ends` bound it along, as a line's do, and
+ * `upEnds` up; either may be left out for no bound. A derived surface may have
+ * `Infinity` as its upper `upEnds`, such as a wall with no ceiling yet.
+ */
+export interface ConnectorSurface {
+  readonly direction: Vec3;
+  readonly up: Vec3;
+  readonly ends?: readonly [number, number];
+  readonly upEnds?: readonly [number, number];
 }
 
 /**
@@ -249,14 +276,28 @@ export type Command =
    * `from` is the part being placed; `to` is the side already in place. `along` is
    * required when one side is a linear connector, and refused otherwise.
    */
-  | { type: "Connect"; from: ConnectorRef; to: ConnectorRef; along?: number }
+  | {
+      type: "Connect";
+      from: ConnectorRef;
+      to: ConnectorRef;
+      along?: number;
+      /** Metres up a surface connector; required when one side is a surface, refused otherwise. */
+      up?: number;
+    }
   /** Removes the mate between two connectors, given in either order. */
   | { type: "Disconnect"; from: ConnectorRef; to: ConnectorRef }
   /**
    * Moves an existing mate with a linear connector to `along` metres from the line's
    * start: the part slides along the line. The two connectors are given in either order.
    */
-  | { type: "Slide"; from: ConnectorRef; to: ConnectorRef; along: number }
+  | {
+      type: "Slide";
+      from: ConnectorRef;
+      to: ConnectorRef;
+      along: number;
+      /** On a surface, the new place up it; left out, the part keeps its height. */
+      up?: number;
+    }
   /**
    * Gives an entity a new transform: relative to its parent if it has one, otherwise in the
    * world. Everything placed from it follows.
@@ -336,6 +377,8 @@ export interface DerivedConnector {
   readonly frame: Transform;
   /** Makes it a linear connector, as on a catalog connector. */
   readonly line?: ConnectorLine;
+  /** Makes it a surface connector, as on a catalog connector. */
+  readonly surface?: ConnectorSurface;
 }
 
 /**
@@ -379,8 +422,10 @@ export interface Mate {
   at?: readonly [column: number, row: number];
   /** The connector on the other side. */
   other: ConnectorRef;
-  /** Metres along the linear connector of the mate, when one side is a line. */
+  /** Metres along the linear connector of the mate, when one side is a line or a surface. */
   along?: number;
+  /** Metres up the surface connector of the mate, when one side is a surface. */
+  up?: number;
 }
 
 export interface Entity {

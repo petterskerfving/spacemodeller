@@ -68,14 +68,15 @@ function placementFor(world: Frame, local: Frame): Frame {
   };
 }
 
-/** A connector's local frame; on a line, at the mate's place along it. */
+/** A connector's local frame; on a line or surface, at the mate's place on it. */
 function connectorFrame(
   model: Model,
   r: ConnectorRef,
   along?: number,
+  up?: number,
 ): Frame | undefined {
   const found = lookupConnector(model, r);
-  return found.ok ? localFrame(found.def, r.at, along) : undefined;
+  return found.ok ? localFrame(found.def, r.at, along, up) : undefined;
 }
 
 /** `world` expressed relative to `placement`: the inverse of `worldFrame`. */
@@ -142,8 +143,8 @@ export function solve(model: Model): Solution {
     for (const mate of mates) {
       const mine = ref(next, mate);
       const theirs = mate.other;
-      const mineLocal = connectorFrame(model, mine, mate.along);
-      const theirsLocal = connectorFrame(model, theirs, mate.along);
+      const mineLocal = connectorFrame(model, mine, mate.along, mate.up);
+      const theirsLocal = connectorFrame(model, theirs, mate.along, mate.up);
       if (!mineLocal || !theirsLocal) continue;
 
       // The connector frames coincide, so the other part's placement follows.

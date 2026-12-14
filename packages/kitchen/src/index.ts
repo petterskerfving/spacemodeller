@@ -1,5 +1,6 @@
 // Furniture domain: kitchen. Base sections (cabinets, a sink, stoves and a built-in
-// fridge) that stand against a wall on the room's wall–floor junction and line up side by
+// fridge) that stand against a wall on the room's wall–floor junction, and wall sections
+// (wall cabinets and hoods) that hang anywhere on the wall above it; both line up side by
 // side in runs. Data and assets only, with no code of its own: the run actions are the
 // authoring layer's. See "Furniture domain: kitchen" and "Runs along a line" in the spec.
 
@@ -8,8 +9,9 @@ import manifestJson from "../assets/manifest.json" with { type: "json" };
 import kitchenJson from "../catalogs/kitchen.json" with { type: "json" };
 
 /**
- * The kitchen sections, with origins at the bottom centre and fronts at +z. Each stands on
- * a wall–floor junction by its back and mates with its neighbours at its sides.
+ * The kitchen sections, with origins at the bottom centre and fronts at +z. A base section
+ * stands on a wall–floor junction by its back, a wall section hangs on the wall surface by
+ * the top of its back; each mates with its neighbours at its sides.
  */
 export const kitchenCatalog: Catalog = parseCatalog(kitchenJson, "kitchen");
 

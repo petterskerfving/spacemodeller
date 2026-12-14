@@ -15,12 +15,18 @@ type Connect = Extract<Command, { type: "Connect" }>;
 type Disconnect = Extract<Command, { type: "Disconnect" }>;
 type Slide = Extract<Command, { type: "Slide" }>;
 
-function mateOf(mine: ConnectorRef, other: ConnectorRef, along?: number): Mate {
+function mateOf(
+  mine: ConnectorRef,
+  other: ConnectorRef,
+  along?: number,
+  up?: number,
+): Mate {
   return {
     connector: mine.connector,
     ...(mine.at ? { at: mine.at } : {}),
     other,
     ...(along === undefined ? {} : { along }),
+    ...(up === undefined ? {} : { up }),
   };
 }
 
@@ -36,7 +42,7 @@ function sameRef(a: ConnectorRef, b: ConnectorRef): boolean {
 /** Validates a Connect and resolves it to the mates recorded on both entities. */
 export function resolveConnect(
   model: Model,
-  { from, to, along }: Connect,
+  { from, to, along, up }: Connect,
 ): DispatchResult {
   const violations: Violation[] = [];
   const fromFound = lookupConnector(model, from);
@@ -49,6 +55,7 @@ export function resolveConnect(
       { ref: from, def: fromFound.def },
       { ref: to, def: toFound.def },
       along,
+      up,
     );
     if (problem) violations.push(problem);
   }
@@ -63,7 +70,7 @@ export function resolveConnect(
 
   const fromMates = model.entities.get(from.entity)?.components.mates ?? [];
   const toMates = model.entities.get(to.entity)?.components.mates ?? [];
-  const mate = mateOf(from, to, along);
+  const mate = mateOf(from, to, along, up);
   if (
     fromMates.some(
       (m) =>
@@ -89,7 +96,7 @@ export function resolveConnect(
     {
       kind: "set",
       entity: to.entity,
-      set: { mates: [...toMates, mateOf(to, from, along)] },
+      set: { mates: [...toMates, mateOf(to, from, along, up)] },
     },
   ] as const;
   return closesLoops(model, changes, from.entity);
@@ -172,7 +179,7 @@ export function resolveDisconnect(
  */
 export function resolveSlide(
   model: Model,
-  { from, to, along }: Slide,
+  { from, to, along, up }: Slide,
 ): DispatchResult {
   const fromFound = lookupConnector(model, from);
   const toFound = lookupConnector(model, to);
@@ -200,10 +207,14 @@ export function resolveSlide(
       ],
     };
   }
+  // On a surface, a slide that leaves `up` out keeps the part's height.
+  const height = up ?? fromMates.find(isMate(from, to))?.up;
   const problem = alongProblem(
     { ref: from, def: fromFound.def },
     { ref: to, def: toFound.def },
     along,
+    height,
+    true,
   );
   if (problem) return { ok: false, violations: [problem] };
 
@@ -211,7 +222,12 @@ export function resolveSlide(
     mates: readonly Mate[],
     mine: ConnectorRef,
     other: ConnectorRef,
-  ) => mates.map((m) => (isMate(mine, other)(m) ? { ...m, along } : m));
+  ) =>
+    mates.map((m) =>
+      isMate(mine, other)(m)
+        ? { ...m, along, ...(height === undefined ? {} : { up: height }) }
+        : m,
+    );
   return closesLoops(
     model,
     [

@@ -165,7 +165,22 @@ function connectorDef(value: unknown, path: string): ConnectorDef {
     "required",
     "grid",
     "line",
+    "surface",
   ]);
+  const span = (x: unknown, q: string) => {
+    const list = array(x, q);
+    if (list.length !== 2) fail(q, "two numbers");
+    const from = number(list[0], `${q}[0]`);
+    const to = number(list[1], `${q}[1]`);
+    if (!(to > from))
+      fail(`${q}[1]`, `a number above ${q.split(".").at(-1)}[0]`);
+    return [from, to] as const;
+  };
+  const notZero = (x: unknown, q: string) => {
+    const v = vec3(x, q);
+    if (v.every((c) => c === 0)) fail(q, "a direction that is not zero");
+    return v;
+  };
   return {
     name: string(rec.name, `${path}.name`),
     kind: string(rec.kind, `${path}.kind`),
@@ -214,14 +229,25 @@ function connectorDef(value: unknown, path: string): ConnectorDef {
           ),
           ...maybe(
             "ends",
-            optional(line, "ends", p, (x, q) => {
-              const list = array(x, q);
-              if (list.length !== 2) fail(q, "two numbers");
-              const from = number(list[0], `${q}[0]`);
-              const to = number(list[1], `${q}[1]`);
-              if (!(to > from)) fail(`${q}[1]`, "a number above ends[0]");
-              return [from, to] as const;
-            }),
+            optional(line, "ends", p, (x, q) => span(x, q)),
+          ),
+        };
+      }),
+    ),
+    ...maybe(
+      "surface",
+      optional(rec, "surface", path, (v, p) => {
+        const surface = record(v, p, ["direction", "up", "ends", "upEnds"]);
+        return {
+          direction: notZero(surface.direction, `${p}.direction`),
+          up: notZero(surface.up, `${p}.up`),
+          ...maybe(
+            "ends",
+            optional(surface, "ends", p, (x, q) => span(x, q)),
+          ),
+          ...maybe(
+            "upEnds",
+            optional(surface, "upEnds", p, (x, q) => span(x, q)),
           ),
         };
       }),
@@ -244,11 +270,15 @@ function catalogType(value: unknown, path: string): CatalogType {
     ...maybe(
       "run",
       optional(rec, "run", path, (v, p) => {
-        const run = record(v, p, ["back", "left", "right"]);
+        const run = record(v, p, ["back", "left", "right", "up"]);
         return {
           back: string(run.back, `${p}.back`),
           left: string(run.left, `${p}.left`),
           right: string(run.right, `${p}.right`),
+          ...maybe(
+            "up",
+            optional(run, "up", p, (x, q) => number(x, q)),
+          ),
         };
       }),
     ),
@@ -454,7 +484,7 @@ export function parseCommand(value: unknown, path = "command"): Command {
       };
     }
     case "Connect":
-      only("from", "to", "along");
+      only("from", "to", "along", "up");
       return {
         type: "Connect",
         from: connectorRef(rec.from, `${path}.from`),
@@ -463,14 +493,22 @@ export function parseCommand(value: unknown, path = "command"): Command {
           "along",
           optional(rec, "along", path, (v, p) => number(v, p)),
         ),
+        ...maybe(
+          "up",
+          optional(rec, "up", path, (v, p) => number(v, p)),
+        ),
       };
     case "Slide":
-      only("from", "to", "along");
+      only("from", "to", "along", "up");
       return {
         type: "Slide",
         from: connectorRef(rec.from, `${path}.from`),
         to: connectorRef(rec.to, `${path}.to`),
         along: number(rec.along, `${path}.along`),
+        ...maybe(
+          "up",
+          optional(rec, "up", path, (v, p) => number(v, p)),
+        ),
       };
     case "Disconnect":
       only("from", "to");
