@@ -13,6 +13,12 @@
     },
     "kitchen-wall-side": {
       "matesWith": ["kitchen-wall-side"]
+    },
+    "stove-hood-line": {
+      "matesWith": ["hood-on-stove"]
+    },
+    "hood-on-stove": {
+      "matesWith": ["stove-hood-line"]
     }
   },
   "types": [
@@ -151,6 +157,17 @@
       "categories": ["kitchen-section", "stove", "appliance"],
       "connectors": [
         {
+          "name": "hood",
+          "kind": "stove-hood-line",
+          "frame": {
+            "position": [0, 0, -0.45]
+          },
+          "line": {
+            "direction": [0, 1, 0],
+            "ends": [1.4, 1.9]
+          }
+        },
+        {
           "name": "back",
           "kind": "wall-floor-back",
           "frame": {
@@ -193,6 +210,17 @@
       "label": "Electric stove",
       "categories": ["kitchen-section", "stove", "appliance"],
       "connectors": [
+        {
+          "name": "hood",
+          "kind": "stove-hood-line",
+          "frame": {
+            "position": [0, 0, -0.45]
+          },
+          "line": {
+            "direction": [0, 1, 0],
+            "ends": [1.4, 1.9]
+          }
+        },
         {
           "name": "back",
           "kind": "wall-floor-back",
@@ -412,6 +440,14 @@
       "categories": ["kitchen-wall-section", "hood", "appliance"],
       "connectors": [
         {
+          "name": "stove",
+          "kind": "hood-on-stove",
+          "frame": {
+            "position": [0, 0, -0.285]
+          },
+          "instead": "back"
+        },
+        {
           "name": "back",
           "kind": "wall-surface-back",
           "frame": {
@@ -455,6 +491,14 @@
       "label": "Large hood",
       "categories": ["kitchen-wall-section", "hood", "appliance"],
       "connectors": [
+        {
+          "name": "stove",
+          "kind": "hood-on-stove",
+          "frame": {
+            "position": [0, 0, -0.285]
+          },
+          "instead": "back"
+        },
         {
           "name": "back",
           "kind": "wall-surface-back",

@@ -1,6 +1,7 @@
 import {
   billOfMaterials,
   type Gap,
+  type Model,
   type TypeRef,
   type Vec3,
 } from "@space-model/core";
@@ -74,7 +75,9 @@ import {
   furnitureIn,
   gapsIn,
   heldBy,
+  heldOn,
   holdsMembers,
+  hostOf,
   howToMove,
   isArticle,
   isFreeRun,
@@ -189,6 +192,15 @@ function movedStatus(
 ): Status {
   const model = result.session.editor.model;
   const label = model.entities.get(entity)?.components.label ?? entity;
+  const host = hostOf(model, entity)?.host;
+  if (host !== undefined) {
+    // Held over another part, such as a hood over a stove.
+    const over = model.entities.get(host)?.components.label ?? host;
+    return {
+      tone: "ok",
+      text: `${result.step.label} ${total[0] === 0 && total[2] === 0 && total[1] !== 0 ? (total[1] > 0 ? "up over" : "down over") : "onto"} ${over}; it stays over it wherever ${over} goes.`,
+    };
+  }
   if (isRunPart(model, entity)) {
     // Along its wall, or round a corner onto another: say where it ended up, in a row
     // or on its own. It turned if its row let go of a line like the one it stands on now.
@@ -216,6 +228,10 @@ function movedStatus(
 }
 
 const isZero = (v: Vec3) => v[0] === 0 && v[1] === 0 && v[2] === 0;
+
+/** An entity's label in `model`, or its id. */
+const nameIn = (model: Model, id: string | undefined): string =>
+  id === undefined ? "" : (model.entities.get(id)?.components.label ?? id);
 
 /**
  * A drag under way: the session it began from, the snapped offset the pointer is at, and
@@ -871,13 +887,25 @@ function Builder({
           setHighlight(undefined);
           setStatus({
             tone: "ok",
-            text: isFreeRun(result.session.editor.model, result.step.entity)
-              ? `${result.step.label}, on the floor${runOf(result.session.editor.model, result.step.entity).length > 1 ? `, in a row of ${runOf(result.session.editor.model, result.step.entity).length}` : ""}. Drag it to move it; click it twice to select its whole row, which turns with Option/Alt + ←/→.${redone ? REDONE : ""}`
-              : isRunPart(result.session.editor.model, result.step.entity)
-                ? `${result.step.label}, against the wall${runOf(result.session.editor.model, result.step.entity).length > 1 ? `, in a row of ${runOf(result.session.editor.model, result.step.entity).length}` : ""}. ${needsALine(result.session.editor.model, result.session.editor.model.entities.get(result.step.entity)?.components.instanceOf ?? "") ? "Drag it on the wall to move it along and up or down; ↑/↓ raise or lower its row" : "Drag it along the wall to move it"}; click it twice to select its whole row.${redone ? REDONE : ""}`
-                : isSet
-                  ? `${result.step.label}, with ${result.step.created.length - 1} parts (${result.step.commands.length} commands). ${howToMove(result.session.editor.model, result.step.created)}${redone ? REDONE : ""}`
-                  : `${result.step.label}. Drag it to move it; dropped near a set with a place for it, it joins that set.${redone ? REDONE : ""}`,
+            text: hostOf(result.session.editor.model, result.step.entity)
+              ? `${result.step.label}, over ${nameIn(result.session.editor.model, hostOf(result.session.editor.model, result.step.entity)?.host)}, which it follows wherever it goes. Drag it, or use ↑/↓, to raise or lower it; drag it more than 30 cm aside to take it off.${redone ? REDONE : ""}`
+              : isFreeRun(result.session.editor.model, result.step.entity)
+                ? `${result.step.label}, on the floor${runOf(result.session.editor.model, result.step.entity).length > 1 ? `, in a row of ${runOf(result.session.editor.model, result.step.entity).length}` : ""}. Drag it to move it; click it twice to select its whole row, which turns with Option/Alt + ←/→.${redone ? REDONE : ""}`
+                : isRunPart(result.session.editor.model, result.step.entity)
+                  ? `${result.step.label}, against the wall${runOf(result.session.editor.model, result.step.entity).length > 1 ? `, in a row of ${runOf(result.session.editor.model, result.step.entity).length}` : ""}${heldOn(
+                      result.session.editor.model,
+                      result.step.entity,
+                    )
+                      .map(
+                        (h) =>
+                          `, with ${nameIn(result.session.editor.model, h)} over it`,
+                      )
+                      .join(
+                        "",
+                      )}. ${needsALine(result.session.editor.model, result.session.editor.model.entities.get(result.step.entity)?.components.instanceOf ?? "") ? "Drag it on the wall to move it along and up or down; ↑/↓ raise or lower its row" : "Drag it along the wall to move it"}; click it twice to select its whole row.${redone ? REDONE : ""}`
+                  : isSet
+                    ? `${result.step.label}, with ${result.step.created.length - 1} parts (${result.step.commands.length} commands). ${howToMove(result.session.editor.model, result.step.created)}${redone ? REDONE : ""}`
+                    : `${result.step.label}. Drag it to move it; dropped near a set with a place for it, it joins that set.${redone ? REDONE : ""}`,
           });
         },
       );
@@ -968,6 +996,14 @@ function Builder({
       if (entity === undefined) return;
       const e = model.entities.get(entity);
       const type = e?.components.instanceOf;
+      const host = hostOf(model, entity)?.host;
+      if (host !== undefined) {
+        setStatus({
+          tone: "info",
+          text: `${nameIn(model, entity)} hangs over ${nameIn(model, host)} and follows it. Drag it, or use ↑/↓, to raise or lower it; drag it more than 30 cm aside to take it off.`,
+        });
+        return;
+      }
       if (isRunPart(model, entity)) {
         const row = runOf(model, entity);
         const name = e?.components.label ?? entity;

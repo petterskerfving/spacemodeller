@@ -24,6 +24,15 @@ export {
   supportsFor,
 } from "./connectors.js";
 export {
+  type Hosting,
+  type HostNear,
+  heldConnectorOf,
+  heldOn,
+  hostOf,
+  hostsNear,
+  isHost,
+} from "./hosts.js";
+export {
   type LineMate,
   lineMatesOf,
   nearestAlong,
@@ -40,6 +49,7 @@ export {
   type LineNear,
   linesNear,
   moveFree,
+  moveHeld,
   needsALine,
   neighbourOf,
   placeFree,

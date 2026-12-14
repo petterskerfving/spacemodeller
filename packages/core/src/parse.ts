@@ -163,6 +163,7 @@ function connectorDef(value: unknown, path: string): ConnectorDef {
     "kind",
     "frame",
     "required",
+    "instead",
     "grid",
     "line",
     "surface",
@@ -194,6 +195,10 @@ function connectorDef(value: unknown, path: string): ConnectorDef {
             ? ("when-available" as const)
             : fail(p, 'true, false or "when-available"'),
       ),
+    ),
+    ...maybe(
+      "instead",
+      optional(rec, "instead", path, (v, p) => string(v, p)),
     ),
     ...maybe(
       "grid",

@@ -176,6 +176,12 @@ export interface ConnectorDef {
    */
   readonly required?: boolean | "when-available";
   /**
+   * Names another connector of the same type whose requirement this one meets once it
+   * has a mate: a hood held by a stove's line needs no wall (see "Connectors that stand
+   * in for another" in the spec). Not on a line, surface or lattice, and never itself.
+   */
+  readonly instead?: string;
+  /**
    * Makes this a lattice of connectors addressed by integer `at: [column, row]`
    * (0 <= column < columns, 0 <= row < rows). The connector at [column, row] sits at
    * `frame.position + (0, row * pitch, column * pitch)` in the connector's own frame

@@ -481,6 +481,25 @@ export function resolve(model: Model, command: Command): DispatchResult {
               ),
             );
           }
+          if (def.instead !== undefined) {
+            const named = type.connectors?.find((c) => c.name === def.instead);
+            const problem =
+              def.instead === def.name
+                ? "it names itself"
+                : !named
+                  ? `the type has no connector ${def.instead}`
+                  : def.line || def.surface || def.grid
+                    ? "it is a line, a surface or a lattice"
+                    : undefined;
+            if (problem) {
+              violations.push(
+                violation(
+                  "invalid-connector",
+                  `${type.id}: connector ${def.name} stands in for ${def.instead}, but ${problem}`,
+                ),
+              );
+            }
+          }
           if (def.required && def.grid) {
             violations.push(
               violation(
