@@ -1,12 +1,45 @@
 {
   "name": "dining",
   "label": "Dining",
-  "connectorKinds": {},
+  "connectorKinds": {
+    "top-surface": {
+      "matesWith": []
+    }
+  },
   "types": [
     {
       "id": "table@1",
       "label": "Dining table",
       "categories": ["table", "dining-table"],
+      "envelope": {
+        "size": [1.893, 0.735, 1.007],
+        "min": [-0.9465, 0, -0.5035]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ]
+    },
+    {
+      "id": "table@2",
+      "label": "Dining table",
+      "categories": ["table", "dining-table"],
+      "connectors": [
+        {
+          "name": "top",
+          "kind": "top-surface",
+          "frame": {
+            "position": [0, 0.735, 0]
+          },
+          "surface": {
+            "direction": [1, 0, 0],
+            "up": [0, 0, 1],
+            "ends": [-0.9465, 0.9465],
+            "upEnds": [-0.5035, 0.5035]
+          }
+        }
+      ],
       "envelope": {
         "size": [1.893, 0.735, 1.007],
         "min": [-0.9465, 0, -0.5035]
@@ -172,9 +205,67 @@
       ]
     },
     {
+      "id": "table-cloth@2",
+      "label": "Table with cloth",
+      "categories": ["table", "dining-table"],
+      "connectors": [
+        {
+          "name": "top",
+          "kind": "top-surface",
+          "frame": {
+            "position": [0, 0.7352, 0]
+          },
+          "surface": {
+            "direction": [1, 0, 0],
+            "up": [0, 0, 1],
+            "ends": [-0.94665, 0.94665],
+            "upEnds": [-0.5033, 0.5033]
+          }
+        }
+      ],
+      "envelope": {
+        "size": [1.8933, 0.7352, 1.0066],
+        "min": [-0.94665, 0, -0.5033]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ]
+    },
+    {
       "id": "table-cross@1",
       "label": "Cross table",
       "categories": ["table", "dining-table"],
+      "envelope": {
+        "size": [1.9173, 0.7817, 1.0066],
+        "min": [-0.95865, 0, -0.5033]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ]
+    },
+    {
+      "id": "table-cross@2",
+      "label": "Cross table",
+      "categories": ["table", "dining-table"],
+      "connectors": [
+        {
+          "name": "top",
+          "kind": "top-surface",
+          "frame": {
+            "position": [0, 0.7817, 0]
+          },
+          "surface": {
+            "direction": [1, 0, 0],
+            "up": [0, 0, 1],
+            "ends": [-0.95865, 0.95865],
+            "upEnds": [-0.5033, 0.5033]
+          }
+        }
+      ],
       "envelope": {
         "size": [1.9173, 0.7817, 1.0066],
         "min": [-0.95865, 0, -0.5033]
@@ -200,9 +291,67 @@
       ]
     },
     {
+      "id": "table-cross-cloth@2",
+      "label": "Cross table with cloth",
+      "categories": ["table", "dining-table"],
+      "connectors": [
+        {
+          "name": "top",
+          "kind": "top-surface",
+          "frame": {
+            "position": [0, 0.7817, 0]
+          },
+          "surface": {
+            "direction": [1, 0, 0],
+            "up": [0, 0, 1],
+            "ends": [-0.95865, 0.95865],
+            "upEnds": [-0.5033, 0.5033]
+          }
+        }
+      ],
+      "envelope": {
+        "size": [1.9173, 0.7817, 1.0066],
+        "min": [-0.95865, 0, -0.5033]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ]
+    },
+    {
       "id": "table-glass@1",
       "label": "Glass table",
       "categories": ["table", "dining-table"],
+      "envelope": {
+        "size": [1.8933, 0.7352, 1.0066],
+        "min": [-0.94665, 0, -0.5033]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ]
+    },
+    {
+      "id": "table-glass@2",
+      "label": "Glass table",
+      "categories": ["table", "dining-table"],
+      "connectors": [
+        {
+          "name": "top",
+          "kind": "top-surface",
+          "frame": {
+            "position": [0, 0.7352, 0]
+          },
+          "surface": {
+            "direction": [1, 0, 0],
+            "up": [0, 0, 1],
+            "ends": [-0.94665, 0.94665],
+            "upEnds": [-0.5033, 0.5033]
+          }
+        }
+      ],
       "envelope": {
         "size": [1.8933, 0.7352, 1.0066],
         "min": [-0.94665, 0, -0.5033]
@@ -226,6 +375,35 @@
           "type": "no-overlap"
         }
       ]
+    },
+    {
+      "id": "table-round@2",
+      "label": "Round table",
+      "categories": ["table", "dining-table"],
+      "connectors": [
+        {
+          "name": "top",
+          "kind": "top-surface",
+          "frame": {
+            "position": [0, 0.8252, 0]
+          },
+          "surface": {
+            "direction": [1, 0, 0],
+            "up": [0, 0, 1],
+            "ends": [-0.551, 0.551],
+            "upEnds": [-0.636, 0.636]
+          }
+        }
+      ],
+      "envelope": {
+        "size": [1.5588, 0.8252, 1.8],
+        "min": [-0.7794, 0, -0.9]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ]
     }
   ],
   "templates": [
@@ -239,6 +417,82 @@
           "id": "table",
           "categories": ["dining-table"],
           "fill": "table@1",
+          "transform": {
+            "position": [0, 0, 0]
+          }
+        },
+        {
+          "id": "chair-1",
+          "categories": ["chair"],
+          "fill": "chair@1",
+          "transform": {
+            "position": [-0.45, 0, 0.7285],
+            "yaw": 3.141592653589793
+          },
+          "slotType": "chair"
+        },
+        {
+          "id": "chair-2",
+          "categories": ["chair"],
+          "fill": "chair@1",
+          "transform": {
+            "position": [0.45, 0, 0.7285],
+            "yaw": 3.141592653589793
+          },
+          "slotType": "chair"
+        },
+        {
+          "id": "chair-3",
+          "categories": ["chair"],
+          "fill": "chair@1",
+          "transform": {
+            "position": [-0.45, 0, -0.7285],
+            "yaw": 0
+          },
+          "slotType": "chair"
+        },
+        {
+          "id": "chair-4",
+          "categories": ["chair"],
+          "fill": "chair@1",
+          "transform": {
+            "position": [0.45, 0, -0.7285],
+            "yaw": 0
+          },
+          "slotType": "chair"
+        },
+        {
+          "id": "chair-5",
+          "categories": ["chair"],
+          "fill": "chair@1",
+          "transform": {
+            "position": [-1.1715, 0, 0],
+            "yaw": 1.5707963267948966
+          },
+          "slotType": "chair"
+        },
+        {
+          "id": "chair-6",
+          "categories": ["chair"],
+          "fill": "chair@1",
+          "transform": {
+            "position": [1.1715, 0, 0],
+            "yaw": -1.5707963267948966
+          },
+          "slotType": "chair"
+        }
+      ]
+    },
+    {
+      "id": "dining-set@2",
+      "label": "Dining set",
+      "anchor": "table",
+      "joinDistance": 1,
+      "slots": [
+        {
+          "id": "table",
+          "categories": ["dining-table"],
+          "fill": "table@2",
           "transform": {
             "position": [0, 0, 0]
           }
@@ -362,6 +616,62 @@
       ]
     },
     {
+      "id": "dining-set-round@2",
+      "label": "Round dining set",
+      "anchor": "table",
+      "joinDistance": 1,
+      "slots": [
+        {
+          "id": "table",
+          "categories": ["dining-table"],
+          "fill": "table-round@2",
+          "transform": {
+            "position": [0, 0, 0]
+          }
+        },
+        {
+          "id": "chair-1",
+          "categories": ["chair"],
+          "fill": "chair-rounded@1",
+          "transform": {
+            "position": [0, 0, 1.125],
+            "yaw": 3.141592653589793
+          },
+          "slotType": "chair"
+        },
+        {
+          "id": "chair-2",
+          "categories": ["chair"],
+          "fill": "chair-rounded@1",
+          "transform": {
+            "position": [0, 0, -1.125],
+            "yaw": 0
+          },
+          "slotType": "chair"
+        },
+        {
+          "id": "chair-3",
+          "categories": ["chair"],
+          "fill": "chair-rounded@1",
+          "transform": {
+            "position": [-1.0044, 0, 0],
+            "yaw": 1.5707963267948966
+          },
+          "slotType": "chair"
+        },
+        {
+          "id": "chair-4",
+          "categories": ["chair"],
+          "fill": "chair-rounded@1",
+          "transform": {
+            "position": [1.0044, 0, 0],
+            "yaw": -1.5707963267948966
+          },
+          "slotType": "chair"
+        }
+      ]
+    },
+    {
       "id": "dining-set-glass@1",
       "label": "Glass dining set",
       "anchor": "table",
@@ -371,6 +681,82 @@
           "id": "table",
           "categories": ["dining-table"],
           "fill": "table-glass@1",
+          "transform": {
+            "position": [0, 0, 0]
+          }
+        },
+        {
+          "id": "chair-1",
+          "categories": ["chair"],
+          "fill": "chair-modern@1",
+          "transform": {
+            "position": [-0.45, 0, 0.7285],
+            "yaw": 3.141592653589793
+          },
+          "slotType": "chair"
+        },
+        {
+          "id": "chair-2",
+          "categories": ["chair"],
+          "fill": "chair-modern@1",
+          "transform": {
+            "position": [0.45, 0, 0.7285],
+            "yaw": 3.141592653589793
+          },
+          "slotType": "chair"
+        },
+        {
+          "id": "chair-3",
+          "categories": ["chair"],
+          "fill": "chair-modern@1",
+          "transform": {
+            "position": [-0.45, 0, -0.7285],
+            "yaw": 0
+          },
+          "slotType": "chair"
+        },
+        {
+          "id": "chair-4",
+          "categories": ["chair"],
+          "fill": "chair-modern@1",
+          "transform": {
+            "position": [0.45, 0, -0.7285],
+            "yaw": 0
+          },
+          "slotType": "chair"
+        },
+        {
+          "id": "chair-5",
+          "categories": ["chair"],
+          "fill": "chair-modern@1",
+          "transform": {
+            "position": [-1.1717, 0, 0],
+            "yaw": 1.5707963267948966
+          },
+          "slotType": "chair"
+        },
+        {
+          "id": "chair-6",
+          "categories": ["chair"],
+          "fill": "chair-modern@1",
+          "transform": {
+            "position": [1.1717, 0, 0],
+            "yaw": -1.5707963267948966
+          },
+          "slotType": "chair"
+        }
+      ]
+    },
+    {
+      "id": "dining-set-glass@2",
+      "label": "Glass dining set",
+      "anchor": "table",
+      "joinDistance": 1,
+      "slots": [
+        {
+          "id": "table",
+          "categories": ["dining-table"],
+          "fill": "table-glass@2",
           "transform": {
             "position": [0, 0, 0]
           }
@@ -492,6 +878,62 @@
           "slotType": "bench"
         }
       ]
+    },
+    {
+      "id": "dining-set-benches@2",
+      "label": "Bench dining set",
+      "anchor": "table",
+      "joinDistance": 1,
+      "slots": [
+        {
+          "id": "table",
+          "categories": ["dining-table"],
+          "fill": "table-cross@2",
+          "transform": {
+            "position": [0, 0, 0]
+          }
+        },
+        {
+          "id": "bench-1",
+          "categories": ["bench"],
+          "fill": "bench@1",
+          "transform": {
+            "position": [-0.48, 0, 0.7283],
+            "yaw": 3.141592653589793
+          },
+          "slotType": "bench"
+        },
+        {
+          "id": "bench-2",
+          "categories": ["bench"],
+          "fill": "bench@1",
+          "transform": {
+            "position": [0.48, 0, 0.7283],
+            "yaw": 3.141592653589793
+          },
+          "slotType": "bench"
+        },
+        {
+          "id": "bench-3",
+          "categories": ["bench"],
+          "fill": "bench@1",
+          "transform": {
+            "position": [-0.48, 0, -0.7283],
+            "yaw": 0
+          },
+          "slotType": "bench"
+        },
+        {
+          "id": "bench-4",
+          "categories": ["bench"],
+          "fill": "bench@1",
+          "transform": {
+            "position": [0.48, 0, -0.7283],
+            "yaw": 0
+          },
+          "slotType": "bench"
+        }
+      ]
     }
   ],
   "exchangeGroups": [
@@ -516,6 +958,24 @@
         "table-cross-cloth@1",
         "table-glass@1",
         "table-round@1"
+      ]
+    },
+    {
+      "id": "dining-tables@2",
+      "label": "Dining tables",
+      "types": [
+        "table@1",
+        "table@2",
+        "table-cloth@1",
+        "table-cloth@2",
+        "table-cross@1",
+        "table-cross@2",
+        "table-cross-cloth@1",
+        "table-cross-cloth@2",
+        "table-glass@1",
+        "table-glass@2",
+        "table-round@1",
+        "table-round@2"
       ]
     },
     {

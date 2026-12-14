@@ -89,10 +89,10 @@ describe("the demo's catalog", () => {
     );
     expect(items.filter((f) => f.kind === "set").map((f) => f.id)).toEqual([
       "bookcase@2",
-      "dining-set@1",
-      "dining-set-round@1",
-      "dining-set-glass@1",
-      "dining-set-benches@1",
+      "dining-set@2",
+      "dining-set-round@2",
+      "dining-set-glass@2",
+      "dining-set-benches@2",
       "lounge@1",
     ]);
     const articles = items.filter((f) => f.kind === "article");
@@ -102,8 +102,11 @@ describe("the demo's catalog", () => {
         "chair-rounded@1",
         "stool-bar@1",
         "sofa@1",
+        "table@2",
       ]),
     );
+    // The tables' first versions, without a top, are superseded.
+    expect(articles.map((f) => f.id)).not.toContain("table@1");
     expect(articles.map((f) => f.id)).not.toContain("shelf@1");
     const shelfOnly = startSession(demoShelfCatalog, demoSeed, {
       actor: "web",

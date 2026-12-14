@@ -1,5 +1,5 @@
 import type { Behaviour, EntityId, Model, Vec3, Violation } from "../api.js";
-import { type Frame, rotateY } from "../connectors.js";
+import { type Frame, lookupConnector, rotateY } from "../connectors.js";
 import { solve } from "../placement.js";
 import { previewCommand } from "../preview.js";
 
@@ -46,6 +46,28 @@ function boxOf(model: Model, id: EntityId, placement: Frame): Box | undefined {
   };
 }
 
+/**
+ * Whether one of the two parts stands on, or hangs on, a surface of the other: a mate
+ * between them in which one side is a surface connector. Such a part is not checked
+ * against its host, so an accessory can stand on a counter below the host's envelope top.
+ */
+function onSurfaceOf(model: Model, a: EntityId, b: EntityId): boolean {
+  const mates = model.entities.get(a)?.components.mates ?? [];
+  return mates.some((mate) => {
+    if (mate.other.entity !== b) return false;
+    const mine = lookupConnector(model, {
+      entity: a,
+      connector: mate.connector,
+      ...(mate.at ? { at: mate.at } : {}),
+    });
+    const theirs = lookupConnector(model, mate.other);
+    return (
+      (mine.ok && mine.def.surface !== undefined) ||
+      (theirs.ok && theirs.def.surface !== undefined)
+    );
+  });
+}
+
 /** Separating axis test: true if the boxes are apart by at least `margin` (less touching). */
 function apart(a: Box, b: Box, margin: number): boolean {
   const threshold = TOUCH - margin;
@@ -66,7 +88,8 @@ function apart(a: Box, b: Box, margin: number): boolean {
 /**
  * Parts with an envelope may not overlap: `{ type, margin? }`, where `margin` (metres,
  * default 0) is the clearance required. Checks every part the command places or moves,
- * against every other placed part with an envelope. Touching is allowed.
+ * against every other placed part with an envelope, except a part it is mated with on a
+ * surface (its host, or what stands on it). Touching is allowed.
  */
 export const noOverlap: Behaviour<Params> = {
   type: "no-overlap",
@@ -107,6 +130,7 @@ export const noOverlap: Behaviour<Params> = {
         if (otherId === id) continue;
         const key = [id, otherId].sort().join("|");
         if (seen.has(key)) continue;
+        if (onSurfaceOf(after, id, otherId)) continue;
         const other = boxOf(after, otherId, otherPlacement);
         if (other && !apart(box, other, margin)) {
           seen.add(key);

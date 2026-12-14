@@ -2,11 +2,13 @@ import {
   canExchange,
   exchange,
   exchangeSlotType,
+  exchangesFor,
+  missingFrom,
   moveMember,
   placeTemplate,
   startSession,
 } from "@space-model/authoring";
-import { createEditor } from "@space-model/core";
+import { type Catalog, createEditor, worldTransform } from "@space-model/core";
 import { describe, expect, it } from "vitest";
 import { diningCatalog } from "../src/index.js";
 
@@ -31,6 +33,164 @@ describe("the dining catalog", () => {
       expect(min[0]).toBeCloseTo(-size[0] / 2, 9);
       expect(min[2]).toBeCloseTo(-size[2] / 2, 9);
     }
+  });
+});
+
+describe("the tops of the tables", () => {
+  // The tables' second versions: the first stay as first published, without a top.
+  const tables = diningCatalog.types.filter(
+    (t) => t.categories?.includes("table") && t.id.endsWith("@2"),
+  );
+  const topOf = (id: string) =>
+    diningCatalog.types
+      .find((t) => t.id === id)
+      ?.connectors?.find((c) => c.name === "top");
+
+  it("gives every table a level top at the top of its envelope", () => {
+    expect(tables.map((t) => t.id)).toHaveLength(6);
+    for (const table of tables) {
+      const top = topOf(table.id);
+      expect(top?.kind, table.id).toBe("top-surface");
+      expect(top?.frame.position, table.id).toEqual([
+        0,
+        table.envelope?.size[1],
+        0,
+      ]);
+      expect(top?.surface?.direction).toEqual([1, 0, 0]);
+      expect(top?.surface?.up).toEqual([0, 0, 1]);
+    }
+  });
+
+  it("covers a rectangular table's whole top", () => {
+    for (const table of tables) {
+      if (table.id === "table-round@2") continue;
+      const { size, min = [0, 0, 0] } = table.envelope ?? { size: [0, 0, 0] };
+      const surface = topOf(table.id)?.surface;
+      expect(surface?.ends, table.id).toEqual([min[0], min[0] + size[0]]);
+      expect(surface?.upEnds, table.id).toEqual([min[2], min[2] + size[2]]);
+    }
+  });
+
+  it("keeps the round table's top within its oval", () => {
+    const table = tables.find((t) => t.id === "table-round@2");
+    const [w = 0, , d = 0] = table?.envelope?.size ?? [];
+    const surface = topOf("table-round@2")?.surface;
+    const x = surface?.ends?.[1] ?? 0;
+    const z = surface?.upEnds?.[1] ?? 0;
+    expect(surface?.ends?.[0]).toBe(-x);
+    expect(surface?.upEnds?.[0]).toBe(-z);
+    // The corner lies on the oval, within a millimetre: the largest such rectangle.
+    expect((x / (w / 2)) ** 2 + (z / (d / 2)) ** 2).toBeLessThanOrEqual(1);
+    expect((x / (w / 2)) ** 2 + (z / (d / 2)) ** 2).toBeGreaterThan(0.998);
+  });
+
+  it("keeps the first version of every table as first published, without a top", () => {
+    const first = diningCatalog.types.filter(
+      (t) => t.categories?.includes("table") && t.id.endsWith("@1"),
+    );
+    expect(first).toHaveLength(6);
+    for (const table of first)
+      expect(topOf(table.id), table.id).toBeUndefined();
+  });
+
+  it("fills the second version of every set with tables that have a top", () => {
+    const templates = diningCatalog.templates ?? [];
+    for (const name of [
+      "dining-set",
+      "dining-set-round",
+      "dining-set-glass",
+      "dining-set-benches",
+    ]) {
+      const table = (v: number) =>
+        templates
+          .find((t) => t.id === `${name}@${v}`)
+          ?.slots.find((s) => s.id === "table")?.fill;
+      expect(table(1), name).toMatch(/@1$/);
+      expect(table(2), name).toBe(table(1)?.replace(/@1$/, "@2"));
+      expect(topOf(table(2) ?? ""), name).toBeDefined();
+    }
+  });
+
+  it("offers the second versions in the exchange group of tables", () => {
+    const group = diningCatalog.exchangeGroups?.find(
+      (g) => g.id === "dining-tables@2",
+    );
+    for (const table of tables) {
+      expect(group?.types).toContain(table.id);
+      expect(group?.types).toContain(table.id.replace(/@2$/, "@1"));
+    }
+  });
+
+  it("lets a model made before exchange its first tables for the second", () => {
+    const editor = createEditor({ actor: "test" });
+    const before: Catalog = {
+      ...diningCatalog,
+      types: diningCatalog.types.filter((t) => !t.id.endsWith("@2")),
+      templates: (diningCatalog.templates ?? []).filter((t) =>
+        t.id.endsWith("@1"),
+      ),
+      exchangeGroups: (diningCatalog.exchangeGroups ?? []).filter((g) =>
+        g.id.endsWith("@1"),
+      ),
+    };
+    expect(editor.install(before).ok).toBe(true);
+    const missing = missingFrom(editor.model, diningCatalog);
+    expect(missing && editor.install(missing).ok).toBe(true);
+    expect(exchangesFor(editor.model, "table@1")).toContain("table@2");
+  });
+
+  it("stands a part on a table, moving and turning with it", () => {
+    const editor = createEditor({ actor: "test" });
+    expect(editor.install(diningCatalog).ok).toBe(true);
+    expect(
+      editor.install({
+        name: "vases",
+        connectorKinds: { "vase-bottom": { matesWith: ["top-surface"] } },
+        types: [
+          {
+            id: "vase@1",
+            connectors: [
+              {
+                name: "bottom",
+                kind: "vase-bottom",
+                frame: { position: [0, 0, 0] },
+              },
+            ],
+            envelope: { size: [0.2, 0.4, 0.2], min: [-0.1, 0, -0.1] },
+            behaviours: [{ type: "no-overlap" }],
+          },
+        ],
+      }).ok,
+    ).toBe(true);
+    editor.dispatch({
+      type: "CreateEntity",
+      id: "table",
+      instanceOf: "table-cross@2",
+      transform: { position: [0, 0, 0] },
+    });
+    editor.dispatch({ type: "CreateEntity", id: "vase", instanceOf: "vase@1" });
+    expect(
+      editor.dispatch({
+        type: "Connect",
+        from: { entity: "vase", connector: "bottom" },
+        to: { entity: "table", connector: "top" },
+        along: 0.5,
+        up: 0,
+        yaw: 0.25,
+      }).ok,
+    ).toBe(true);
+    expect(worldTransform(editor.model, "vase").position[1]).toBeCloseTo(
+      0.7817,
+      9,
+    );
+    editor.dispatch({
+      type: "MoveEntity",
+      entity: "table",
+      transform: { position: [3, 0, 0], yaw: Math.PI },
+    });
+    const at = worldTransform(editor.model, "vase");
+    expect(at.position[0]).toBeCloseTo(2.5, 9);
+    expect(at.yaw).toBeCloseTo(-Math.PI + 0.25, 9);
   });
 });
 

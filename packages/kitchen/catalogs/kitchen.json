@@ -25,6 +25,9 @@
     },
     "wall-section-guided": {
       "matesWith": ["wall-section-guide"]
+    },
+    "top-surface": {
+      "matesWith": []
     }
   },
   "types": [
@@ -83,6 +86,73 @@
       }
     },
     {
+      "id": "base-cabinet@2",
+      "label": "Base cabinet",
+      "categories": ["kitchen-section", "cabinet"],
+      "connectors": [
+        {
+          "name": "back",
+          "kind": "wall-floor-back",
+          "frame": {
+            "position": [0, 0, -0.45]
+          },
+          "required": "when-available"
+        },
+        {
+          "name": "left",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [-0.43, 0, 0]
+          }
+        },
+        {
+          "name": "right",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [0.43, 0, 0]
+          }
+        },
+        {
+          "name": "above",
+          "kind": "wall-section-guide",
+          "frame": {
+            "position": [0, 0, -0.45]
+          },
+          "line": {
+            "direction": [0, 1, 0]
+          },
+          "snap": true
+        },
+        {
+          "name": "top",
+          "kind": "top-surface",
+          "frame": {
+            "position": [0, 0.84, 0]
+          },
+          "surface": {
+            "direction": [1, 0, 0],
+            "up": [0, 0, 1],
+            "ends": [-0.43, 0.43],
+            "upEnds": [-0.39, 0.45]
+          }
+        }
+      ],
+      "envelope": {
+        "size": [0.86, 0.9, 0.9],
+        "min": [-0.43, 0, -0.45]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "run": {
+        "back": "back",
+        "left": "left",
+        "right": "right"
+      }
+    },
+    {
       "id": "drawer-cabinet@1",
       "label": "Drawer cabinet",
       "categories": ["kitchen-section", "cabinet", "drawers"],
@@ -119,6 +189,73 @@
             "direction": [0, 1, 0]
           },
           "snap": true
+        }
+      ],
+      "envelope": {
+        "size": [0.86, 0.9, 0.9],
+        "min": [-0.43, 0, -0.45]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "run": {
+        "back": "back",
+        "left": "left",
+        "right": "right"
+      }
+    },
+    {
+      "id": "drawer-cabinet@2",
+      "label": "Drawer cabinet",
+      "categories": ["kitchen-section", "cabinet", "drawers"],
+      "connectors": [
+        {
+          "name": "back",
+          "kind": "wall-floor-back",
+          "frame": {
+            "position": [0, 0, -0.45]
+          },
+          "required": "when-available"
+        },
+        {
+          "name": "left",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [-0.43, 0, 0]
+          }
+        },
+        {
+          "name": "right",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [0.43, 0, 0]
+          }
+        },
+        {
+          "name": "above",
+          "kind": "wall-section-guide",
+          "frame": {
+            "position": [0, 0, -0.45]
+          },
+          "line": {
+            "direction": [0, 1, 0]
+          },
+          "snap": true
+        },
+        {
+          "name": "top",
+          "kind": "top-surface",
+          "frame": {
+            "position": [0, 0.84, 0]
+          },
+          "surface": {
+            "direction": [1, 0, 0],
+            "up": [0, 0, 1],
+            "ends": [-0.43, 0.43],
+            "upEnds": [-0.39, 0.45]
+          }
         }
       ],
       "envelope": {
@@ -789,6 +926,22 @@
       "types": [
         "base-cabinet@1",
         "drawer-cabinet@1",
+        "sink-cabinet@1",
+        "stove@1",
+        "stove@2",
+        "stove-electric@1",
+        "stove-electric@2",
+        "fridge-built-in@1"
+      ]
+    },
+    {
+      "id": "base-sections@2",
+      "label": "Base sections",
+      "types": [
+        "base-cabinet@1",
+        "base-cabinet@2",
+        "drawer-cabinet@1",
+        "drawer-cabinet@2",
         "sink-cabinet@1",
         "stove@1",
         "stove@2",
