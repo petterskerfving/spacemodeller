@@ -15,8 +15,11 @@ import {
   drawStep,
   type FloorPoint,
   joinPlanes,
+  moveOpening,
   moveWall,
+  openingOf,
   planeOf,
+  removeOpening,
   removePlane,
 } from "@space-model/products/modules";
 import {
@@ -44,6 +47,8 @@ import {
   metres,
   nextRoomId,
   nextWallId,
+  openingDragTo,
+  openingSummary,
   parts,
   planeRole,
   planeSummary,
@@ -88,6 +93,7 @@ import {
   howToMove,
   isArticle,
   isFreeRun,
+  isOpeningItem,
   isRunPart,
   isTemplateGroup,
   linesNear,
@@ -117,6 +123,7 @@ import {
   snapAlong,
   snapDrag,
   snugSpots,
+  splitOpenings,
   subtree,
   TURN_STEP,
   TURN_STEP_LARGE,
@@ -124,6 +131,7 @@ import {
   turnSlotType,
   undo,
   WALL_REACH,
+  WINDOW_ITEM,
 } from "./session.js";
 import { type FrameRequest, Viewport } from "./Viewport.js";
 
@@ -288,6 +296,17 @@ interface RoomDrawing {
 }
 
 /** How near the first corner a click closes the room drawn (metres). */
+
+/**
+ * A door or window being dragged on its wall: the session it began from, where it would
+ * be (along the wall, and a window's sill), and what the core made of moving it there.
+ */
+interface OpeningDrag {
+  readonly opening: string;
+  readonly base: Session;
+  readonly to: { readonly along: number; readonly sill?: number } | undefined;
+  readonly result: ActionResult | undefined;
+}
 
 /**
  * A wall being dragged along the way it faces: the session it began from, its facing in
@@ -510,6 +529,14 @@ function Builder({
     const end: Vec3 = [ox + step.end[0], oy, oz + step.end[1]];
     return { ...step, world: end };
   }, [drawing, sketchAt, freeAngle]);
+  const openingDragRef = useRef<OpeningDrag | undefined>(undefined);
+  const [openingDrag, setOpeningDragState] = useState<
+    OpeningDrag | undefined
+  >();
+  const setOpeningDrag = useCallback((next: OpeningDrag | undefined) => {
+    openingDragRef.current = next;
+    setOpeningDragState(next);
+  }, []);
   const wallDragRef = useRef<WallDrag | undefined>(undefined);
   const [wallDrag, setWallDragState] = useState<WallDrag | undefined>();
   const setWallDrag = useCallback((next: WallDrag | undefined) => {
@@ -561,8 +588,10 @@ function Builder({
   );
   const furniture = useMemo(() => furnitureIn(model), [model]);
   // The palette's sections, one for each catalog on offer (see "Palette sections").
-  const sections = useMemo(
-    () => paletteSections(demoCatalogs(), attachable, furniture),
+  // The architecture catalog's doors go under Rooms, with the window, not in a section
+  // of their own (see "Doors and windows" in the spec).
+  const { sections, openings: openingItems } = useMemo(
+    () => splitOpenings(paletteSections(demoCatalogs(), attachable, furniture)),
     [attachable, furniture],
   );
   // The sections closed, kept in the browser between visits.
@@ -737,10 +766,12 @@ function Builder({
       : undefined;
   // Placing a section that lines up in rows: the model as the core would leave it, so a
   // row opens for it live, the section itself drawn only as a ghost where it lands.
+  // A door or window being placed shows the same way: its hole cut, the door a ghost.
   const runPlacement =
     placement?.ok === true &&
     placing !== undefined &&
-    model.types.get(placing)?.run !== undefined
+    (model.types.get(placing)?.run !== undefined ||
+      isOpeningItem(model, placing))
       ? placement
       : undefined;
   // While a wall is dragged, the model as it would be, so rooms and what is mated to the
@@ -748,7 +779,9 @@ function Builder({
   const shownModel =
     wallDrag?.result?.ok === true
       ? wallDrag.result.session.editor.model
-      : (runDrag ?? runPlacement?.session.editor.model ?? model);
+      : openingDrag?.result?.ok === true
+        ? openingDrag.result.session.editor.model
+        : (runDrag ?? runPlacement?.session.editor.model ?? model);
   const drawn = useMemo(() => {
     const all = parts(shownModel);
     const ghosted = runDrag
@@ -934,7 +967,16 @@ function Builder({
         : `This wall would be ${metres(Math.hypot(x, z))} long. Click to add it; hold Option or Shift for any angle; Enter or Esc stops with the room open.`,
     };
   })();
+  const openingStatus: Status | undefined = openingDrag?.result
+    ? openingDrag.result.ok
+      ? {
+          tone: "info",
+          text: `Drop to put ${nameOf(openingDrag.opening)} ${metres(openingDrag.to?.along ?? 0)} along its wall${openingDrag.to?.sill === undefined ? "" : `, ${metres(openingDrag.to.sill)} above the floor`}. Esc cancels.`,
+        }
+      : refusal("Won't move here", openingDrag.result.violations)
+    : undefined;
   const shownStatus =
+    openingStatus ??
     wallStatus ??
     dragStatus ??
     drawStatus ??
@@ -955,6 +997,14 @@ function Builder({
           setPlacing(undefined);
           setFloorAt(undefined);
           setHighlight(undefined);
+          const made = result.session.editor.model;
+          if (openingOf(made, result.step.entity)) {
+            setStatus({
+              tone: "ok",
+              text: `Added: ${openingSummary(made, result.step.entity) ?? result.step.label} Click it to select it and drag it along the wall${made.entities.get(result.step.entity)?.components.instanceOf ? "" : ", or up and down with the other windows of its room"}.${redone ? REDONE : ""}`,
+            });
+            return;
+          }
           setStatus({
             tone: "ok",
             text: hostOf(result.session.editor.model, result.step.entity)
@@ -1067,6 +1117,14 @@ function Builder({
       if (entity === undefined) return;
       const e = model.entities.get(entity);
       const type = e?.components.instanceOf;
+      const opening = openingSummary(model, entity);
+      if (opening !== undefined) {
+        setStatus({
+          tone: "info",
+          text: `Selected ${opening} ${type ? "Drag it along the wall, or use ←/→" : "Drag it along the wall and up or down, or use the arrow keys; up and down moves every window of its room"}: ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm. Backspace deletes it; Esc lets go.`,
+        });
+        return;
+      }
       const host = hostOf(model, entity)?.host;
       if (host !== undefined) {
         setStatus({
@@ -1560,6 +1618,103 @@ function Builder({
     );
   }, [setWallDrag, act, remote]);
 
+  // A chosen door or window moves on its wall: dragged, or with the arrow keys.
+  const chosenOpening =
+    chosen !== undefined && !selected && !placing && openingOf(model, chosen)
+      ? chosen
+      : undefined;
+  const chosenOpeningFacing = useMemo(() => {
+    const plane =
+      chosenOpening === undefined
+        ? undefined
+        : openingOf(model, chosenOpening)?.plane;
+    return plane === undefined ? undefined : wallFacing(model, plane);
+  }, [model, chosenOpening]);
+  const openingDragStart = useCallback(
+    (part: string) => {
+      setOpeningDrag({
+        opening: part,
+        base: latest.current,
+        to: undefined,
+        result: undefined,
+      });
+    },
+    [setOpeningDrag],
+  );
+  const openingDragMove = useCallback(
+    (raw: Vec3) => {
+      const d = openingDragRef.current;
+      if (!d) return;
+      const to = openingDragTo(d.base.editor.model, d.opening, raw);
+      if (!to || (to.along === d.to?.along && to.sill === d.to?.sill)) return;
+      setOpeningDrag({
+        ...d,
+        to,
+        result: moveOpening(d.base, { opening: d.opening, ...to }),
+      });
+    },
+    [setOpeningDrag],
+  );
+  const openingDragDrop = useCallback(() => {
+    const d = openingDragRef.current;
+    setOpeningDrag(undefined);
+    if (!d?.result || !d.to) return;
+    if (!d.result.ok) {
+      setStatus(refusal("Not moved", d.result.violations));
+      return;
+    }
+    const { opening, to } = d;
+    void act(
+      (s) => moveOpening(s, { opening, ...to }),
+      remote ? undefined : d.result,
+      "Not moved",
+      (result) =>
+        setStatus({
+          tone: "ok",
+          text: `Moved: ${openingSummary(result.session.editor.model, opening) ?? opening}`,
+        }),
+    );
+  }, [setOpeningDrag, act, remote]);
+  const nudgeOpening = useCallback(
+    (key: string, fine: boolean) => {
+      if (!chosenOpening) return;
+      const opening = chosenOpening;
+      const value = openingOf(model, opening);
+      if (!value) return;
+      const step = fine ? FINE_STEP : FLOOR_STEP;
+      const sideways = key === "ArrowLeft" || key === "ArrowRight";
+      const door = model.entities.get(opening)?.components.instanceOf;
+      if (!sideways && door) {
+        setStatus({
+          tone: "info",
+          text: "A door stands on the floor: ←/→ move it along its wall.",
+        });
+        return;
+      }
+      const by = key === "ArrowLeft" || key === "ArrowDown" ? -step : step;
+      const to = sideways
+        ? { along: Math.round((value.along + by) * 100) / 100 }
+        : {
+            sill:
+              Math.round(
+                ((openingDragTo(model, opening, [0, 0, 0])?.sill ?? 0) + by) *
+                  100,
+              ) / 100,
+          };
+      void act(
+        (s) => moveOpening(s, { opening, ...to }),
+        undefined,
+        "Not moved",
+        (result, redone) =>
+          setStatus({
+            tone: "ok",
+            text: `Moved: ${openingSummary(result.session.editor.model, opening) ?? opening}${redone ? REDONE : ""}`,
+          }),
+      );
+    },
+    [chosenOpening, model, act],
+  );
+
   // Arrow keys move the chosen part one hole row up or down, or the chosen assembly along
   // the floor, through the authoring move: pins follow, or nothing changes.
   const moveChosen = useCallback(
@@ -1892,37 +2047,50 @@ function Builder({
 
   const dragProps = useMemo(
     () =>
-      chosenWall && !drawing
+      chosenOpening && chosenOpeningFacing
         ? {
-            along: "floor" as const,
-            onStart: wallDragStart,
-            onMove: wallDragMove,
-            onDrop: wallDragDrop,
+            along: "wall" as const,
+            facing: chosenOpeningFacing,
+            onStart: openingDragStart,
+            onMove: openingDragMove,
+            onDrop: openingDragDrop,
           }
-        : slotChosen
+        : chosenWall && !drawing
           ? {
               along: "floor" as const,
-              onStart: slotDragStart,
-              onMove: slotDragMove,
-              onDrop: slotDragDrop,
+              onStart: wallDragStart,
+              onMove: wallDragMove,
+              onDrop: wallDragDrop,
             }
-          : chosenAxis
+          : slotChosen
             ? {
-                along:
-                  chosenAxis.along === "rows"
-                    ? ("vertical" as const)
-                    : chosenAxis.along === "wall"
-                      ? ("wall" as const)
-                      : ("floor" as const),
-                ...(chosenAxis.along === "wall"
-                  ? { facing: chosenAxis.facing }
-                  : {}),
-                onStart: dragStart,
-                onMove: dragMove,
-                onDrop: dragDrop,
+                along: "floor" as const,
+                onStart: slotDragStart,
+                onMove: slotDragMove,
+                onDrop: slotDragDrop,
               }
-            : undefined,
+            : chosenAxis
+              ? {
+                  along:
+                    chosenAxis.along === "rows"
+                      ? ("vertical" as const)
+                      : chosenAxis.along === "wall"
+                        ? ("wall" as const)
+                        : ("floor" as const),
+                  ...(chosenAxis.along === "wall"
+                    ? { facing: chosenAxis.facing }
+                    : {}),
+                  onStart: dragStart,
+                  onMove: dragMove,
+                  onDrop: dragDrop,
+                }
+              : undefined,
     [
+      chosenOpening,
+      chosenOpeningFacing,
+      openingDragStart,
+      openingDragMove,
+      openingDragDrop,
       chosenWall,
       drawing,
       wallDragStart,
@@ -1941,6 +2109,22 @@ function Builder({
 
   const deleteChosen = useCallback(() => {
     if (!chosen) return;
+    if (openingOf(model, chosen)) {
+      const opening = chosen;
+      void act(
+        (s) => removeOpening(s, opening),
+        undefined,
+        "Not deleted",
+        (result, redone) => {
+          setChosen(undefined);
+          setStatus({
+            tone: "ok",
+            text: `${result.step.label}; the wall is whole there again.${redone ? REDONE : ""}`,
+          });
+        },
+      );
+      return;
+    }
     // A group is deleted only whole, and only one that holds its members, such as a
     // bookcase: its panels, shelves and pins go with it.
     const whole = holdsMembers(model, chosen);
@@ -2004,6 +2188,14 @@ function Builder({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // While dragging, only Esc counts: it cancels the drag.
+      if (openingDragRef.current) {
+        e.preventDefault();
+        if (e.key === "Escape") {
+          setOpeningDrag(undefined);
+          setStatus({ tone: "info", text: "Drag cancelled; nothing moved." });
+        }
+        return;
+      }
       if ((dragRef.current || wallDragRef.current) && e.key !== "Escape") {
         e.preventDefault();
         return;
@@ -2072,6 +2264,9 @@ function Builder({
             tone: "info",
             text: "All the articles of a slot type move along their own facing: ↑ pushes them in, ↓ pulls them back. Option/Alt + ←/→ turns each where it stands.",
           });
+      } else if (e.key.startsWith("Arrow") && chosenOpening) {
+        e.preventDefault();
+        nudgeOpening(e.key, e.shiftKey);
       } else if (
         e.altKey &&
         (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
@@ -2123,6 +2318,9 @@ function Builder({
     undoLast,
     redoLast,
     deleteChosen,
+    chosenOpening,
+    nudgeOpening,
+    setOpeningDrag,
     moveChosen,
     turnChosen,
     slotAction,
@@ -2392,6 +2590,41 @@ function Builder({
                 </span>
               </button>
             </li>
+            {openingItems.map((item) => (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  className={item.id === placing ? "part selected" : "part"}
+                  onClick={() => {
+                    if (drawing) stopDrawing();
+                    const picking = item.id !== placing;
+                    setPlacing(picking ? item.id : undefined);
+                    setFloorAt(undefined);
+                    setSelected(undefined);
+                    setHovered(undefined);
+                    setChosen(undefined);
+                    setStatus({
+                      tone: "info",
+                      text: picking
+                        ? rooms(model).length === 0
+                          ? `${item.label} goes in a wall: draw a room first. Esc puts it down.`
+                          : `${item.label}: point at a wall from inside its room; its middle goes where you point${item.id === WINDOW_ITEM ? ", at the height the other windows of its room have" : ", on the floor"}. Click to place it; Esc puts it down.`
+                        : "Put down.",
+                    });
+                  }}
+                >
+                  <span
+                    className="swatch"
+                    style={{
+                      background:
+                        item.id === WINDOW_ITEM ? "#bcd7e6" : colourOf(item.id),
+                    }}
+                  />
+                  <span className="name">{item.label}</span>
+                  <span className="muted small">in a wall</span>
+                </button>
+              </li>
+            ))}
           </ul>
         </PaletteSection>
         {sections.map((section) => {

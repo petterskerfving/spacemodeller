@@ -12,20 +12,34 @@ import type {
   Command,
   Editor,
   EntityId,
+  TypeRef,
   Vec3,
   Violation,
 } from "@space-model/core";
 import {
   type Corner,
   EDGE,
+  OPENING,
+  openingOf,
   PLANE,
   planeOf,
   type Role,
   SPACE,
   spaceOf,
+  WINDOW_GROUP,
+  windowGroupOf,
 } from "./components.js";
 import { edgesOf, planesOf } from "./geometry.js";
 import { edgesJoining } from "./module.js";
+import {
+  DEFAULT_WINDOW,
+  isDoor,
+  openingSize,
+  openingsIn,
+  openingsNaming,
+  wallLine,
+  windowGroupIdOf,
+} from "./openings.js";
 
 /** The floor `addSpace` makes, `<space>-floor`. */
 export const floorIdOf = (space: EntityId): EntityId => `${space}-floor`;
@@ -279,6 +293,9 @@ export function removePlane(session: Session, plane: EntityId): ActionResult {
       };
     }
     return [
+      ...openingsNaming(model, plane).map(
+        (opening): Command => ({ type: "DeleteEntity", entity: opening }),
+      ),
       ...edgesJoining(model, plane).map(
         (edge): Command => ({ type: "DeleteEntity", entity: edge }),
       ),
@@ -302,10 +319,224 @@ export function removeSpace(session: Session, space: EntityId): ActionResult {
       type: "DeleteEntity",
       entity: id,
     });
+    const planes = planesOf(model, space);
+    const group = windowGroupIdOf(space);
     return [
+      ...openingsIn(model)
+        .filter((id) => planes.has(openingOf(model, id)?.plane ?? ""))
+        .map(remove),
+      ...(windowGroupOf(model, group) ? [remove(group)] : []),
       ...[...edgesOf(model, space).keys()].map(remove),
-      ...[...planesOf(model, space).keys()].map(remove),
+      ...[...planes.keys()].map(remove),
       remove(space),
     ];
+  });
+}
+
+// Doors and windows (see "Doors and windows" in the spec).
+
+/** What `addOpening` adds: a door of a door type, or a window. */
+export type OpeningKind = { door: TypeRef } | { window: true };
+
+/**
+ * A door or a window in a wall, its middle `along` the wall as its junction with the
+ * floor measures it. A window goes into its room's window group, made with the first
+ * window, unless `alone`: then its parent is the wall and it holds the group's size, or
+ * the default one, itself.
+ */
+export function addOpening(
+  session: Session,
+  options: {
+    wall: EntityId;
+    id: EntityId;
+    along: number;
+    kind: OpeningKind;
+    alone?: boolean;
+  },
+): ActionResult {
+  const { wall, id, along, kind, alone = false } = options;
+  const what = "door" in kind ? "door" : "window";
+  return step(session, `Add ${what} ${id}`, id, (editor) => {
+    const model = editor.model;
+    const line = wallLine(model, wall);
+    if (!line) {
+      return {
+        code: "no-wall",
+        message: `${wall} is not a wall standing on a floor`,
+        entity: wall,
+      };
+    }
+    if (!Number.isFinite(along)) {
+      return {
+        code: "invalid-distance",
+        message: `Opening ${id} must be a finite distance along ${wall}`,
+        entity: id,
+      };
+    }
+    if ("door" in kind) {
+      return [
+        {
+          type: "CreateEntity",
+          id,
+          parent: wall,
+          instanceOf: kind.door,
+          ext: { [OPENING]: { plane: wall, along } },
+        },
+      ];
+    }
+    const groupId = windowGroupIdOf(line.space);
+    const group = windowGroupOf(model, groupId);
+    if (alone) {
+      return [
+        {
+          type: "CreateEntity",
+          id,
+          parent: wall,
+          ext: {
+            [OPENING]: { plane: wall, along, ...(group ?? DEFAULT_WINDOW) },
+          },
+        },
+      ];
+    }
+    return [
+      ...(group
+        ? []
+        : [
+            {
+              type: "CreateEntity",
+              id: groupId,
+              parent: line.space,
+              label: `Windows of ${line.space}`,
+              ext: { [WINDOW_GROUP]: { ...DEFAULT_WINDOW } },
+            } as Command,
+          ]),
+      {
+        type: "CreateEntity",
+        id,
+        parent: groupId,
+        ext: { [OPENING]: { plane: wall, along } },
+      },
+    ];
+  });
+}
+
+/**
+ * Moves an opening along its wall to `along`, and a window up or down to `sill`: a
+ * window in a group takes the whole group with it, since they share their sill.
+ */
+export function moveOpening(
+  session: Session,
+  options: { opening: EntityId; along?: number; sill?: number },
+): ActionResult {
+  const { opening: id, along, sill } = options;
+  return step(session, `Move ${id}`, id, (editor) => {
+    const model = editor.model;
+    const opening = openingOf(model, id);
+    if (!opening) {
+      return {
+        code: "no-opening",
+        message: `${id} is not a door or a window`,
+        entity: id,
+      };
+    }
+    for (const n of [along, sill]) {
+      if (n !== undefined && !Number.isFinite(n)) {
+        return {
+          code: "invalid-distance",
+          message: `Opening ${id} must move a finite distance`,
+          entity: id,
+        };
+      }
+    }
+    const commands: Command[] = [];
+    let own = opening;
+    if (sill !== undefined && sill !== openingSize(model, id)?.sill) {
+      if (isDoor(model, id)) {
+        return {
+          code: "door-on-floor",
+          message: `Door ${id} stands on the floor; only windows move up or down`,
+          entity: id,
+        };
+      }
+      const parent = model.entities.get(id)?.components.parent;
+      const group =
+        parent === undefined ? undefined : windowGroupOf(model, parent);
+      if (parent !== undefined && group && opening.sill === undefined) {
+        commands.push({
+          type: "SetDomainComponent",
+          entity: parent,
+          component: WINDOW_GROUP,
+          value: { ...group, sill },
+        });
+      } else own = { ...own, sill };
+    }
+    if (along !== undefined) own = { ...own, along };
+    if (own.along !== opening.along || own.sill !== opening.sill) {
+      commands.push({
+        type: "SetDomainComponent",
+        entity: id,
+        component: OPENING,
+        value: { ...own },
+      });
+    }
+    if (commands.length === 0) {
+      return {
+        code: "in-place",
+        message: `${id} is already there`,
+        entity: id,
+      };
+    }
+    return commands;
+  });
+}
+
+/**
+ * Takes a window out of its room's window group, to be sized and moved on its own: it
+ * keeps its place and the group's size and sill as its own, and its wall becomes its
+ * parent.
+ */
+export function leaveWindowGroup(
+  session: Session,
+  window: EntityId,
+): ActionResult {
+  return step(session, `Take ${window} out of its group`, window, (editor) => {
+    const model = editor.model;
+    const opening = openingOf(model, window);
+    const parent = model.entities.get(window)?.components.parent;
+    const group =
+      parent === undefined ? undefined : windowGroupOf(model, parent);
+    if (!opening || !group || isDoor(model, window)) {
+      return {
+        code: "not-in-group",
+        message: `${window} is not a window in a window group`,
+        entity: window,
+      };
+    }
+    return [
+      {
+        type: "SetDomainComponent",
+        entity: window,
+        component: OPENING,
+        value: { plane: opening.plane, along: opening.along, ...group },
+      },
+      { type: "SetParent", entity: window, parent: opening.plane },
+    ];
+  });
+}
+
+/** Deletes a door or a window. Its window group stays, empty or not. */
+export function removeOpening(
+  session: Session,
+  opening: EntityId,
+): ActionResult {
+  return step(session, `Remove ${opening}`, opening, (editor) => {
+    if (!openingOf(editor.model, opening)) {
+      return {
+        code: "no-opening",
+        message: `${opening} is not a door or a window`,
+        entity: opening,
+      };
+    }
+    return [{ type: "DeleteEntity", entity: opening }];
   });
 }

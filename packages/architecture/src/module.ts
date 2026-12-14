@@ -17,22 +17,26 @@ import {
   EDGE,
   type Edge,
   edgeOf,
+  OPENING,
   PLANE,
   type Plane,
   parseEdge,
+  parseOpening,
   parsePlane,
   parseSpace,
+  parseWindowGroup,
   planeOf,
   SPACE,
   spaceOf,
+  WINDOW_GROUP,
 } from "./components.js";
+import { cross, intersect, junctionEnds, parallel } from "./geometry.js";
 import {
-  cross,
-  edgeGeometry,
-  intersect,
-  type Line,
-  parallel,
-} from "./geometry.js";
+  openingFrame,
+  openingRule,
+  openingsNaming,
+  windowGroupRule,
+} from "./openings.js";
 
 /** The kind of the line where a wall meets a floor; storage mates with it by name. */
 export const WALL_FLOOR_JUNCTION = "wall-floor-junction";
@@ -214,12 +218,23 @@ const planeRule: Behaviour<null> = {
         command.entity === id &&
         command.component === PLANE &&
         command.value === undefined);
-    const joined = removing ? edgesJoining(model, id) : [];
-    return joined.length > 0
+    if (!removing) return [];
+    const joined = edgesJoining(model, id);
+    if (joined.length > 0) {
+      return [
+        violation(
+          "plane-has-edges",
+          `Plane ${id} is joined by ${joined.join(", ")}; remove those first`,
+          id,
+        ),
+      ];
+    }
+    const openings = openingsNaming(model, id);
+    return openings.length > 0
       ? [
           violation(
-            "plane-has-edges",
-            `Plane ${id} is joined by ${joined.join(", ")}; remove those first`,
+            "plane-has-openings",
+            `Plane ${id} has the openings ${openings.join(", ")}; remove those first`,
             id,
           ),
         ]
@@ -238,7 +253,8 @@ const spaceRule: Behaviour<null> = {
       (e) =>
         e.components.parent === entity.id &&
         (e.components.ext?.[PLANE] !== undefined ||
-          e.components.ext?.[EDGE] !== undefined),
+          e.components.ext?.[EDGE] !== undefined ||
+          e.components.ext?.[WINDOW_GROUP] !== undefined),
     );
     return held.length > 0
       ? [
@@ -251,34 +267,6 @@ const spaceRule: Behaviour<null> = {
       : [];
   },
 };
-
-/**
- * Where a junction ends at the corners of its space, in metres along `line` from its
- * point: undefined until corners end it both ways (decided with the owner 14 Dec 2026, so
- * that rows along a wall stop at its ends). The line's start stays where it is, so what is
- * mated with it does not move when a corner is added.
- */
-function junctionEnds(
-  model: Model,
-  id: EntityId,
-  line: Line,
-): readonly [number, number] | undefined {
-  const space = model.entities.get(id)?.components.parent;
-  if (space === undefined) return undefined;
-  const geo = edgeGeometry(model, space, id);
-  if (!geo || geo.ends.length < 2) return undefined;
-  const along = geo.ends.map((t) => {
-    let s = 0;
-    for (let i = 0; i < 3; i++) {
-      const corner =
-        (geo.line.point[i] as number) + (geo.line.direction[i] as number) * t;
-      s += (corner - (line.point[i] as number)) * (line.direction[i] as number);
-    }
-    return s;
-  });
-  const [a, b] = along as [number, number];
-  return a < b ? [a, b] : [b, a];
-}
 
 /**
  * What a wall–floor edge offers: its junction, a line running left to right as you face
@@ -326,19 +314,30 @@ function wallConnectorsOf(model: Model, id: EntityId): DerivedConnector[] {
 
 export const architectureModule: DomainModule = {
   name: "architecture",
-  components: { [SPACE]: parseSpace, [PLANE]: parsePlane, [EDGE]: parseEdge },
-  behaviours: [spaceRule, planeRule, edgeRule],
+  components: {
+    [SPACE]: parseSpace,
+    [PLANE]: parsePlane,
+    [EDGE]: parseEdge,
+    [OPENING]: parseOpening,
+    [WINDOW_GROUP]: parseWindowGroup,
+  },
+  behaviours: [spaceRule, planeRule, edgeRule, openingRule, windowGroupRule],
   rules: {
     [SPACE]: [{ type: "architecture/space" }],
     [PLANE]: [{ type: "architecture/plane" }],
     [EDGE]: [{ type: "architecture/edge" }],
+    [OPENING]: [{ type: OPENING }],
+    [WINDOW_GROUP]: [{ type: WINDOW_GROUP }],
   },
   connectors(model, id) {
     return wallConnectorsOf(model, id);
   },
   place(model, id) {
     const ext = model.entities.get(id)?.components.ext;
-    return ext?.[PLANE] !== undefined || ext?.[EDGE] !== undefined
+    if (ext?.[OPENING] !== undefined) return openingFrame(model, id);
+    return ext?.[PLANE] !== undefined ||
+      ext?.[EDGE] !== undefined ||
+      ext?.[WINDOW_GROUP] !== undefined
       ? { position: [0, 0, 0] }
       : undefined;
   },

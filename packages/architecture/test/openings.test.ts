@@ -1,0 +1,374 @@
+import {
+  type ActionResult,
+  type Session,
+  startSession,
+  undo,
+} from "@space-model/authoring";
+import { type DispatchResult, worldTransform } from "@space-model/core";
+import { describe, expect, it } from "vitest";
+import {
+  addOpening,
+  addSpace,
+  addWall,
+  architectureCatalog,
+  architectureModule,
+  DEFAULT_WINDOW,
+  leaveWindowGroup,
+  moveOpening,
+  OPENING,
+  openingRect,
+  openingSize,
+  openingsOn,
+  removeOpening,
+  removePlane,
+  removeSpace,
+  windowGroupOf,
+  windowsIn,
+} from "../src/index.js";
+
+function session(): Session {
+  return startSession(architectureCatalog, [], {
+    actor: "test",
+    modules: [architectureModule],
+  });
+}
+
+function done(result: ActionResult): Session {
+  if (!result.ok) {
+    throw new Error(result.violations.map((v) => v.message).join("; "));
+  }
+  return result.session;
+}
+
+const codes = (result: ActionResult | DispatchResult) =>
+  result.ok ? [] : result.violations.map((v) => v.code);
+
+/**
+ * A closed room 4 m by 3 m: w1 is x = 0, w2 is z = 0 (its junction runs along +x from the
+ * origin, so `along` is x), w3 is x = 4 and w4 is z = 3, all facing in.
+ */
+function room(): Session {
+  let s = done(addSpace(session(), { id: "living" }));
+  s = done(
+    addWall(s, { space: "living", id: "w1", through: [0, 0], facing: [1, 0] }),
+  );
+  s = done(
+    addWall(s, {
+      space: "living",
+      id: "w2",
+      through: [0, 0],
+      facing: [0, 1],
+      meets: "w1",
+    }),
+  );
+  s = done(
+    addWall(s, {
+      space: "living",
+      id: "w3",
+      through: [4, 0],
+      facing: [-1, 0],
+      meets: "w2",
+    }),
+  );
+  return done(
+    addWall(s, {
+      space: "living",
+      id: "w4",
+      through: [0, 3],
+      facing: [0, -1],
+      meets: "w3",
+      closes: "w1",
+    }),
+  );
+}
+
+const door = { door: "door@1" };
+const window = { window: true } as const;
+
+describe("doors", () => {
+  it("stand on the floor in their wall, their middle along it, facing into the room", () => {
+    const s = done(
+      addOpening(room(), { wall: "w2", id: "d1", along: 1, kind: door }),
+    );
+    const m = s.editor.model;
+    expect(m.entities.get("d1")?.components.parent).toBe("w2");
+    expect(m.entities.get("d1")?.components.instanceOf).toBe("door@1");
+    const at = worldTransform(m, "d1");
+    expect(at?.position[0]).toBeCloseTo(1);
+    expect(at?.position[1]).toBeCloseTo(0);
+    expect(at?.position[2]).toBeCloseTo(0);
+    expect(at?.yaw ?? 0).toBeCloseTo(0);
+    // Its size is its type's: the hole the door frame needs.
+    expect(openingSize(m, "d1")).toEqual({
+      width: 0.972,
+      height: 2.0191,
+      sill: 0,
+    });
+  });
+
+  it("move with their wall's space", () => {
+    let s = done(addSpace(session(), { id: "hall", at: [10, 0, 5] }));
+    s = done(
+      addWall(s, { space: "hall", id: "h1", through: [0, 0], facing: [0, 1] }),
+    );
+    s = done(addOpening(s, { wall: "h1", id: "d1", along: 2, kind: door }));
+    const at = worldTransform(s.editor.model, "d1");
+    expect(at?.position[0]).toBeCloseTo(12);
+    expect(at?.position[2]).toBeCloseTo(5);
+  });
+
+  it("are refused past a wall's end and over another opening", () => {
+    const s = done(
+      addOpening(room(), { wall: "w2", id: "d1", along: 1, kind: door }),
+    );
+    expect(
+      codes(addOpening(s, { wall: "w2", id: "d2", along: 3.8, kind: door })),
+    ).toEqual(["opening-off-wall"]);
+    // Doors also stand apart as parts (no-overlap).
+    expect(
+      codes(addOpening(s, { wall: "w2", id: "d2", along: 1.5, kind: door })),
+    ).toEqual(expect.arrayContaining(["openings-overlap", "parts-overlap"]));
+    // Touching is not overlapping.
+    expect(
+      addOpening(s, { wall: "w2", id: "d2", along: 1.972, kind: door }).ok,
+    ).toBe(true);
+    // Another wall is free.
+    expect(
+      addOpening(s, { wall: "w4", id: "d2", along: -1, kind: door }).ok,
+    ).toBe(true);
+  });
+
+  it("are only in walls", () => {
+    expect(
+      codes(
+        addOpening(room(), {
+          wall: "living-floor",
+          id: "d1",
+          along: 1,
+          kind: door,
+        }),
+      ),
+    ).toEqual(["no-wall"]);
+    // A command sent without the action is judged by the module's rules too.
+    const s = room();
+    expect(
+      codes(
+        s.editor.dispatch({
+          type: "CreateEntity",
+          id: "d1",
+          parent: "living",
+          instanceOf: "door@1",
+          ext: { [OPENING]: { plane: "w2", along: 1 } },
+        }),
+      ),
+    ).toEqual(["opening-parent"]);
+  });
+
+  it("move along their wall but not up", () => {
+    let s = done(
+      addOpening(room(), { wall: "w2", id: "d1", along: 1, kind: door }),
+    );
+    s = done(moveOpening(s, { opening: "d1", along: 2.5 }));
+    expect(worldTransform(s.editor.model, "d1")?.position[0]).toBeCloseTo(2.5);
+    expect(codes(moveOpening(s, { opening: "d1", sill: 0.5 }))).toEqual([
+      "door-on-floor",
+    ]);
+    expect(codes(moveOpening(s, { opening: "d1", along: 3.8 }))).toEqual([
+      "opening-off-wall",
+    ]);
+  });
+});
+
+describe("windows", () => {
+  it("go into the room's window group, made with the first one, at the default size", () => {
+    let s = done(
+      addOpening(room(), { wall: "w2", id: "win1", along: 1, kind: window }),
+    );
+    s = done(
+      addOpening(s, { wall: "w4", id: "win2", along: -2, kind: window }),
+    );
+    const m = s.editor.model;
+    expect(windowGroupOf(m, "living-windows")).toEqual(DEFAULT_WINDOW);
+    expect(m.entities.get("living-windows")?.components.parent).toBe("living");
+    expect(windowsIn(m, "living-windows").sort()).toEqual(["win1", "win2"]);
+    // From the top of the door down to 70 cm above the floor, 2/3 as wide as high.
+    expect(DEFAULT_WINDOW.sill).toBe(0.7);
+    expect(DEFAULT_WINDOW.height).toBeCloseTo(1.3191);
+    expect(DEFAULT_WINDOW.width).toBeCloseTo((1.3191 * 2) / 3);
+    const at = worldTransform(m, "win1");
+    expect(at?.position[0]).toBeCloseTo(1);
+    expect(at?.position[1]).toBeCloseTo(0.7);
+    expect(at?.position[2]).toBeCloseTo(0);
+    // w4 faces -z, its junction runs along -x from (0, 0, 3).
+    const at2 = worldTransform(m, "win2");
+    expect(at2?.position[0]).toBeCloseTo(2);
+    expect(at2?.position[2]).toBeCloseTo(3);
+  });
+
+  it("move up and down as a group, and along their wall one by one", () => {
+    let s = done(
+      addOpening(room(), { wall: "w2", id: "win1", along: 1, kind: window }),
+    );
+    s = done(addOpening(s, { wall: "w2", id: "win2", along: 3, kind: window }));
+    s = done(moveOpening(s, { opening: "win1", sill: 0.9 }));
+    const m = s.editor.model;
+    expect(windowGroupOf(m, "living-windows")?.sill).toBe(0.9);
+    expect(worldTransform(m, "win2")?.position[1]).toBeCloseTo(0.9);
+    s = done(moveOpening(s, { opening: "win2", along: 2.5 }));
+    expect(worldTransform(s.editor.model, "win2")?.position[0]).toBeCloseTo(
+      2.5,
+    );
+    expect(worldTransform(s.editor.model, "win1")?.position[0]).toBeCloseTo(1);
+  });
+
+  it("refuse a group move that would put one over a door", () => {
+    let s = done(
+      addOpening(room(), { wall: "w2", id: "d1", along: 1, kind: door }),
+    );
+    // Above the door: from 2.05 m up, clear of its top at 2.02 m.
+    s = done(
+      addOpening(s, {
+        wall: "w4",
+        id: "win1",
+        along: -2,
+        kind: window,
+      }),
+    );
+    s = done(moveOpening(s, { opening: "win1", sill: 2.05 }));
+    s = done(addOpening(s, { wall: "w2", id: "win2", along: 1, kind: window }));
+    expect(codes(moveOpening(s, { opening: "win1", sill: 1.5 }))).toEqual([
+      "openings-overlap",
+    ]);
+  });
+
+  it("can leave the group, keeping their size, and then move on their own", () => {
+    let s = done(
+      addOpening(room(), { wall: "w2", id: "win1", along: 1, kind: window }),
+    );
+    s = done(addOpening(s, { wall: "w2", id: "win2", along: 3, kind: window }));
+    s = done(leaveWindowGroup(s, "win1"));
+    let m = s.editor.model;
+    expect(m.entities.get("win1")?.components.parent).toBe("w2");
+    expect(openingSize(m, "win1")).toEqual(DEFAULT_WINDOW);
+    expect(worldTransform(m, "win1")?.position[1]).toBeCloseTo(0.7);
+    s = done(moveOpening(s, { opening: "win1", sill: 1 }));
+    m = s.editor.model;
+    expect(openingSize(m, "win1")?.sill).toBe(1);
+    expect(windowGroupOf(m, "living-windows")?.sill).toBe(0.7);
+    expect(worldTransform(m, "win2")?.position[1]).toBeCloseTo(0.7);
+    expect(codes(leaveWindowGroup(s, "win1"))).toEqual(["not-in-group"]);
+  });
+
+  it("are added alone when asked, holding the group's size", () => {
+    const s = done(
+      addOpening(room(), {
+        wall: "w2",
+        id: "win1",
+        along: 1,
+        kind: window,
+        alone: true,
+      }),
+    );
+    const m = s.editor.model;
+    expect(m.entities.get("win1")?.components.parent).toBe("w2");
+    expect(windowGroupOf(m, "living-windows")).toBeUndefined();
+    expect(openingRect(m, "win1")).toMatchObject({
+      bottom: 0.7,
+      top: DEFAULT_WINDOW.sill + DEFAULT_WINDOW.height,
+    });
+  });
+});
+
+describe("removing", () => {
+  it("an opening deletes it, its group staying", () => {
+    let s = done(
+      addOpening(room(), { wall: "w2", id: "win1", along: 1, kind: window }),
+    );
+    s = done(removeOpening(s, "win1"));
+    expect(s.editor.model.entities.has("win1")).toBe(false);
+    expect(windowGroupOf(s.editor.model, "living-windows")).toBeDefined();
+  });
+
+  it("a wall deletes its openings in the same step, undone as one", () => {
+    let s = done(
+      addOpening(room(), { wall: "w2", id: "d1", along: 1, kind: door }),
+    );
+    s = done(addOpening(s, { wall: "w2", id: "win1", along: 3, kind: window }));
+    s = done(removePlane(s, "w2"));
+    expect(openingsOn(s.editor.model, "w2")).toEqual([]);
+    s = undo(s);
+    expect(openingsOn(s.editor.model, "w2")).toEqual(["d1", "win1"]);
+  });
+
+  it("a space deletes its openings and window group", () => {
+    let s = done(
+      addOpening(room(), { wall: "w2", id: "win1", along: 1, kind: window }),
+    );
+    s = done(removeSpace(s, "living"));
+    expect(s.editor.model.entities.size).toBe(0);
+  });
+
+  it("a wall with openings is refused without the action", () => {
+    const s = done(
+      addOpening(room(), { wall: "w1", id: "d1", along: -1.5, kind: door }),
+    );
+    const edges = [...s.editor.model.entities.keys()].filter(
+      (id) => id.startsWith("w1~") || id.endsWith("~w1"),
+    );
+    const editor = s.editor;
+    for (const edge of edges) {
+      expect(editor.dispatch({ type: "DeleteEntity", entity: edge }).ok).toBe(
+        true,
+      );
+    }
+    expect(
+      codes(editor.dispatch({ type: "DeleteEntity", entity: "w1" })),
+    ).toEqual(["plane-has-openings"]);
+  });
+});
+
+describe("describing a space", () => {
+  it("lists each wall's openings", async () => {
+    const { describeSpace } = await import("../src/index.js");
+    let s = done(
+      addOpening(room(), { wall: "w2", id: "d1", along: 1, kind: door }),
+    );
+    s = done(addOpening(s, { wall: "w2", id: "win1", along: 3, kind: window }));
+    const text = describeSpace(s.editor.model, "living");
+    expect(text).toContain(
+      "    door door@1 d1 at 1 m: 0.972 m by 2.019 m, 0 m up",
+    );
+    expect(text).toContain(
+      "    window win1 at 3 m: 0.879 m by 1.319 m, 0.7 m up",
+    );
+  });
+});
+
+describe("aiming at a wall", () => {
+  it("finds the wall a ray meets from inside, along and up it", async () => {
+    const { wallAimedAt } = await import("../src/index.js");
+    const m = room().editor.model;
+    // From the middle of the room towards w2 (z = 0), a little to the right and up.
+    const aim = wallAimedAt(m, [2, 1, 1.5], [0.5, 0.5, -1.5], 2.4);
+    expect(aim?.wall).toBe("w2");
+    expect(aim?.along).toBeCloseTo(2.5);
+    expect(aim?.up).toBeCloseTo(1.5);
+    // Above the drawn height, or behind a wall, nothing.
+    expect(wallAimedAt(m, [2, 1, 1.5], [0, 2, -1.5], 2.4)).toBeUndefined();
+    expect(wallAimedAt(m, [2, 1, -5], [0, 0, 1], 2.4)?.wall).toBe("w4");
+  });
+
+  it("follows the space's place in the world", async () => {
+    const { wallAimedAt } = await import("../src/index.js");
+    let s = done(
+      addSpace(session(), { id: "hall", at: [10, 0, 5], yaw: Math.PI / 2 }),
+    );
+    s = done(
+      addWall(s, { space: "hall", id: "h1", through: [0, 0], facing: [0, 1] }),
+    );
+    // The space turned a quarter: its wall z = 0 is the world's x = 10, facing +x.
+    const aim = wallAimedAt(s.editor.model, [12, 1, 6], [-1, 0, 0], 2.4);
+    expect(aim?.wall).toBe("h1");
+    expect(aim?.up).toBeCloseTo(1);
+  });
+});

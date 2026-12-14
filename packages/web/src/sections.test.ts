@@ -8,7 +8,9 @@ import {
   OTHER,
   paletteSections,
   partsIn,
+  splitOpenings,
   startDemoSession,
+  WINDOW_ITEM,
 } from "./session.js";
 
 const shelves: Catalog = {
@@ -96,6 +98,22 @@ describe("the palette's sections", () => {
       "Dining",
       "Living",
       "Kitchen",
+      "Rooms",
+    ]);
+    // The architecture catalog's doors go under the palette's own Rooms section instead,
+    // with the window.
+    const split = splitOpenings(sections);
+    expect(split.sections.map((s) => s.label)).toEqual([
+      "Storage",
+      "Dining",
+      "Living",
+      "Kitchen",
+    ]);
+    expect(split.openings.map((o) => o.id)).toEqual([
+      "door@1",
+      "door-glass@1",
+      "doorway@1",
+      WINDOW_ITEM,
     ]);
     const [storage, diningSection, living, kitchen] = sections;
     expect(storage?.parts.map((p) => p.id)).toEqual(["shelf-pin@1", "shelf@1"]);

@@ -5,18 +5,26 @@ import {
 } from "@space-model/authoring";
 import type { Vec3 } from "@space-model/core";
 import {
+  addOpening,
   addSpace,
   addWall,
   architectureCatalog,
+  DEFAULT_WINDOW,
   domainModules,
   joinPlanes,
+  moveOpening,
+  windowGroupOf,
 } from "@space-model/products/modules";
 import { describe, expect, it } from "vitest";
 import {
   floorMesh,
   type Mesh,
+  nextOpeningId,
   nextRoomId,
   nextWallId,
+  openingDragTo,
+  openingSummary,
+  paneQuad,
   planeRole,
   planeSummary,
   roomBounds,
@@ -27,6 +35,7 @@ import {
   wallMesh,
   wallMoveSummary,
 } from "./scene.js";
+import { placeInWall, WINDOW_ITEM } from "./session.js";
 
 function done(result: ActionResult): Session {
   if (!result.ok)
@@ -243,5 +252,144 @@ describe("editing walls in the view", () => {
     expect(wallMoveSummary(corner().editor.model, "w1", 0)).toBe(
       "Wall w1 where it was.",
     );
+  });
+});
+
+/** The area its triangles cover. */
+function area(m: Mesh): number {
+  return normals(m).reduce((sum, n) => sum + Math.hypot(...n) / 2, 0);
+}
+
+describe("doors and windows in the 3D view", () => {
+  const DOOR = 0.972 * 2.0191;
+  const WINDOW = DEFAULT_WINDOW.width * DEFAULT_WINDOW.height;
+
+  function withOpenings(): Session {
+    const s = done(
+      addOpening(room(), {
+        wall: "w2",
+        id: "d1",
+        along: 1,
+        kind: { door: "door@1" },
+      }),
+    );
+    return done(
+      addOpening(s, {
+        wall: "w2",
+        id: "win1",
+        along: 3,
+        kind: { window: true },
+      }),
+    );
+  }
+
+  it("cuts a wall's holes out of it, a door's from the floor", () => {
+    const [view] = rooms(withOpenings().editor.model);
+    const w2 = view?.walls.find((w) => w.wall === "w2");
+    expect(w2?.holes).toEqual([
+      expect.objectContaining({ opening: "d1", bottom: 0, window: false }),
+      expect.objectContaining({ opening: "win1", bottom: 0.7, window: true }),
+    ]);
+    const mesh = wallMesh(w2 as NonNullable<typeof w2>, [1, 1, 1]);
+    expect(area(mesh)).toBeCloseTo(4 * WALL_HEIGHT - DOOR - WINDOW, 9);
+    expect(normals(mesh).every((n) => n[2] > 0)).toBe(true);
+    expect(alphas(mesh).every((a) => a === 1)).toBe(true);
+    // A wall without openings is drawn as before.
+    const w4 = view?.walls.find((w) => w.wall === "w4");
+    expect(area(wallMesh(w4 as NonNullable<typeof w4>, [1, 1, 1]))).toBeCloseTo(
+      4 * WALL_HEIGHT,
+      9,
+    );
+  });
+
+  it("fills a window's hole with a pane, a hair inside the room", () => {
+    const [view] = rooms(withOpenings().editor.model);
+    const w2 = view?.walls.find((w) => w.wall === "w2");
+    const hole = w2?.holes.find((h) => h.window);
+    const quad = paneQuad(
+      w2 as NonNullable<typeof w2>,
+      hole as NonNullable<typeof hole>,
+    );
+    const half = DEFAULT_WINDOW.width / 2;
+    expect(quad[0]?.[0]).toBeCloseTo(3 - half, 9);
+    expect(quad[0]?.[1]).toBeCloseTo(0.7, 9);
+    expect(quad[2]?.[0]).toBeCloseTo(3 + half, 9);
+    expect(quad[2]?.[1]).toBeCloseTo(0.7 + DEFAULT_WINDOW.height, 9);
+    expect(quad.every((p) => p[2] > 0)).toBe(true);
+  });
+
+  it("places a door or a window where the pointer's ray meets a wall", () => {
+    // The room is at [10, 0, 5]: from its middle, at w2 (its z = 0) 1.5 m along.
+    const ray = {
+      origin: [12, 1.5, 6.5] as Vec3,
+      direction: [-0.5, 0, -1.5] as Vec3,
+    };
+    const door = placeInWall(room(), "door@1", ray);
+    expect(door.ok && door.step.created).toEqual(["living-door-1"]);
+    const m = door.ok ? door.session.editor.model : undefined;
+    expect(m?.entities.get("living-door-1")?.components.parent).toBe("w2");
+    const window = placeInWall(door.ok ? door.session : room(), WINDOW_ITEM, {
+      origin: [12, 1.5, 6.5],
+      direction: [0.5, 0, -1.5],
+    });
+    expect(window.ok && window.step.created).toEqual([
+      "living-windows",
+      "living-window-1",
+    ]);
+    // Behind a wall, or high above it, nothing.
+    expect(
+      placeInWall(room(), WINDOW_ITEM, {
+        origin: [12, 1.5, 6.5],
+        direction: [0, 1, 0],
+      }),
+    ).toMatchObject({ ok: false, violations: [{ code: "off-the-wall" }] });
+  });
+
+  it("names openings added in the view by room", () => {
+    const model = withOpenings().editor.model;
+    expect(nextOpeningId(model, "living", "door")).toBe("living-door-1");
+    const placed = placeInWall(withOpenings(), "door@1", {
+      origin: [12, 1.5, 6.5],
+      direction: [0, 0, 1],
+    });
+    expect(placed.ok && placed.step.created).toEqual(["living-door-1"]);
+    expect(
+      placed.ok && nextOpeningId(placed.session.editor.model, "living", "door"),
+    ).toBe("living-door-2");
+  });
+
+  it("drags a door along its wall, and a window up and down too, to 1 cm", () => {
+    const model = withOpenings().editor.model;
+    expect(openingDragTo(model, "d1", [0.333, 0.5, 0])).toEqual({
+      along: 1.33,
+    });
+    const to = openingDragTo(model, "win1", [-0.2, 0.254, 0]);
+    expect(to?.along).toBeCloseTo(2.8, 9);
+    expect(to?.sill).toBeCloseTo(0.95, 9);
+    // On w4, whose junction runs along -x, a drag towards +x goes back along it.
+    const s = done(
+      addOpening(withOpenings(), {
+        wall: "w4",
+        id: "win2",
+        along: -2,
+        kind: { window: true },
+      }),
+    );
+    expect(openingDragTo(s.editor.model, "win2", [0.5, 0, 0])?.along).toBe(
+      -2.5,
+    );
+  });
+
+  it("moves the window group with a window, and tells an opening in words", () => {
+    let s = withOpenings();
+    s = done(moveOpening(s, { opening: "win1", sill: 0.9 }));
+    expect(windowGroupOf(s.editor.model, "living-windows")?.sill).toBe(0.9);
+    expect(openingSummary(s.editor.model, "d1")).toBe(
+      "Door d1 in wall w2, 0.97 m wide and 2.02 m high.",
+    );
+    expect(openingSummary(s.editor.model, "win1")).toBe(
+      "Window win1 in wall w2, 0.88 m wide and 1.32 m high, 0.9 m above the floor, with the other windows of its room.",
+    );
+    expect(openingSummary(s.editor.model, "w2")).toBeUndefined();
   });
 });

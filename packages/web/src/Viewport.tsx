@@ -14,6 +14,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   type Camera,
+  DoubleSide,
   FrontSide,
   type Mesh as Mesh3,
   Plane,
@@ -31,6 +32,7 @@ import {
   type Mesh,
   OPENING_DIRECTION,
   type PartView,
+  paneQuad,
   type RoomView,
   roomBounds,
   type Spot,
@@ -596,12 +598,18 @@ function Room({
   chosen,
   onPick,
   onPress,
+  selected,
+  onSelect,
 }: {
   room: RoomView;
   chosen: EntityId | undefined;
   onPick: ((plane: EntityId) => void) | undefined;
-  /** When given, pressing on the chosen wall may begin dragging it. */
+  /** When given, pressing on the chosen wall, or a selected window, may begin dragging it. */
   onPress: StartDrag | undefined;
+  /** The selected entities: a window among them is drawn tinted. */
+  selected: ReadonlySet<string>;
+  /** When given, clicking a window's pane selects the window. */
+  onSelect: Props["onSelect"];
 }) {
   const walls = useMemo(
     () => room.walls.map((w) => geometryOf(wallMesh(w, WALL_RGB))),
@@ -699,7 +707,95 @@ function Room({
           </mesh>
         );
       })}
+      {room.walls.flatMap((span) =>
+        span.holes
+          .filter((h) => h.window)
+          .map((h) => (
+            <Pane
+              key={h.opening}
+              corners={paneQuad(span, h)}
+              opening={h.opening}
+              selected={selected.has(h.opening)}
+              onSelect={onSelect}
+              onPress={onPress && selected.has(h.opening) ? onPress : undefined}
+            />
+          )),
+      )}
     </group>
+  );
+}
+
+const PANE_COLOUR = "#bcd7e6";
+
+/**
+ * A window's pane: faint glass filling its hole, seen from inside the room only, by which
+ * the window is picked (see "Doors and windows" in the spec).
+ */
+function Pane({
+  corners,
+  opening,
+  selected,
+  onSelect,
+  onPress,
+}: {
+  corners: readonly Vec3[];
+  opening: EntityId;
+  selected: boolean;
+  onSelect: Props["onSelect"];
+  onPress: StartDrag | undefined;
+}) {
+  const geometry = useMemo(() => {
+    const g = new BufferGeometry();
+    g.setAttribute(
+      "position",
+      new BufferAttribute(new Float32Array(corners.flat()), 3),
+    );
+    g.setIndex([0, 1, 2, 0, 2, 3]);
+    g.computeVertexNormals();
+    return g;
+  }, [corners]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  return (
+    <mesh
+      geometry={geometry}
+      {...(onSelect
+        ? {
+            onClick: (e: ThreeEvent<MouseEvent>) => {
+              e.stopPropagation();
+              if (e.delta > CLICK_SLOP) return;
+              onSelect(opening, e.detail, adds(e.nativeEvent));
+            },
+            ...(onPress
+              ? {
+                  onPointerDown: (e: ThreeEvent<PointerEvent>) => {
+                    if (e.button !== 0) return;
+                    e.stopPropagation();
+                    onPress(e.point.clone(), [e.clientX, e.clientY], opening);
+                  },
+                }
+              : {}),
+            onPointerOver: () => {
+              if (document.body.style.cursor === "")
+                document.body.style.cursor = onPress ? "grab" : "pointer";
+            },
+            onPointerOut: () => {
+              if (
+                document.body.style.cursor === "grab" ||
+                document.body.style.cursor === "pointer"
+              )
+                document.body.style.cursor = "";
+            },
+          }
+        : { raycast: () => null })}
+    >
+      <meshStandardMaterial
+        color={selected ? CHOSEN_TINT : PANE_COLOUR}
+        side={DoubleSide}
+        transparent
+        opacity={selected ? 0.55 : 0.3}
+        depthWrite={false}
+      />
+    </mesh>
   );
 }
 
@@ -886,6 +982,8 @@ export function Viewport(props: Props) {
           chosen={props.chosenPlane}
           onPick={props.onPickPlane}
           onPress={props.drag ? press : undefined}
+          selected={props.selected}
+          onSelect={props.onSelect}
         />
       ))}
       {props.parts.map((p) => (

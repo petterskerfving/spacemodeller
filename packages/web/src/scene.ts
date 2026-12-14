@@ -4,12 +4,17 @@ import { type Place, placement, placesFor } from "@space-model/authoring";
 import type { EntityId, Model, TypeRef, Vec3 } from "@space-model/core";
 import {
   type FloorOutline,
+  isDoor,
+  openingOf,
+  openingSize,
   planeOf,
   type Reach,
   reportSpace,
   spacesIn,
   spaceView,
+  type WallHole,
   type WallSpan,
+  wallLine,
 } from "@space-model/products/modules";
 import { ShapeUtils, Vector2 } from "three";
 
@@ -270,6 +275,7 @@ export const FADE = 1;
  * corner.
  */
 export function wallMesh(span: WallSpan, rgb: Vec3): Mesh {
+  if (span.holes.length > 0) return holedWallMesh(span, rgb);
   const rise = wallRise(span);
   const run = minus(span.to, span.from);
   const length = Math.hypot(...run);
@@ -299,6 +305,96 @@ export function wallMesh(span: WallSpan, rgb: Vec3): Mesh {
     indices.push(b0, b1, t1, b0, t1, t0);
   }
   return facing({ positions, colours, indices }, span.normal);
+}
+
+/**
+ * A wall with doors and windows cut out of it, as `wallMesh` draws it otherwise: in
+ * vertical strips between every hole's sides and where the fades begin, each strip
+ * solid where no hole crosses it, so a hole that meets the floor (a door) needs nothing
+ * special.
+ */
+function holedWallMesh(span: WallSpan, rgb: Vec3): Mesh {
+  const rise = wallRise(span);
+  const height = Math.hypot(...rise);
+  const run = minus(span.to, span.from);
+  const length = Math.hypot(...run);
+  const up = times(rise, 1 / height);
+  const at = (u: number, v: number): Vec3 =>
+    plus(plus(span.from, times(run, u / length)), times(up, v));
+  const half = length / 2;
+  const fadeFrom = Math.min(FADE, half);
+  const fadeTo = Math.max(length - FADE, half);
+  const alpha = (u: number) =>
+    Math.min(
+      span.openFrom ? Math.min(1, u / fadeFrom) : 1,
+      span.openTo ? Math.min(1, (length - u) / (length - fadeTo)) : 1,
+    );
+  const cuts = new Set([0, length]);
+  if (span.openFrom) cuts.add(fadeFrom);
+  if (span.openTo) cuts.add(fadeTo);
+  for (const h of span.holes) {
+    for (const u of [h.from, h.to]) if (u > 0 && u < length) cuts.add(u);
+  }
+  const us = [...cuts].sort((a, b) => a - b);
+  const positions: number[] = [];
+  const colours: number[] = [];
+  const indices: number[] = [];
+  for (let i = 0; i + 1 < us.length; i++) {
+    const u0 = us[i] as number;
+    const u1 = us[i + 1] as number;
+    if (u1 - u0 < 1e-9) continue;
+    const middle = (u0 + u1) / 2;
+    // The heights the holes take out of this strip, then the solid pieces between.
+    const gaps = span.holes
+      .filter((h) => h.from < middle && middle < h.to)
+      .map((h): [number, number] => [
+        Math.max(0, h.bottom),
+        Math.min(height, h.top),
+      ])
+      .filter(([lo, hi]) => hi > lo)
+      .sort((a, b) => a[0] - b[0]);
+    let v = 0;
+    const pieces: [number, number][] = [];
+    for (const [lo, hi] of gaps) {
+      if (lo > v) pieces.push([v, lo]);
+      v = Math.max(v, hi);
+    }
+    if (v < height) pieces.push([v, height]);
+    for (const [v0, v1] of pieces) {
+      const base = positions.length / 3;
+      for (const [u, w] of [
+        [u0, v0],
+        [u0, v1],
+        [u1, v0],
+        [u1, v1],
+      ] as const) {
+        positions.push(...at(u, w));
+        colours.push(...rgb, alpha(u));
+      }
+      indices.push(base, base + 2, base + 3, base, base + 3, base + 1);
+    }
+  }
+  return facing({ positions, colours, indices }, span.normal);
+}
+
+/** A window's pane, to pick it by: a quad filling its hole, in the space's frame. */
+export function paneQuad(span: WallSpan, hole: WallHole): Vec3[] {
+  const rise = wallRise(span);
+  const height = Math.hypot(...rise);
+  const run = minus(span.to, span.from);
+  const length = Math.hypot(...run);
+  const up = times(rise, 1 / height);
+  // A hair inside the room, so it is never hidden in the wall's own plane.
+  const inward = times(span.normal, 0.002);
+  const at = (u: number, v: number): Vec3 =>
+    plus(plus(plus(span.from, times(run, u / length)), times(up, v)), inward);
+  const top = Math.min(height, hole.top);
+  return [
+    at(hole.from, hole.bottom),
+    at(hole.to, hole.bottom),
+    at(hole.to, top),
+    at(hole.from, top),
+  ];
 }
 
 /** A floor's face, seen from above only. */
@@ -453,4 +549,61 @@ export function wallMoveSummary(
   return width
     ? `${moved}; the room is ${metres(width.width)} across it.`
     : `${moved}.`;
+}
+
+/**
+ * The first of `<space>-door-1`, `<space>-door-2`, … (or `-window-`) not taken, for an
+ * opening added in the view.
+ */
+export function nextOpeningId(
+  model: Model,
+  space: EntityId,
+  kind: "door" | "window",
+): EntityId {
+  for (let n = 1; ; n++) {
+    const id = `${space}-${kind}-${n}`;
+    if (!model.entities.has(id)) return id;
+  }
+}
+
+/**
+ * Where a drag on its wall takes an opening: `offset` is how far the pointer went on the
+ * wall's plane, in the world. Along the wall for both; up or down for a window only,
+ * each to 1 cm. The values are where it would be, not how far it moved.
+ */
+export function openingDragTo(
+  model: Model,
+  opening: EntityId,
+  offset: Vec3,
+): { along: number; sill?: number } | undefined {
+  const value = openingOf(model, opening);
+  const size = openingSize(model, opening);
+  const line = value && wallLine(model, value.plane);
+  const at = line && placement(model, line.space);
+  if (!value || !size || !line || !at) return undefined;
+  const step = (v: number) => Math.round(v * 100) / 100 + 0;
+  const along =
+    value.along + step(dot3(offset, rotateY(line.direction, at.yaw)));
+  if (isDoor(model, opening)) return { along };
+  const rise = rotateY(line.up, at.yaw);
+  return { along, sill: Math.max(0, size.sill + step(dot3(offset, rise))) };
+}
+
+/** An opening in words, for the status line when it is selected. */
+export function openingSummary(
+  model: Model,
+  opening: EntityId,
+): string | undefined {
+  const value = openingOf(model, opening);
+  const size = openingSize(model, opening);
+  if (!value || !size) return undefined;
+  const name = (id: EntityId) => model.entities.get(id)?.components.label ?? id;
+  const door = isDoor(model, opening);
+  const type = model.entities.get(opening)?.components.instanceOf;
+  const label = door
+    ? (model.types.get(type ?? "")?.label ?? "Door")
+    : "Window";
+  const grouped =
+    !door && model.entities.get(opening)?.components.parent !== value.plane;
+  return `${label} ${name(opening)} in wall ${name(value.plane)}, ${metres(size.width)} wide and ${metres(size.height)} high${door ? "" : `, ${metres(size.sill)} above the floor${grouped ? ", with the other windows of its room" : ", on its own"}`}.`;
 }
