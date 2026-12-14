@@ -9,6 +9,7 @@ import {
   addSpace,
   addWall,
   domainModules,
+  joinPlanes,
 } from "@space-model/products/modules";
 import { describe, expect, it } from "vitest";
 import {
@@ -139,5 +140,76 @@ describe("kitchen sections in the web view", () => {
     expect(k2.position[0]).toBeCloseTo(-1.55, 6);
     expect(k2.position[2]).toBeCloseTo(-0.64, 6);
     expect(k2.yaw).toBeCloseTo(Math.PI / 2, 6);
+  });
+
+  it("stop at the end of their wall, and are refused where a row has no room", () => {
+    // A closed room 3 m wide along w1 (z = -2, from x = -2 to 1).
+    const closed = () => {
+      let s = kitchen();
+      s = done(
+        addWall(s, {
+          space: "room",
+          id: "w2",
+          through: [-2, 0],
+          facing: [1, 0],
+          meets: "w1",
+        }),
+      );
+      s = done(
+        addWall(s, {
+          space: "room",
+          id: "w3",
+          through: [1, 0],
+          facing: [-1, 0],
+          meets: "w1",
+        }),
+      );
+      s = done(
+        addWall(s, {
+          space: "room",
+          id: "w4",
+          through: [0, 1],
+          facing: [0, -1],
+          meets: "w3",
+        }),
+      );
+      s = done(
+        joinPlanes(s, {
+          space: "room",
+          planes: ["w4", "w2"],
+          corner: "convex",
+        }),
+      );
+      return s;
+    };
+    let s = closed();
+    s = done(placeOnFloorAt(s, "base-cabinet@1", [-1, 0, -1.5]));
+    // Dragged towards the corner close along w1, it stops with its right side at the
+    // corner, x = 1.
+    const stopped = done(shift(s, "k1", [1.7, 0, -0.3]));
+    expect(x(stopped, "k1")).toBeCloseTo(0.57, 6);
+    expect(worldTransform(stopped.editor.model, "k1").yaw ?? 0).toBeCloseTo(
+      0,
+      6,
+    );
+    // Dragged on past the corner it is nearer w3, and turns onto it.
+    const turned = done(shift(s, "k1", [3, 0, 0]));
+    expect(worldTransform(turned.editor.model, "k1").yaw).toBeCloseTo(
+      -Math.PI / 2,
+      6,
+    );
+    // Three in a row from near the left corner leave 0.35 m: a fourth in the middle has no room.
+    let row = done(placeOnFloorAt(closed(), "base-cabinet@1", [-1.5, 0, -1.9]));
+    row = done(placeOnFloorAt(row, "base-cabinet@1", [-0.7, 0, -1.9]));
+    row = done(placeOnFloorAt(row, "base-cabinet@1", [0.2, 0, -1.9]));
+    const [first] = [...row.editor.model.entities]
+      .filter(([, e]) => e.components.instanceOf === "base-cabinet@1")
+      .map(([id]) => id);
+    expect(runOf(row.editor.model, first as string)).toHaveLength(3);
+    expect(x(row, first as string)).toBeCloseTo(-1.5, 6);
+    const refused = placeOnFloorAt(row, "base-cabinet@1", [-0.9, 0, -1.9]);
+    expect(refused.ok ? "" : refused.violations[0]?.message).toBe(
+      "there is no room for it before the end of the wall",
+    );
   });
 });

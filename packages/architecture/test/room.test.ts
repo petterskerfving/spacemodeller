@@ -6,6 +6,7 @@ import {
 } from "@space-model/authoring";
 import {
   type Catalog,
+  connectorDefinition,
   type DispatchResult,
   worldTransform,
 } from "@space-model/core";
@@ -339,6 +340,32 @@ describe("the wall–floor junction", () => {
 
   const rounded = (v: readonly number[]) =>
     v.map((x) => Math.round(x * 1e9) / 1e9);
+
+  it("ends at its corners once both are there, its start staying put", () => {
+    const junction = (sess: Session, wall: string) =>
+      connectorDefinition(sess.editor.model, {
+        entity: `${wall}~living-floor`,
+        connector: "junction",
+      });
+    // In the corner alone, w2 has one corner only: no ends yet.
+    const open = junction(corner(), "w2");
+    expect(open?.line?.ends).toBeUndefined();
+    // In the 4 m by 3 m room, w2 (z = 0) ends at x = 0 and x = 4.
+    const closed = junction(room(), "w2");
+    const ends = closed?.line?.ends;
+    expect(ends).toBeDefined();
+    expect(closed?.frame.position).toEqual(open?.frame.position);
+    const [dx, , dz] = closed?.line?.direction ?? [0, 0, 0];
+    const at = (t: number) =>
+      rounded([
+        (closed?.frame.position[0] ?? 0) + dx * t,
+        (closed?.frame.position[2] ?? 0) + dz * t,
+      ]);
+    expect([at(ends?.[0] ?? 0), at(ends?.[1] ?? 0)].sort()).toEqual([
+      [0, 0],
+      [4, 0],
+    ]);
+  });
 
   it("places a cabinet against the wall, facing into the room", () => {
     const placed = worldTransform(mounted("w2", 1).editor.model, "cab");

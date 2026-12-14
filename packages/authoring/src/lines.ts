@@ -7,6 +7,7 @@ import {
   connectorDefinition,
   type Editor,
   type EntityId,
+  lineSpan,
   type Model,
   type Vec3,
 } from "@space-model/core";
@@ -22,6 +23,8 @@ export interface LineMate {
   readonly along: number;
   /** The line's length; undefined for a line without end. */
   readonly length?: number;
+  /** Where the line starts and ends along it; undefined for a line without end. */
+  readonly span?: readonly [number, number];
 }
 
 /** The part's mates with lines, where the part is the point side. */
@@ -32,11 +35,13 @@ export function lineMatesOf(model: Model, entity: EntityId): LineMate[] {
     if (mate.along === undefined) continue;
     const def = connectorDefinition(model, mate.other);
     if (!def?.line) continue;
+    const span = lineSpan(def.line);
     out.push({
       part: { entity, connector: mate.connector },
       line: mate.other,
       along: mate.along,
       ...(def.line.length === undefined ? {} : { length: def.line.length }),
+      ...(span === undefined ? {} : { span }),
     });
   }
   return out;
@@ -75,8 +80,10 @@ export function nearestAlong(
       (point[1] - origin[1]) * y +
       (point[2] - origin[2]) * z) /
     size;
-  const length = def.line.length;
-  return length === undefined ? along : Math.min(Math.max(along, 0), length);
+  const span = lineSpan(def.line);
+  return span === undefined
+    ? along
+    : Math.min(Math.max(along, span[0]), span[1]);
 }
 
 /**

@@ -11,6 +11,7 @@ import {
   connectorDefinition,
   type Editor,
   type EntityId,
+  lineSpan,
   type Model,
   type RunConnectors,
   type TypeRef,
@@ -28,6 +29,47 @@ import { act } from "./session.js";
  * dropped overlapping the end, by up to half its width, snaps to it as well.
  */
 export const RUN_SNAP = 0.3;
+
+/** Where `line` starts and ends along it, or undefined for a line without end. */
+function spanOf(model: Model, line: ConnectorRef) {
+  const def = connectorDefinition(model, line);
+  return def?.line ? lineSpan(def.line) : undefined;
+}
+
+/**
+ * Why the run of `entity` cannot stand where it is: a part of it past an end of the line
+ * it stands on (`past-line-end`, decided with the owner 14 Dec 2026), or undefined.
+ * Measured at the parts' side connectors, unclamped, within a millimetre.
+ */
+function pastLineEnd(model: Model, entity: EntityId) {
+  const root = runRootOf(model, entity);
+  const span = root ? spanOf(model, root.line) : undefined;
+  const start = root ? pointAlong(model, root.line, 0) : undefined;
+  const one = root ? pointAlong(model, root.line, 1) : undefined;
+  if (!root || !span || !start || !one) return undefined;
+  for (const id of runOf(model, entity)) {
+    const run = runConnectorsOf(model, id);
+    if (!run) continue;
+    for (const connector of [run.left, run.right]) {
+      const p = connectorPosition(model, { entity: id, connector });
+      if (!p) continue;
+      let along = 0;
+      for (let i = 0; i < 3; i++) {
+        along +=
+          ((p[i] as number) - (start[i] as number)) *
+          ((one[i] as number) - (start[i] as number));
+      }
+      if (along < span[0] - 1e-3 || along > span[1] + 1e-3) {
+        return refuse(
+          "past-line-end",
+          `${nameOf(model, entity)} would take its run past the end of the line it stands on`,
+          entity,
+        );
+      }
+    }
+  }
+  return undefined;
+}
 
 function refuse(code: string, message: string, entity?: EntityId) {
   const violation: Violation =
@@ -371,12 +413,31 @@ function settle(
   line: ConnectorRef,
   along: number,
 ): Commands {
+  const settled = settleOn(editor, moving, line, along);
+  if (!settled.ok) return settled;
+  return pastLineEnd(editor.model, moving.root) ?? settled;
+}
+
+function settleOn(
+  editor: Editor,
+  moving: Moving,
+  line: ConnectorRef,
+  along: number,
+): Commands {
   const model = editor.model;
   if (moving.parts.size === 1) {
     const inserted = insertInto(editor, moving, line, along);
     if (inserted) return inserted;
   }
   along = clearOfFronts(model, line, moving, along);
+  // It stops at the line's ends, as against a front.
+  const span = spanOf(model, line);
+  if (span) {
+    along = Math.min(
+      Math.max(along, span[0] - moving.offsetLeft),
+      span[1] - moving.offsetRight,
+    );
+  }
   const ends = freeEnds(model, line, moving.parts);
   const leftAt = along + moving.offsetLeft;
   const rightAt = along + moving.offsetRight;
@@ -822,6 +883,8 @@ export function slideRunPart(
         const failed = apply(editor, commands, command);
         if (failed) return failed;
       }
+      const past = pastLineEnd(editor.model, entity);
+      if (past) return past;
       return { ok: true, commands, label, entity };
     });
   }

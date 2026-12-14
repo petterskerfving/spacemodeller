@@ -413,7 +413,9 @@ export function placeOnFloorAt(
   };
   if (session.editor.model.types.get(id)?.run) {
     // Lines up along a wall: against the nearest one, where the pointer is along it.
-    return placeInRunNear(session, id, transform.position, WALL_REACH);
+    return atTheWall(
+      placeInRunNear(session, id, transform.position, WALL_REACH),
+    );
   }
   return session.editor.model.templates.has(id)
     ? placeTemplate(session, id, transform)
@@ -463,6 +465,26 @@ export function movesOnFloor(model: Model, entity: EntityId): boolean {
 }
 
 /**
+ * A refusal for running past the end of a line, told as the wall it is in this view: the
+ * authoring layer names no walls.
+ */
+function atTheWall(result: ActionResult): ActionResult {
+  if (result.ok || result.violations[0]?.code !== "past-line-end")
+    return result;
+  return {
+    ok: false,
+    violations: result.violations.map((v) =>
+      v.code === "past-line-end"
+        ? {
+            ...v,
+            message: "there is no room for it before the end of the wall",
+          }
+        : v,
+    ),
+  };
+}
+
+/**
  * Moves `entity` by `by` (metres, in the world), as one step. An article goes through
  * the template move, which keeps it in its group, takes it out, or puts it in another,
  * by where it lands; it keeps its facing. A part that lines up along a wall, such as a
@@ -502,9 +524,11 @@ export function shift(
     const to =
       from +
       Math.round((target.along - from) / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP;
-    return wholeRun
-      ? slideRun(session, entity, to, target.line)
-      : slideRunPart(session, entity, to, target.line);
+    return atTheWall(
+      wholeRun
+        ? slideRun(session, entity, to, target.line)
+        : slideRunPart(session, entity, to, target.line),
+    );
   }
   if (!isArticle(model, entity)) return nudge(session, entity, by);
   const at = placement(model, entity);

@@ -64,6 +64,17 @@ export function localFrame(
 /** How far a place along a line may lie past its ends and still count as on it (metres). */
 export const LINE_TOLERANCE = 1e-9;
 
+/**
+ * Where a line starts and ends, in metres along it: `ends`, or 0..`length`, or undefined
+ * for a line without end. A line with only one end known has none here.
+ */
+export function lineSpan(
+  line: ConnectorLine,
+): readonly [number, number] | undefined {
+  if (line.ends) return line.ends;
+  return line.length === undefined ? undefined : [0, line.length];
+}
+
 /** Why `along` cannot be used on this pair of connectors, or undefined when it can. */
 export function alongProblem(
   from: { ref: ConnectorRef; def: ConnectorDef },
@@ -103,14 +114,14 @@ export function alongProblem(
       entity,
     );
   }
-  const length = line.def.line?.length;
+  const span = line.def.line ? lineSpan(line.def.line) : undefined;
   if (
-    length !== undefined &&
-    (along < -LINE_TOLERANCE || along > length + LINE_TOLERANCE)
+    span !== undefined &&
+    (along < span[0] - LINE_TOLERANCE || along > span[1] + LINE_TOLERANCE)
   ) {
     return violation(
       "off-the-line",
-      `${along} m is off ${refLabel(line.ref)}, which runs from 0 to ${length} m`,
+      `${along} m is off ${refLabel(line.ref)}, which runs from ${span[0]} to ${span[1]} m`,
       entity,
     );
   }

@@ -179,13 +179,16 @@ export interface ConnectorDef {
 
 /**
  * A line from a connector's frame position along `direction` (in the part's local axes,
- * any length but not zero; it may climb). Without `length` it runs without end both ways;
- * with one it spans 0..length metres. A point connector mated with it sits `along` metres
- * from the start and takes the frame's yaw, so what is mated stays upright.
+ * any length but not zero; it may climb). Without `length` or `ends` it runs without end
+ * both ways; with `length` it spans 0..length metres; with `ends` it spans `ends[0]` to
+ * `ends[1]` metres along it, either side of its start, as a wall's junction does between
+ * its corners. A point connector mated with it sits `along` metres from the start and
+ * takes the frame's yaw, so what is mated stays upright.
  */
 export interface ConnectorLine {
   readonly direction: Vec3;
   readonly length?: number;
+  readonly ends?: readonly [number, number];
 }
 
 export type Command =

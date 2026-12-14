@@ -42,6 +42,18 @@ const catalog: Catalog = {
       ],
     },
     {
+      // A wall 2.4 m long whose foot starts 0.6 m in from its left end.
+      id: "short-wall@1",
+      connectors: [
+        {
+          name: "foot",
+          kind: "foot",
+          frame: { position: [0.6, 0, 0] },
+          line: { direction: [1, 0, 0], ends: [-0.6, 1.8] },
+        },
+      ],
+    },
+    {
       id: "section@1",
       label: "Section",
       categories: ["section"],
@@ -431,5 +443,55 @@ describe("runs round a corner", () => {
     // Along wall B, left to right as seen facing the parts, runs towards -z.
     expect(at(session, "s1").slice(0, 2)).toEqual([0.3, 2]);
     expect(at(session, "s2").slice(0, 2)).toEqual([0.3, 1.4]);
+  });
+});
+
+describe("runs at the ends of a line", () => {
+  // The short wall's foot runs from x = 0 to 2.4, four sections long.
+  function short(...alongs: number[]): Session {
+    const seed: Command[] = [
+      {
+        type: "CreateEntity",
+        id: "wall",
+        instanceOf: "short-wall@1",
+        transform: { position: [0, 0, 0] },
+      },
+    ];
+    let n = 0;
+    let session = startSession(catalog, seed, {
+      actor: "test",
+      newId: () => `s${++n}`,
+    });
+    for (const along of alongs) {
+      session = ok(placeInRun(session, "section@1", foot, along));
+    }
+    return session;
+  }
+
+  it("stops a part placed or moved past an end at that end", () => {
+    // Placed with its back at x = 2.3 (along 1.7), it would end at 2.6: it stops at 2.4.
+    let session = short(1.7);
+    expect(x(session, "s1")).toBeCloseTo(2.1, 9);
+    session = ok(slideRunPart(session, "s1", -1));
+    expect(x(session, "s1")).toBeCloseTo(0.3, 9);
+  });
+
+  it("stops a whole row at an end", () => {
+    let session = short(0, 0.6);
+    expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2"]);
+    session = ok(slideRun(session, "s1", 5));
+    expect(x(session, "s1")).toBeCloseTo(1.5, 9);
+    expect(x(session, "s2")).toBeCloseTo(2.1, 9);
+  });
+
+  it("refuses an insertion that would push the row past an end", () => {
+    // Three sections fill x = 0.6..2.4; one more in the middle has no room.
+    const session = short(0.3, 0.9, 1.5);
+    expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2", "s3"]);
+    const result = placeInRun(session, "section@1", foot, 0.8);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.violations.map((v) => v.code)).toEqual(["past-line-end"]);
+    }
   });
 });
