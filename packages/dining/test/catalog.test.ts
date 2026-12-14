@@ -2,11 +2,13 @@ import {
   canExchange,
   exchange,
   exchangeSlotType,
+  exchangesFor,
+  missingFrom,
   moveMember,
   placeTemplate,
   startSession,
 } from "@space-model/authoring";
-import { createEditor, worldTransform } from "@space-model/core";
+import { type Catalog, createEditor, worldTransform } from "@space-model/core";
 import { describe, expect, it } from "vitest";
 import { diningCatalog } from "../src/index.js";
 
@@ -35,8 +37,9 @@ describe("the dining catalog", () => {
 });
 
 describe("the tops of the tables", () => {
-  const tables = diningCatalog.types.filter((t) =>
-    t.categories?.includes("table"),
+  // The tables' second versions: the first stay as first published, without a top.
+  const tables = diningCatalog.types.filter(
+    (t) => t.categories?.includes("table") && t.id.endsWith("@2"),
   );
   const topOf = (id: string) =>
     diningCatalog.types
@@ -60,7 +63,7 @@ describe("the tops of the tables", () => {
 
   it("covers a rectangular table's whole top", () => {
     for (const table of tables) {
-      if (table.id === "table-round@1") continue;
+      if (table.id === "table-round@2") continue;
       const { size, min = [0, 0, 0] } = table.envelope ?? { size: [0, 0, 0] };
       const surface = topOf(table.id)?.surface;
       expect(surface?.ends, table.id).toEqual([min[0], min[0] + size[0]]);
@@ -69,9 +72,9 @@ describe("the tops of the tables", () => {
   });
 
   it("keeps the round table's top within its oval", () => {
-    const table = tables.find((t) => t.id === "table-round@1");
+    const table = tables.find((t) => t.id === "table-round@2");
     const [w = 0, , d = 0] = table?.envelope?.size ?? [];
-    const surface = topOf("table-round@1")?.surface;
+    const surface = topOf("table-round@2")?.surface;
     const x = surface?.ends?.[1] ?? 0;
     const z = surface?.upEnds?.[1] ?? 0;
     expect(surface?.ends?.[0]).toBe(-x);
@@ -79,6 +82,61 @@ describe("the tops of the tables", () => {
     // The corner lies on the oval, within a millimetre: the largest such rectangle.
     expect((x / (w / 2)) ** 2 + (z / (d / 2)) ** 2).toBeLessThanOrEqual(1);
     expect((x / (w / 2)) ** 2 + (z / (d / 2)) ** 2).toBeGreaterThan(0.998);
+  });
+
+  it("keeps the first version of every table as first published, without a top", () => {
+    const first = diningCatalog.types.filter(
+      (t) => t.categories?.includes("table") && t.id.endsWith("@1"),
+    );
+    expect(first).toHaveLength(6);
+    for (const table of first)
+      expect(topOf(table.id), table.id).toBeUndefined();
+  });
+
+  it("fills the second version of every set with tables that have a top", () => {
+    const templates = diningCatalog.templates ?? [];
+    for (const name of [
+      "dining-set",
+      "dining-set-round",
+      "dining-set-glass",
+      "dining-set-benches",
+    ]) {
+      const table = (v: number) =>
+        templates
+          .find((t) => t.id === `${name}@${v}`)
+          ?.slots.find((s) => s.id === "table")?.fill;
+      expect(table(1), name).toMatch(/@1$/);
+      expect(table(2), name).toBe(table(1)?.replace(/@1$/, "@2"));
+      expect(topOf(table(2) ?? ""), name).toBeDefined();
+    }
+  });
+
+  it("offers the second versions in the exchange group of tables", () => {
+    const group = diningCatalog.exchangeGroups?.find(
+      (g) => g.id === "dining-tables@2",
+    );
+    for (const table of tables) {
+      expect(group?.types).toContain(table.id);
+      expect(group?.types).toContain(table.id.replace(/@2$/, "@1"));
+    }
+  });
+
+  it("lets a model made before exchange its first tables for the second", () => {
+    const editor = createEditor({ actor: "test" });
+    const before: Catalog = {
+      ...diningCatalog,
+      types: diningCatalog.types.filter((t) => !t.id.endsWith("@2")),
+      templates: (diningCatalog.templates ?? []).filter((t) =>
+        t.id.endsWith("@1"),
+      ),
+      exchangeGroups: (diningCatalog.exchangeGroups ?? []).filter((g) =>
+        g.id.endsWith("@1"),
+      ),
+    };
+    expect(editor.install(before).ok).toBe(true);
+    const missing = missingFrom(editor.model, diningCatalog);
+    expect(missing && editor.install(missing).ok).toBe(true);
+    expect(exchangesFor(editor.model, "table@1")).toContain("table@2");
   });
 
   it("stands a part on a table, moving and turning with it", () => {
@@ -107,7 +165,7 @@ describe("the tops of the tables", () => {
     editor.dispatch({
       type: "CreateEntity",
       id: "table",
-      instanceOf: "table-cross@1",
+      instanceOf: "table-cross@2",
       transform: { position: [0, 0, 0] },
     });
     editor.dispatch({ type: "CreateEntity", id: "vase", instanceOf: "vase@1" });

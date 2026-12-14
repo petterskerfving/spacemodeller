@@ -2519,7 +2519,7 @@ function Builder({
           });
         }}
       >
-        <span className="swatch" style={{ background: colourOf("table@1") }} />
+        <span className="swatch" style={{ background: colourOf("table@2") }} />
         <span className="name">{set.label}</span>
         <span className="muted small">on the floor</span>
       </button>
