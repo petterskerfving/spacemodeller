@@ -484,10 +484,34 @@ describe("runs at the ends of a line", () => {
     expect(x(session, "s2")).toBeCloseTo(2.1, 9);
   });
 
-  it("refuses an insertion that would push the row past an end", () => {
-    // Three sections fill x = 0.6..2.4; one more in the middle has no room.
+  it("makes room before an inserted part where there is none after it", () => {
+    // Three sections fill x = 0.6..2.4, leaving 0.6 m at the start: one more in the
+    // middle goes in, the section before it yielding towards the start.
     const session = short(0.3, 0.9, 1.5);
     expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2", "s3"]);
+    const result = ok(placeInRun(session, "section@1", foot, 0.8));
+    const model = result.editor.model;
+    expect(runOf(model, "s1")).toEqual(["s1", "s4", "s2", "s3"]);
+    expect(worldTransform(model, "s1").position[0]).toBeCloseTo(0.3, 6);
+    expect(worldTransform(model, "s4").position[0]).toBeCloseTo(0.9, 6);
+    expect(worldTransform(model, "s2").position[0]).toBeCloseTo(1.5, 6);
+    expect(worldTransform(model, "s3").position[0]).toBeCloseTo(2.1, 6);
+  });
+
+  it("makes room after an inserted part where it can, the parts before it staying", () => {
+    // Three sections from x = 0 leave 0.6 m at the end: the later ones yield there.
+    const session = short(-0.3, 0.3, 0.9);
+    const result = ok(placeInRun(session, "section@1", foot, 0.2));
+    const model = result.editor.model;
+    expect(runOf(model, "s1")).toEqual(["s1", "s4", "s2", "s3"]);
+    expect(worldTransform(model, "s1").position[0]).toBeCloseTo(0.3, 6);
+    expect(worldTransform(model, "s3").position[0]).toBeCloseTo(2.1, 6);
+  });
+
+  it("refuses an insertion where neither side has room", () => {
+    // Four sections fill the whole wall.
+    const session = short(0.3, 0.9, 1.5, -0.3);
+    expect(runOf(session.editor.model, "s1")).toHaveLength(4);
     const result = placeInRun(session, "section@1", foot, 0.8);
     expect(result.ok).toBe(false);
     if (!result.ok) {

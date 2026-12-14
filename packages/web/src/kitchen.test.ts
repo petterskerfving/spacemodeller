@@ -293,4 +293,26 @@ describe("kitchen sections in the web view", () => {
       seamOffset(loose.editor.model, dragged.editor.model, d)?.[0],
     ).toBeCloseTo(-0.43, 6);
   });
+
+  it("make room on the side that has it when a section goes in", () => {
+    const ids = (t: Session) =>
+      [...t.editor.model.entities]
+        .filter(([, e]) => e.components.instanceOf !== undefined)
+        .map(([id]) => id)
+        .filter((id) => isRunPart(t.editor.model, id));
+    // A row of two, and a loose cabinet just clear of its far end (a 38 cm gap).
+    let s = done(placeOnFloorAt(kitchen(), "base-cabinet@1", [-1, 0, -1.9]));
+    s = done(placeOnFloorAt(s, "base-cabinet@1", [-0.1, 0, -1.9]));
+    s = done(placeOnFloorAt(s, "base-cabinet@1", [1.1, 0, -1.9]));
+    const [a, b, loose] = ids(s) as [string, string, string];
+    expect(runOf(s.editor.model, a)).toEqual([a, b]);
+    expect(runOf(s.editor.model, loose)).toEqual([loose]);
+    // A stove on the seam between them: the far side has no room, so the first yields.
+    const placed = done(placeOnFloorAt(s, "stove@1", [-0.55, 0, -1.9]));
+    const stove = ids(placed).find((id) => !s.editor.model.entities.has(id));
+    expect(runOf(placed.editor.model, a)).toEqual([a, stove, b]);
+    expect(x(placed, a)).toBeCloseTo(-1.86, 6);
+    expect(x(placed, b)).toBeCloseTo(-0.14, 6);
+    expect(x(placed, loose)).toBeCloseTo(1.1, 6);
+  });
 });

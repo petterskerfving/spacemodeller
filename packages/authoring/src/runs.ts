@@ -550,20 +550,42 @@ function insertInto(
         k = j;
     }
     const order = [...parts.slice(0, k), self, ...parts.slice(k)];
-    const from = k === 0 ? first.left - (self.right - self.left) : first.left;
-    const commands: Command[] = [];
-    const all: Command[] = [
-      ...(moving.onLine
-        ? [{ type: "Disconnect", from: moving.back, to: line } as const]
-        : []),
-      ...unchain(parts, root),
-      ...chain(order, line, from),
-    ];
-    for (const command of all) {
-      const failed = apply(editor, commands, command);
-      if (failed) return failed;
+    // The parts on one side of it yield by its width: those after it, or, where they
+    // have no room, those before it (the owner's direction, 14 Dec 2026). At an end of
+    // the run the rest stays put if it can.
+    const width = self.right - self.left;
+    const after = first.left;
+    const before = first.left - width;
+    const ways = k === 0 ? [before, after] : [after, before];
+    let refused: Commands | undefined;
+    for (const from of ways) {
+      const all: Command[] = [
+        ...(moving.onLine
+          ? [{ type: "Disconnect", from: moving.back, to: line } as const]
+          : []),
+        ...unchain(parts, root),
+        ...chain(order, line, from),
+      ];
+      const trial = editor.fork();
+      const tried: Command[] = [];
+      let failed: Commands | undefined;
+      for (const command of all) {
+        failed = apply(trial, tried, command);
+        if (failed) break;
+      }
+      failed ??= pastLineEnd(trial.model, moving.root);
+      if (failed) {
+        refused ??= failed;
+        continue;
+      }
+      const commands: Command[] = [];
+      for (const command of tried) {
+        const again = apply(editor, commands, command);
+        if (again) return again;
+      }
+      return { ok: true, commands };
     }
-    return { ok: true, commands };
+    return refused;
   }
   return undefined;
 }
