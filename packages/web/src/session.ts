@@ -21,9 +21,11 @@ import {
   moveMember,
   movesAlone,
   type NewId,
+  needsALine,
   openConnectors,
   placeArticle,
   placeFree,
+  placeInRun,
   placeInRunNear,
   placement,
   placeTemplate,
@@ -31,6 +33,7 @@ import {
   replaceSlotType,
   runMoveTarget,
   runPartAlongAfter,
+  runPartUp,
   runRootOf,
   type Session,
   slideRun,
@@ -40,6 +43,7 @@ import {
   slotTypeOf,
   startSession,
   supportedAttachments,
+  surfaceAimedAt,
   templateGroupOf,
   templateOf,
   turn as turnAction,
@@ -71,6 +75,7 @@ export {
   isRunPart,
   linesNear,
   movesAlone,
+  needsALine,
   pushSlotType,
   type RemoveResult,
   RUN_SNAP,
@@ -559,12 +564,17 @@ export function nudge(
  * to whole floor steps and facing +z, or turned by `yaw` (radians, anticlockwise seen
  * from above). An article dropped near a set with a place for it
  * joins that set. One undo step.
+ *
+ * A part that hangs on a wall, such as a wall cabinet, goes where `aim`, the pointer's
+ * ray, meets a wall, with its middle on the pointer, when it meets one; otherwise on the
+ * wall nearest `point`, at its own height.
  */
 export function placeOnFloorAt(
   session: Session,
   id: string,
   point: Vec3,
   yaw = 0,
+  aim?: Ray,
 ): ActionResult {
   const snap = (v: number) =>
     Math.round(v / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP + 0;
@@ -574,8 +584,39 @@ export function placeOnFloorAt(
   };
   if (session.editor.model.types.get(id)?.run) {
     // With no wall to stand against it stands on the floor where it is put, joining a row
-    // it is put by; with one, against the nearest wall, where the pointer is along it.
+    // it is put by; with one, against the nearest wall, where the pointer is along it. A
+    // part that hangs on a wall, such as a wall cabinet, needs one (decided with the
+    // owner 14 Dec 2026), and goes at its own height.
+    const onWall =
+      aim && needsALine(session.editor.model, id)
+        ? surfaceAimedAt(session.editor.model, id, aim.origin, aim.direction)
+        : undefined;
+    if (onWall) {
+      const step = (v: number) =>
+        Math.round(v / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP + 0;
+      return atTheWall(
+        placeInRun(
+          session,
+          id,
+          onWall.line,
+          step(onWall.along),
+          step(onWall.up),
+        ),
+      );
+    }
     if (linesNear(session.editor.model, id, transform.position).length === 0) {
+      if (needsALine(session.editor.model, id)) {
+        const label = session.editor.model.types.get(id)?.label ?? id;
+        return {
+          ok: false,
+          violations: [
+            {
+              code: "needs-a-line",
+              message: `${label} hangs on a wall: draw a room first`,
+            },
+          ],
+        };
+      }
       return placeFree(session, id, transform.position, yaw);
     }
     return atTheWall(
@@ -592,6 +633,12 @@ export function placeOnFloorAt(
  * such as a kitchen section, to be placed against it.
  */
 export const WALL_REACH = 1.5;
+
+/** A ray in the world, such as the one under the pointer: where from, and which way. */
+export interface Ray {
+  readonly origin: Vec3;
+  readonly direction: Vec3;
+}
 
 let emptyFloor: Session | undefined;
 
@@ -712,10 +759,22 @@ export function shift(
     const to =
       from +
       Math.round((target.along - from) / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP;
+    // On a wall, the height in whole drag steps too, from where it is.
+    const upNow = runPartUp(model, entity);
+    const up =
+      target.up === undefined
+        ? undefined
+        : upNow === undefined
+          ? target.up
+          : upNow +
+            Math.round((target.up - upNow) / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP;
+    // A row on a wall has one top line: raised or lowered straight up or down, the whole
+    // row goes, whichever part of it is selected.
+    const raise = by[0] === 0 && by[2] === 0 && by[1] !== 0;
     return atTheWall(
-      wholeRun
-        ? slideRun(session, entity, to, target.line)
-        : slideRunPart(session, entity, to, target.line),
+      wholeRun || (raise && up !== undefined)
+        ? slideRun(session, entity, to, target.line, up)
+        : slideRunPart(session, entity, to, target.line, up),
     );
   }
   if (!movesAlone(model, entity)) return nudge(session, entity, by);
@@ -790,7 +849,9 @@ export type DragAxis =
       readonly down: number;
       readonly up: number;
     }
-  | { readonly along: "floor"; readonly step: number };
+  | { readonly along: "floor"; readonly step: number }
+  /** On the plane of a wall facing `facing`, along it and up and down, by `step`. */
+  | { readonly along: "wall"; readonly step: number; readonly facing: Vec3 };
 
 /**
  * How `entity` can be dragged: a part with supporting parts on a lattice (a shelf) up and
@@ -803,6 +864,18 @@ export function dragAxis(model: Model, entity: EntityId): DragAxis | undefined {
   const e = model.entities.get(entity);
   if (e === undefined) return undefined;
   if (isRunPart(model, entity)) {
+    // Hung on a wall: dragged on the wall's plane, along it and up and down.
+    const at =
+      runPartUp(model, entity) === undefined
+        ? undefined
+        : placement(model, entity);
+    if (at) {
+      return {
+        along: "wall",
+        step: DRAG_FLOOR_STEP,
+        facing: [Math.sin(at.yaw), 0, Math.cos(at.yaw)],
+      };
+    }
     return { along: "floor", step: DRAG_FLOOR_STEP };
   }
   if (movesOnFloor(model, entity)) {
@@ -832,7 +905,9 @@ export function snapDrag(axis: DragAxis, raw: Vec3): Vec3 {
     return [0, rows * axis.pitch + 0, 0];
   }
   const s = axis.step;
-  return [Math.round(raw[0] / s) * s + 0, 0, Math.round(raw[2] / s) * s + 0];
+  const snap = (v: number) => Math.round(v / s) * s + 0;
+  if (axis.along === "wall") return [snap(raw[0]), snap(raw[1]), snap(raw[2])];
+  return [snap(raw[0]), 0, snap(raw[2])];
 }
 
 /** Where an article stands in a template group: its group, slot, slot type and flag. */

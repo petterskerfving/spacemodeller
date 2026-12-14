@@ -41,6 +41,41 @@
       "file": "fridge-built-in.glb",
       "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenFridgeBuiltIn.glb",
       "licence": "CC0-1.0"
+    },
+    {
+      "type": "wall-cabinet@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "wall-cabinet.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenCabinetUpper.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "wall-cabinet-double@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "wall-cabinet-double.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenCabinetUpperDouble.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "wall-cabinet-low@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "wall-cabinet-low.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenCabinetUpperLow.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "hood-modern@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "hood-modern.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/hoodModern.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "hood-large@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "hood-large.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/hoodLarge.glb",
+      "licence": "CC0-1.0"
     }
   ]
 }

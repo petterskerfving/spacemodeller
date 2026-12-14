@@ -27,8 +27,11 @@ export {
   type LineMate,
   lineMatesOf,
   nearestAlong,
+  nearestUp,
+  type SurfaceHit,
   slide,
   slideOn,
+  surfaceHit,
 } from "./lines.js";
 export {
   isFreeRun,
@@ -37,6 +40,7 @@ export {
   type LineNear,
   linesNear,
   moveFree,
+  needsALine,
   neighbourOf,
   placeFree,
   placeInRun,
@@ -52,10 +56,13 @@ export {
   runOf,
   runPartAlong,
   runPartAlongAfter,
+  runPartUp,
   runRootOf,
   type Side,
+  type SurfaceAim,
   slideRun,
   slideRunPart,
+  surfaceAimedAt,
   turnFree,
 } from "./runs.js";
 export {

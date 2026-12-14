@@ -25,11 +25,16 @@ export {
   architectureModule,
   edgesJoining,
   JUNCTION,
+  WALL,
   WALL_FLOOR_JUNCTION,
+  WALL_SURFACE,
 } from "./module.js";
 export * from "./view.js";
 
-/** The architecture domain's connector kinds: the wall–floor junction and what mates it. */
+/**
+ * The architecture domain's connector kinds: the wall–floor junction, the wall surface
+ * above it, and what mates each.
+ */
 export const architectureCatalog: Catalog = parseCatalog(
   catalogJson,
   "architecture",

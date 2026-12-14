@@ -201,7 +201,7 @@ export function moveOn(
         entity: id,
         connector: mate.connector,
       });
-      if (mine?.line) continue;
+      if (mine?.line || mine?.surface) continue;
       crossing.push({
         mine: refOf(id, mate.connector, mate.at),
         theirs: mate.other,

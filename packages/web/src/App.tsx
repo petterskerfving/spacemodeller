@@ -83,12 +83,14 @@ import {
   linesNear,
   movesOnFloor,
   moveTarget,
+  needsALine,
   onEmptyFloor,
   openingHint,
   paletteSections,
   partsIn,
   placeOnFloorAt,
   pushSlotType,
+  type Ray,
   RUN_SNAP,
   redo,
   remove,
@@ -164,7 +166,7 @@ function distanceMoved(axis: DragAxis | undefined, total: Vec3): string {
     const rows = Math.round(Math.abs(total[1]) / axis.pitch);
     return `${rows} hole row${rows === 1 ? "" : "s"} ${total[1] > 0 ? "up" : "down"}`;
   }
-  return `${Math.round(Math.hypot(total[0], total[2]) * 100)} cm`;
+  return `${Math.round(Math.hypot(total[0], total[1], total[2]) * 100)} cm`;
 }
 
 /**
@@ -202,7 +204,7 @@ function movedStatus(
       );
     return {
       tone: "ok",
-      text: `${result.step.label} ${line === undefined ? "on the floor" : turned ? "onto another wall" : "along the wall"}${row > 1 ? `; it is in a row of ${row}` : "; it stands on its own"}.`,
+      text: `${result.step.label} ${line === undefined ? "on the floor" : turned ? "onto another wall" : total[0] === 0 && total[2] === 0 && total[1] !== 0 ? (total[1] > 0 ? "up the wall" : "down the wall") : "along the wall"}${row > 1 ? `; it is in a row of ${row}` : "; it stands on its own"}.`,
     };
   }
   const followed = subtree(model, entity).size - 1;
@@ -399,6 +401,15 @@ function Builder({
   // the floor. Only while no palette part is picked.
   const [placing, setPlacing] = useState<string | undefined>();
   const [floorAt, setFloorAt] = useState<Vec3 | undefined>();
+  // The pointer's ray while placing, for a wall cabinet to go where it meets a wall.
+  const [aim, setAim] = useState<Ray | undefined>();
+  const hoverFloor = useCallback(
+    (point: Vec3 | undefined, _free?: boolean, ray?: Ray) => {
+      setFloorAt(point);
+      setAim(point ? ray : undefined);
+    },
+    [],
+  );
   // Framing the camera: once when the page opens, then on F or "Fit view" (see
   // "Framing the camera" in the spec).
   const [frame, setFrame] = useState<FrameRequest>({ seq: 0, keep: false });
@@ -628,9 +639,9 @@ function Builder({
   const placement: ActionResult | undefined = useMemo(
     () =>
       placing && floorAt
-        ? placeOnFloorAt(session, placing, floorAt, placingYaw)
+        ? placeOnFloorAt(session, placing, floorAt, placingYaw, aim)
         : undefined,
-    [session, placing, floorAt, placingYaw],
+    [session, placing, floorAt, placingYaw, aim],
   );
   // While a section in a row is dragged, the model as the core would leave it, so the
   // row closes up behind it, or makes room for it, live; the dragged parts are drawn only
@@ -846,12 +857,12 @@ function Builder({
     status;
 
   const placeSet = useCallback(
-    (point: Vec3) => {
+    (point: Vec3, _free?: boolean, ray?: Ray) => {
       if (!placing) return;
       const set = placing;
       const isSet = furniture.find((f) => f.id === set)?.kind === "set";
       void act(
-        (s) => placeOnFloorAt(s, set, point, placingYaw),
+        (s) => placeOnFloorAt(s, set, point, placingYaw, ray),
         undefined,
         "Won't fit here",
         (result, redone) => {
@@ -863,7 +874,7 @@ function Builder({
             text: isFreeRun(result.session.editor.model, result.step.entity)
               ? `${result.step.label}, on the floor${runOf(result.session.editor.model, result.step.entity).length > 1 ? `, in a row of ${runOf(result.session.editor.model, result.step.entity).length}` : ""}. Drag it to move it; click it twice to select its whole row, which turns with Option/Alt + ←/→.${redone ? REDONE : ""}`
               : isRunPart(result.session.editor.model, result.step.entity)
-                ? `${result.step.label}, against the wall${runOf(result.session.editor.model, result.step.entity).length > 1 ? `, in a row of ${runOf(result.session.editor.model, result.step.entity).length}` : ""}. Drag it along the wall to move it; click it twice to select its whole row.${redone ? REDONE : ""}`
+                ? `${result.step.label}, against the wall${runOf(result.session.editor.model, result.step.entity).length > 1 ? `, in a row of ${runOf(result.session.editor.model, result.step.entity).length}` : ""}. ${needsALine(result.session.editor.model, result.session.editor.model.entities.get(result.step.entity)?.components.instanceOf ?? "") ? "Drag it on the wall to move it along and up or down; ↑/↓ raise or lower its row" : "Drag it along the wall to move it"}; click it twice to select its whole row.${redone ? REDONE : ""}`
                 : isSet
                   ? `${result.step.label}, with ${result.step.created.length - 1} parts (${result.step.commands.length} commands). ${howToMove(result.session.editor.model, result.step.created)}${redone ? REDONE : ""}`
                   : `${result.step.label}. Drag it to move it; dropped near a set with a place for it, it joins that set.${redone ? REDONE : ""}`,
@@ -1418,7 +1429,14 @@ function Builder({
       // The anchor of a template group, such as a table, moves its group.
       const target = moveTarget(model, chosen);
       let by: Vec3;
-      if (movesOnFloor(model, target)) {
+      if (
+        dragAxis(model, target)?.along === "wall" &&
+        (key === "ArrowUp" || key === "ArrowDown")
+      ) {
+        // On a wall, ↑/↓ raise and lower the row; ←/→ move along the wall.
+        const step = fine ? FINE_STEP : FLOOR_STEP;
+        by = [0, key === "ArrowUp" ? step : -step, 0];
+      } else if (movesOnFloor(model, target)) {
         const step = fine ? FINE_STEP : FLOOR_STEP;
         const d = floorDirection(camera.current, key);
         by = [d[0] * step, 0, d[2] * step];
@@ -1751,7 +1769,12 @@ function Builder({
                 along:
                   chosenAxis.along === "rows"
                     ? ("vertical" as const)
-                    : ("floor" as const),
+                    : chosenAxis.along === "wall"
+                      ? ("wall" as const)
+                      : ("floor" as const),
+                ...(chosenAxis.along === "wall"
+                  ? { facing: chosenAxis.facing }
+                  : {}),
                 onStart: dragStart,
                 onMove: dragMove,
                 onDrop: dragDrop,
@@ -2068,12 +2091,16 @@ function Builder({
             setStatus({
               tone: "info",
               text: picking
-                ? model.types.get(item.id)?.run &&
-                  linesNear(model, item.id, [0, 0, 0]).length === 0
-                  ? `${item.label}: no room is drawn, so it stands on the floor where you click and snaps to the end of a row within ${RUN_SNAP * 100} cm, turning to match; Option/Alt + ←/→ turns it (with Shift, 15°). Esc puts it down.`
-                  : model.types.get(item.id)?.run
-                    ? `${item.label}: point at the floor near a wall; it stands with its back to the nearest wall within ${WALL_REACH} m, and snaps to the end of a row within ${RUN_SNAP * 100} cm. Click to place it; Esc puts it down.`
-                    : `${item.label}: point at the floor to see where it goes, click to place it; Option/Alt + ←/→ turns it (with Shift, 15°). Esc puts it down.`
+                ? needsALine(model, item.id)
+                  ? linesNear(model, item.id, [0, 0, 0]).length === 0
+                    ? `${item.label} hangs on a wall: draw a room first. Esc puts it down.`
+                    : `${item.label}: point at the floor near a wall; it hangs on the nearest wall within ${WALL_REACH} m, its top ${(model.types.get(item.id)?.run?.up ?? 0).toFixed(2)} m up, and snaps to the end of a row within ${RUN_SNAP * 100} cm. Click to place it; Esc puts it down.`
+                  : model.types.get(item.id)?.run &&
+                      linesNear(model, item.id, [0, 0, 0]).length === 0
+                    ? `${item.label}: no room is drawn, so it stands on the floor where you click and snaps to the end of a row within ${RUN_SNAP * 100} cm, turning to match; Option/Alt + ←/→ turns it (with Shift, 15°). Esc puts it down.`
+                    : model.types.get(item.id)?.run
+                      ? `${item.label}: point at the floor near a wall; it stands with its back to the nearest wall within ${WALL_REACH} m, and snaps to the end of a row within ${RUN_SNAP * 100} cm. Click to place it; Esc puts it down.`
+                      : `${item.label}: point at the floor to see where it goes, click to place it; Option/Alt + ←/→ turns it (with Shift, 15°). Esc puts it down.`
                 : "Put down.",
             });
           }}
@@ -2082,7 +2109,9 @@ function Builder({
           <span className="name">{item.label}</span>
           <span className="muted small">
             {replacing === undefined
-              ? "on the floor"
+              ? needsALine(model, item.id)
+                ? "on a wall"
+                : "on the floor"
               : fits
                 ? slotLevel
                   ? "replace them all"
@@ -2242,7 +2271,7 @@ function Builder({
           ghostsRejected={drag?.result?.ok === false || placement?.ok === false}
           floor={
             placing
-              ? { onHover: setFloorAt, onPick: placeSet }
+              ? { onHover: hoverFloor, onPick: placeSet }
               : drawing
                 ? { onHover: sketchOn, onPick: drawAt }
                 : undefined

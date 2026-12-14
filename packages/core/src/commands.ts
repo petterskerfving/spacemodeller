@@ -12,7 +12,7 @@ import type {
   Violation,
 } from "./api.js";
 import { resolveConnect, resolveDisconnect, resolveSlide } from "./connect.js";
-import { lineProblem } from "./connectors.js";
+import { lineProblem, surfaceProblem } from "./connectors.js";
 import {
   connectorClashes,
   domainPlacement,
@@ -456,6 +456,23 @@ export function resolve(model: Model, command: Command): DispatchResult {
               ),
             );
           }
+          const badSurface = def.surface && surfaceProblem(def.surface);
+          if (badSurface) {
+            violations.push(
+              violation(
+                "invalid-connector",
+                `${type.id}: connector ${def.name} is a surface, but ${badSurface}`,
+              ),
+            );
+          }
+          if (def.surface && (def.line || def.grid || def.required)) {
+            violations.push(
+              violation(
+                "invalid-connector",
+                `${type.id}: connector ${def.name} is a surface and cannot be a line, a lattice or required`,
+              ),
+            );
+          }
           if (def.line && (def.grid || def.required)) {
             violations.push(
               violation(
@@ -737,8 +754,8 @@ function runConnectorsProblem(type: CatalogType): string | undefined {
   for (const name of names) {
     const def = type.connectors?.find((c) => c.name === name);
     if (!def) return `its run names connector ${name}, which it does not have`;
-    if (def.line || def.grid) {
-      return `its run connector ${name} must be a single point, not a line or a lattice`;
+    if (def.line || def.surface || def.grid) {
+      return `its run connector ${name} must be a single point, not a line, a surface or a lattice`;
     }
   }
   return undefined;

@@ -26,12 +26,25 @@ import {
   SPACE,
   spaceOf,
 } from "./components.js";
-import { edgeGeometry, intersect, type Line, parallel } from "./geometry.js";
+import {
+  cross,
+  edgeGeometry,
+  intersect,
+  type Line,
+  parallel,
+} from "./geometry.js";
 
 /** The kind of the line where a wall meets a floor; storage mates with it by name. */
 export const WALL_FLOOR_JUNCTION = "wall-floor-junction";
 /** The name of that line connector on its edge. */
 export const JUNCTION = "junction";
+/**
+ * The kind of the wall above a wall–floor junction, a surface connector; wall cabinets
+ * hang on it by name.
+ */
+export const WALL_SURFACE = "wall-surface";
+/** The name of that surface connector on its edge, beside the junction. */
+export const WALL = "wall";
 
 function violation(code: string, message: string, entity: EntityId): Violation {
   return { code, message, entity };
@@ -267,25 +280,48 @@ function junctionEnds(
   return a < b ? [a, b] : [b, a];
 }
 
-/** The junction a wall–floor edge offers: a line running left to right as you face the wall. */
-function junctionOf(model: Model, id: EntityId): DerivedConnector | undefined {
+/**
+ * What a wall–floor edge offers: its junction, a line running left to right as you face
+ * the wall, and the wall above it, a surface sharing the junction's start, direction and
+ * ends, rising up the wall from the floor without end (see "Surface connectors" in the
+ * spec). So a part's place along the wall is measured the same on both.
+ */
+function wallConnectorsOf(model: Model, id: EntityId): DerivedConnector[] {
   const edge = edgeOf(model, id);
-  if (!edge) return undefined;
+  if (!edge) return [];
   const planes = edge.planes.map((p) => planeOf(model, p));
   const wall = planes.find((p) => p?.role === "wall");
   const floor = planes.find((p) => p?.role === "floor");
-  if (!wall || !floor) return undefined;
+  if (!wall || !floor) return [];
   const line = intersect(floor, wall);
-  if (!line) return undefined;
+  if (!line) return [];
   const [nx, , nz] = wall.normal;
   const facing = Math.hypot(nx, nz) < 1e-9 ? 0 : Math.atan2(nx, nz);
   const ends = junctionEnds(model, id, line);
-  return {
-    name: JUNCTION,
-    kind: WALL_FLOOR_JUNCTION,
-    frame: { position: line.point, yaw: facing },
-    line: { direction: line.direction, ...(ends ? { ends } : {}) },
-  };
+  const frame = { position: line.point, yaw: facing };
+  // Up the wall, square to the junction: straight up for an upright wall.
+  const across = cross(line.direction, wall.normal);
+  const up: typeof across =
+    across[1] < 0 ? [-across[0], -across[1], -across[2]] : across;
+  return [
+    {
+      name: JUNCTION,
+      kind: WALL_FLOOR_JUNCTION,
+      frame,
+      line: { direction: line.direction, ...(ends ? { ends } : {}) },
+    },
+    {
+      name: WALL,
+      kind: WALL_SURFACE,
+      frame,
+      surface: {
+        direction: line.direction,
+        up,
+        ...(ends ? { ends } : {}),
+        upEnds: [0, Number.POSITIVE_INFINITY],
+      },
+    },
+  ];
 }
 
 export const architectureModule: DomainModule = {
@@ -298,8 +334,7 @@ export const architectureModule: DomainModule = {
     [EDGE]: [{ type: "architecture/edge" }],
   },
   connectors(model, id) {
-    const junction = junctionOf(model, id);
-    return junction ? [junction] : [];
+    return wallConnectorsOf(model, id);
   },
   place(model, id) {
     const ext = model.entities.get(id)?.components.ext;

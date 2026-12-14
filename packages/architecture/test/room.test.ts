@@ -25,6 +25,8 @@ import {
   removePlane,
   removeSpace,
   reportSpace,
+  WALL,
+  WALL_SURFACE,
 } from "../src/index.js";
 
 function session(): Session {
@@ -392,6 +394,88 @@ describe("the wall–floor junction", () => {
     expect(moved.ok).toBe(true);
     expect(rounded(worldTransform(editor.model, "cab").position)).toEqual([
       11, 0, 5.8,
+    ]);
+  });
+});
+
+describe("the wall above the junction", () => {
+  const cabinets: Catalog = {
+    name: "wall-cabinets",
+    connectorKinds: {},
+    types: [
+      {
+        id: "wall-cabinet@1",
+        connectors: [
+          {
+            name: "back",
+            kind: "wall-surface-back",
+            frame: { position: [0, 0.8, -0.2] },
+          },
+        ],
+      },
+    ],
+  };
+
+  function hung(sess: Session, wall: string, along: number, up: number) {
+    const editor = sess.editor;
+    expect(editor.install(cabinets).ok).toBe(true);
+    editor.dispatch({
+      type: "CreateEntity",
+      id: "cab",
+      instanceOf: "wall-cabinet@1",
+    });
+    return editor.dispatch({
+      type: "Connect",
+      from: { entity: "cab", connector: "back" },
+      to: { entity: `${wall}~living-floor`, connector: WALL },
+      along,
+      up,
+    });
+  }
+
+  const rounded = (v: readonly number[]) =>
+    v.map((x) => Math.round(x * 1e9) / 1e9 + 0);
+
+  it("is a surface sharing the junction's start, direction and ends, rising from the floor", () => {
+    const model = room().editor.model;
+    const edge = "w2~living-floor";
+    const junction = connectorDefinition(model, {
+      entity: edge,
+      connector: "junction",
+    });
+    const wall = connectorDefinition(model, { entity: edge, connector: WALL });
+    expect(wall?.kind).toBe(WALL_SURFACE);
+    expect(wall?.frame).toEqual(junction?.frame);
+    expect(wall?.surface?.direction).toEqual(junction?.line?.direction);
+    expect(wall?.surface?.ends).toEqual(junction?.line?.ends);
+    expect(rounded(wall?.surface?.up ?? [])).toEqual([0, 1, 0]);
+    expect(wall?.surface?.upEnds).toEqual([0, Number.POSITIVE_INFINITY]);
+  });
+
+  it("hangs a cabinet anywhere on the wall, facing into the room", () => {
+    const s = corner([10, 0, 5]);
+    expect(codes(hung(s, "w2", 1, 2.2))).toEqual([]);
+    const placed = worldTransform(s.editor.model, "cab");
+    expect(rounded(placed.position)).toEqual([11, 1.4, 5.2]);
+    expect(Math.round((placed.yaw ?? 0) * 1e9) / 1e9).toBe(0);
+  });
+
+  it("refuses a place below the floor", () => {
+    expect(codes(hung(corner(), "w2", 1, -0.1))).toEqual(["off-the-surface"]);
+  });
+
+  it("takes the cabinet along when the wall moves, at the same height", () => {
+    const s = corner([10, 0, 5]);
+    hung(s, "w2", 1, 2.2);
+    const moved = s.editor.dispatch({
+      type: "SetDomainComponent",
+      entity: "w2",
+      component: PLANE,
+      value: { normal: [0, 0, 1], offset: 0.5, role: "wall" },
+    });
+    expect(moved.ok).toBe(true);
+    expect(rounded(worldTransform(s.editor.model, "cab").position)).toEqual([
+      11, 1.4, 5.7,
     ]);
   });
 });
