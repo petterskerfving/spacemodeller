@@ -4,7 +4,12 @@ import {
   startSession,
   undo,
 } from "@space-model/authoring";
-import { incomplete, type Vec3, worldTransform } from "@space-model/core";
+import {
+  incomplete,
+  parentOf,
+  type Vec3,
+  worldTransform,
+} from "@space-model/core";
 import { kitchenCatalog } from "@space-model/kitchen";
 import {
   addSpace,
@@ -538,6 +543,18 @@ describe("a hood over a stove in the web view", () => {
     s = done(placeOnFloorAt(s, "hood-modern@1", [0, 0, 0], 0, aim(1, 2)));
     s = done(shift(s, "k2", [-1, 0, 0]));
     expect([x(s, "k2"), y(s, "k2")]).toEqual([0, 1.6]);
+    expect(dragAxis(s.editor.model, "k2")?.along).toBe("wall");
+    expect(incomplete(s.editor.model)).toEqual([]);
+  });
+
+  it("hangs a hood aimed past a wall's end over a stove standing at it", () => {
+    // The stove's middle is 50 cm from the corner with w3 (x = 1). Aimed 45 cm beside it,
+    // the hood stops at the corner with its middle 7 cm beside it: it goes over the stove.
+    let s = done(placeOnFloorAt(closed(), "stove@1", [0.5, 0, -1.8]));
+    expect(x(s, "k1")).toBe(0.5);
+    s = done(placeOnFloorAt(s, "hood-modern@1", [0, 0, 0], 0, aim(0.95, 2)));
+    expect(parentOf(s.editor.model, "k2")).toBe("k1");
+    expect(x(s, "k2")).toBe(0.5);
     expect(dragAxis(s.editor.model, "k2")?.along).toBe("wall");
     expect(incomplete(s.editor.model)).toEqual([]);
   });

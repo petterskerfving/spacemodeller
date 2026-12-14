@@ -214,6 +214,21 @@ describe("a hood held over a stove", () => {
     expect(at(session, "p2")).toEqual([2, 1.9, 0.2]);
   });
 
+  it("goes onto a stove by the wall's end when placed past it", () => {
+    // Put 40 cm from the stove's middle, the hood stops at the wall's end 20 cm from it.
+    let session = ok(placeInRun(start(), "stove@1", foot, 7.5));
+    session = ok(placeInRun(session, "hood@1", face, 7.9));
+    expect(parentOf(session.editor.model, "p2")).toBe("p1");
+    expect(at(session, "p2")).toEqual([7.5, 1.5, 0.2]);
+  });
+
+  it("stays on the wall by its end with no stove within 30 cm of where it stops", () => {
+    let session = ok(placeInRun(start(), "stove@1", foot, 7.3));
+    session = ok(placeInRun(session, "hood@1", face, 7.9));
+    expect(hostOf(session.editor.model, "p2")).toBeUndefined();
+    expect(at(session, "p2")).toEqual([7.7, 1.5, 0.2]);
+  });
+
   it("does not make a stove need a hood", () => {
     const session = ok(placeInRun(start(), "stove@1", foot, 2));
     expect(gaps(session)).toEqual([]);
@@ -324,6 +339,14 @@ describe("moving a held hood", () => {
     session = ok(slideRunPart(session, "p2", 2.2));
     expect(parentOf(session.editor.model, "p2")).toBe("p1");
     expect(at(session, "p2")).toEqual([2, 1.5, 0.2]);
+  });
+
+  it("is taken onto a stove by the wall's end when dragged past it", () => {
+    let session = ok(placeInRun(start(), "stove@1", foot, 7.5));
+    session = ok(placeInRun(session, "hood@1", face, 4));
+    session = ok(slideRunPart(session, "p2", 7.9));
+    expect(parentOf(session.editor.model, "p2")).toBe("p1");
+    expect(at(session, "p2")).toEqual([7.5, 1.5, 0.2]);
   });
 });
 

@@ -741,7 +741,9 @@ function letGo(
  * Where a part of `type` with its back at `along` (and `up`) on `line` could be held
  * instead, such as a hood over a stove: the nearest free line within `RUN_SNAP` of where
  * its held connector would be, leaving out lines of `except`. Undefined for a type that
- * is never held, or with no such line near.
+ * is never held, or with no such line near. Judged where it would stop on `line`, kept
+ * within its ends as `settle` keeps it, so a part put past a wall's end by a stove there
+ * is held as one put where it stops.
  */
 function hostFor(
   model: Model,
@@ -752,6 +754,14 @@ function hostFor(
   except: ReadonlySet<EntityId>,
 ) {
   if (!heldConnectorOf(model, type)) return undefined;
+  const span = spanOf(model, line);
+  const offsets = sideOffsets(model, type, line);
+  if (span && offsets) {
+    along = Math.min(
+      Math.max(along, span[0] - offsets.left),
+      span[1] - offsets.right,
+    );
+  }
   const back = frameOnLine(model, line, along, up);
   const held = back && heldAt(model, type, back);
   const near = held && hostsNear(model, type, held, except)[0];
