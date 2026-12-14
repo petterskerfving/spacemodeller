@@ -88,7 +88,7 @@ const catalog: Catalog = {
 const wall = { entity: "wall", connector: "foot" };
 const endless = { entity: "endless", connector: "foot" };
 
-function start(): Session {
+function start(extra: Command[] = []): Session {
   const seed: Command[] = [
     {
       type: "CreateEntity",
@@ -102,6 +102,7 @@ function start(): Session {
       instanceOf: "endless-wall@1",
       transform: { position: [0, 0, 5] },
     },
+    ...extra,
   ];
   let n = 0;
   return startSession(catalog, seed, { actor: "test", newId: () => `p${++n}` });
@@ -168,5 +169,52 @@ describe("checks on parts in runs", () => {
     let n = 0;
     const s = startSession(plain, [], { actor: "t", newId: () => `p${++n}` });
     expect(checkFindings(s.editor.model)).toEqual([]);
+  });
+
+  // A second wall whose foot ends where the first's starts, at the origin: turned a
+  // quarter the one way its parts face +x, into the room in front of the first wall (an
+  // inside corner); turned the other way they face -x, away from it (an outside corner).
+  const inside: Command = {
+    type: "CreateEntity",
+    id: "side",
+    instanceOf: "wall@1",
+    transform: { position: [0, 0, 3], yaw: Math.PI / 2 },
+  };
+  const outside: Command = {
+    type: "CreateEntity",
+    id: "side",
+    instanceOf: "wall@1",
+    transform: { position: [0, 0, -3], yaw: -Math.PI / 2 },
+  };
+  const side = { entity: "side", connector: "foot" };
+
+  it("compares parts round an inside corner, along their rows' fronts", () => {
+    // The lamp from 0.9 to 1.5 m along the wall, its front 0.6 m out; the desk from 0.6
+    // to 1.2 m along the side wall from the corner. The fronts meet 0.6 m out from both
+    // walls, so the lamp's front corner is 0.3 m from it and the desk's is at it.
+    let s = ok(placeInRun(start([inside]), "lamp@1", wall, 1.2));
+    s = ok(placeInRun(s, "desk@1", side, 2.1));
+    expect(found(s)).toEqual(["lamp-desk@1: p1 p2 0.3"]);
+    // A section further along the wall, and it is kept.
+    s = ok(placeInRun(start([inside]), "lamp@1", wall, 1.5));
+    s = ok(placeInRun(s, "desk@1", side, 2.1));
+    expect(found(s)).toEqual([]);
+  });
+
+  it("finds parts that touch in an inside corner at no distance", () => {
+    // The lamp in the corner, the desk on the side wall against its front. The lamp is
+    // at its line's end too.
+    let s = ok(placeInRun(start([inside]), "lamp@1", wall, 0.3));
+    s = ok(placeInRun(s, "desk@1", side, 2.1));
+    expect(found(s)).toEqual(["lamp-desk@1: p1 p2 0", "lamp-end@1: p1 0"]);
+  });
+
+  it("compares no parts round an outside corner, nor on lines that do not meet", () => {
+    let s = ok(placeInRun(start([outside]), "lamp@1", wall, 0.6));
+    s = ok(placeInRun(s, "desk@1", side, 2.7));
+    expect(found(s)).toEqual([]);
+    s = ok(placeInRun(start(), "lamp@1", wall, 0.6));
+    s = ok(placeInRun(s, "desk@1", endless, 0.6));
+    expect(found(s)).toEqual([]);
   });
 });
