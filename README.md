@@ -2,7 +2,7 @@
 
 > **Draft for Petter to rewrite in his own words.**
 
-Build a bookcase in the browser, one part at a time. Pick a part and the places where it fits light up. Click one and it snaps into place. The bill of materials and the list of what is still missing update as you go.
+Plan a room in the browser. Draw its walls corner by corner, then furnish it: place a bookcase and add shelves one at a time, or drop a whole dining set or lounge on the floor. Pick a part and the places where it fits light up; click one and it snaps into place. Open the same model in a second browser, or from the command line, and every change shows in both.
 
 <!-- Add a GIF or screenshot from the demo video here. -->
 
@@ -15,19 +15,39 @@ Tools for planning furniture, storage systems and rooms tend to tie what a thing
 **The information model comes first, and views are swappable.**
 
 - One small core holds the model: parts, connectors, mates, groups, and behaviours such as "snap to the hole grid", "only compatible connectors mate" and "parts don't overlap".
-- Every change is a command that goes through one pipeline. The CLI, the browser and later a server all send the same commands and get the same verdict.
+- Every change is a command that goes through one pipeline. The CLI, the browser and the server all send the same commands and get the same verdict.
 - Views are projections of the model: text, bill of materials, a 3D scene. Adding one doesn't touch the core.
+- Domains (storage, furniture, rooms) are data and plug-in modules, not changes to the core.
 - An incomplete model is a valid model. What's missing is a computed status, not an error.
 
 ## What works today
 
-- **Core** (`packages/core`): model, command pipeline with log, connectors and mates on a 32 mm hole lattice, behaviours, and projections for bill of materials, incomplete status and text. Pure TypeScript with no I/O, about 3,000 lines including tests.
-- **Storage domain** (`packages/storage`): an invented shelving system as plain JSON data: side panels, shelf pins and shelves.
-- **CLI** (`packages/cli`): build and describe a unit from the terminal.
-- **Web view** (`packages/web`): the page above. It was built in a day on top of the core, which wasn't changed. Hovering previews a placement by running it through the core; clicking commits it; undo replays the history.
-- About 100 unit tests, plus an end-to-end story test that assembles a bookcase. It was written before the core existed.
+**In the browser** (`packages/web`)
 
-Not yet: saving in the browser, moving or deleting parts, a server, users. See [the roadmap](docs/spec.md#roadmap).
+- Draw a room wall by wall, with square corners by default; move or delete a wall and read its length in the status line.
+- Place a bookcase and add shelves; each shelf brings its four pins, and the parts it fits light up as you hover.
+- Place dining sets (four variants) and a lounge as templates, or single chairs, tables, benches and stools drawn from glTF models.
+- Drag a chair out of a set or into another, replace every chair of a set at once, turn a set or an article, or break a set up into free pieces.
+- Drag and arrow-key moves are checked by the core before the drop: a blue ghost fits, a red one doesn't.
+- Undo and redo, a steps panel, a bill of materials, and a list of what is still missing.
+- With `?model=<name>`, several browsers edit one model on the server. Changes show at once and are confirmed by the server; a change another user made impossible is taken back with a message.
+
+**Underneath**
+
+| Package | What it does |
+| --- | --- |
+| `core` | The model, the command pipeline and its log, connectors and mates (points on a 32 mm hole lattice and lines along walls), three hierarchies (groups, containment, parenting), behaviours, templates, domain modules, undo and redo, and projections for bill of materials, incomplete status and text. Pure TypeScript, no I/O. |
+| `authoring` | Turns user actions (attach, move, drag, turn, replace, delete…) into commands, so every client behaves the same. |
+| `storage`, `dining`, `living` | Catalogs as plain JSON: an invented shelving system with a bookcase template, dining furniture and sets, and a lounge, with their glTF assets. |
+| `architecture` | Rooms as a domain module: spaces, the planes that bound them and the edges where planes meet. |
+| `products` | The SDK clients use to load catalogs and assets, and to publish them as static, content-hashed files a CDN could serve. |
+| `server` | A Hono server that keeps each model's log and broadcasts accepted actions to open viewers. |
+| `client` | The protocol shared by the web view and the CLI, including the queue of pending changes. |
+| `cli` | Build and inspect models from the terminal, on a local file or on the server. |
+
+About 635 unit tests, plus an end-to-end story test that assembles a bookcase. The story was written before the core existed.
+
+Not yet: login and access rights, storage in a database, mounting storage on a wall, connecting rooms, a 2D plan, continuing a room drawing after stopping, and multi-select. See [the roadmap](docs/spec.md#roadmap) and the open questions in the spec.
 
 ## What I learned
 
@@ -36,7 +56,8 @@ Not yet: saving in the browser, moving or deleting parts, a server, users. See [
 - Writing the spec first, and keeping it as the single source of truth, is what made working with AI tools productive. Every session starts from the same document, and decisions are written down instead of being remade.
 - A test written against the API I wanted, before any code existed, kept the design honest.
 - Treating "incomplete" as a status rather than an error changed the interaction. A shelf resting on two of its four pins is a normal state the UI can explain, not a failure.
-- The separation held. The web view needed no change to the core. It did show three things the core should probably offer (a dry-run check, connector positions, and undo as a command); they are logged as open questions.
+- The separation held. The first web view needed no change to the core. The questions it raised (a dry-run check, undo as a command) were written down and later answered in the core: `fork()` for trying a change, and undo and redo as actions in the log.
+- New domains came as data. The dining sets, the lounge and the bookcase are templates in catalog files, and rooms arrived as a module, without the core knowing about furniture or walls.
 
 ## Run it
 
@@ -44,7 +65,15 @@ Needs Node 22 and pnpm.
 
 ```bash
 pnpm install
-pnpm --filter @space-model/web dev    # open the printed localhost URL
+pnpm --filter @space-model/web dev    # the web view on its own; open the printed localhost URL
+```
+
+To share a model between browsers and the CLI, start the server as well and open `/?model=<name>`:
+
+```bash
+pnpm server                                        # the model server on :8787
+SM_SERVER=http://localhost:8787 pnpm sm get demo   # the CLI on a model on the server
+pnpm start                                         # or: build the web view and serve page and API together on :8787
 ```
 
 Other commands:
@@ -55,4 +84,4 @@ pnpm test:story     # the end-to-end shelving story
 pnpm sm --help      # the CLI
 ```
 
-The design, decisions and open questions are in [docs/spec.md](docs/spec.md).
+The design, decisions and open questions are in [docs/spec.md](docs/spec.md). The current state and next step are in [Handover.md](Handover.md).
