@@ -17,7 +17,7 @@ import {
   topOf,
 } from "./session.js";
 
-const BOX = "accessory-box@1";
+const PLANT = "plant-small-1@1";
 
 const catalog: Catalog = {
   name: "tops",
@@ -54,19 +54,25 @@ const down = (x: number, z: number) => ({
 describe("accessories in the web view", () => {
   it("places an accessory on the top the pointer is on, at whole centimetres", () => {
     const s = done(
-      placeOnFloorAt(tables(), BOX, undefined, 0, down(0.304, 0.117)),
+      placeOnFloorAt(tables(), PLANT, undefined, 0, down(0.304, 0.117)),
     );
-    const at = worldTransform(s.editor.model, "accessory-box-3");
+    const at = worldTransform(s.editor.model, "plant-small-1-3");
     expect(at.position).toEqual([
       expect.closeTo(0.3, 9),
       expect.closeTo(0.735, 9),
       expect.closeTo(0.12, 9),
     ]);
-    expect(topOf(s.editor.model, "accessory-box-3")?.host).toBe("table-1");
+    expect(topOf(s.editor.model, "plant-small-1-3")?.host).toBe("table-1");
   });
 
   it("refuses an accessory pointed at the floor", () => {
-    const result = placeOnFloorAt(tables(), BOX, [1.5, 0, 0], 0, down(1.5, 0));
+    const result = placeOnFloorAt(
+      tables(),
+      PLANT,
+      [1.5, 0, 0],
+      0,
+      down(1.5, 0),
+    );
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.violations[0]?.code).toBe("off-the-tops");
@@ -76,8 +82,8 @@ describe("accessories in the web view", () => {
   });
 
   it("drags it across the floor's plane, moves it onto another table and turns it", () => {
-    let s = done(placeOnFloorAt(tables(), BOX, undefined, 0, down(0.5, 0)));
-    const id = "accessory-box-3";
+    let s = done(placeOnFloorAt(tables(), PLANT, undefined, 0, down(0.5, 0)));
+    const id = "plant-small-1-3";
     expect(movesOnFloor(s.editor.model, id)).toBe(true);
     expect(dragAxis(s.editor.model, id)).toEqual({
       along: "floor",
