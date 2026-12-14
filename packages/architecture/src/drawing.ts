@@ -91,3 +91,60 @@ export function squareEnd(
   // `+ 0` turns -0 into 0.
   return [last[0] + n[0] * t + 0, last[1] + n[1] * t + 0];
 }
+
+/** How near (metres) to the first corner a click closes the room, once two walls exist. */
+export const CLOSE_REACH = 0.2;
+
+/** What a click while drawing does: end the next wall at `end`, closing the room or not. */
+export interface DrawStep {
+  /** Where the wall ends: the first corner when it closes the room. */
+  readonly end: FloorPoint;
+  readonly closes: boolean;
+  /**
+   * When closing: the last wall already runs straight at the first corner, so no new wall
+   * is added; the last wall is joined to the first one there instead.
+   */
+  readonly joinsLast: boolean;
+}
+
+/**
+ * What a click at `pointer` does while drawing a room through `corners`: the wall it
+ * ends, square (see `squareEnd`) unless `free`, and whether it closes the room. It closes
+ * once two walls exist and either the click or the wall's end is within CLOSE_REACH of
+ * the first corner, so a square wall that lands by the first corner closes the room
+ * rather than stopping short of it. With no corner yet, the click itself.
+ */
+export function drawStep(
+  corners: readonly FloorPoint[],
+  pointer: FloorPoint,
+  free: boolean,
+): DrawStep {
+  const end = free ? pointer : squareEnd(corners, pointer);
+  const first = corners[0];
+  const near = (p: FloorPoint) =>
+    first !== undefined &&
+    Math.hypot(p[0] - first[0], p[1] - first[1]) < CLOSE_REACH;
+  if (
+    first !== undefined &&
+    corners.length >= 3 &&
+    (near(pointer) || near(end))
+  ) {
+    return { end: first, closes: true, joinsLast: headsAt(corners, first) };
+  }
+  return { end, closes: false, joinsLast: false };
+}
+
+/** Whether the last wall drawn through `corners` runs straight on towards `point`. */
+function headsAt(corners: readonly FloorPoint[], point: FloorPoint): boolean {
+  const last = corners[corners.length - 1];
+  const prev = corners[corners.length - 2];
+  if (!last || !prev) return false;
+  const ux = last[0] - prev[0];
+  const uz = last[1] - prev[1];
+  const vx = point[0] - last[0];
+  const vz = point[1] - last[1];
+  const across = ux * vz - uz * vx;
+  const along = ux * vx + uz * vz;
+  const size = Math.hypot(ux, uz) * Math.hypot(vx, vz);
+  return size > 0 && along > 0 && Math.abs(across) < 1e-6 * size;
+}

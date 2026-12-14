@@ -109,12 +109,13 @@ interface Props {
   ghostsRejected: boolean;
   /**
    * When given, the floor takes the pointer, for placing something on it: where the
-   * pointer is on the floor (y = 0), and a click there.
+   * pointer is on the floor (y = 0), and a click there, each with whether Option or Shift
+   * is held.
    */
   floor:
     | {
-        onHover: (point: Vec3 | undefined) => void;
-        onPick: (point: Vec3) => void;
+        onHover: (point: Vec3 | undefined, free?: boolean) => void;
+        onPick: (point: Vec3, free?: boolean) => void;
       }
     | undefined;
 }
@@ -700,23 +701,26 @@ function Floor({
   onHover,
   onPick,
 }: {
-  onHover: (point: Vec3 | undefined) => void;
-  onPick: (point: Vec3) => void;
+  onHover: (point: Vec3 | undefined, free?: boolean) => void;
+  onPick: (point: Vec3, free?: boolean) => void;
 }) {
+  // Option or Shift, as the pointer event tells it.
+  const free = (e: ThreeEvent<PointerEvent | MouseEvent>) =>
+    e.nativeEvent.altKey || e.nativeEvent.shiftKey;
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: a three.js object, not a DOM element; pointer events come from raycasting
     <mesh
       rotation={[-Math.PI / 2, 0, 0]}
       onPointerMove={(e) => {
         e.stopPropagation();
-        onHover([e.point.x, 0, e.point.z]);
+        onHover([e.point.x, 0, e.point.z], free(e));
       }}
       onPointerOut={() => onHover(undefined)}
       onClick={(e) => {
         e.stopPropagation();
         // A drag that orbits the camera is not a click.
         if (e.delta > CLICK_SLOP) return;
-        onPick([e.point.x, 0, e.point.z]);
+        onPick([e.point.x, 0, e.point.z], free(e));
       }}
     >
       <planeGeometry args={[FLOOR_REACH * 2, FLOOR_REACH * 2]} />
