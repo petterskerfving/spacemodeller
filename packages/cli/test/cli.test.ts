@@ -139,7 +139,7 @@ describe("new", () => {
     const result = await cli("new", model, "--catalog", "ikea");
     expect(result.code).toBe(1);
     expect(result.err).toMatch(
-      /unknown catalog ikea \(known: demo-shelf, dining, living\)/,
+      /unknown catalog ikea \(known: demo-shelf, dining, living, kitchen\)/,
     );
     expect((await cli("get", model)).code).toBe(1); // no file
   });
@@ -308,6 +308,12 @@ describe("history lines", () => {
         container: "kitchen",
       }),
     ).toBe("SetContainer chair -> kitchen");
+  });
+
+  it("describes taking away an entity's own transform", () => {
+    expect(describeCommand({ type: "ClearTransform", entity: "k2" })).toBe(
+      "ClearTransform k2",
+    );
   });
 
   it("describes setting and removing a domain component", () => {

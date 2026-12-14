@@ -83,7 +83,7 @@ describe("the palette's sections", () => {
     expect(paletteSections([shelves, dining], [], [])).toEqual([]);
   });
 
-  it("gives the demo a Storage, a Dining and a Living section", () => {
+  it("gives the demo a Storage, a Dining, a Living and a Kitchen section", () => {
     const session = startDemoSession();
     const model = session.editor.model;
     const sections = paletteSections(
@@ -95,13 +95,15 @@ describe("the palette's sections", () => {
       "Storage",
       "Dining",
       "Living",
+      "Kitchen",
     ]);
-    const [storage, diningSection, living] = sections;
+    const [storage, diningSection, living, kitchen] = sections;
     expect(storage?.parts.map((p) => p.id)).toEqual(["shelf-pin@1", "shelf@1"]);
     expect(storage?.sets.map((f) => f.id)).toEqual(["bookcase@2"]);
     expect(diningSection?.sets.map((f) => f.id)).toContain("dining-set@1");
     expect(diningSection?.articles.map((f) => f.id)).toContain("chair@1");
     expect(living?.sets.map((f) => f.id)).toEqual(["lounge@1"]);
+    expect(kitchen?.articles.map((f) => f.id)).toContain("base-cabinet@1");
   });
 });
 

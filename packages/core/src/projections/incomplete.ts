@@ -11,6 +11,12 @@ export function incomplete(
   options: { root?: EntityId } = {},
 ): Gap[] {
   const placements = solve(model).placements;
+  // Worked out once, and only when a connector asks.
+  let offers: Map<string, Set<EntityId>> | undefined;
+  const offersNow = () => {
+    if (!offers) offers = offered(model);
+    return offers;
+  };
   const gaps: Gap[] = [];
   for (const id of scope(model, options.root)) {
     const entity = model.entities.get(id);
@@ -21,10 +27,94 @@ export function incomplete(
       const mated = (entity.components.mates ?? []).some(
         (m) => m.connector === def.name,
       );
-      if (def.required && !mated) {
+      const required =
+        def.required === "when-available"
+          ? available(model, offersNow(), id, def.kind)
+          : def.required === true;
+      if (required && !mated && !metByRun(model, id, def.name)) {
         gaps.push({ entity: id, kind: "unconnected", connector: def.name });
       }
     }
   }
   return gaps;
+}
+
+/** True if the kinds `a` and `b` can be mated, as either kind's `matesWith` says. */
+function matesWith(model: Model, a: string, b: string): boolean {
+  return (
+    (model.connectorKinds.get(a)?.matesWith.includes(b) ?? false) ||
+    (model.connectorKinds.get(b)?.matesWith.includes(a) ?? false)
+  );
+}
+
+/**
+ * The connector kinds the model offers, each with the entities that offer it: their
+ * types' connectors and those a domain module derives for them.
+ */
+function offered(model: Model): Map<string, Set<EntityId>> {
+  const out = new Map<string, Set<EntityId>>();
+  const add = (kind: string, id: EntityId) => {
+    const ids = out.get(kind) ?? new Set<EntityId>();
+    ids.add(id);
+    out.set(kind, ids);
+  };
+  for (const [id, entity] of model.entities) {
+    const typeRef = entity.components.instanceOf;
+    for (const c of typeRef
+      ? (model.types.get(typeRef)?.connectors ?? [])
+      : []) {
+      add(c.kind, id);
+    }
+    for (const module of model.modules ?? []) {
+      for (const c of module.connectors?.(model, id) ?? []) add(c.kind, id);
+    }
+  }
+  return out;
+}
+
+/**
+ * True if an entity other than `self` offers a connector of a kind that `kind` mates
+ * with: then a `"when-available"` connector of that kind is required.
+ */
+function available(
+  model: Model,
+  offers: ReadonlyMap<string, ReadonlySet<EntityId>>,
+  self: EntityId,
+  kind: string,
+): boolean {
+  for (const [offeredKind, ids] of offers) {
+    if (!matesWith(model, kind, offeredKind)) continue;
+    if (ids.size > 1 || !ids.has(self)) return true;
+  }
+  return false;
+}
+
+/**
+ * True if `connector` is the back of a run part whose run has a part with its back mated:
+ * a run stands on its line by one part, and the others hang on it by their sides (see
+ * "Runs along a line" in the spec), so the run's back is met for all of them.
+ */
+function metByRun(model: Model, id: EntityId, connector: string): boolean {
+  const runOf = (e: EntityId) => {
+    const type = model.entities.get(e)?.components.instanceOf;
+    return type ? model.types.get(type)?.run : undefined;
+  };
+  if (runOf(id)?.back !== connector) return false;
+  const seen = new Set<EntityId>([id]);
+  const queue = [id];
+  while (queue.length > 0) {
+    const at = queue.pop() as EntityId;
+    const run = runOf(at);
+    if (!run) continue;
+    for (const m of model.entities.get(at)?.components.mates ?? []) {
+      if (m.connector === run.back) return true;
+      if (m.connector !== run.left && m.connector !== run.right) continue;
+      const other = m.other.entity;
+      if (!seen.has(other) && runOf(other)) {
+        seen.add(other);
+        queue.push(other);
+      }
+    }
+  }
+  return false;
 }

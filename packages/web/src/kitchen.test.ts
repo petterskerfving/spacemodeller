@@ -1,0 +1,426 @@
+import {
+  type ActionResult,
+  type Session,
+  startSession,
+  undo,
+} from "@space-model/authoring";
+import { incomplete, worldTransform } from "@space-model/core";
+import { kitchenCatalog } from "@space-model/kitchen";
+import {
+  addSpace,
+  addWall,
+  domainModules,
+  joinPlanes,
+  moveWall,
+} from "@space-model/products/modules";
+import { describe, expect, it } from "vitest";
+import {
+  dragAxis,
+  isFreeRun,
+  isRunPart,
+  movesOnFloor,
+  placeOnFloorAt,
+  removeFreeRunPart,
+  runOf,
+  shift,
+  turnFree,
+} from "./session.js";
+
+function done(result: ActionResult): Session {
+  if (!result.ok)
+    throw new Error(result.violations.map((v) => v.message).join("; "));
+  return result.session;
+}
+
+/** A room whose wall w1 is z = -2, facing +z: its junction runs along +x. */
+function kitchen(): Session {
+  let n = 0;
+  let s = startSession(kitchenCatalog, [], {
+    actor: "test",
+    modules: domainModules,
+    newId: () => `k${++n}`,
+  });
+  s = done(addSpace(s, { id: "room" }));
+  return done(
+    addWall(s, { space: "room", id: "w1", through: [0, -2], facing: [0, 1] }),
+  );
+}
+
+const x = (s: Session, id: string) =>
+  Number(worldTransform(s.editor.model, id).position[0].toFixed(6));
+
+/** A closed room: w1 is z = -2 from x = -2 to 1, w3 is x = 1 facing -x. */
+function closed(): Session {
+  let s = kitchen();
+  s = done(
+    addWall(s, {
+      space: "room",
+      id: "w2",
+      through: [-2, 0],
+      facing: [1, 0],
+      meets: "w1",
+    }),
+  );
+  s = done(
+    addWall(s, {
+      space: "room",
+      id: "w3",
+      through: [1, 0],
+      facing: [-1, 0],
+      meets: "w1",
+    }),
+  );
+  s = done(
+    addWall(s, {
+      space: "room",
+      id: "w4",
+      through: [0, 1],
+      facing: [0, -1],
+      meets: "w3",
+    }),
+  );
+  s = done(
+    joinPlanes(s, {
+      space: "room",
+      planes: ["w4", "w2"],
+      corner: "convex",
+    }),
+  );
+  return s;
+}
+
+describe("kitchen sections in the web view", () => {
+  it("are placed against the nearest wall, not where the pointer is", () => {
+    const s = done(placeOnFloorAt(kitchen(), "stove@1", [1, 0, -1]));
+    const at = worldTransform(s.editor.model, "k1");
+    expect(at.position[0]).toBeCloseTo(1, 6);
+    expect(at.position[2]).toBeCloseTo(-1.55, 6);
+    expect(isRunPart(s.editor.model, "k1")).toBe(true);
+  });
+
+  it("are not placed far from any wall", () => {
+    expect(placeOnFloorAt(kitchen(), "stove@1", [1, 0, 3]).ok).toBe(false);
+  });
+
+  it("drag along the floor, one alone or the whole row, along the wall only", () => {
+    let s = done(placeOnFloorAt(kitchen(), "base-cabinet@1", [0, 0, -1.5]));
+    s = done(placeOnFloorAt(s, "sink-cabinet@1", [0.9, 0, -1.5]));
+    s = done(placeOnFloorAt(s, "stove@1", [1.7, 0, -1.5]));
+    const model = s.editor.model;
+    expect(runOf(model, "k1")).toEqual(["k1", "k2", "k3"]);
+    expect(movesOnFloor(model, "k2")).toBe(true);
+    expect(dragAxis(model, "k2")).toEqual({ along: "floor", step: 0.01 });
+
+    // The whole row moves 0.5 m along the wall; the 1 m into the room is left out.
+    const row = done(shift(s, "k2", [0.5, 0, 1], true));
+    expect(["k1", "k2", "k3"].map((id) => x(row, id))).toEqual([
+      0.5, 1.36, 2.22,
+    ]);
+
+    // The end part leaves its row.
+    const alone = done(shift(s, "k3", [2, 0, 0]));
+    expect(runOf(alone.editor.model, "k1")).toEqual(["k1", "k2"]);
+    expect(x(alone, "k3")).toBe(3.72);
+
+    // The middle one, dragged past the stove's middle, swaps with it; a little way, it
+    // keeps its place.
+    const swapped = done(shift(s, "k2", [0.9, 0, 0]));
+    expect(runOf(swapped.editor.model, "k1")).toEqual(["k1", "k3", "k2"]);
+    expect(["k1", "k3", "k2"].map((id) => x(swapped, id))).toEqual([
+      0, 0.86, 1.72,
+    ]);
+    const kept = shift(s, "k2", [0.3, 0, 0]);
+    expect(kept.ok ? [] : kept.violations.map((v) => v.code)).toEqual([
+      "in-place",
+    ]);
+
+    // Dragged clear of the row, it leaves and the row closes up behind it.
+    const out = done(shift(s, "k2", [3, 0, 0]));
+    expect(runOf(out.editor.model, "k1")).toEqual(["k1", "k3"]);
+    expect(x(out, "k3")).toBe(0.86);
+    expect(x(out, "k2")).toBe(3.86);
+  });
+
+  it("turn round a corner onto the wall they are dragged nearer to", () => {
+    // w1 is z = -2 facing +z; w2 is x = -2 facing +x, meeting it at (-2, -2).
+    let s = kitchen();
+    s = done(
+      addWall(s, {
+        space: "room",
+        id: "w2",
+        through: [-2, 0],
+        facing: [1, 0],
+        meets: "w1",
+      }),
+    );
+    s = done(placeOnFloorAt(s, "stove@1", [0, 0, -1.5]));
+    // Its middle is at (0, -1.55); dragged to (-1.5, -0.5), nearer to w2.
+    const turned = done(shift(s, "k1", [-1.5, 0, 1.05]));
+    const at = worldTransform(turned.editor.model, "k1");
+    expect(at.position[0]).toBeCloseTo(-1.55, 6);
+    expect(at.position[2]).toBeCloseTo(-0.5, 6);
+    expect(at.yaw).toBeCloseTo(Math.PI / 2, 6);
+  });
+
+  it("join a row round the corner, stopping clear of the corner section's front", () => {
+    let s = kitchen();
+    s = done(
+      addWall(s, {
+        space: "room",
+        id: "w2",
+        through: [-2, 0],
+        facing: [1, 0],
+        meets: "w1",
+      }),
+    );
+    // k1 stands in the corner on w2, facing +x; k2 on w1 stops against k1's front.
+    s = done(placeOnFloorAt(s, "base-cabinet@1", [-1.7, 0, -1.5]));
+    s = done(placeOnFloorAt(s, "base-cabinet@1", [-1, 0, -1.7]));
+    expect(x(s, "k2")).toBeCloseTo(-0.67, 6);
+    // Dragged near w2, k2 turns onto it and joins k1's row there.
+    const at = worldTransform(s.editor.model, "k2").position;
+    s = done(shift(s, "k2", [-1.6 - at[0], 0, -0.4 - at[2]]));
+    expect(runOf(s.editor.model, "k1")).toEqual(["k2", "k1"]);
+    const k2 = worldTransform(s.editor.model, "k2");
+    expect(k2.position[0]).toBeCloseTo(-1.55, 6);
+    expect(k2.position[2]).toBeCloseTo(-0.64, 6);
+    expect(k2.yaw).toBeCloseTo(Math.PI / 2, 6);
+  });
+
+  it("stop at the end of their wall, and are refused where a row has no room", () => {
+    // A closed room 3 m wide along w1 (z = -2, from x = -2 to 1).
+    let s = closed();
+    s = done(placeOnFloorAt(s, "base-cabinet@1", [-1, 0, -1.5]));
+    // Dragged towards the corner close along w1, it stops with its right side at the
+    // corner, x = 1.
+    const stopped = done(shift(s, "k1", [1.7, 0, -0.3]));
+    expect(x(stopped, "k1")).toBeCloseTo(0.57, 6);
+    expect(worldTransform(stopped.editor.model, "k1").yaw ?? 0).toBeCloseTo(
+      0,
+      6,
+    );
+    // Dragged on past the corner it is nearer w3, and turns onto it.
+    const turned = done(shift(s, "k1", [3, 0, 0]));
+    expect(worldTransform(turned.editor.model, "k1").yaw).toBeCloseTo(
+      -Math.PI / 2,
+      6,
+    );
+    // Three in a row from near the left corner leave 0.35 m: a fourth in the middle has no room.
+    let row = done(placeOnFloorAt(closed(), "base-cabinet@1", [-1.5, 0, -1.9]));
+    row = done(placeOnFloorAt(row, "base-cabinet@1", [-0.7, 0, -1.9]));
+    row = done(placeOnFloorAt(row, "base-cabinet@1", [0.2, 0, -1.9]));
+    const [first] = [...row.editor.model.entities]
+      .filter(([, e]) => e.components.instanceOf === "base-cabinet@1")
+      .map(([id]) => id);
+    expect(runOf(row.editor.model, first as string)).toHaveLength(3);
+    expect(x(row, first as string)).toBeCloseTo(-1.5, 6);
+    const refused = placeOnFloorAt(row, "base-cabinet@1", [-0.9, 0, -1.9]);
+    expect(refused.ok ? "" : refused.violations[0]?.message).toBe(
+      "there is no room for it before the end of the wall",
+    );
+  });
+
+  it("follow the end of a wall that gets shorter, and refuse it where they no longer fit", () => {
+    // A row of two flush with the right corner (x = 1), and one alone further left.
+    // Placed at x = 0.8 it stops at the corner.
+    let s = done(placeOnFloorAt(closed(), "base-cabinet@1", [0.8, 0, -1.95]));
+    s = done(placeOnFloorAt(s, "base-cabinet@1", [-0.4, 0, -1.9]));
+    s = done(placeOnFloorAt(s, "stove@1", [-1.5, 0, -1.9]));
+    const ids = [...s.editor.model.entities]
+      .filter(([, e]) => e.components.instanceOf !== undefined)
+      .map(([id]) => id)
+      .filter((id) => isRunPart(s.editor.model, id));
+    const [a, b, stove] = ids as [string, string, string];
+    expect(runOf(s.editor.model, a)).toEqual([b, a]);
+    expect(x(s, a)).toBeCloseTo(0.57, 6);
+    expect(x(s, stove)).toBeCloseTo(-1.5, 6);
+    // w3 moves 0.4 m in: the row follows its end, and pushes the stove along by 5 cm.
+    const shorter = done(moveWall(s, { wall: "w3", by: 0.4 }));
+    expect(x(shorter, a)).toBeCloseTo(0.17, 6);
+    expect(x(shorter, b)).toBeCloseTo(-0.69, 6);
+    expect(x(shorter, stove)).toBeCloseTo(-1.55, 6);
+    // One step: undone, all three are back.
+    const back = undo(shorter);
+    expect(x(back, a)).toBeCloseTo(0.57, 6);
+    expect(x(back, stove)).toBeCloseTo(-1.5, 6);
+    // 3 x 0.86 = 2.58 m no longer fits in 2.55 m: the wall does not move.
+    const refused = moveWall(s, { wall: "w3", by: 0.45 });
+    expect(refused.ok).toBe(false);
+  });
+
+  it("put a section going in between two at the seam nearest its middle, and at a row's end", () => {
+    const cabinets = (t: Session) =>
+      [...t.editor.model.entities]
+        .filter(([, e]) => e.components.instanceOf !== undefined)
+        .map(([id]) => id)
+        .filter((id) => isRunPart(t.editor.model, id));
+    // A row of three along w1, 0.86 m each: seams at x -1.43, -0.57, 0.29 and 1.15.
+    let s = done(placeOnFloorAt(kitchen(), "base-cabinet@1", [-1, 0, -1.9]));
+    s = done(placeOnFloorAt(s, "base-cabinet@1", [-0.1, 0, -1.9]));
+    s = done(placeOnFloorAt(s, "base-cabinet@1", [0.75, 0, -1.9]));
+    const [a, b, c] = cabinets(s) as [string, string, string];
+    expect(runOf(s.editor.model, a)).toEqual([a, b, c]);
+    expect(x(s, b)).toBeCloseTo(-0.14, 6);
+    // Placed with its middle nearest the seam between the first two, it goes in there
+    // and the two after it yield; it is shown where it lands, in the gap they open.
+    const placed = done(placeOnFloorAt(s, "stove@1", [-0.45, 0, -1.9]));
+    const stove = cabinets(placed).find(
+      (id) => !s.editor.model.entities.has(id),
+    );
+    expect(runOf(placed.editor.model, a)).toEqual([a, stove, b, c]);
+    expect(x(placed, stove as string)).toBeCloseTo(-0.14, 6);
+    expect(x(placed, b)).toBeCloseTo(0.72, 6);
+    // Nearest the row's far end it goes on the end.
+    const atEnd = done(placeOnFloorAt(s, "stove@1", [1.0, 0, -1.9]));
+    const last = cabinets(atEnd).find((id) => !s.editor.model.entities.has(id));
+    expect(runOf(atEnd.editor.model, a).at(-1)).toBe(last);
+    // Dragged in from further along the wall, the same: it goes in where b stood.
+    const loose = done(placeOnFloorAt(s, "stove@1", [-3, 0, -1.9]));
+    const d = cabinets(loose).find(
+      (id) => !s.editor.model.entities.has(id),
+    ) as string;
+    const dragged = done(shift(loose, d, [x(s, b) - x(loose, d) + 0.05, 0, 0]));
+    expect(runOf(dragged.editor.model, a)).toEqual([a, b, d, c]);
+    expect(x(dragged, d)).toBeCloseTo(x(dragged, b) + 0.86, 6);
+  });
+
+  it("make room on the side that has it when a section goes in", () => {
+    const ids = (t: Session) =>
+      [...t.editor.model.entities]
+        .filter(([, e]) => e.components.instanceOf !== undefined)
+        .map(([id]) => id)
+        .filter((id) => isRunPart(t.editor.model, id));
+    // A row of two, and a loose cabinet just clear of its far end (a 38 cm gap).
+    let s = done(placeOnFloorAt(kitchen(), "base-cabinet@1", [-1, 0, -1.9]));
+    s = done(placeOnFloorAt(s, "base-cabinet@1", [-0.1, 0, -1.9]));
+    s = done(placeOnFloorAt(s, "base-cabinet@1", [1.1, 0, -1.9]));
+    const [a, b, loose] = ids(s) as [string, string, string];
+    expect(runOf(s.editor.model, a)).toEqual([a, b]);
+    expect(runOf(s.editor.model, loose)).toEqual([loose]);
+    // A stove on the seam between them: the far side has no room, so the first yields.
+    const placed = done(placeOnFloorAt(s, "stove@1", [-0.55, 0, -1.9]));
+    const stove = ids(placed).find((id) => !s.editor.model.entities.has(id));
+    expect(runOf(placed.editor.model, a)).toEqual([a, stove, b]);
+    expect(x(placed, a)).toBeCloseTo(-1.86, 6);
+    expect(x(placed, b)).toBeCloseTo(-0.14, 6);
+    expect(x(placed, loose)).toBeCloseTo(1.1, 6);
+  });
+});
+
+const CABINET = "base-cabinet@1";
+
+describe("kitchen sections with no room", () => {
+  function empty(): Session {
+    let n = 0;
+    return startSession(kitchenCatalog, [], {
+      actor: "test",
+      modules: domainModules,
+      newId: () => `k${++n}`,
+    });
+  }
+  const at = (s: Session, id: string) => worldTransform(s.editor.model, id);
+
+  it("stand on the floor where they are put, line up, and are not incomplete", () => {
+    let s = done(placeOnFloorAt(empty(), CABINET, [0, 0, 0]));
+    // The next, put just beyond the first's right side, snaps flush against it.
+    s = done(placeOnFloorAt(s, CABINET, [1, 0, 0.1]));
+    expect(isFreeRun(s.editor.model, "k1")).toBe(true);
+    expect(runOf(s.editor.model, "k1")).toEqual(["k1", "k2"]);
+    expect(at(s, "k2").position[0]).toBeCloseTo(0.86, 6);
+    expect(at(s, "k2").position[2]).toBeCloseTo(0, 6);
+    expect(incomplete(s.editor.model)).toEqual([]);
+  });
+
+  it("join a row when put within half their depth of its line, front to back", () => {
+    const first = done(placeOnFloorAt(empty(), CABINET, [0, 0, 0]));
+    // 45 cm in front of the row's line: it joins, lined up with it.
+    const joined = done(placeOnFloorAt(first, CABINET, [0.9, 0, 0.45]));
+    expect(runOf(joined.editor.model, "k1")).toEqual(["k1", "k2"]);
+    expect(at(joined, "k2").position[2]).toBeCloseTo(0, 6);
+    // 50 cm off, it stands on its own.
+    const apart = done(placeOnFloorAt(first, CABINET, [0.9, 0, -0.5]));
+    expect(runOf(apart.editor.model, "k1")).toEqual(["k1"]);
+  });
+
+  it("join a row they are dropped overlapping, however far off its line", () => {
+    let row = done(placeOnFloorAt(empty(), CABINET, [0, 0, 0]));
+    row = done(placeOnFloorAt(row, CABINET, [0.86, 0, 0]));
+    // 60 cm in front of the line, overlapping the right end by 20 cm: it joins there.
+    const onEnd = done(placeOnFloorAt(row, CABINET, [1.52, 0, 0.6]));
+    expect(runOf(onEnd.editor.model, "k1")).toEqual(["k1", "k2", "k3"]);
+    expect(at(onEnd, "k3").position[0]).toBeCloseTo(1.72, 6);
+    expect(at(onEnd, "k3").position[2]).toBeCloseTo(0, 6);
+    // 60 cm behind it, over the seam between the two: it goes in there.
+    const between = done(placeOnFloorAt(row, CABINET, [0.4, 0, -0.6]));
+    expect(runOf(between.editor.model, "k1")).toEqual(["k1", "k4", "k2"]);
+    // Clear of the row, 60 cm off, it still stands on its own.
+    const clear = done(placeOnFloorAt(row, CABINET, [2.2, 0, 0.6]));
+    expect(runOf(clear.editor.model, "k1")).toEqual(["k1", "k2"]);
+  });
+
+  it("close up behind a middle section dragged out of the row", () => {
+    let s = done(placeOnFloorAt(empty(), CABINET, [0, 0, 0]));
+    s = done(placeOnFloorAt(s, CABINET, [0.86, 0, 0]));
+    s = done(placeOnFloorAt(s, CABINET, [1.72, 0, 0]));
+    expect(runOf(s.editor.model, "k1")).toEqual(["k1", "k2", "k3"]);
+    // What a drag shows before the drop: the middle one 1.5 m out, the rest closed up.
+    const dragged = done(shift(s, "k2", [0, 0, 1.5]));
+    const model = dragged.editor.model;
+    expect(runOf(model, "k1")).toEqual(["k1", "k3"]);
+    expect(at(dragged, "k1").position[0]).toBeCloseTo(0, 6);
+    expect(at(dragged, "k3").position[0]).toBeCloseTo(0.86, 6);
+    expect(at(dragged, "k2").position[2]).toBeCloseTo(1.5, 6);
+  });
+
+  it("take the way they are put facing, and a row turns as a whole", () => {
+    let s = done(placeOnFloorAt(empty(), CABINET, [0, 0, 0], Math.PI / 2));
+    expect(at(s, "k1").yaw).toBeCloseTo(Math.PI / 2, 9);
+    s = done(placeOnFloorAt(s, CABINET, [0, 0, -0.9], 0));
+    // It joined the row and faces its way.
+    expect(runOf(s.editor.model, "k1")).toEqual(["k1", "k2"]);
+    expect(at(s, "k2").yaw).toBeCloseTo(Math.PI / 2, 9);
+    const turned = done(turnFree(s, "k2", -Math.PI / 2, true));
+    expect(at(turned, "k1").yaw).toBeCloseTo(0, 9);
+    expect(at(turned, "k2").yaw).toBeCloseTo(0, 9);
+  });
+
+  it("drag anywhere on the floor, alone or as a whole row", () => {
+    let s = done(placeOnFloorAt(empty(), CABINET, [0, 0, 0]));
+    s = done(placeOnFloorAt(s, CABINET, [0.9, 0, 0]));
+    const whole = done(shift(s, "k1", [1, 0, 2], true));
+    expect(at(whole, "k1").position).toEqual([1, 0, 2]);
+    expect(at(whole, "k2").position[0]).toBeCloseTo(1.86, 6);
+    const alone = done(shift(s, "k2", [0, 0, 2]));
+    expect(runOf(alone.editor.model, "k1")).toEqual(["k1"]);
+    expect(at(alone, "k2").position[2]).toBeCloseTo(2, 6);
+    const gone = done(removeFreeRunPart(s, "k1"));
+    expect(at(gone, "k2").position[0]).toBeCloseTo(0.86, 6);
+  });
+
+  it("must stand on a wall once there is a room, and go onto one when dragged to it", () => {
+    let s = done(placeOnFloorAt(empty(), CABINET, [0, 0, 0]));
+    s = done(placeOnFloorAt(s, CABINET, [0.9, 0, 0]));
+    s = done(addSpace(s, { id: "room" }));
+    s = done(
+      addWall(s, { space: "room", id: "w1", through: [0, -2], facing: [0, 1] }),
+    );
+    // Now that there is a wall, their backs are missing.
+    expect(
+      incomplete(s.editor.model)
+        .filter((g) => g.kind === "unconnected")
+        .map((g) => g.entity),
+    ).toEqual(["k1", "k2"]);
+    // A new section goes against the wall, not onto the floor.
+    const placed = done(placeOnFloorAt(s, CABINET, [3, 0, -1.5]));
+    expect(isFreeRun(placed.editor.model, "k3")).toBe(false);
+    // Dragged near the wall, the row stands on it and nothing is missing.
+    const onWall = done(shift(s, "k1", [0, 0, -1.2], true));
+    expect(isFreeRun(onWall.editor.model, "k1")).toBe(false);
+    expect(runOf(onWall.editor.model, "k1")).toEqual(["k1", "k2"]);
+    expect(at(onWall, "k1").position[2]).toBeCloseTo(-1.55, 6);
+    expect(at(onWall, "k1").position[0]).toBeCloseTo(0, 6);
+    expect(
+      incomplete(onWall.editor.model).filter((g) => g.kind === "unconnected"),
+    ).toEqual([]);
+  });
+});

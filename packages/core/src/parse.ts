@@ -173,7 +173,11 @@ function connectorDef(value: unknown, path: string): ConnectorDef {
     ...maybe(
       "required",
       optional(rec, "required", path, (v, p) =>
-        typeof v === "boolean" ? v : fail(p, "true or false"),
+        typeof v === "boolean"
+          ? v
+          : v === "when-available"
+            ? ("when-available" as const)
+            : fail(p, 'true, false or "when-available"'),
       ),
     ),
     ...maybe(
@@ -194,16 +198,30 @@ function connectorDef(value: unknown, path: string): ConnectorDef {
     ...maybe(
       "line",
       optional(rec, "line", path, (v, p) => {
-        const line = record(v, p, ["direction", "length"]);
+        const line = record(v, p, ["direction", "length", "ends"]);
         const direction = vec3(line.direction, `${p}.direction`);
         if (direction.every((c) => c === 0)) {
           fail(`${p}.direction`, "a direction that is not zero");
+        }
+        if (line.length !== undefined && line.ends !== undefined) {
+          fail(p, "a length or ends, not both");
         }
         return {
           direction,
           ...maybe(
             "length",
             optional(line, "length", p, (x, q) => positive(x, q)),
+          ),
+          ...maybe(
+            "ends",
+            optional(line, "ends", p, (x, q) => {
+              const list = array(x, q);
+              if (list.length !== 2) fail(q, "two numbers");
+              const from = number(list[0], `${q}[0]`);
+              const to = number(list[1], `${q}[1]`);
+              if (!(to > from)) fail(`${q}[1]`, "a number above ends[0]");
+              return [from, to] as const;
+            }),
           ),
         };
       }),
@@ -219,9 +237,21 @@ function catalogType(value: unknown, path: string): CatalogType {
     "connectors",
     "envelope",
     "behaviours",
+    "run",
   ]);
   return {
     id: versionedId(rec.id, `${path}.id`),
+    ...maybe(
+      "run",
+      optional(rec, "run", path, (v, p) => {
+        const run = record(v, p, ["back", "left", "right"]);
+        return {
+          back: string(run.back, `${p}.back`),
+          left: string(run.left, `${p}.left`),
+          right: string(run.right, `${p}.right`),
+        };
+      }),
+    ),
     ...maybe("label", optional(rec, "label", path, string)),
     ...maybe("categories", optional(rec, "categories", path, strings)),
     ...maybe(
@@ -448,6 +478,12 @@ export function parseCommand(value: unknown, path = "command"): Command {
         type: "Disconnect",
         from: connectorRef(rec.from, `${path}.from`),
         to: connectorRef(rec.to, `${path}.to`),
+      };
+    case "ClearTransform":
+      only("entity");
+      return {
+        type: "ClearTransform",
+        entity: string(rec.entity, `${path}.entity`),
       };
     case "MoveEntity":
       only("entity", "transform");

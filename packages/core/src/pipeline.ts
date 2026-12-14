@@ -149,6 +149,8 @@ function affectedEntities(model: Model, command: Command): Entity[] {
     }
     case "MoveEntity":
       return existing(...movedBy(model, command.entity, command.transform));
+    case "ClearTransform":
+      return existing(...withDescendants(model, command.entity));
     case "SetContainer":
       return existing(
         command.entity,

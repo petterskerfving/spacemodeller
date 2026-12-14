@@ -82,6 +82,7 @@ describe("lines in the authoring layer", () => {
         line: { entity: "rail", connector: "track" },
         along: 0.5,
         length: 2,
+        span: [0, 2],
       },
     ]);
     expect(lineMatesOf(editor.model, "loose")).toEqual([]);

@@ -12,18 +12,29 @@ import {
   followSlotType,
   follows,
   heldBy,
+  isFreeRun,
+  isRunPart,
   kindsMatingWith,
+  linesNear,
   move,
+  moveFree,
   moveMember,
   movesAlone,
   type NewId,
   openConnectors,
   placeArticle,
+  placeFree,
+  placeInRunNear,
   placement,
   placeTemplate,
   replaceArticle,
   replaceSlotType,
+  runMoveTarget,
+  runPartAlongAfter,
+  runRootOf,
   type Session,
+  slideRun,
+  slideRunPart,
   slotOf,
   slotTypeMembers,
   slotTypeOf,
@@ -56,13 +67,23 @@ export {
   deleteSlotType,
   heldBy,
   holdsMembers,
+  isFreeRun,
+  isRunPart,
+  linesNear,
   movesAlone,
   pushSlotType,
   type RemoveResult,
+  RUN_SNAP,
   redo,
   remove,
+  removeFreeRunPart,
+  removeRun,
+  removeRunPart,
+  runOf,
+  runRootOf,
   type Session,
   type Step,
+  turnFree,
   turnSlotType,
   undo,
 } from "@space-model/authoring";
@@ -551,10 +572,26 @@ export function placeOnFloorAt(
     position: [snap(point[0]), 0, snap(point[2])] as Vec3,
     yaw,
   };
+  if (session.editor.model.types.get(id)?.run) {
+    // With no wall to stand against it stands on the floor where it is put, joining a row
+    // it is put by; with one, against the nearest wall, where the pointer is along it.
+    if (linesNear(session.editor.model, id, transform.position).length === 0) {
+      return placeFree(session, id, transform.position, yaw);
+    }
+    return atTheWall(
+      placeInRunNear(session, id, transform.position, WALL_REACH),
+    );
+  }
   return session.editor.model.templates.has(id)
     ? placeTemplate(session, id, transform)
     : placeArticle(session, id, transform);
 }
+
+/**
+ * How far from a wall (metres) the pointer may be for a part that lines up along walls,
+ * such as a kitchen section, to be placed against it.
+ */
+export const WALL_REACH = 1.5;
 
 let emptyFloor: Session | undefined;
 
@@ -586,21 +623,101 @@ export function movesOnFloor(model: Model, entity: EntityId): boolean {
   const e = model.entities.get(entity);
   return (
     e !== undefined &&
-    (e.components.members !== undefined || movesAlone(model, entity))
+    (e.components.members !== undefined ||
+      movesAlone(model, entity) ||
+      isRunPart(model, entity))
   );
+}
+
+/**
+ * A refusal for running past the end of a line, told as the wall it is in this view: the
+ * authoring layer names no walls.
+ */
+function atTheWall(result: ActionResult): ActionResult {
+  if (result.ok || result.violations[0]?.code !== "past-line-end")
+    return result;
+  return {
+    ok: false,
+    violations: result.violations.map((v) =>
+      v.code === "past-line-end"
+        ? {
+            ...v,
+            message: "there is no room for it before the end of the wall",
+          }
+        : v,
+    ),
+  };
 }
 
 /**
  * Moves `entity` by `by` (metres, in the world), as one step. An article goes through
  * the template move, which keeps it in its group, takes it out, or puts it in another,
- * by where it lands; it keeps its facing. Anything else is nudged.
+ * by where it lands; it keeps its facing. A part that lines up along a wall, such as a
+ * kitchen section, slides along its wall by the part of `by` along it, or turns onto
+ * another wall once moved nearer to it: alone, to another place in its row or out of it
+ * (`in-place` where its place does not change), or with `wholeRun` its whole row (see "Runs along a line" in the spec). Anything else is nudged.
  */
 export function shift(
   session: Session,
   entity: EntityId,
   by: Vec3,
+  wholeRun = false,
 ): ActionResult {
   const model = session.editor.model;
+  if (isFreeRun(model, entity)) {
+    // On the floor: anywhere, joining a row it is moved by, or onto a wall within reach.
+    const at = placement(model, entity);
+    const type = model.entities.get(entity)?.components.instanceOf;
+    const middle: Vec3 | undefined = at && [
+      at.position[0] + by[0],
+      0,
+      at.position[2] + by[2],
+    ];
+    const wall =
+      middle && type
+        ? linesNear(model, type, middle).find((l) => l.distance <= WALL_REACH)
+        : undefined;
+    return atTheWall(
+      moveFree(
+        session,
+        entity,
+        [by[0], 0, by[2]],
+        wholeRun,
+        wall && { line: wall.line, along: wall.along },
+      ),
+    );
+  }
+  if (isRunPart(model, entity)) {
+    // Along its wall, or onto the wall it is moved nearer to, as round a corner.
+    const target = runMoveTarget(model, entity, by, WALL_REACH);
+    const root = runRootOf(model, entity);
+    const now = runPartAlongAfter(model, entity, [0, 0, 0]);
+    if (!target || !root || now === undefined) {
+      return {
+        ok: false,
+        violations: [
+          {
+            code: "not-in-a-run",
+            message: `${entity} does not stand against a wall`,
+            entity,
+          },
+        ],
+      };
+    }
+    // Whole drag steps: from where it is on its own wall, from the line's start on another.
+    const same =
+      target.line.entity === root.line.entity &&
+      target.line.connector === root.line.connector;
+    const from = same ? now : 0;
+    const to =
+      from +
+      Math.round((target.along - from) / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP;
+    return atTheWall(
+      wholeRun
+        ? slideRun(session, entity, to, target.line)
+        : slideRunPart(session, entity, to, target.line),
+    );
+  }
   if (!movesAlone(model, entity)) return nudge(session, entity, by);
   const at = placement(model, entity);
   if (!at) return nudge(session, entity, by);
@@ -685,6 +802,9 @@ export type DragAxis =
 export function dragAxis(model: Model, entity: EntityId): DragAxis | undefined {
   const e = model.entities.get(entity);
   if (e === undefined) return undefined;
+  if (isRunPart(model, entity)) {
+    return { along: "floor", step: DRAG_FLOOR_STEP };
+  }
   if (movesOnFloor(model, entity)) {
     return e.components.transform === undefined
       ? undefined

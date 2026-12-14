@@ -12,6 +12,11 @@ import {
   assetsFolder as diningFolder,
 } from "@space-model/dining";
 import {
+  assetManifest as kitchenAssets,
+  kitchenCatalog,
+  assetsFolder as kitchenFolder,
+} from "@space-model/kitchen";
+import {
   assetManifest as livingAssets,
   livingCatalog,
   assetsFolder as livingFolder,
@@ -46,6 +51,7 @@ export const registered: readonly Registered[] = [
   })),
   { catalog: diningCatalog, assets: diningAssets, folder: diningFolder },
   { catalog: livingCatalog, assets: livingAssets, folder: livingFolder },
+  { catalog: kitchenCatalog, assets: kitchenAssets, folder: kitchenFolder },
 ];
 
 const hash = (bytes: Uint8Array | string) =>

@@ -77,7 +77,10 @@ import {
   holdsMembers,
   howToMove,
   isArticle,
+  isFreeRun,
+  isRunPart,
   isTemplateGroup,
+  linesNear,
   movesOnFloor,
   moveTarget,
   onEmptyFloor,
@@ -86,11 +89,17 @@ import {
   partsIn,
   placeOnFloorAt,
   pushSlotType,
+  RUN_SNAP,
   redo,
   remove,
+  removeFreeRunPart,
+  removeRun,
+  removeRunPart,
   replaceWith,
   rotate,
   rowPitch,
+  runOf,
+  runRootOf,
   type Session,
   shift,
   slotInfo,
@@ -100,8 +109,10 @@ import {
   subtree,
   TURN_STEP,
   TURN_STEP_LARGE,
+  turnFree,
   turnSlotType,
   undo,
+  WALL_REACH,
 } from "./session.js";
 import { type FrameRequest, Viewport } from "./Viewport.js";
 
@@ -176,6 +187,24 @@ function movedStatus(
 ): Status {
   const model = result.session.editor.model;
   const label = model.entities.get(entity)?.components.label ?? entity;
+  if (isRunPart(model, entity)) {
+    // Along its wall, or round a corner onto another: say where it ended up, in a row
+    // or on its own. It turned if its row let go of a line like the one it stands on now.
+    const row = runOf(model, entity).length;
+    const line = runRootOf(model, entity)?.line;
+    const turned =
+      line !== undefined &&
+      result.step.commands.some(
+        (c) =>
+          c.type === "Disconnect" &&
+          c.to.connector === line.connector &&
+          c.to.entity !== line.entity,
+      );
+    return {
+      tone: "ok",
+      text: `${result.step.label} ${line === undefined ? "on the floor" : turned ? "onto another wall" : "along the wall"}${row > 1 ? `; it is in a row of ${row}` : "; it stands on its own"}.`,
+    };
+  }
   const followed = subtree(model, entity).size - 1;
   const commands = result.step.commands.length;
   return {
@@ -199,6 +228,8 @@ interface Drag {
   readonly result: ActionResult | undefined;
   /** Given when the drag moves a whole slot type, each article along its own facing. */
   readonly slot?: SlotDrag;
+  /** True when the drag moves the whole row of a part that lines up along a wall. */
+  readonly whole?: boolean;
 }
 
 /**
@@ -429,6 +460,10 @@ function Builder({
   // slot type level counts only while that article is still the chosen one.
   const [slotLevelFor, setSlotLevelFor] = useState<string | undefined>();
   const slotLevel = chosen !== undefined && slotLevelFor === chosen;
+  // The part whose whole row is selected (a second click on a part that lines up along a
+  // wall, such as a kitchen section), if any: see "Runs along a line" in the spec.
+  const [runLevelFor, setRunLevelFor] = useState<string | undefined>();
+  const runLevel = chosen !== undefined && runLevelFor === chosen;
   const camera = useRef<Camera | undefined>(undefined);
 
   const model = session.editor.model;
@@ -484,6 +519,7 @@ function Builder({
     !selected &&
     model.entities.has(chosen) &&
     isArticle(model, chosen) &&
+    !isRunPart(model, chosen) &&
     heldBy(model, chosen) === undefined
       ? chosen
       : undefined;
@@ -576,13 +612,56 @@ function Builder({
     );
   }, [remote, outbox]);
 
+  // While dragging, the moving parts drawn faded where they are.
+  const faded = useMemo(
+    () =>
+      drag && !isZero(drag.offset)
+        ? drag.slot
+          ? new Set(drag.slot.facings.keys())
+          : drag.whole
+            ? new Set(runOf(drag.base.editor.model, drag.entity))
+            : subtree(drag.base.editor.model, drag.entity)
+        : new Set<string>(),
+    [drag],
+  );
+  // Placing a template: what the core makes of putting it where the pointer is.
+  const placement: ActionResult | undefined = useMemo(
+    () =>
+      placing && floorAt
+        ? placeOnFloorAt(session, placing, floorAt, placingYaw)
+        : undefined,
+    [session, placing, floorAt, placingYaw],
+  );
+  // While a section in a row is dragged, the model as the core would leave it, so the
+  // row closes up behind it, or makes room for it, live; the dragged parts are drawn only
+  // as ghosts where they would go, not where they were.
+  const runDrag =
+    drag?.result?.ok === true &&
+    !isZero(drag.offset) &&
+    isRunPart(drag.base.editor.model, drag.entity)
+      ? drag.result.session.editor.model
+      : undefined;
+  // Placing a section that lines up in rows: the model as the core would leave it, so a
+  // row opens for it live, the section itself drawn only as a ghost where it lands.
+  const runPlacement =
+    placement?.ok === true &&
+    placing !== undefined &&
+    model.types.get(placing)?.run !== undefined
+      ? placement
+      : undefined;
   // While a wall is dragged, the model as it would be, so rooms and what is mated to the
   // wall move live.
   const shownModel =
     wallDrag?.result?.ok === true
       ? wallDrag.result.session.editor.model
-      : model;
-  const drawn = useMemo(() => parts(shownModel), [shownModel]);
+      : (runDrag ?? runPlacement?.session.editor.model ?? model);
+  const drawn = useMemo(() => {
+    const all = parts(shownModel);
+    const ghosted = runDrag
+      ? faded
+      : new Set<string>(runPlacement?.step.created ?? []);
+    return all.filter((p) => !ghosted.has(p.id));
+  }, [shownModel, runDrag, runPlacement, faded]);
   const roomsDrawn = useMemo(() => rooms(shownModel), [shownModel]);
   // The chosen part or assembly with everything that moves with it, drawn outlined.
   const outlined = useMemo(
@@ -590,9 +669,11 @@ function Builder({
       chosen && model.entities.has(chosen)
         ? slotLevel
           ? new Set(slotInfo(model, chosen)?.members ?? [chosen])
-          : subtree(model, chosen)
+          : runLevel
+            ? new Set(runOf(model, chosen))
+            : subtree(model, chosen)
         : new Set<string>(),
-    [model, chosen, slotLevel],
+    [model, chosen, slotLevel, runLevel],
   );
   // F and the fit button frame the selection while there is one in the scene.
   const fitsSelection = outlined.size > 0 && !selected && !placing;
@@ -642,30 +723,12 @@ function Builder({
   }, [session, outbox]);
   const history = session.editor.history;
   const gaps = useMemo(() => gapsIn(model), [model]);
-  // Placing a template: what the core makes of putting it where the pointer is.
-  const placement: ActionResult | undefined = useMemo(
-    () =>
-      placing && floorAt
-        ? placeOnFloorAt(session, placing, floorAt, placingYaw)
-        : undefined,
-    [session, placing, floorAt, placingYaw],
-  );
 
   // Hovering a spot asks the core what attaching there would do. Nothing is committed.
   const preview: AttachResult | undefined = useMemo(
     () =>
       selected && hovered ? attach(session, selected, hovered.ref) : undefined,
     [session, selected, hovered],
-  );
-  // While dragging, the moving parts drawn faded where they are.
-  const faded = useMemo(
-    () =>
-      drag && !isZero(drag.offset)
-        ? drag.slot
-          ? new Set(drag.slot.facings.keys())
-          : subtree(drag.base.editor.model, drag.entity)
-        : new Set<string>(),
-    [drag],
   );
   const ghosts = useMemo(() => {
     if (drag) {
@@ -678,6 +741,13 @@ function Builder({
             drawn.filter((p) => p.id === id),
             scaled(facing, slot.along),
           ),
+        );
+      }
+      if (drag.result?.ok && isRunPart(drag.base.editor.model, drag.entity)) {
+        // Where the core puts it: snapped to a row if it joins one, in the gap the row
+        // opens for it if it goes in between two parts.
+        return parts(drag.result.session.editor.model).filter((p) =>
+          faded.has(p.id),
         );
       }
       return shifted(
@@ -790,9 +860,13 @@ function Builder({
           setHighlight(undefined);
           setStatus({
             tone: "ok",
-            text: isSet
-              ? `${result.step.label}, with ${result.step.created.length - 1} parts (${result.step.commands.length} commands). ${howToMove(result.session.editor.model, result.step.created)}${redone ? REDONE : ""}`
-              : `${result.step.label}. Drag it to move it; dropped near a set with a place for it, it joins that set.${redone ? REDONE : ""}`,
+            text: isFreeRun(result.session.editor.model, result.step.entity)
+              ? `${result.step.label}, on the floor${runOf(result.session.editor.model, result.step.entity).length > 1 ? `, in a row of ${runOf(result.session.editor.model, result.step.entity).length}` : ""}. Drag it to move it; click it twice to select its whole row, which turns with Option/Alt + ←/→.${redone ? REDONE : ""}`
+              : isRunPart(result.session.editor.model, result.step.entity)
+                ? `${result.step.label}, against the wall${runOf(result.session.editor.model, result.step.entity).length > 1 ? `, in a row of ${runOf(result.session.editor.model, result.step.entity).length}` : ""}. Drag it along the wall to move it; click it twice to select its whole row.${redone ? REDONE : ""}`
+                : isSet
+                  ? `${result.step.label}, with ${result.step.created.length - 1} parts (${result.step.commands.length} commands). ${howToMove(result.session.editor.model, result.step.created)}${redone ? REDONE : ""}`
+                  : `${result.step.label}. Drag it to move it; dropped near a set with a place for it, it joins that set.${redone ? REDONE : ""}`,
           });
         },
       );
@@ -878,10 +952,26 @@ function Builder({
     (entity: string | undefined) => {
       setChosen(entity);
       setSlotLevelFor(undefined);
+      setRunLevelFor(undefined);
       hold.current = undefined;
       if (entity === undefined) return;
       const e = model.entities.get(entity);
       const type = e?.components.instanceOf;
+      if (isRunPart(model, entity)) {
+        const row = runOf(model, entity);
+        const name = e?.components.label ?? entity;
+        const how =
+          row.length === 1
+            ? isFreeRun(model, entity)
+              ? "Drag it anywhere on the floor, or turn it with Option/Alt + ←/→; dropped near the end of a row, it joins that row."
+              : "Drag it along its wall, or use the arrow keys; dropped near the end of a row, it joins that row."
+            : `Drag it along its row of ${row.length} to change its place in it, or further away to take it out; the row closes up behind it. Click again to select the whole row.`;
+        setStatus({
+          tone: "info",
+          text: `Selected ${name}. ${how} Delete removes it; Esc lets go.`,
+        });
+        return;
+      }
       if (e?.components.members !== undefined) {
         setStatus({
           tone: "info",
@@ -943,6 +1033,29 @@ function Builder({
     (entity: string | undefined, clicks = 1) => {
       if (clicks > 1) return;
       beforeClicks.current = chosen;
+      // A part that lines up along a wall: a second click selects its whole row, a third
+      // the part clicked again.
+      if (
+        entity !== undefined &&
+        chosen !== undefined &&
+        model.entities.has(chosen) &&
+        isRunPart(model, chosen)
+      ) {
+        const row = runOf(model, chosen);
+        if (entity === chosen && !runLevel && row.length > 1) {
+          setRunLevelFor(chosen);
+          hold.current = undefined;
+          setStatus({
+            tone: "info",
+            text: `Selected the row of ${row.length} with ${nameOf(chosen)}. Drag it along its wall, or use the arrow keys, ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; dropped near the end of another row, the two join. Delete removes the whole row; click again to select just this part; Esc lets go.`,
+          });
+          return;
+        }
+        if (runLevel && row.includes(entity)) {
+          choose(entity);
+          return;
+        }
+      }
       const info =
         entity !== undefined && chosen !== undefined
           ? slotInfo(model, chosen)
@@ -971,7 +1084,7 @@ function Builder({
       }
       choose(entity);
     },
-    [chosen, choose, model, slotLevel, nameOf],
+    [chosen, choose, model, slotLevel, runLevel, nameOf],
   );
 
   // The status line told for the picked plane, so it can be told again when the model
@@ -1329,10 +1442,11 @@ function Builder({
       }
       const axis = dragAxis(model, target);
       const entity = target;
+      const whole = runLevel;
       if (remote) {
         // Shared: each press is an action of its own, sent from the newest state.
         void act(
-          (s) => shift(s, entity, by),
+          (s) => shift(s, entity, by, whole),
           undefined,
           "Won't move",
           (result, redone) => {
@@ -1356,7 +1470,7 @@ function Builder({
         before[1] + by[1],
         before[2] + by[2],
       ];
-      const result = shift(base, entity, total);
+      const result = shift(base, entity, total, whole);
       if (!result.ok) {
         setStatus(refusal("Won't move", result.violations));
         return;
@@ -1366,7 +1480,7 @@ function Builder({
       setHighlight(undefined);
       setStatus(movedStatus(entity, axis, total, result));
     },
-    [chosen, commit, remote, act, nameOf],
+    [chosen, commit, remote, act, nameOf, runLevel],
   );
 
   // Option/Alt + ←/→ turns the chosen set or article (see "Turning furniture"), one step
@@ -1376,6 +1490,30 @@ function Builder({
       if (!chosen) return;
       hold.current = undefined;
       const entity = chosen;
+      if (isFreeRun(model, entity)) {
+        // On the floor a row turns as a whole, about its middle.
+        const whole = runLevel;
+        void act(
+          (s) => turnFree(s, entity, by, whole),
+          undefined,
+          "Won't turn",
+          (result, redone) => {
+            setHighlight(undefined);
+            setStatus({
+              tone: "ok",
+              text: `${result.step.label} ${Math.round((Math.abs(by) * 180) / Math.PI)}° ${by > 0 ? "anticlockwise" : "clockwise"}.${redone ? REDONE : ""}`,
+            });
+          },
+        );
+        return;
+      }
+      if (isRunPart(model, entity)) {
+        setStatus({
+          tone: "info",
+          text: `${nameOf(entity)} stands with its back to its wall, so it does not turn.`,
+        });
+        return;
+      }
       void act(
         (s) => rotate(s, entity, by),
         undefined,
@@ -1389,7 +1527,7 @@ function Builder({
         },
       );
     },
-    [chosen, act],
+    [chosen, act, model, nameOf, runLevel],
   );
 
   // Dragging the chosen part or assembly: each new snapped offset is tried through the
@@ -1419,17 +1557,23 @@ function Builder({
       base: latest.current,
       offset: [0, 0, 0],
       result: undefined,
+      whole: runLevel,
     });
-  }, [chosenTarget, chosenAxis, setDrag]);
+  }, [chosenTarget, chosenAxis, setDrag, runLevel]);
   const dragMove = useCallback(
     (raw: Vec3) => {
       const d = dragRef.current;
       if (!d) return;
       const offset = snapDrag(d.axis, raw);
       if (offset.every((v, i) => v === d.offset[i])) return;
-      const result = isZero(offset)
+      const tried = isZero(offset)
         ? undefined
-        : shift(d.base, d.entity, offset);
+        : shift(d.base, d.entity, offset, d.whole);
+      // Still in its own place in its row: nothing to show or do.
+      const result =
+        tried && !tried.ok && tried.violations[0]?.code === "in-place"
+          ? undefined
+          : tried;
       setDrag({ ...d, offset, result });
     },
     [setDrag],
@@ -1449,7 +1593,7 @@ function Builder({
     // Locally the session changed under the drag only by its own previews, so the base
     // is still the latest one committed. Shared, the move is sent from the newest state.
     void act(
-      (s) => shift(s, d.entity, d.offset),
+      (s) => shift(s, d.entity, d.offset, d.whole),
       remote ? undefined : d.result,
       "Not moved",
       (result, redone) => {
@@ -1646,6 +1790,29 @@ function Builder({
       return;
     }
     const entity = chosen;
+    if (isRunPart(model, entity)) {
+      const whole = runLevel;
+      void act(
+        (s) =>
+          whole
+            ? removeRun(s, entity)
+            : isFreeRun(s.editor.model, entity)
+              ? removeFreeRunPart(s, entity)
+              : removeRunPart(s, entity),
+        undefined,
+        "Rejected by the core",
+        (result, redone) => {
+          hold.current = undefined;
+          setChosen(undefined);
+          setHighlight(undefined);
+          setStatus({
+            tone: "ok",
+            text: `${result.step.label}. The parts beside it stay where they are.${redone ? REDONE : ""}`,
+          });
+        },
+      );
+      return;
+    }
     void act(
       (s) => remove(s, entity),
       undefined,
@@ -1662,7 +1829,7 @@ function Builder({
         });
       },
     );
-  }, [chosen, model, act]);
+  }, [chosen, model, act, runLevel]);
 
   // The pointer cursor follows the app's idea of the hovered spot, so it resets on undo.
   useEffect(() => {
@@ -1901,7 +2068,12 @@ function Builder({
             setStatus({
               tone: "info",
               text: picking
-                ? `${item.label}: point at the floor to see where it goes, click to place it; Option/Alt + ←/→ turns it (with Shift, 15°). Esc puts it down.`
+                ? model.types.get(item.id)?.run &&
+                  linesNear(model, item.id, [0, 0, 0]).length === 0
+                  ? `${item.label}: no room is drawn, so it stands on the floor where you click and snaps to the end of a row within ${RUN_SNAP * 100} cm, turning to match; Option/Alt + ←/→ turns it (with Shift, 15°). Esc puts it down.`
+                  : model.types.get(item.id)?.run
+                    ? `${item.label}: point at the floor near a wall; it stands with its back to the nearest wall within ${WALL_REACH} m, and snaps to the end of a row within ${RUN_SNAP * 100} cm. Click to place it; Esc puts it down.`
+                    : `${item.label}: point at the floor to see where it goes, click to place it; Option/Alt + ←/→ turns it (with Shift, 15°). Esc puts it down.`
                 : "Put down.",
             });
           }}

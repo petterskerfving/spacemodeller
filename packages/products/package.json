@@ -17,6 +17,7 @@
     "@space-model/architecture": "workspace:*",
     "@space-model/core": "workspace:*",
     "@space-model/dining": "workspace:*",
+    "@space-model/kitchen": "workspace:*",
     "@space-model/living": "workspace:*",
     "@space-model/storage": "workspace:*"
   }

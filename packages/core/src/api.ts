@@ -107,6 +107,20 @@ export interface CatalogType {
   readonly envelope?: { readonly size: Vec3; readonly min?: Vec3 };
   /** Behaviours that apply to every instance of this type. */
   readonly behaviours?: readonly BehaviourSpec[];
+  /**
+   * Makes the part line up with others in a run along a line, such as kitchen sections
+   * along a wall (see "Runs along a line" in the spec): its connector mated with the line
+   * (`back`) and the point connectors on its sides where neighbours mate (`left` and
+   * `right`, as seen facing its front).
+   */
+  readonly run?: RunConnectors;
+}
+
+/** The connectors of a part that lines up in a run along a line, by name. */
+export interface RunConnectors {
+  readonly back: string;
+  readonly left: string;
+  readonly right: string;
 }
 
 /** A behaviour attached as data: its registry key and its parameters. */
@@ -150,9 +164,11 @@ export interface ConnectorDef {
   readonly frame: Transform;
   /**
    * A required connector counts as a gap, in the incomplete status, until it has a mate.
-   * Not allowed on a lattice.
+   * `"when-available"` counts it only while the model has a connector it could mate
+   * with, such as a room's wall–floor junction for a kitchen section's back: optional
+   * where there is none. Not allowed on a lattice.
    */
-  readonly required?: boolean;
+  readonly required?: boolean | "when-available";
   /**
    * Makes this a lattice of connectors addressed by integer `at: [column, row]`
    * (0 <= column < columns, 0 <= row < rows). The connector at [column, row] sits at
@@ -173,13 +189,16 @@ export interface ConnectorDef {
 
 /**
  * A line from a connector's frame position along `direction` (in the part's local axes,
- * any length but not zero; it may climb). Without `length` it runs without end both ways;
- * with one it spans 0..length metres. A point connector mated with it sits `along` metres
- * from the start and takes the frame's yaw, so what is mated stays upright.
+ * any length but not zero; it may climb). Without `length` or `ends` it runs without end
+ * both ways; with `length` it spans 0..length metres; with `ends` it spans `ends[0]` to
+ * `ends[1]` metres along it, either side of its start, as a wall's junction does between
+ * its corners. A point connector mated with it sits `along` metres from the start and
+ * takes the frame's yaw, so what is mated stays upright.
  */
 export interface ConnectorLine {
   readonly direction: Vec3;
   readonly length?: number;
+  readonly ends?: readonly [number, number];
 }
 
 export type Command =
@@ -243,6 +262,11 @@ export type Command =
    * world. Everything placed from it follows.
    */
   | { type: "MoveEntity"; entity: EntityId; transform: Transform }
+  /**
+   * Takes away an entity's own transform: it is then placed by its mates, or, with none,
+   * is unplaced. Such as a loose part that comes to hang on another by a mate.
+   */
+  | { type: "ClearTransform"; entity: EntityId }
   /** Sets the article of a slot type of a group placed from a template. */
   | {
       type: "SetSlotTypeArticle";

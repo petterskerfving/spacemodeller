@@ -26,7 +26,7 @@ import {
   SPACE,
   spaceOf,
 } from "./components.js";
-import { intersect, parallel } from "./geometry.js";
+import { edgeGeometry, intersect, type Line, parallel } from "./geometry.js";
 
 /** The kind of the line where a wall meets a floor; storage mates with it by name. */
 export const WALL_FLOOR_JUNCTION = "wall-floor-junction";
@@ -239,6 +239,34 @@ const spaceRule: Behaviour<null> = {
   },
 };
 
+/**
+ * Where a junction ends at the corners of its space, in metres along `line` from its
+ * point: undefined until corners end it both ways (decided with the owner 14 Dec 2026, so
+ * that rows along a wall stop at its ends). The line's start stays where it is, so what is
+ * mated with it does not move when a corner is added.
+ */
+function junctionEnds(
+  model: Model,
+  id: EntityId,
+  line: Line,
+): readonly [number, number] | undefined {
+  const space = model.entities.get(id)?.components.parent;
+  if (space === undefined) return undefined;
+  const geo = edgeGeometry(model, space, id);
+  if (!geo || geo.ends.length < 2) return undefined;
+  const along = geo.ends.map((t) => {
+    let s = 0;
+    for (let i = 0; i < 3; i++) {
+      const corner =
+        (geo.line.point[i] as number) + (geo.line.direction[i] as number) * t;
+      s += (corner - (line.point[i] as number)) * (line.direction[i] as number);
+    }
+    return s;
+  });
+  const [a, b] = along as [number, number];
+  return a < b ? [a, b] : [b, a];
+}
+
 /** The junction a wall–floor edge offers: a line running left to right as you face the wall. */
 function junctionOf(model: Model, id: EntityId): DerivedConnector | undefined {
   const edge = edgeOf(model, id);
@@ -251,11 +279,12 @@ function junctionOf(model: Model, id: EntityId): DerivedConnector | undefined {
   if (!line) return undefined;
   const [nx, , nz] = wall.normal;
   const facing = Math.hypot(nx, nz) < 1e-9 ? 0 : Math.atan2(nx, nz);
+  const ends = junctionEnds(model, id, line);
   return {
     name: JUNCTION,
     kind: WALL_FLOOR_JUNCTION,
     frame: { position: line.point, yaw: facing },
-    line: { direction: line.direction },
+    line: { direction: line.direction, ...(ends ? { ends } : {}) },
   };
 }
 

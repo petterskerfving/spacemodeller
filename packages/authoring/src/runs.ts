@@ -1,0 +1,2119 @@
+// Runs along a line (see "Runs along a line" in the spec): parts whose type has `run`
+// connectors, such as kitchen sections, stand side by side along a line such as a room's
+// wall–floor junction. One part of a run, its root, is mated with the line; each other
+// part hangs on its neighbour by its side, so sliding the root moves the whole run along
+// the line. A part placed or dropped near the free end of a run snaps to it and joins it.
+// Names no domain: what a run is follows from the catalog's `run` connectors.
+
+import {
+  type Command,
+  type ConnectorRef,
+  connectorDefinition,
+  type Editor,
+  type EntityId,
+  lineSpan,
+  type Model,
+  type RunConnectors,
+  type TypeRef,
+  type Vec3,
+  type Violation,
+} from "@space-model/core";
+import type { Commands } from "./assembly.js";
+import { connectorPosition, placement } from "./connectors.js";
+import { lineMatesOf, nearestAlong } from "./lines.js";
+import type { ActionResult, Session } from "./session.js";
+import { act } from "./session.js";
+
+/**
+ * Metres within which a part dropped near the free end of a run snaps to it. A part
+ * dropped overlapping the end, by up to half its width, snaps to it as well.
+ */
+export const RUN_SNAP = 0.3;
+
+/** Where `line` starts and ends along it, or undefined for a line without end. */
+function spanOf(model: Model, line: ConnectorRef) {
+  const def = connectorDefinition(model, line);
+  return def?.line ? lineSpan(def.line) : undefined;
+}
+
+/**
+ * Why the run of `entity` cannot stand where it is: a part of it past an end of the line
+ * it stands on (`past-line-end`, decided with the owner 14 Dec 2026), or undefined.
+ * Measured at the parts' side connectors, unclamped, within a millimetre.
+ */
+function pastLineEnd(model: Model, entity: EntityId) {
+  const root = runRootOf(model, entity);
+  const span = root ? spanOf(model, root.line) : undefined;
+  const start = root ? pointAlong(model, root.line, 0) : undefined;
+  const one = root ? pointAlong(model, root.line, 1) : undefined;
+  if (!root || !span || !start || !one) return undefined;
+  for (const id of runOf(model, entity)) {
+    const run = runConnectorsOf(model, id);
+    if (!run) continue;
+    for (const connector of [run.left, run.right]) {
+      const p = connectorPosition(model, { entity: id, connector });
+      if (!p) continue;
+      let along = 0;
+      for (let i = 0; i < 3; i++) {
+        along +=
+          ((p[i] as number) - (start[i] as number)) *
+          ((one[i] as number) - (start[i] as number));
+      }
+      if (along < span[0] - 1e-3 || along > span[1] + 1e-3) {
+        return refuse(
+          "past-line-end",
+          `${nameOf(model, entity)} would take its run past the end of the line it stands on`,
+          entity,
+        );
+      }
+    }
+  }
+  return undefined;
+}
+
+function refuse(code: string, message: string, entity?: EntityId) {
+  const violation: Violation =
+    entity === undefined ? { code, message } : { code, message, entity };
+  return { ok: false as const, violations: [violation] };
+}
+
+function rotateY(v: Vec3, yaw: number): Vec3 {
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  return [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c];
+}
+
+function sameRef(a: ConnectorRef, b: ConnectorRef): boolean {
+  return a.entity === b.entity && a.connector === b.connector;
+}
+
+function nameOf(model: Model, entity: EntityId): string {
+  return model.entities.get(entity)?.components.label ?? entity;
+}
+
+/** The run connectors of `entity`'s type, or undefined if it does not line up in runs. */
+export function runConnectorsOf(
+  model: Model,
+  entity: EntityId,
+): RunConnectors | undefined {
+  const type = model.entities.get(entity)?.components.instanceOf;
+  return type ? model.types.get(type)?.run : undefined;
+}
+
+/** True for a part that lines up in runs along a line, such as a kitchen section. */
+export function isRunPart(model: Model, entity: EntityId): boolean {
+  return runConnectorsOf(model, entity) !== undefined;
+}
+
+export type Side = "left" | "right";
+
+/** The part mated with `entity`'s left or right run connector, if any. */
+export function neighbourOf(
+  model: Model,
+  entity: EntityId,
+  side: Side,
+): EntityId | undefined {
+  const run = runConnectorsOf(model, entity);
+  if (!run) return undefined;
+  const mate = model.entities
+    .get(entity)
+    ?.components.mates?.find((m) => m.connector === run[side]);
+  if (!mate || !isRunPart(model, mate.other.entity)) return undefined;
+  return mate.other.entity;
+}
+
+/** The parts of `entity`'s run, from left to right as seen facing their fronts. */
+export function runOf(model: Model, entity: EntityId): EntityId[] {
+  if (!isRunPart(model, entity)) return [];
+  const seen = new Set<EntityId>([entity]);
+  const left: EntityId[] = [];
+  for (let at = neighbourOf(model, entity, "left"); at; ) {
+    if (seen.has(at)) break;
+    seen.add(at);
+    left.unshift(at);
+    at = neighbourOf(model, at, "left");
+  }
+  const right: EntityId[] = [];
+  for (let at = neighbourOf(model, entity, "right"); at; ) {
+    if (seen.has(at)) break;
+    seen.add(at);
+    right.push(at);
+    at = neighbourOf(model, at, "right");
+  }
+  return [...left, entity, ...right];
+}
+
+/** A run's root: the part mated with the line, and the line. */
+export interface RunRoot {
+  readonly root: EntityId;
+  readonly line: ConnectorRef;
+}
+
+/** The root of `entity`'s run, or undefined if no part of it is mated with a line. */
+export function runRootOf(model: Model, entity: EntityId): RunRoot | undefined {
+  for (const part of runOf(model, entity)) {
+    const run = runConnectorsOf(model, part);
+    const mate = lineMatesOf(model, part).find(
+      (m) => m.part.connector === run?.back,
+    );
+    if (mate) return { root: part, line: mate.line };
+  }
+  return undefined;
+}
+
+/** Where a point in the world is along `line`, or undefined while the line is not placed. */
+function alongOf(
+  model: Model,
+  line: ConnectorRef,
+  point: Vec3 | undefined,
+): number | undefined {
+  if (!point) return undefined;
+  return nearestAlong(model, { part: line, line, along: 0 }, point);
+}
+
+/** Where a part's connector is along `line`. */
+function connectorAlong(
+  model: Model,
+  line: ConnectorRef,
+  ref: ConnectorRef,
+): number | undefined {
+  return alongOf(model, line, connectorPosition(model, ref));
+}
+
+/** Where `entity`'s back connector is along the line its run stands on. */
+export function runPartAlong(
+  model: Model,
+  entity: EntityId,
+): number | undefined {
+  const root = runRootOf(model, entity);
+  const run = runConnectorsOf(model, entity);
+  if (!root || !run) return undefined;
+  return connectorAlong(model, root.line, { entity, connector: run.back });
+}
+
+/**
+ * How far along the line a part of `type` would have its left and right connectors,
+ * relative to its back connector, standing on `line` (its back on the line, upright).
+ */
+function sideOffsets(
+  model: Model,
+  type: TypeRef,
+  line: ConnectorRef,
+): { left: number; right: number } | undefined {
+  const t = model.types.get(type);
+  const run = t?.run;
+  const lineDef = connectorDefinition(model, line);
+  const lineAt = placement(model, line.entity);
+  if (!t || !run || !lineDef?.line || !lineAt) return undefined;
+  const find = (name: string) => t.connectors?.find((c) => c.name === name);
+  const back = find(run.back);
+  const left = find(run.left);
+  const right = find(run.right);
+  if (!back || !left || !right) return undefined;
+  // The part takes the line frame's yaw at its back connector (see "Linear connectors").
+  const yaw = lineAt.yaw + (lineDef.frame.yaw ?? 0) - (back.frame.yaw ?? 0);
+  const d = rotateY(lineDef.line.direction, lineAt.yaw);
+  const size = Math.hypot(d[0], d[1], d[2]);
+  const offset = (c: typeof back) => {
+    const p = rotateY(
+      [
+        c.frame.position[0] - back.frame.position[0],
+        c.frame.position[1] - back.frame.position[1],
+        c.frame.position[2] - back.frame.position[2],
+      ],
+      yaw,
+    );
+    return (p[0] * d[0] + p[1] * d[1] + p[2] * d[2]) / size;
+  };
+  return { left: offset(left), right: offset(right) };
+}
+
+/** A free end of a run on a line: the end part, its free side and where it is along. */
+interface FreeEnd {
+  readonly ref: ConnectorRef;
+  readonly side: Side;
+  readonly along: number;
+  readonly root: EntityId;
+}
+
+/** The free ends of the runs on `line`, leaving out the parts in `except`. */
+function freeEnds(
+  model: Model,
+  line: ConnectorRef,
+  except: ReadonlySet<EntityId>,
+): FreeEnd[] {
+  const out: FreeEnd[] = [];
+  const done = new Set<EntityId>();
+  for (const [id] of model.entities) {
+    if (done.has(id) || except.has(id) || !isRunPart(model, id)) continue;
+    const parts = runOf(model, id);
+    for (const p of parts) done.add(p);
+    if (parts.some((p) => except.has(p))) continue;
+    const root = runRootOf(model, id);
+    if (!root || !sameRef(root.line, line)) continue;
+    const ends: [EntityId | undefined, Side][] = [
+      [parts[0], "left"],
+      [parts[parts.length - 1], "right"],
+    ];
+    for (const [end, side] of ends) {
+      const run = end === undefined ? undefined : runConnectorsOf(model, end);
+      if (end === undefined || !run) continue;
+      const ref = { entity: end, connector: run[side] };
+      const along = connectorAlong(model, line, ref);
+      if (along !== undefined) out.push({ ref, side, along, root: root.root });
+    }
+  }
+  return out;
+}
+
+/** A run being put somewhere on a line: its root, its outer connectors and their kinds. */
+interface Moving {
+  readonly parts: ReadonlySet<EntityId>;
+  readonly root: EntityId;
+  readonly back: ConnectorRef;
+  /** The left end's left connector and the right end's right connector. */
+  readonly left: ConnectorRef;
+  readonly right: ConnectorRef;
+  /** How far along each is from the root's back connector. */
+  readonly offsetLeft: number;
+  readonly offsetRight: number;
+  /** Whether the root is mated with the line now. */
+  readonly onLine: boolean;
+  /** How far the parts reach out from the line, nearest and furthest (metres). */
+  readonly depth: readonly [number, number];
+}
+
+/**
+ * How far parts of these types reach out from the line they stand on by their back:
+ * their envelopes' extent in depth, measured from the back connector.
+ */
+function depthOf(model: Model, types: readonly (TypeRef | undefined)[]) {
+  let near = Number.POSITIVE_INFINITY;
+  let far = Number.NEGATIVE_INFINITY;
+  for (const ref of types) {
+    const t = ref === undefined ? undefined : model.types.get(ref);
+    const back = t?.connectors?.find((c) => c.name === t.run?.back);
+    if (!t?.envelope || !back) continue;
+    const min = t.envelope.min?.[2] ?? 0;
+    near = Math.min(near, min - back.frame.position[2]);
+    far = Math.max(far, min + t.envelope.size[2] - back.frame.position[2]);
+  }
+  return Number.isFinite(near) ? ([near, far] as const) : ([0, 0] as const);
+}
+
+/** Within this much, boxes that only touch do not count as in each other's way. */
+const TOUCH = 1e-6;
+
+/**
+ * Where along `line` the run `moving` can stand nearest `along` without running into the
+ * front of something facing along the line, such as the last section of a row on the
+ * wall round the corner: it stops against that front. Things facing another way are left
+ * for no-overlap to judge.
+ */
+function clearOfFronts(
+  model: Model,
+  line: ConnectorRef,
+  moving: Moving,
+  along: number,
+): number {
+  const def = connectorDefinition(model, line);
+  const lineAt = placement(model, line.entity);
+  const start = pointAlong(model, line, 0);
+  if (!def?.line || !lineAt || !start) return along;
+  const d = rotateY(def.line.direction, lineAt.yaw);
+  const flat = Math.hypot(d[0], d[2]);
+  if (!(flat > 0)) return along;
+  const ux = d[0] / flat;
+  const uz = d[2] / flat;
+  const facing = lineAt.yaw + (def.frame.yaw ?? 0);
+  const nx = Math.sin(facing);
+  const nz = Math.cos(facing);
+  type Block = { from: number; to: number; towards: 1 | -1 };
+  const blocks: Block[] = [];
+  for (const [id, entity] of model.entities) {
+    if (moving.parts.has(id)) continue;
+    const ref = entity.components.instanceOf;
+    const envelope = ref ? model.types.get(ref)?.envelope : undefined;
+    const at = envelope ? placement(model, id) : undefined;
+    if (!envelope || !at) continue;
+    const c = Math.sin(at.yaw) * ux + Math.cos(at.yaw) * uz;
+    if (Math.abs(c) < 0.7) continue;
+    const [x0, , z0] = envelope.min ?? [0, 0, 0];
+    const [sx, , sz] = envelope.size;
+    let u0 = Number.POSITIVE_INFINITY;
+    let u1 = Number.NEGATIVE_INFINITY;
+    let v0 = Number.POSITIVE_INFINITY;
+    let v1 = Number.NEGATIVE_INFINITY;
+    for (const [x, z] of [
+      [x0, z0],
+      [x0 + sx, z0],
+      [x0, z0 + sz],
+      [x0 + sx, z0 + sz],
+    ] as const) {
+      const p = rotateY([x, 0, z], at.yaw);
+      const wx = at.position[0] + p[0] - start[0];
+      const wz = at.position[2] + p[2] - start[2];
+      const u = wx * ux + wz * uz;
+      const v = wx * nx + wz * nz;
+      u0 = Math.min(u0, u);
+      u1 = Math.max(u1, u);
+      v0 = Math.min(v0, v);
+      v1 = Math.max(v1, v);
+    }
+    if (v1 <= moving.depth[0] + TOUCH || v0 >= moving.depth[1] - TOUCH)
+      continue;
+    blocks.push({ from: u0, to: u1, towards: c > 0 ? 1 : -1 });
+  }
+  let at = along;
+  for (let tries = 0; tries < blocks.length + 1; tries++) {
+    const left = at + moving.offsetLeft;
+    const right = at + moving.offsetRight;
+    const hit = blocks.find(
+      (b) => b.to > left + TOUCH && b.from < right - TOUCH,
+    );
+    if (!hit) return at;
+    at =
+      hit.towards > 0
+        ? hit.to - moving.offsetLeft
+        : hit.from - moving.offsetRight;
+  }
+  return at;
+}
+
+function kindOf(model: Model, ref: ConnectorRef): string | undefined {
+  return connectorDefinition(model, ref)?.kind;
+}
+
+function mates(model: Model, a: ConnectorRef, b: ConnectorRef): boolean {
+  const ka = kindOf(model, a);
+  const kb = kindOf(model, b);
+  if (ka === undefined || kb === undefined) return false;
+  return (
+    (model.connectorKinds.get(ka)?.matesWith.includes(kb) ?? false) ||
+    (model.connectorKinds.get(kb)?.matesWith.includes(ka) ?? false)
+  );
+}
+
+function apply(editor: Editor, commands: Command[], command: Command) {
+  const result = editor.dispatch(command);
+  if (!result.ok) return result;
+  commands.push(command);
+  return undefined;
+}
+
+/**
+ * Puts the run `moving` on `line` with its root's back `along` metres from the line's
+ * start, snapping to the free end of another run within `RUN_SNAP`: then it hangs on that
+ * run by its side instead of standing on the line itself. If its other end then comes
+ * within `RUN_SNAP` of a further run, that run joins too and the three are one.
+ */
+function settle(
+  editor: Editor,
+  moving: Moving,
+  line: ConnectorRef,
+  along: number,
+): Commands {
+  const settled = settleOn(editor, moving, line, along);
+  if (!settled.ok) return settled;
+  return pastLineEnd(editor.model, moving.root) ?? settled;
+}
+
+function settleOn(
+  editor: Editor,
+  moving: Moving,
+  line: ConnectorRef,
+  along: number,
+): Commands {
+  const model = editor.model;
+  if (moving.parts.size === 1) {
+    const inserted = insertInto(editor, moving, line, along);
+    if (inserted) return inserted;
+  }
+  along = clearOfFronts(model, line, moving, along);
+  // It stops at the line's ends, as against a front.
+  const span = spanOf(model, line);
+  if (span) {
+    along = Math.min(
+      Math.max(along, span[0] - moving.offsetLeft),
+      span[1] - moving.offsetRight,
+    );
+  }
+  const ends = freeEnds(model, line, moving.parts);
+  const leftAt = along + moving.offsetLeft;
+  const rightAt = along + moving.offsetRight;
+  type Snap = { end: FreeEnd; own: ConnectorRef; shift: number };
+  const snaps: Snap[] = [];
+  for (const end of ends) {
+    // Our left meets a run's right end; our right meets a run's left end.
+    const own = end.side === "right" ? moving.left : moving.right;
+    const ownAt = end.side === "right" ? leftAt : rightAt;
+    const shift = end.along - ownAt;
+    // A gap of up to RUN_SNAP closes; so does an overlap of up to half the moving run's
+    // width, which pushes it back out to the end (a part dragged into a row).
+    const overlap = end.side === "right" ? shift : -shift;
+    const fits =
+      overlap <= 0 ? -overlap <= RUN_SNAP : overlap <= (rightAt - leftAt) / 2;
+    if (fits && mates(model, own, end.ref)) {
+      snaps.push({ end, own, shift });
+    }
+  }
+  snaps.sort((a, b) => Math.abs(a.shift) - Math.abs(b.shift));
+  const first = snaps[0];
+  const commands: Command[] = [];
+  if (!first) {
+    const done = apply(
+      editor,
+      commands,
+      moving.onLine
+        ? { type: "Slide", from: moving.back, to: line, along }
+        : { type: "Connect", from: moving.back, to: line, along },
+    );
+    return done ?? { ok: true, commands };
+  }
+  // The other side, if a run is there too once snapped to the first.
+  const second = snaps.find(
+    (s) =>
+      s.end.side !== first.end.side &&
+      s.end.root !== first.end.root &&
+      Math.abs(s.shift - first.shift) <= RUN_SNAP,
+  );
+  const lineMate = (root: EntityId): ConnectorRef | undefined => {
+    const back = runConnectorsOf(model, root)?.back;
+    return back === undefined ? undefined : { entity: root, connector: back };
+  };
+  const out: Command[] = [];
+  if (second) {
+    const back = lineMate(second.end.root);
+    if (!back) return refuse("no-line", "The run has no part on the line");
+    out.push({ type: "Disconnect", from: back, to: line });
+  }
+  if (moving.onLine) {
+    out.push({ type: "Disconnect", from: moving.back, to: line });
+  }
+  out.push({ type: "Connect", from: first.own, to: first.end.ref });
+  if (second) {
+    out.push({ type: "Connect", from: second.end.ref, to: second.own });
+  }
+  for (const command of out) {
+    const failed = apply(editor, commands, command);
+    if (failed) return failed;
+  }
+  return { ok: true, commands };
+}
+
+/**
+ * Puts the single part `moving` into a run on `line` whose span its back falls within
+ * (decided with the owner 14 Dec 2026): after every part whose back it has passed, the
+ * parts after it yielding by its width while the run keeps its first part where it is.
+ * Before the first part's back it goes in front of the run, and past the last one's
+ * behind it, the run staying put. Undefined where no run on the line spans `along`.
+ */
+function insertInto(
+  editor: Editor,
+  moving: Moving,
+  line: ConnectorRef,
+  along: number,
+): Commands | undefined {
+  const model = editor.model;
+  const roots = new Set<EntityId>();
+  for (const id of model.entities.keys()) {
+    if (moving.parts.has(id) || !isRunPart(model, id)) continue;
+    const root = runRootOf(model, id);
+    if (root && sameRef(root.line, line)) roots.add(root.root);
+  }
+  for (const rootId of roots) {
+    const root = runRootOf(model, rootId);
+    const parts = root ? laidOut(model, rootId, line) : undefined;
+    const first = parts?.[0];
+    const last = parts?.at(-1);
+    if (!root || !parts || !first || !last) continue;
+    if (!(along > first.left && along < last.right)) continue;
+    const run = runConnectorsOf(model, moving.root);
+    if (!run) return refuse("not-a-run-part", "Not a run part", moving.root);
+    const self: Laid = {
+      id: moving.root,
+      run,
+      back: 0,
+      left: moving.offsetLeft,
+      right: moving.offsetRight,
+    };
+    // At the seam nearest its middle, the row's two ends counting as seams too (the
+    // owner's direction, 14 Dec 2026: what a drop does is plain from where it shows).
+    const middle = along + (moving.offsetLeft + moving.offsetRight) / 2;
+    const seams = [...parts.map((p) => p.left), last.right];
+    let k = 0;
+    for (let j = 1; j < seams.length; j++) {
+      if (
+        Math.abs(middle - (seams[j] as number)) <
+        Math.abs(middle - (seams[k] as number))
+      )
+        k = j;
+    }
+    const order = [...parts.slice(0, k), self, ...parts.slice(k)];
+    // The parts on one side of it yield by its width: those after it, or, where they
+    // have no room, those before it (the owner's direction, 14 Dec 2026). At an end of
+    // the run the rest stays put if it can.
+    const width = self.right - self.left;
+    const after = first.left;
+    const before = first.left - width;
+    const ways = k === 0 ? [before, after] : [after, before];
+    let refused: Commands | undefined;
+    for (const from of ways) {
+      const all: Command[] = [
+        ...(moving.onLine
+          ? [{ type: "Disconnect", from: moving.back, to: line } as const]
+          : []),
+        ...unchain(parts, root),
+        ...chain(order, line, from),
+      ];
+      const trial = editor.fork();
+      const tried: Command[] = [];
+      let failed: Commands | undefined;
+      for (const command of all) {
+        failed = apply(trial, tried, command);
+        if (failed) break;
+      }
+      failed ??= pastLineEnd(trial.model, moving.root);
+      if (failed) {
+        refused ??= failed;
+        continue;
+      }
+      const commands: Command[] = [];
+      for (const command of tried) {
+        const again = apply(editor, commands, command);
+        if (again) return again;
+      }
+      return { ok: true, commands };
+    }
+    return refused;
+  }
+  return undefined;
+}
+
+/** The run of `entity` as a whole, ready to settle somewhere else on its line. */
+function movingRun(model: Model, entity: EntityId): Moving | undefined {
+  const parts = runOf(model, entity);
+  const root = runRootOf(model, entity);
+  const leftEnd = parts[0];
+  const rightEnd = parts[parts.length - 1];
+  if (!root || leftEnd === undefined || rightEnd === undefined)
+    return undefined;
+  const rootRun = runConnectorsOf(model, root.root);
+  const leftRun = runConnectorsOf(model, leftEnd);
+  const rightRun = runConnectorsOf(model, rightEnd);
+  if (!rootRun || !leftRun || !rightRun) return undefined;
+  const back = { entity: root.root, connector: rootRun.back };
+  const left = { entity: leftEnd, connector: leftRun.left };
+  const right = { entity: rightEnd, connector: rightRun.right };
+  const at = connectorAlong(model, root.line, back);
+  const l = connectorAlong(model, root.line, left);
+  const r = connectorAlong(model, root.line, right);
+  if (at === undefined || l === undefined || r === undefined) return undefined;
+  return {
+    parts: new Set(parts),
+    root: root.root,
+    back,
+    left,
+    right,
+    offsetLeft: l - at,
+    offsetRight: r - at,
+    onLine: true,
+    depth: depthOf(
+      model,
+      parts.map((p) => model.entities.get(p)?.components.instanceOf),
+    ),
+  };
+}
+
+/**
+ * `moving`, taken off its line when it is to stand on another one: its root lets go of the
+ * line it is on, and a single part's sides are measured along the new line.
+ */
+function ontoLine(
+  editor: Editor,
+  commands: Command[],
+  moving: Moving,
+  from: ConnectorRef,
+  to: ConnectorRef,
+): Moving | { ok: false; violations: readonly Violation[] } {
+  if (sameRef(from, to)) return moving;
+  const failed = apply(editor, commands, {
+    type: "Disconnect",
+    from: moving.back,
+    to: from,
+  });
+  if (failed) return failed;
+  const type = editor.model.entities.get(moving.root)?.components.instanceOf;
+  const offsets =
+    moving.parts.size === 1 && type
+      ? sideOffsets(editor.model, type, to)
+      : undefined;
+  return {
+    ...moving,
+    onLine: false,
+    ...(offsets
+      ? { offsetLeft: offsets.left, offsetRight: offsets.right }
+      : {}),
+  };
+}
+
+/**
+ * Places a new part of `type`, which lines up in runs, with its back `along` metres from
+ * the start of `line`, such as a room's wall–floor junction. Near the free end of a run
+ * on the line it snaps to it and joins it. One step labelled "Add …".
+ */
+export function placeInRun(
+  session: Session,
+  type: TypeRef,
+  line: ConnectorRef,
+  along: number,
+): ActionResult {
+  const model = session.editor.model;
+  const run = model.types.get(type)?.run;
+  if (!run) {
+    return refuse(
+      model.types.has(type) ? "not-a-run-part" : "unknown-type",
+      model.types.has(type)
+        ? `${type} does not line up in runs`
+        : `Type ${type} is not installed`,
+    );
+  }
+  if (!connectorDefinition(model, line)?.line) {
+    return refuse(
+      "not-a-line",
+      `${line.entity}/${line.connector} is not a line`,
+    );
+  }
+  return act(session, (editor, make) => {
+    const offsets = sideOffsets(editor.model, type, line);
+    if (!offsets) return refuse("no-line", "The line is not placed");
+    const part = make.part(type);
+    const created = editor.dispatch(part);
+    if (!created.ok) return created;
+    const settled = settle(
+      editor,
+      {
+        parts: new Set([part.id]),
+        root: part.id,
+        back: { entity: part.id, connector: run.back },
+        left: { entity: part.id, connector: run.left },
+        right: { entity: part.id, connector: run.right },
+        offsetLeft: offsets.left,
+        offsetRight: offsets.right,
+        onLine: false,
+        depth: depthOf(editor.model, [type]),
+      },
+      line,
+      along,
+    );
+    if (!settled.ok) return settled;
+    return {
+      ok: true,
+      commands: [part, ...settled.commands],
+      label: `Add ${part.label ?? part.id}`,
+      entity: part.id,
+      created: [part.id],
+    };
+  });
+}
+
+/**
+ * Slides the whole run of `entity` along its line so that `entity`'s back is `along`
+ * metres from the line's start; given another `line`, such as the junction of the wall
+ * round a corner, the run turns to stand on that one instead. Near the free end of another
+ * run it snaps to it and the two become one; it stops against the front of something
+ * facing along the line. One step labelled "Move …".
+ */
+export function slideRun(
+  session: Session,
+  entity: EntityId,
+  along: number,
+  line?: ConnectorRef,
+): ActionResult {
+  const model = session.editor.model;
+  const root = runRootOf(model, entity);
+  const now = runPartAlong(model, entity);
+  const rootAt = root ? runPartAlong(model, root.root) : undefined;
+  if (!root || now === undefined || rootAt === undefined) {
+    return refuse(
+      "not-in-a-run",
+      `${nameOf(model, entity)} does not stand on a line`,
+      entity,
+    );
+  }
+  return act(session, (editor) => {
+    const found = movingRun(editor.model, entity);
+    if (!found) return refuse("not-in-a-run", "The run is not placed", entity);
+    const target = line ?? root.line;
+    const commands: Command[] = [];
+    const moving = ontoLine(editor, commands, found, root.line, target);
+    if ("ok" in moving) return moving;
+    const settled = settle(editor, moving, target, rootAt + (along - now));
+    if (!settled.ok) return settled;
+    const parts = moving.parts.size;
+    return {
+      ok: true,
+      commands: [...commands, ...settled.commands],
+      label:
+        parts === 1
+          ? `Move ${nameOf(model, entity)}`
+          : `Move the run of ${parts} with ${nameOf(model, entity)}`,
+      entity,
+    };
+  });
+}
+
+/** A part of a run as it stands along its line: where its back and sides are. */
+interface Laid {
+  readonly id: EntityId;
+  readonly run: RunConnectors;
+  readonly back: number;
+  readonly left: number;
+  readonly right: number;
+}
+
+/** The parts of `entity`'s run as they stand along `line`, from its start. */
+function laidOut(
+  model: Model,
+  entity: EntityId,
+  line: ConnectorRef,
+): Laid[] | undefined {
+  const out: Laid[] = [];
+  for (const id of runOf(model, entity)) {
+    const run = runConnectorsOf(model, id);
+    if (!run) return undefined;
+    const at = (connector: string) =>
+      connectorAlong(model, line, { entity: id, connector });
+    const back = at(run.back);
+    const left = at(run.left);
+    const right = at(run.right);
+    if (back === undefined || left === undefined || right === undefined)
+      return undefined;
+    out.push({ id, run, back, left, right });
+  }
+  return out.sort((a, b) => a.left - b.left);
+}
+
+/** The commands that let go of every mate holding the run `parts` together and on `line`. */
+function unchain(parts: readonly Laid[], root: RunRoot): Command[] {
+  const out: Command[] = [];
+  const rootRun = parts.find((p) => p.id === root.root)?.run;
+  if (rootRun) {
+    out.push({
+      type: "Disconnect",
+      from: { entity: root.root, connector: rootRun.back },
+      to: root.line,
+    });
+  }
+  for (let i = 1; i < parts.length; i++) {
+    const a = parts[i - 1] as Laid;
+    const b = parts[i] as Laid;
+    out.push({
+      type: "Disconnect",
+      from: { entity: b.id, connector: b.run.left },
+      to: { entity: a.id, connector: a.run.right },
+    });
+  }
+  return out;
+}
+
+/**
+ * The commands that stand `parts` side by side on `line` in this order, the first with
+ * its left side `from` metres from the line's start and the rest hanging on it.
+ */
+function chain(
+  parts: readonly Laid[],
+  line: ConnectorRef,
+  from: number,
+): Command[] {
+  const first = parts[0];
+  if (!first) return [];
+  const out: Command[] = [
+    {
+      type: "Connect",
+      from: { entity: first.id, connector: first.run.back },
+      to: line,
+      along: from + (first.back - first.left),
+    },
+  ];
+  for (let i = 1; i < parts.length; i++) {
+    const a = parts[i - 1] as Laid;
+    const b = parts[i] as Laid;
+    out.push({
+      type: "Connect",
+      from: { entity: b.id, connector: b.run.left },
+      to: { entity: a.id, connector: a.run.right },
+    });
+  }
+  return out;
+}
+
+/**
+ * Moves `entity` alone, so that its back is `along` metres from the start of its line,
+ * or, given another `line`, of that one. Any part of a run can move, the middle ones too
+ * (decided with the owner 14 Dec 2026):
+ * - **Within its row** (on its own line, no further than `RUN_SNAP` from the rest of the
+ *   row): it swaps with a neighbour once its back passes the neighbour's, the others
+ *   shifting to make room; the row keeps its place. Where its place does not change it is refused as `in-place`.
+ * - **Out of its row** (further away, or onto another line): the rest of the row closes
+ *   up behind it, keeping its first part where it is, and the part stands where it is
+ *   taken, snapping to the free end of a run near it and stopping against the front of
+ *   something facing along the line.
+ * A part alone simply moves. One step labelled "Move …".
+ */
+export function slideRunPart(
+  session: Session,
+  entity: EntityId,
+  along: number,
+  line?: ConnectorRef,
+): ActionResult {
+  const model = session.editor.model;
+  const root = runRootOf(model, entity);
+  if (!root) {
+    return refuse(
+      "not-in-a-run",
+      `${nameOf(model, entity)} does not stand on a line`,
+      entity,
+    );
+  }
+  const target = line ?? root.line;
+  const label = `Move ${nameOf(model, entity)}`;
+  const parts = laidOut(model, entity, root.line);
+  const self = parts?.find((p) => p.id === entity);
+  if (!parts || !self) {
+    return refuse("not-in-a-run", "The run is not placed", entity);
+  }
+  const rest = parts.filter((p) => p.id !== entity);
+  const width = (p: Laid) => p.right - p.left;
+  const restFrom = rest[0]?.left ?? 0;
+  const restTo = restFrom + rest.reduce((sum, p) => sum + width(p), 0);
+  const from = along + (self.left - self.back);
+  const to = along + (self.right - self.back);
+  const inRow =
+    rest.length > 0 &&
+    sameRef(target, root.line) &&
+    to > restFrom - RUN_SNAP &&
+    from < restTo + RUN_SNAP;
+  if (inRow) {
+    // Its place in the row: after every other part whose back it has passed. The row
+    // keeps its first part's left side.
+    const rowFrom = parts[0]?.left ?? 0;
+    const best = rest.filter((p) => p.back < along).length;
+    if (best === parts.indexOf(self)) {
+      return refuse(
+        "in-place",
+        `${nameOf(model, entity)} keeps its place in its row`,
+        entity,
+      );
+    }
+    const order = [...rest.slice(0, best), self, ...rest.slice(best)];
+    return act(session, (editor) => {
+      const commands: Command[] = [];
+      for (const command of [
+        ...unchain(parts, root),
+        ...chain(order, root.line, rowFrom),
+      ]) {
+        const failed = apply(editor, commands, command);
+        if (failed) return failed;
+      }
+      const past = pastLineEnd(editor.model, entity);
+      if (past) return past;
+      return { ok: true, commands, label, entity };
+    });
+  }
+  return act(session, (editor) => {
+    const commands: Command[] = [];
+    if (rest.length > 0) {
+      // Out of the row: the rest closes up behind it, its first part staying put.
+      for (const command of [
+        ...unchain(parts, root),
+        ...chain(rest, root.line, restFrom),
+      ]) {
+        const failed = apply(editor, commands, command);
+        if (failed) return failed;
+      }
+      const type = editor.model.entities.get(entity)?.components.instanceOf;
+      const offsets = type
+        ? sideOffsets(editor.model, type, target)
+        : undefined;
+      if (!type || !offsets) {
+        return refuse("no-line", "The line is not placed", entity);
+      }
+      const settled = settle(
+        editor,
+        {
+          parts: new Set([entity]),
+          root: entity,
+          back: { entity, connector: self.run.back },
+          left: { entity, connector: self.run.left },
+          right: { entity, connector: self.run.right },
+          offsetLeft: offsets.left,
+          offsetRight: offsets.right,
+          onLine: false,
+          depth: depthOf(editor.model, [type]),
+        },
+        target,
+        along,
+      );
+      if (!settled.ok) return settled;
+      return {
+        ok: true,
+        commands: [...commands, ...settled.commands],
+        label,
+        entity,
+      };
+    }
+    const found = movingRun(editor.model, entity);
+    if (!found) return refuse("not-in-a-run", "The part is not placed", entity);
+    const moving = ontoLine(editor, commands, found, root.line, target);
+    if ("ok" in moving) return moving;
+    const settled = settle(editor, moving, target, along);
+    if (!settled.ok) return settled;
+    return {
+      ok: true,
+      commands: [...commands, ...settled.commands],
+      label,
+      entity,
+    };
+  });
+}
+
+/**
+ * Deletes a part of a run, as one step. The parts on either side stay where they are: a
+ * side that lost its hold on the line stands on it by its nearest part.
+ */
+export function removeRunPart(
+  session: Session,
+  entity: EntityId,
+): ActionResult {
+  const model = session.editor.model;
+  const root = runRootOf(model, entity);
+  if (!isRunPart(model, entity)) {
+    return refuse(
+      "not-a-run-part",
+      `${nameOf(model, entity)} does not line up in runs`,
+      entity,
+    );
+  }
+  return act(session, (editor) => {
+    const m = editor.model;
+    const commands: Command[] = [];
+    const steps: Command[] = [];
+    if (root) {
+      for (const side of ["left", "right"] as const) {
+        const neighbour = neighbourOf(m, entity, side);
+        if (neighbour === undefined) continue;
+        // The side keeps its hold unless the root was the deleted part or beyond it.
+        const beyond = runOf(m, entity);
+        const index = beyond.indexOf(entity);
+        const sideParts =
+          side === "left" ? beyond.slice(0, index) : beyond.slice(index + 1);
+        if (sideParts.includes(root.root)) continue;
+        const theirs = runConnectorsOf(m, neighbour);
+        if (!theirs) continue;
+        const back = { entity: neighbour, connector: theirs.back };
+        const at = connectorAlong(m, root.line, back);
+        if (at === undefined) continue;
+        steps.push({
+          type: "Disconnect",
+          from: { entity, connector: runConnectorsOf(m, entity)?.[side] ?? "" },
+          to: {
+            entity: neighbour,
+            connector: side === "left" ? theirs.right : theirs.left,
+          },
+        });
+        steps.push({ type: "Connect", from: back, to: root.line, along: at });
+      }
+    }
+    steps.push({ type: "DeleteEntity", entity });
+    for (const command of steps) {
+      const failed = apply(editor, commands, command);
+      if (failed) return failed;
+    }
+    return {
+      ok: true,
+      commands,
+      label: `Delete ${nameOf(model, entity)}`,
+      entity,
+    };
+  });
+}
+
+/** A line a part of a run could stand on, and where along it a point is. */
+export interface LineNear {
+  readonly line: ConnectorRef;
+  /** Where along the line the point is, square to it. */
+  readonly along: number;
+  /** How far the point is from the line, along the floor (metres). */
+  readonly distance: number;
+}
+
+/**
+ * The lines, catalog or derived (such as a room's wall–floor junctions), that a part of
+ * `type` can stand on by its back connector, each placed, with where `point` is along it.
+ * Nearest first.
+ */
+export function linesNear(
+  model: Model,
+  type: TypeRef,
+  point: Vec3,
+): LineNear[] {
+  const t = model.types.get(type);
+  const back = t?.run && t.connectors?.find((c) => c.name === t.run?.back);
+  if (!back) return [];
+  const fits = (kind: string) =>
+    (model.connectorKinds.get(back.kind)?.matesWith.includes(kind) ?? false) ||
+    (model.connectorKinds.get(kind)?.matesWith.includes(back.kind) ?? false);
+  const out: LineNear[] = [];
+  for (const [id, entity] of model.entities) {
+    const own = entity.components.instanceOf
+      ? (model.types.get(entity.components.instanceOf)?.connectors ?? [])
+      : [];
+    const derived = (model.modules ?? []).flatMap(
+      (m) => m.connectors?.(model, id) ?? [],
+    );
+    for (const def of [...own, ...derived]) {
+      if (!def.line || !fits(def.kind)) continue;
+      const line = { entity: id, connector: def.name };
+      const along = alongOf(model, line, point);
+      if (along === undefined) continue;
+      const on = pointAlong(model, line, along);
+      if (!on) continue;
+      out.push({
+        line,
+        along,
+        distance: Math.hypot(point[0] - on[0], point[2] - on[2]),
+      });
+    }
+  }
+  return out.sort((a, b) => a.distance - b.distance);
+}
+
+/** The point `along` metres from the start of `line`, in the world. */
+function pointAlong(
+  model: Model,
+  line: ConnectorRef,
+  along: number,
+): Vec3 | undefined {
+  const def = connectorDefinition(model, line);
+  const at = placement(model, line.entity);
+  if (!def?.line || !at) return undefined;
+  const start = rotateY(def.frame.position, at.yaw);
+  const d = rotateY(def.line.direction, at.yaw);
+  const size = Math.hypot(d[0], d[1], d[2]);
+  return [
+    at.position[0] + start[0] + (d[0] / size) * along,
+    at.position[1] + start[1] + (d[1] / size) * along,
+    at.position[2] + start[2] + (d[2] / size) * along,
+  ];
+}
+
+/**
+ * Places a new part of `type` against the nearest line it can stand on within `reach`
+ * metres of `point` on the floor, square to where `point` is (see `placeInRun`). Refused
+ * as `no-line-near` when there is none, such as with no wall drawn.
+ */
+export function placeInRunNear(
+  session: Session,
+  type: TypeRef,
+  point: Vec3,
+  reach: number,
+): ActionResult {
+  const near = linesNear(session.editor.model, type, point)[0];
+  if (!near || near.distance > reach) {
+    return refuse(
+      "no-line-near",
+      `${session.editor.model.types.get(type)?.label ?? type} stands against a wall; there is none within ${reach} m`,
+    );
+  }
+  return placeInRun(session, type, near.line, near.along);
+}
+
+/**
+ * Where `entity`'s back would be along its line once moved by `by` in the world: the part
+ * of the move along the line, the rest left out.
+ */
+export function runPartAlongAfter(
+  model: Model,
+  entity: EntityId,
+  by: Vec3,
+): number | undefined {
+  const root = runRootOf(model, entity);
+  const run = runConnectorsOf(model, entity);
+  const at = run && connectorPosition(model, { entity, connector: run.back });
+  if (!root || !at) return undefined;
+  return alongOf(model, root.line, [
+    at[0] + by[0],
+    at[1] + by[1],
+    at[2] + by[2],
+  ]);
+}
+
+/** Deletes every part of `entity`'s run, as one step. */
+export function removeRun(session: Session, entity: EntityId): ActionResult {
+  const model = session.editor.model;
+  const parts = runOf(model, entity);
+  if (parts.length === 0) {
+    return refuse(
+      "not-a-run-part",
+      `${nameOf(model, entity)} does not line up in runs`,
+      entity,
+    );
+  }
+  return act(session, (editor) => {
+    const commands: Command[] = [];
+    for (const part of parts) {
+      const failed = apply(editor, commands, {
+        type: "DeleteEntity",
+        entity: part,
+      });
+      if (failed) return failed;
+    }
+    return {
+      ok: true,
+      commands,
+      label:
+        parts.length === 1
+          ? `Delete ${nameOf(model, entity)}`
+          : `Delete the run of ${parts.length} with ${nameOf(model, entity)}`,
+      entity,
+    };
+  });
+}
+
+/** Where a part of a run is to go: the line it is to stand on and where along it. */
+export interface RunTarget {
+  readonly line: ConnectorRef;
+  readonly along: number;
+}
+
+/**
+ * Where moving `entity` by `by` in the world takes it: along its own line, or onto
+ * another line it can stand on within `reach` metres, such as the junction of the wall
+ * round a corner, once the part's middle is nearer that line than its own. The back's
+ * place along the line is the part's middle, square to the line.
+ */
+export function runMoveTarget(
+  model: Model,
+  entity: EntityId,
+  by: Vec3,
+  reach: number,
+): RunTarget | undefined {
+  const root = runRootOf(model, entity);
+  const type = model.entities.get(entity)?.components.instanceOf;
+  const at = placement(model, entity);
+  if (!root || !type || !at) return undefined;
+  const middle: Vec3 = [
+    at.position[0] + by[0],
+    at.position[1] + by[1],
+    at.position[2] + by[2],
+  ];
+  const lines = linesNear(model, type, middle);
+  const own = lines.find((l) => sameRef(l.line, root.line));
+  const nearest = lines[0];
+  if (
+    nearest &&
+    !sameRef(nearest.line, root.line) &&
+    nearest.distance <= reach &&
+    (own === undefined || nearest.distance < own.distance)
+  ) {
+    return { line: nearest.line, along: nearest.along };
+  }
+  const along = runPartAlongAfter(model, entity, by);
+  return along === undefined ? undefined : { line: root.line, along };
+}
+
+/** Where `point` is along `line` from its start, in metres, not held within its ends. */
+function rawAlong(
+  model: Model,
+  line: ConnectorRef,
+  point: Vec3,
+): number | undefined {
+  const start = pointAlong(model, line, 0);
+  const one = pointAlong(model, line, 1);
+  if (!start || !one) return undefined;
+  let along = 0;
+  for (let i = 0; i < 3; i++) {
+    along +=
+      ((point[i] as number) - (start[i] as number)) *
+      ((one[i] as number) - (start[i] as number));
+  }
+  return along;
+}
+
+/**
+ * Slides every run that stands past an end of its line back within it, as after a wall
+ * was shortened (decided with the owner 14 Dec 2026): a run past an end comes back to
+ * stand flush with it, pushing the runs beside it on the same line along as far as they
+ * must go. Where the runs on a line no longer fit between its ends, it is refused as
+ * `past-line-end`. Runs within their line do not move. For domain actions that change
+ * lines, such as moving a wall: they send these commands after their own, in one step.
+ */
+export function keepRunsWithinLines(editor: Editor): Commands {
+  const model = editor.model;
+  type Placed = {
+    root: EntityId;
+    back: ConnectorRef;
+    at: number;
+    left: number;
+    right: number;
+  };
+  const byLine = new Map<string, { line: ConnectorRef; runs: Placed[] }>();
+  const seen = new Set<EntityId>();
+  for (const id of model.entities.keys()) {
+    if (seen.has(id) || !isRunPart(model, id)) continue;
+    const parts = runOf(model, id);
+    for (const p of parts) seen.add(p);
+    const root = runRootOf(model, id);
+    const rootRun = root ? runConnectorsOf(model, root.root) : undefined;
+    if (!root || !rootRun || !spanOf(model, root.line)) continue;
+    const back = { entity: root.root, connector: rootRun.back };
+    const backAt = connectorPosition(model, back);
+    const at = backAt ? rawAlong(model, root.line, backAt) : undefined;
+    let left = Number.POSITIVE_INFINITY;
+    let right = Number.NEGATIVE_INFINITY;
+    for (const p of parts) {
+      const run = runConnectorsOf(model, p);
+      if (!run) continue;
+      for (const connector of [run.left, run.right]) {
+        const pos = connectorPosition(model, { entity: p, connector });
+        const a = pos ? rawAlong(model, root.line, pos) : undefined;
+        if (a === undefined) continue;
+        left = Math.min(left, a);
+        right = Math.max(right, a);
+      }
+    }
+    if (at === undefined || !Number.isFinite(left)) continue;
+    const key = `${root.line.entity}/${root.line.connector}`;
+    const entry = byLine.get(key) ?? { line: root.line, runs: [] };
+    entry.runs.push({ root: root.root, back, at, left, right });
+    byLine.set(key, entry);
+  }
+  const commands: Command[] = [];
+  for (const { line, runs } of byLine.values()) {
+    const span = spanOf(model, line);
+    if (!span) continue;
+    runs.sort((a, b) => a.left - b.left);
+    const shift = runs.map(() => 0);
+    // From the far end back: each run no further than the end or the run after it.
+    let limit = span[1];
+    for (let i = runs.length - 1; i >= 0; i--) {
+      const r = runs[i] as Placed;
+      const over = r.right + (shift[i] as number) - limit;
+      if (over > 1e-9) shift[i] = (shift[i] as number) - over;
+      limit = r.left + (shift[i] as number);
+    }
+    // From the near end on: each run no nearer than the start or the run before it.
+    limit = span[0];
+    for (let i = 0; i < runs.length; i++) {
+      const r = runs[i] as Placed;
+      const under = limit - (r.left + (shift[i] as number));
+      if (under > 1e-9) shift[i] = (shift[i] as number) + under;
+      limit = r.right + (shift[i] as number);
+    }
+    const last = runs.at(-1);
+    if (
+      last &&
+      last.right + (shift[runs.length - 1] as number) > span[1] + 1e-6
+    ) {
+      return refuse(
+        "past-line-end",
+        `The runs along ${nameOf(model, line.entity)} no longer fit between its ends`,
+        last.root,
+      );
+    }
+    // Moving towards the start, the nearest first; towards the end, the furthest first.
+    const order = runs
+      .map((r, i) => ({ r, by: shift[i] as number }))
+      .filter((m) => Math.abs(m.by) > 1e-9);
+    order.sort((a, b) =>
+      a.by < 0 && b.by < 0
+        ? a.r.left - b.r.left
+        : a.by > 0 && b.by > 0
+          ? b.r.left - a.r.left
+          : a.by - b.by,
+    );
+    for (const { r, by } of order) {
+      const failed = apply(editor, commands, {
+        type: "Slide",
+        from: r.back,
+        to: line,
+        along: r.at + by,
+      });
+      if (failed) return failed;
+    }
+  }
+  return { ok: true, commands };
+}
+
+// Runs standing free on the floor (decided with the owner 14 Dec 2026). With no line to
+// stand on, such as before a room is drawn, a run stands on the floor: its leftmost part
+// has a transform of its own and every other part hangs on its neighbour by its side, so
+// moving or turning the first part moves the row. A run part's back is required only
+// when a line it could stand on is in the model (`required: "when-available"`).
+
+/** A refusal, from a helper that adds to `commands` as it goes. */
+type Refusal = { ok: false; violations: readonly Violation[] };
+
+const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const scale = (a: Vec3, k: number): Vec3 => [a[0] * k, a[1] * k, a[2] * k];
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+/** The horizontal distance of `v` from a line along the unit vector `axis`. */
+const across = (v: Vec3, axis: Vec3) =>
+  Math.abs(v[0] * axis[2] - v[2] * axis[0]);
+
+/** True for a run part none of whose run stands on a line: it stands on the floor. */
+export function isFreeRun(model: Model, entity: EntityId): boolean {
+  return isRunPart(model, entity) && runRootOf(model, entity) === undefined;
+}
+
+/** Where a type's run connectors are in its own axes, and its width between its sides. */
+function runShape(model: Model, type: TypeRef) {
+  const t = model.types.get(type);
+  const run = t?.run;
+  const find = (name: string | undefined) =>
+    t?.connectors?.find((c) => c.name === name)?.frame.position;
+  const back = find(run?.back);
+  const left = find(run?.left);
+  const right = find(run?.right);
+  if (!back || !left || !right) return undefined;
+  const span = sub(right as Vec3, left as Vec3);
+  const width = Math.hypot(...span);
+  if (width === 0) return undefined;
+  return {
+    back: back as Vec3,
+    left: left as Vec3,
+    width,
+    /** The way from left to right, in the part's own axes. */
+    axis: scale(span, 1 / width),
+  };
+}
+
+/** A run on the floor: its parts from the left, where it starts and the way it runs. */
+interface FreeRow {
+  readonly parts: readonly Laid[];
+  readonly yaw: number;
+  /** The first part's left connector, and its back connector. */
+  readonly origin: Vec3;
+  readonly backAt: Vec3;
+  /** Unit vector from left to right along the row, in the world. */
+  readonly axis: Vec3;
+}
+
+/** `entity`'s run as it stands on the floor, or undefined unless it is a placed free run. */
+function freeRowOf(model: Model, entity: EntityId): FreeRow | undefined {
+  if (!isFreeRun(model, entity)) return undefined;
+  const ids = runOf(model, entity);
+  const first = ids[0];
+  const at = first === undefined ? undefined : placement(model, first);
+  const run = first === undefined ? undefined : runConnectorsOf(model, first);
+  const type =
+    first === undefined
+      ? undefined
+      : model.entities.get(first)?.components.instanceOf;
+  const shape = type ? runShape(model, type) : undefined;
+  if (first === undefined || !at || !run || !shape) return undefined;
+  const axis = rotateY(shape.axis, at.yaw);
+  const origin = connectorPosition(model, {
+    entity: first,
+    connector: run.left,
+  });
+  const backAt = connectorPosition(model, {
+    entity: first,
+    connector: run.back,
+  });
+  if (!origin || !backAt) return undefined;
+  const parts: Laid[] = [];
+  for (const id of ids) {
+    const r = runConnectorsOf(model, id);
+    const pos = (c: string | undefined) =>
+      c === undefined
+        ? undefined
+        : connectorPosition(model, { entity: id, connector: c });
+    const b = pos(r?.back);
+    const l = pos(r?.left);
+    const rt = pos(r?.right);
+    if (!r || !b || !l || !rt) return undefined;
+    parts.push({
+      id,
+      run: r,
+      back: dot(sub(b, origin), axis),
+      left: dot(sub(l, origin), axis),
+      right: dot(sub(rt, origin), axis),
+    });
+  }
+  return { parts, yaw: at.yaw, origin, backAt, axis };
+}
+
+/** The free rows in the model, leaving out any with a part in `except`. */
+function freeRows(model: Model, except: ReadonlySet<EntityId>): FreeRow[] {
+  const out: FreeRow[] = [];
+  const done = new Set<EntityId>();
+  for (const id of model.entities.keys()) {
+    if (done.has(id) || !isRunPart(model, id)) continue;
+    const ids = runOf(model, id);
+    for (const p of ids) done.add(p);
+    if (ids.some((p) => except.has(p))) continue;
+    const row = freeRowOf(model, id);
+    if (row) out.push(row);
+  }
+  return out;
+}
+
+/**
+ * The commands that make `order` one row on the floor, from the left, its first part's
+ * left connector at `left` and facing `yaw`: side mates that do not belong are let go
+ * (also those with parts in `involved` outside the row), the first part takes the
+ * transform and the others lose theirs and hang on their left neighbours.
+ */
+function rebuildFree(
+  editor: Editor,
+  commands: Command[],
+  order: readonly EntityId[],
+  involved: ReadonlySet<EntityId>,
+  left: Vec3,
+  yaw: number,
+): Refusal | undefined {
+  const model = editor.model;
+  const first = order[0];
+  const type =
+    first === undefined
+      ? undefined
+      : model.entities.get(first)?.components.instanceOf;
+  const shape = type ? runShape(model, type) : undefined;
+  if (first === undefined || !shape)
+    return refuse("not-a-run-part", "Not a run part");
+  const wanted = new Set<string>();
+  for (let i = 1; i < order.length; i++) {
+    wanted.add(`${order[i - 1]}>${order[i]}`);
+  }
+  const out: Command[] = [];
+  const seen = new Set<string>();
+  for (const id of new Set([...involved, ...order])) {
+    const run = runConnectorsOf(model, id);
+    for (const m of model.entities.get(id)?.components.mates ?? []) {
+      if (!run || (m.connector !== run.left && m.connector !== run.right))
+        continue;
+      const other = m.other.entity;
+      if (!isRunPart(model, other)) continue;
+      const pair =
+        m.connector === run.right ? `${id}>${other}` : `${other}>${id}`;
+      if (wanted.has(pair) || seen.has(pair)) continue;
+      seen.add(pair);
+      out.push({
+        type: "Disconnect",
+        from: { entity: id, connector: m.connector },
+        to: m.other,
+      });
+    }
+  }
+  for (const id of order.slice(1)) {
+    if (model.entities.get(id)?.components.transform !== undefined) {
+      out.push({ type: "ClearTransform", entity: id });
+    }
+  }
+  out.push({
+    type: "MoveEntity",
+    entity: first,
+    transform: { position: sub(left, rotateY(shape.left, yaw)), yaw },
+  });
+  for (let i = 1; i < order.length; i++) {
+    const a = order[i - 1] as EntityId;
+    const b = order[i] as EntityId;
+    if (seen.has(`${a}>${b}`)) continue;
+    const ra = runConnectorsOf(model, a);
+    const rb = runConnectorsOf(model, b);
+    const already = (model.entities.get(b)?.components.mates ?? []).some(
+      (m) => m.connector === rb?.left && m.other.entity === a,
+    );
+    if (!ra || !rb || already) continue;
+    out.push({
+      type: "Connect",
+      from: { entity: b, connector: rb.left },
+      to: { entity: a, connector: ra.right },
+    });
+  }
+  for (const command of out) {
+    const failed = apply(editor, commands, command);
+    if (failed) return failed;
+  }
+  return undefined;
+}
+
+/** Tries `build` on a fork of `editor`; where it works, does it on `editor` too. */
+function tryOn(
+  editor: Editor,
+  commands: Command[],
+  build: (trial: Editor, out: Command[]) => Refusal | undefined,
+): Refusal | undefined {
+  const trial = editor.fork();
+  const tried: Command[] = [];
+  const failed = build(trial, tried);
+  if (failed) return failed;
+  for (const command of tried) {
+    const again = apply(editor, commands, command);
+    if (again) return again;
+  }
+  return undefined;
+}
+
+/** Widths of the parts `ids`, and their sum. */
+function widthsOf(model: Model, ids: readonly EntityId[]) {
+  const widths = ids.map((id) => {
+    const type = model.entities.get(id)?.components.instanceOf;
+    return (type ? runShape(model, type)?.width : undefined) ?? 0;
+  });
+  return { widths, total: widths.reduce((a, b) => a + b, 0) };
+}
+
+/**
+ * Puts the parts `order` (a row, from the left; one part, or a whole row) on the floor
+ * with their first part's left connector at `left`, facing `yaw`. As on a line, a single
+ * part whose back lands on another row's back line within that row goes in at the seam
+ * nearest its middle, the parts on one side yielding; near the free end of a row, within
+ * `RUN_SNAP` (or overlapping it by up to half their width), they join it, turning to
+ * face its way; elsewhere they stand where they are put.
+ */
+/**
+ * How far off a row's line, front to back, the parts `ids` still join it or keep their
+ * place in it: half their depth (decided with the owner 14 Dec 2026: 45 cm for kitchen
+ * sections), with no wall to line them up, and never less than `RUN_SNAP`.
+ */
+function reachOf(model: Model, ids: readonly EntityId[]): number {
+  const [near, far] = depthOf(
+    model,
+    ids.map((p) => model.entities.get(p)?.components.instanceOf),
+  );
+  return Number.isFinite(far - near)
+    ? Math.max(RUN_SNAP, (far - near) / 2)
+    : RUN_SNAP;
+}
+
+function settleFree(
+  editor: Editor,
+  commands: Command[],
+  order: readonly EntityId[],
+  involved: ReadonlySet<EntityId>,
+  left: Vec3,
+  yaw: number,
+): Refusal | undefined {
+  const model = editor.model;
+  const firstType = model.entities.get(order[0] as EntityId)?.components
+    .instanceOf;
+  const shape = firstType ? runShape(model, firstType) : undefined;
+  if (!shape) return refuse("not-a-run-part", "Not a run part");
+  const { total: width } = widthsOf(model, order);
+  const axis = rotateY(shape.axis, yaw);
+  const middle = add(left, scale(axis, width / 2));
+  // How far in front of its back line a part's middle stands, whichever way it faces.
+  const ahead = sub(
+    add(shape.left, scale(shape.axis, shape.width / 2)),
+    shape.back,
+  );
+  const moving = new Set(order);
+  const reach = reachOf(model, order);
+  // Where each moving part would stand, put down as it is: its footprint on the floor.
+  const footprints: Vec2[][] = [];
+  {
+    let at = left;
+    for (const id of order) {
+      const type = model.entities.get(id)?.components.instanceOf;
+      const own = type ? runShape(model, type) : undefined;
+      if (!type || !own) continue;
+      const position = sub(at, rotateY(own.left, yaw));
+      const f = footprint(model, type, { position, yaw });
+      if (f) footprints.push(f);
+      at = add(at, scale(axis, own.width));
+    }
+  }
+  /** How far the moving parts' middle is from the line through `row`'s parts' middles. */
+  const offLine = (row: FreeRow) =>
+    across(sub(middle, add(row.backAt, rotateY(ahead, row.yaw))), row.axis);
+  /** Whether the moving parts, put down as they are, would overlap one of `row`'s parts. */
+  const onRow = (row: FreeRow) =>
+    row.parts.some((p) => {
+      const at = placement(model, p.id);
+      const type = model.entities.get(p.id)?.components.instanceOf;
+      const theirs = at && type ? footprint(model, type, at) : undefined;
+      return (
+        theirs !== undefined && footprints.some((f) => overlaps(f, theirs))
+      );
+    });
+  /**
+   * Whether the moving parts would join `row`: their middle within `reach` of its line,
+   * or put down where they would overlap one of its parts (decided with the owner 14 Dec
+   * 2026), however far off its line that is.
+   */
+  const inLine = (row: FreeRow) => offLine(row) <= reach + 1e-9 || onRow(row);
+  // The rows in the order they are tried: those the parts would overlap first, then by
+  // how near their line is, so with two rows close by the one dropped onto wins; where
+  // that one refuses, the next is tried.
+  const rows = freeRows(model, moving)
+    .filter(inLine)
+    .map((row) => ({ row, on: onRow(row), off: offLine(row) }))
+    .sort((a, b) => Number(b.on) - Number(a.on) || a.off - b.off)
+    .map(({ row }) => row);
+  let refused: Refusal | undefined;
+  // Into a row, at the seam nearest its middle.
+  if (order.length === 1) {
+    for (const row of rows) {
+      const first = row.parts[0];
+      const last = row.parts.at(-1);
+      if (!first || !last) continue;
+      const along = dot(sub(middle, row.origin), row.axis);
+      if (!(along > first.left && along < last.right)) continue;
+      const seams = [...row.parts.map((p) => p.left), last.right];
+      let k = 0;
+      for (let j = 1; j < seams.length; j++) {
+        if (
+          Math.abs(along - (seams[j] as number)) <
+          Math.abs(along - (seams[k] as number))
+        )
+          k = j;
+      }
+      const ids = row.parts.map((p) => p.id);
+      const newOrder = [...ids.slice(0, k), ...order, ...ids.slice(k)];
+      const after = row.origin;
+      const before = sub(row.origin, scale(row.axis, width));
+      const ways = k === 0 ? [before, after] : [after, before];
+      for (const at of ways) {
+        const failed = tryOn(editor, commands, (trial, out) =>
+          rebuildFree(
+            trial,
+            out,
+            newOrder,
+            new Set([...involved, ...ids]),
+            at,
+            row.yaw,
+          ),
+        );
+        if (!failed) return undefined;
+        refused ??= failed;
+      }
+    }
+  }
+  // Onto a row's end.
+  type Snap = { order: EntityId[]; left: Vec3; row: FreeRow; gap: number };
+  const snaps: Snap[] = [];
+  for (const row of rows) {
+    const first = row.parts[0];
+    const last = row.parts.at(-1);
+    if (!first || !last) continue;
+    // Our ends, were we to face the row's way, about our middle.
+    const along = dot(sub(middle, row.origin), row.axis);
+    const ownLeft = along - width / 2;
+    const ownRight = along + width / 2;
+    const ids = row.parts.map((p) => p.id);
+    // Dropped onto the row, however deep, it joins at the end it is nearer (decided with
+    // the owner 14 Dec 2026), as a single part does at the seam.
+    const on = onRow(row);
+    const fits = (gap: number) =>
+      gap >= 0 ? gap <= RUN_SNAP : on || -gap <= width / 2;
+    const gapRight = ownLeft - last.right;
+    if (fits(gapRight)) {
+      snaps.push({
+        order: [...ids, ...order],
+        left: row.origin,
+        row,
+        gap: Math.abs(gapRight),
+      });
+    }
+    const gapLeft = first.left - ownRight;
+    if (fits(gapLeft)) {
+      snaps.push({
+        order: [...order, ...ids],
+        left: sub(row.origin, scale(row.axis, width)),
+        row,
+        gap: Math.abs(gapLeft),
+      });
+    }
+  }
+  snaps.sort((a, b) => a.gap - b.gap);
+  for (const snap of snaps) {
+    const failed = tryOn(editor, commands, (trial, out) =>
+      rebuildFree(
+        trial,
+        out,
+        snap.order,
+        new Set([...involved, ...snap.order]),
+        snap.left,
+        snap.row.yaw,
+      ),
+    );
+    if (!failed) return undefined;
+    refused ??= failed;
+  }
+  // Meant to join a row, it could not: refused as the first row it was tried in refused it.
+  if (refused) return refused;
+  return rebuildFree(editor, commands, order, involved, left, yaw);
+}
+
+/**
+ * Places a new part of `type`, which lines up in runs, on the floor with its origin at
+ * `position`, facing `yaw`: it joins a row it is dropped into or next to (see
+ * `settleFree`). For a model with no line it could stand on. One step labelled "Add …".
+ */
+export function placeFree(
+  session: Session,
+  type: TypeRef,
+  position: Vec3,
+  yaw = 0,
+): ActionResult {
+  const model = session.editor.model;
+  const shape = runShape(model, type);
+  if (!shape) {
+    return refuse(
+      model.types.has(type) ? "not-a-run-part" : "unknown-type",
+      model.types.has(type)
+        ? `${type} does not line up in runs`
+        : `Type ${type} is not installed`,
+    );
+  }
+  return act(session, (editor, make) => {
+    const part = make.part(type);
+    const created = editor.dispatch(part);
+    if (!created.ok) return created;
+    const commands: Command[] = [part];
+    const left = add(position, rotateY(shape.left, yaw));
+    const failed = settleFree(
+      editor,
+      commands,
+      [part.id],
+      new Set([part.id]),
+      left,
+      yaw,
+    );
+    if (failed) return failed;
+    return {
+      ok: true,
+      commands,
+      label: `Add ${part.label ?? part.id}`,
+      entity: part.id,
+      created: [part.id],
+    };
+  });
+}
+
+/**
+ * Moves `entity`, a part of a run on the floor, by `by` in the world: with `whole`, its
+ * whole row; alone, to another place in its row when it stays within its reach of the
+ * row's line (`reachOf`, as for joining a row) and `RUN_SNAP` of the rest along the row
+ * (`in-place` where its place does not change), or out of it, the row
+ * closing up behind it and keeping its first part where it is. Where it lands it joins a
+ * row as `settleFree` says. Given `onto`, a line within reach such as a wall drawn since,
+ * it stands on that line instead, as a run placed there would. One step labelled "Move …".
+ */
+export function moveFree(
+  session: Session,
+  entity: EntityId,
+  by: Vec3,
+  whole = false,
+  onto?: { line: ConnectorRef; along: number },
+): ActionResult {
+  const model = session.editor.model;
+  const row = freeRowOf(model, entity);
+  if (!row) {
+    return refuse(
+      "not-in-a-run",
+      `${nameOf(model, entity)} does not stand free on the floor`,
+      entity,
+    );
+  }
+  const ids = row.parts.map((p) => p.id);
+  const alone = !whole && ids.length > 1;
+  const order = alone ? [entity] : ids;
+  const self = row.parts.find((p) => p.id === entity) as Laid;
+  const label =
+    alone || ids.length === 1
+      ? `Move ${nameOf(model, entity)}`
+      : `Move the run of ${ids.length} with ${nameOf(model, entity)}`;
+  return act(session, (editor) => {
+    const commands: Command[] = [];
+    const moving = new Set(order);
+    if (alone) {
+      const rest = row.parts.filter((p) => p.id !== entity);
+      const { total: width } = widthsOf(model, [entity]);
+      const restLeft = (rest[0] as Laid).left;
+      const restWidth = widthsOf(
+        model,
+        rest.map((p) => p.id),
+      ).total;
+      const middle = (self.left + self.right) / 2 + dot(by, row.axis);
+      const off = across(by, row.axis);
+      const inRow =
+        !onto &&
+        off <= reachOf(model, [entity]) + 1e-9 &&
+        middle >= restLeft - RUN_SNAP - width / 2 &&
+        middle <= restLeft + restWidth + RUN_SNAP + width / 2;
+      if (inRow) {
+        // To the place among the rest whose middles it has passed; the row stays put.
+        let at = restLeft;
+        let k = 0;
+        for (const p of rest) {
+          const w = p.right - p.left;
+          if (at + w / 2 < middle) k++;
+          at += w;
+        }
+        const now = ids.indexOf(entity);
+        if (k === now) {
+          return refuse(
+            "in-place",
+            `${nameOf(model, entity)} is already in that place in its row`,
+            entity,
+          );
+        }
+        const restIds = rest.map((p) => p.id);
+        const newOrder = [...restIds.slice(0, k), entity, ...restIds.slice(k)];
+        const failed = rebuildFree(
+          editor,
+          commands,
+          newOrder,
+          new Set(ids),
+          row.origin,
+          row.yaw,
+        );
+        if (failed) return failed;
+        return { ok: true, commands, label, entity };
+      }
+      // Out of the row: the rest closes up, keeping its first part where it is.
+      const restIds = rest.map((p) => p.id);
+      const failed = rebuildFree(
+        editor,
+        commands,
+        restIds,
+        new Set(ids),
+        add(row.origin, scale(row.axis, restLeft)),
+        row.yaw,
+      );
+      if (failed) return failed;
+    }
+    if (onto) {
+      // `onto.along` is where the dragged part's back goes; the first part's is found from it.
+      const offset = alone ? 0 : self.back - (row.parts[0] as Laid).back;
+      const failed = ontoLineFromFloor(editor, commands, order, onto, offset);
+      if (failed) return failed;
+      return { ok: true, commands, label, entity };
+    }
+    const firstLeft = add(
+      add(row.origin, scale(row.axis, alone ? self.left : 0)),
+      by,
+    );
+    const failed = settleFree(
+      editor,
+      commands,
+      order,
+      moving,
+      firstLeft,
+      row.yaw,
+    );
+    if (failed) return failed;
+    return { ok: true, commands, label, entity };
+  });
+}
+
+/**
+ * Stands the row `order` (from the left), now on the floor, on `onto.line` with the back
+ * of the part `offset` metres along the row from its first part's back `onto.along`
+ * metres from the line's start, joining runs there as any run put on the line does.
+ */
+function ontoLineFromFloor(
+  editor: Editor,
+  commands: Command[],
+  order: readonly EntityId[],
+  onto: { line: ConnectorRef; along: number },
+  offset: number,
+): Refusal | undefined {
+  const model = editor.model;
+  const first = order[0] as EntityId;
+  const last = order.at(-1) as EntityId;
+  const type = model.entities.get(first)?.components.instanceOf;
+  const offsets = type ? sideOffsets(model, type, onto.line) : undefined;
+  const runFirst = runConnectorsOf(model, first);
+  const runLast = runConnectorsOf(model, last);
+  if (!type || !offsets || !runFirst || !runLast)
+    return refuse("no-line", "The line is not placed");
+  // It stops standing on its own; the line holds it once settled.
+  if (model.entities.get(first)?.components.transform !== undefined) {
+    const failed = apply(editor, commands, {
+      type: "ClearTransform",
+      entity: first,
+    });
+    if (failed) return failed;
+  }
+  const { total } = widthsOf(model, order);
+  // Which way the row runs along the line: left to right with it, or against it.
+  const sign = Math.sign(offsets.right - offsets.left) || 1;
+  const settled = settle(
+    editor,
+    {
+      parts: new Set(order),
+      root: first,
+      back: { entity: first, connector: runFirst.back },
+      left: { entity: first, connector: runFirst.left },
+      right: { entity: last, connector: runLast.right },
+      offsetLeft: offsets.left,
+      offsetRight: offsets.left + sign * total,
+      onLine: false,
+      depth: depthOf(
+        model,
+        order.map((p) => model.entities.get(p)?.components.instanceOf),
+      ),
+    },
+    onto.line,
+    onto.along - sign * offset,
+  );
+  if (!settled.ok) return settled;
+  commands.push(...settled.commands);
+  return undefined;
+}
+
+/**
+ * Turns `entity`'s row on the floor by `by` radians about its middle (anticlockwise seen
+ * from above): with `whole` or when it is alone in its row. A part in a row of several is
+ * turned with its whole row (`turn-the-row` otherwise). One step labelled "Turn …".
+ */
+export function turnFree(
+  session: Session,
+  entity: EntityId,
+  by: number,
+  whole = false,
+): ActionResult {
+  const model = session.editor.model;
+  const row = freeRowOf(model, entity);
+  if (!row) {
+    return refuse(
+      "not-in-a-run",
+      `${nameOf(model, entity)} does not stand free on the floor`,
+      entity,
+    );
+  }
+  const ids = row.parts.map((p) => p.id);
+  if (!whole && ids.length > 1) {
+    return refuse(
+      "turn-the-row",
+      `${nameOf(model, entity)} stands in a row of ${ids.length}: select the whole row to turn it`,
+      entity,
+    );
+  }
+  return act(session, (editor) => {
+    const { total } = widthsOf(model, ids);
+    const middle = add(row.origin, scale(row.axis, total / 2));
+    const axis = rotateY(row.axis, by);
+    const commands: Command[] = [];
+    const failed = rebuildFree(
+      editor,
+      commands,
+      ids,
+      new Set(ids),
+      sub(middle, scale(axis, total / 2)),
+      row.yaw + by,
+    );
+    if (failed) return failed;
+    return {
+      ok: true,
+      commands,
+      label:
+        ids.length === 1
+          ? `Turn ${nameOf(model, entity)}`
+          : `Turn the run of ${ids.length} with ${nameOf(model, entity)}`,
+      entity,
+    };
+  });
+}
+
+/**
+ * Deletes `entity` from its row on the floor, keeping the parts on either side where they
+ * are: those after it stand on their own as a row of their own. One step.
+ */
+export function removeFreeRunPart(
+  session: Session,
+  entity: EntityId,
+): ActionResult {
+  const model = session.editor.model;
+  const row = freeRowOf(model, entity);
+  if (!row) {
+    return refuse(
+      "not-in-a-run",
+      `${nameOf(model, entity)} does not stand free on the floor`,
+      entity,
+    );
+  }
+  const ids = row.parts.map((p) => p.id);
+  const i = ids.indexOf(entity);
+  return act(session, (editor) => {
+    const commands: Command[] = [];
+    const after = ids.slice(i + 1);
+    const next = row.parts[i + 1];
+    if (next) {
+      const failed = rebuildFree(
+        editor,
+        commands,
+        after,
+        new Set([entity, ...after]),
+        add(row.origin, scale(row.axis, next.left)),
+        row.yaw,
+      );
+      if (failed) return failed;
+    }
+    const failed = apply(editor, commands, {
+      type: "DeleteEntity",
+      entity,
+    });
+    if (failed) return failed;
+    return {
+      ok: true,
+      commands,
+      label: `Delete ${nameOf(model, entity)}`,
+      entity,
+    };
+  });
+}
+
+type Vec2 = readonly [number, number];
+
+/** The corners of a part's envelope on the floor, standing at `at`, anticlockwise. */
+function footprint(
+  model: Model,
+  type: TypeRef,
+  at: { readonly position: Vec3; readonly yaw: number },
+): Vec2[] | undefined {
+  const envelope = model.types.get(type)?.envelope;
+  if (!envelope) return undefined;
+  const min = envelope.min ?? [0, 0, 0];
+  const [x0, z0] = [min[0], min[2]];
+  const [x1, z1] = [min[0] + envelope.size[0], min[2] + envelope.size[2]];
+  return [
+    [x0, z0],
+    [x1, z0],
+    [x1, z1],
+    [x0, z1],
+  ].map(([x, z]) => {
+    const p = rotateY([x as number, 0, z as number], at.yaw);
+    return [p[0] + at.position[0], p[2] + at.position[2]] as Vec2;
+  });
+}
+
+/**
+ * Whether two convex footprints overlap by more than a millimetre (separating axes):
+ * parts that only touch, side by side in a row, do not.
+ */
+function overlaps(a: readonly Vec2[], b: readonly Vec2[]): boolean {
+  for (const poly of [a, b]) {
+    for (let i = 0; i < poly.length; i++) {
+      const p = poly[i] as Vec2;
+      const q = poly[(i + 1) % poly.length] as Vec2;
+      const length = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      if (length === 0) continue;
+      const n: Vec2 = [-(q[1] - p[1]) / length, (q[0] - p[0]) / length];
+      const span = (poly2: readonly Vec2[]) => {
+        const d = poly2.map((v) => v[0] * n[0] + v[1] * n[1]);
+        return [Math.min(...d), Math.max(...d)] as const;
+      };
+      const [a0, a1] = span(a);
+      const [b0, b1] = span(b);
+      if (a1 - b0 <= 1e-3 || b1 - a0 <= 1e-3) return false;
+    }
+  }
+  return true;
+}

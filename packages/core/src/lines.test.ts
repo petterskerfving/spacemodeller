@@ -377,6 +377,62 @@ describe("lines in catalogs", () => {
     expect(() => parseCatalog(zero)).toThrow(/not zero/);
   });
 
+  it("parses ends, and refuses ends out of order or with a length", () => {
+    const withEnds = JSON.parse(JSON.stringify(withConnector({})));
+    const line = withEnds.types[0].connectors[0].line;
+    delete line.length;
+    line.ends = [-1, 1.5];
+    expect(
+      parseCatalog(withEnds).types[0]?.connectors?.[0]?.line?.ends,
+    ).toEqual([-1, 1.5]);
+    line.ends = [1, 1];
+    expect(() => parseCatalog(withEnds)).toThrow(/above ends\[0\]/);
+    line.ends = [0, 1];
+    line.length = 1;
+    expect(() => parseCatalog(withEnds)).toThrow(/not both/);
+  });
+
+  it("refuses a place past the ends of a line with ends", () => {
+    const editor = createEditor({ actor: "test" });
+    const withEnds: Catalog = {
+      ...catalog,
+      types: catalog.types.map((t) =>
+        t.id === "rail@1"
+          ? {
+              ...t,
+              connectors: [
+                {
+                  name: "track",
+                  kind: "track",
+                  frame: { position: [0, 1, 0] },
+                  line: { direction: [1, 0, 0], ends: [-1, 1] },
+                },
+              ],
+            }
+          : t,
+      ),
+    };
+    editor.install(withEnds);
+    editor.dispatch({
+      type: "CreateEntity",
+      id: "rail",
+      instanceOf: "rail@1",
+      transform: { position: [0, 0, 0] },
+    });
+    const hook = (id: string, along: number) => {
+      editor.dispatch({ type: "CreateEntity", id, instanceOf: "hook@1" });
+      return editor.dispatch({
+        type: "Connect",
+        from: { entity: id, connector: "back" },
+        to: { entity: "rail", connector: "track" },
+        along,
+      });
+    };
+    expect(hook("a", -0.8).ok).toBe(true);
+    expect(codes(hook("b", 1.2))).toContain("off-the-line");
+    expect(codes(hook("c", -1.1))).toContain("off-the-line");
+  });
+
   it("parses Connect with along, and Slide", () => {
     const connect = {
       type: "Connect",
