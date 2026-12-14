@@ -582,6 +582,47 @@ describe("a connector required when available", () => {
     ]);
   });
 
+  it("does not count what the part itself offers, only what others do", () => {
+    // A link whose hook is required when there is another link's eye to hang it on.
+    const linkCatalog: Catalog = {
+      name: "links",
+      connectorKinds: {
+        hook: { matesWith: ["eye"] },
+        eye: { matesWith: ["hook"] },
+      },
+      types: [
+        {
+          id: "link@1",
+          connectors: [
+            {
+              name: "hook",
+              kind: "hook",
+              frame: { position: [0, 0, 0] },
+              required: "when-available",
+            },
+            { name: "eye", kind: "eye", frame: { position: [0, 1, 0] } },
+          ],
+        },
+      ],
+    };
+    const editor = createEditor({ actor: "test" });
+    expect(editor.install(linkCatalog).ok).toBe(true);
+    const link = (id: string, x: number) =>
+      editor.dispatch({
+        type: "CreateEntity",
+        id,
+        instanceOf: "link@1",
+        transform: { position: [x, 0, 0] },
+      });
+    link("a", 0);
+    expect(incomplete(editor.model)).toEqual([]);
+    link("b", 2);
+    expect(incomplete(editor.model)).toEqual([
+      { entity: "a", kind: "unconnected", connector: "hook" },
+      { entity: "b", kind: "unconnected", connector: "hook" },
+    ]);
+  });
+
   it("is met for every part of a run once one part of it is mated", () => {
     const runCatalog: Catalog = {
       name: "run",

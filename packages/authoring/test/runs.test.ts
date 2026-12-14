@@ -78,6 +78,24 @@ const catalog: Catalog = {
       behaviours: [{ type: "no-overlap" }],
       run: { back: "back", left: "left", right: "right" },
     },
+    {
+      // As a section, but 0.9 m deep, so it joins rows on the floor from 45 cm off.
+      id: "deep-section@1",
+      label: "Deep section",
+      connectors: [
+        {
+          name: "back",
+          kind: "back",
+          frame: { position: [0, 0, -0.45] },
+          required: "when-available",
+        },
+        { name: "left", kind: "side", frame: { position: [-0.3, 0, 0] } },
+        { name: "right", kind: "side", frame: { position: [0.3, 0, 0] } },
+      ],
+      envelope: { size: [0.6, 0.9, 0.9], min: [-0.3, 0, -0.45] },
+      behaviours: [{ type: "no-overlap" }],
+      run: { back: "back", left: "left", right: "right" },
+    },
   ],
 };
 
@@ -641,6 +659,31 @@ describe("runs standing free on the floor", () => {
     expect(session.steps.at(-1)?.label).toBe(
       "Move the run of 2 with Section 2",
     );
+  });
+
+  it("joins a whole row dropped deep onto another at the end it is nearer", () => {
+    // s3, s4 far off; moved as one onto s1, s2, overlapping it by 0.9 m (more than half
+    // its own width), they join on the right.
+    const session = ok(
+      moveFree(row(1, 1.6, 5, 5.6), "s3", [-3.7, 0, 0.2], true),
+    );
+    expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2", "s3", "s4"]);
+    expect(at(session, "s4").position[0]).toBeCloseTo(2.8, 9);
+    expect(at(session, "s4").position[2]).toBeCloseTo(0, 9);
+  });
+
+  it("keeps a part's place in its row as far off the line as it would join one", () => {
+    // Deep sections join from 45 cm off their row's line, so 40 cm off, a part nudged
+    // back along its row keeps its place, rather than being taken out and put back.
+    let session = floor();
+    for (const v of [1, 1.6, 2.2]) {
+      session = ok(placeFree(session, "deep-section@1", [v, 0, 0]));
+    }
+    expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2", "s3"]);
+    const moved = moveFree(session, "s2", [-0.1, 0, 0.4]);
+    expect(moved.ok ? [] : moved.violations.map((v) => v.code)).toEqual([
+      "in-place",
+    ]);
   });
 
   it("takes a part out of its row, the rest closing up and keeping its first part", () => {

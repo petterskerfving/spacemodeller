@@ -11,6 +11,12 @@ export function incomplete(
   options: { root?: EntityId } = {},
 ): Gap[] {
   const placements = solve(model).placements;
+  // Worked out once, and only when a connector asks.
+  let offers: Map<string, Set<EntityId>> | undefined;
+  const offersNow = () => {
+    if (!offers) offers = offered(model);
+    return offers;
+  };
   const gaps: Gap[] = [];
   for (const id of scope(model, options.root)) {
     const entity = model.entities.get(id);
@@ -23,7 +29,7 @@ export function incomplete(
       );
       const required =
         def.required === "when-available"
-          ? available(model, id, def.kind)
+          ? available(model, offersNow(), id, def.kind)
           : def.required === true;
       if (required && !mated && !metByRun(model, id, def.name)) {
         gaps.push({ entity: id, kind: "unconnected", connector: def.name });
@@ -42,20 +48,43 @@ function matesWith(model: Model, a: string, b: string): boolean {
 }
 
 /**
- * True if an entity other than `self` has a connector of a kind that `kind` mates with,
- * its type's or one a domain module derives: then a `"when-available"` connector of
- * that kind is required.
+ * The connector kinds the model offers, each with the entities that offer it: their
+ * types' connectors and those a domain module derives for them.
  */
-function available(model: Model, self: EntityId, kind: string): boolean {
+function offered(model: Model): Map<string, Set<EntityId>> {
+  const out = new Map<string, Set<EntityId>>();
+  const add = (kind: string, id: EntityId) => {
+    const ids = out.get(kind) ?? new Set<EntityId>();
+    ids.add(id);
+    out.set(kind, ids);
+  };
   for (const [id, entity] of model.entities) {
-    if (id === self) continue;
     const typeRef = entity.components.instanceOf;
-    const own = typeRef ? (model.types.get(typeRef)?.connectors ?? []) : [];
-    if (own.some((c) => matesWith(model, kind, c.kind))) return true;
-    for (const module of model.modules ?? []) {
-      const derived = module.connectors?.(model, id) ?? [];
-      if (derived.some((c) => matesWith(model, kind, c.kind))) return true;
+    for (const c of typeRef
+      ? (model.types.get(typeRef)?.connectors ?? [])
+      : []) {
+      add(c.kind, id);
     }
+    for (const module of model.modules ?? []) {
+      for (const c of module.connectors?.(model, id) ?? []) add(c.kind, id);
+    }
+  }
+  return out;
+}
+
+/**
+ * True if an entity other than `self` offers a connector of a kind that `kind` mates
+ * with: then a `"when-available"` connector of that kind is required.
+ */
+function available(
+  model: Model,
+  offers: ReadonlyMap<string, ReadonlySet<EntityId>>,
+  self: EntityId,
+  kind: string,
+): boolean {
+  for (const [offeredKind, ids] of offers) {
+    if (!matesWith(model, kind, offeredKind)) continue;
+    if (ids.size > 1 || !ids.has(self)) return true;
   }
   return false;
 }

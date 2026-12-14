@@ -1575,6 +1575,21 @@ function widthsOf(model: Model, ids: readonly EntityId[]) {
  * `RUN_SNAP` (or overlapping it by up to half their width), they join it, turning to
  * face its way; elsewhere they stand where they are put.
  */
+/**
+ * How far off a row's line, front to back, the parts `ids` still join it or keep their
+ * place in it: half their depth (decided with the owner 14 Dec 2026: 45 cm for kitchen
+ * sections), with no wall to line them up, and never less than `RUN_SNAP`.
+ */
+function reachOf(model: Model, ids: readonly EntityId[]): number {
+  const [near, far] = depthOf(
+    model,
+    ids.map((p) => model.entities.get(p)?.components.instanceOf),
+  );
+  return Number.isFinite(far - near)
+    ? Math.max(RUN_SNAP, (far - near) / 2)
+    : RUN_SNAP;
+}
+
 function settleFree(
   editor: Editor,
   commands: Command[],
@@ -1597,16 +1612,7 @@ function settleFree(
     shape.back,
   );
   const moving = new Set(order);
-  // How far off a row's line, front to back, its parts still join it: half their depth
-  // (decided with the owner 14 Dec 2026: 45 cm for kitchen sections), with no wall to
-  // line them up, and never less than RUN_SNAP.
-  const [near, far] = depthOf(
-    model,
-    order.map((p) => model.entities.get(p)?.components.instanceOf),
-  );
-  const reach = Number.isFinite(far - near)
-    ? Math.max(RUN_SNAP, (far - near) / 2)
-    : RUN_SNAP;
+  const reach = reachOf(model, order);
   // Where each moving part would stand, put down as it is: its footprint on the floor.
   const footprints: Vec2[][] = [];
   {
@@ -1699,8 +1705,11 @@ function settleFree(
     const ownLeft = along - width / 2;
     const ownRight = along + width / 2;
     const ids = row.parts.map((p) => p.id);
+    // Dropped onto the row, however deep, it joins at the end it is nearer (decided with
+    // the owner 14 Dec 2026), as a single part does at the seam.
+    const on = onRow(row);
     const fits = (gap: number) =>
-      gap >= 0 ? gap <= RUN_SNAP : -gap <= width / 2;
+      gap >= 0 ? gap <= RUN_SNAP : on || -gap <= width / 2;
     const gapRight = ownLeft - last.right;
     if (fits(gapRight)) {
       snaps.push({
@@ -1788,8 +1797,9 @@ export function placeFree(
 
 /**
  * Moves `entity`, a part of a run on the floor, by `by` in the world: with `whole`, its
- * whole row; alone, to another place in its row when it stays within `RUN_SNAP` of the
- * rest along the row (`in-place` where its place does not change), or out of it, the row
+ * whole row; alone, to another place in its row when it stays within its reach of the
+ * row's line (`reachOf`, as for joining a row) and `RUN_SNAP` of the rest along the row
+ * (`in-place` where its place does not change), or out of it, the row
  * closing up behind it and keeping its first part where it is. Where it lands it joins a
  * row as `settleFree` says. Given `onto`, a line within reach such as a wall drawn since,
  * it stands on that line instead, as a run placed there would. One step labelled "Move …".
@@ -1833,7 +1843,7 @@ export function moveFree(
       const off = across(by, row.axis);
       const inRow =
         !onto &&
-        off <= RUN_SNAP &&
+        off <= reachOf(model, [entity]) + 1e-9 &&
         middle >= restLeft - RUN_SNAP - width / 2 &&
         middle <= restLeft + restWidth + RUN_SNAP + width / 2;
       if (inRow) {

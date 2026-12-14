@@ -310,6 +310,12 @@ describe("history lines", () => {
     ).toBe("SetContainer chair -> kitchen");
   });
 
+  it("describes taking away an entity's own transform", () => {
+    expect(describeCommand({ type: "ClearTransform", entity: "k2" })).toBe(
+      "ClearTransform k2",
+    );
+  });
+
   it("describes setting and removing a domain component", () => {
     expect(
       describeCommand({
