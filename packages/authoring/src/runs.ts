@@ -2002,12 +2002,36 @@ export function keepRunsWithinLines(editor: Editor): Commands {
   const planned = runsWithinLines(editor.model);
   if (!planned.ok) return planned;
   const commands: Command[] = [];
-  for (const slide of planned.slides) {
+  for (const slide of together(planned.slides)) {
     const failed = apply(editor, commands, slide);
     if (failed) return failed;
   }
   return { ok: true, commands };
 }
+
+/**
+ * The slides as one command (decided with the owner 14 Dec 2026): rows that touch on both
+ * sides, such as wall cabinets between a fridge and a hood, cannot move one at a time.
+ */
+function together(slides: readonly SlideCommand[]): Command[] {
+  const [first, ...rest] = slides;
+  if (!first) return [];
+  return rest.length === 0
+    ? [first]
+    : [
+        {
+          ...first,
+          with: rest.map(({ from, to, along, up }) => ({
+            from,
+            to,
+            along,
+            ...(up === undefined ? {} : { up }),
+          })),
+        },
+      ];
+}
+
+type SlideCommand = Extract<Command, { type: "Slide" }>;
 
 /**
  * Sends `change`, such as moving a wall, together with the slides that keep the runs
@@ -2069,7 +2093,7 @@ export function changeKeepingRuns(
   if (!planned?.ok) return plain;
   const tried = editor.fork();
   const sent: Command[] = [];
-  for (const command of [...planned.slides, ...change]) {
+  for (const command of [...together(planned.slides), ...change]) {
     if (apply(tried, sent, command)) return plain;
   }
   const kept = keepRunsWithinLines(tried);
@@ -2088,7 +2112,7 @@ export function changeKeepingRuns(
 function runsWithinLines(
   model: Model,
   pushers: ReadonlySet<EntityId> = new Set(),
-): { ok: true; slides: Command[] } | Failure {
+): { ok: true; slides: SlideCommand[] } | Failure {
   /** A part of a run: where its sides are along the line, and how high it reaches. */
   type Piece = {
     left: number;
@@ -2120,6 +2144,7 @@ function runsWithinLines(
     const backAt = connectorPosition(model, back);
     const at = backAt ? rawAlong(model, root.line, backAt) : undefined;
     const pieces: Piece[] = [];
+    const held: EntityId[] = [];
     for (const p of parts) {
       const run = runConnectorsOf(model, p);
       if (!run) continue;
@@ -2136,6 +2161,13 @@ function runsWithinLines(
         right: Math.max(...sides),
         ...(height ? { height } : {}),
       });
+      // What a part holds, such as a hood over a stove, moves with its run.
+      for (const h of heldOn(model, p)) {
+        const box = boxAlong(model, root.line, h);
+        if (!box) continue;
+        held.push(h);
+        pieces.push({ left: box.u0, right: box.u1, height: [box.y0, box.y1] });
+      }
     }
     if (at === undefined || pieces.length === 0) continue;
     const runs = byPart.get(root.line.entity) ?? [];
@@ -2148,7 +2180,7 @@ function runsWithinLines(
       left: Math.min(...pieces.map((p) => p.left)),
       right: Math.max(...pieces.map((p) => p.right)),
       pieces,
-      parts,
+      parts: [...parts, ...held],
     });
     byPart.set(root.line.entity, runs);
   }
@@ -2158,7 +2190,7 @@ function runsWithinLines(
     !a.height ||
     !b.height ||
     (a.height[0] < b.height[1] - 1e-6 && b.height[0] < a.height[1] - 1e-6);
-  const slides: Command[] = [];
+  const slides: SlideCommand[] = [];
   for (const runs of byPart.values()) {
     // Which run must stay before which along the line, and with how much room: run `a`
     // has a part before a part of run `b` in its way, `room` metres apart at the least.
@@ -2270,19 +2302,10 @@ function runsWithinLines(
         r.root,
       );
     }
-    // Moving towards the start, the one whose far side is nearest the start first;
-    // towards the end, the one whose far side is furthest first: so no run is ever moved
-    // into one not yet moved out of its way.
+    // All in one command (see `together`), so the order does not matter.
     const order = runs
       .map((r, i) => ({ r, by: by(i) }))
       .filter((m) => Math.abs(m.by) > 1e-9);
-    order.sort((a, b) =>
-      a.by < 0 && b.by < 0
-        ? a.r.right - b.r.right
-        : a.by > 0 && b.by > 0
-          ? b.r.right - a.r.right
-          : a.by - b.by,
-    );
     for (const { r, by: along } of order) {
       slides.push({
         type: "Slide",

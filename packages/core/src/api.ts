@@ -226,6 +226,15 @@ export interface ConnectorSurface {
   readonly upEnds?: readonly [number, number];
 }
 
+/** One mate slid along a line: see the `Slide` command. */
+export interface SlideMove {
+  from: ConnectorRef;
+  to: ConnectorRef;
+  along: number;
+  /** On a surface, the new place up it; left out, the part keeps its height. */
+  up?: number;
+}
+
 /**
  * A line from a connector's frame position along `direction` (in the part's local axes,
  * any length but not zero; it may climb). Without `length` or `ends` it runs without end
@@ -301,15 +310,15 @@ export type Command =
   /**
    * Moves an existing mate with a linear connector to `along` metres from the line's
    * start: the part slides along the line. The two connectors are given in either order.
+   * `with` slides other mates in the same command, so that behaviours such as no-overlap
+   * judge only where they all end up: parts that touch on both sides, such as a row of
+   * wall cabinets between a fridge and a hood, can move along together.
    */
-  | {
+  | ({
       type: "Slide";
-      from: ConnectorRef;
-      to: ConnectorRef;
-      along: number;
-      /** On a surface, the new place up it; left out, the part keeps its height. */
-      up?: number;
-    }
+      /** Further mates slid in the same command, each as a Slide of its own. */
+      with?: readonly SlideMove[];
+    } & SlideMove)
   /**
    * Gives an entity a new transform: relative to its parent if it has one, otherwise in the
    * world. Everything placed from it follows.

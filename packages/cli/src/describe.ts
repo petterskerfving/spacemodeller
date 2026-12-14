@@ -33,7 +33,12 @@ export function describeCommand(command: Command | HistoryCommand): string {
     case "Connect":
       return `Connect ${ref(command.from)} -> ${ref(command.to)}${command.along === undefined ? "" : ` at ${command.along} m`}`;
     case "Slide":
-      return `Slide ${ref(command.from)} along ${ref(command.to)} to ${command.along} m`;
+      return [command, ...(command.with ?? [])]
+        .map(
+          (m, i) =>
+            `${i === 0 ? "Slide" : " and"} ${ref(m.from)} along ${ref(m.to)} to ${m.along} m`,
+        )
+        .join("");
     case "InstallCatalog":
       return `InstallCatalog ${command.catalog.name}`;
     case "AttachBehaviour":

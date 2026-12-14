@@ -652,6 +652,46 @@ describe("a wall moved into a kitchen with wall cabinets", () => {
     expect(z(out, "k2")).toBeCloseTo(-0.6, 6);
   });
 
+  it("pushes a wall cabinet along whichever row ends further on", () => {
+    // Along w1, from w2 (x = -2): the fridge, then two base cabinets, and a wall cabinet
+    // over the first, beside the fridge. The base row ends further on than the wall row.
+    let s = done(
+      placeOnFloorAt(closed(), "fridge-built-in@1", [-1.57, 0, -1.9]),
+    );
+    s = done(placeOnFloorAt(s, "base-cabinet@1", [-0.71, 0, -1.9]));
+    s = done(placeOnFloorAt(s, "base-cabinet@1", [0.15, 0, -1.9]));
+    s = done(
+      placeOnFloorAt(s, "wall-cabinet@1", [0, 0, 0], 0, aim(-0.71, 1.8)),
+    );
+    expect(x(s, "k4")).toBeCloseTo(-0.71, 6);
+    // w2 comes 0.1 m in: everything on w1 moves along by 0.1 m.
+    const moved = done(moveWall(s, { wall: "w2", by: 0.1 }));
+    expect(x(moved, "k1")).toBeCloseTo(-1.47, 6);
+    expect(x(moved, "k3")).toBeCloseTo(0.25, 6);
+    expect(x(moved, "k4")).toBeCloseTo(-0.61, 6);
+  });
+
+  it("moves a wall row held between a fridge and a hood along with them", () => {
+    // Along w1, from w2: the fridge, a base cabinet with a wall cabinet over it, and a
+    // stove with a hood over it: the wall cabinet touches the fridge and the hood.
+    let s = done(
+      placeOnFloorAt(closed(), "fridge-built-in@1", [-1.57, 0, -1.9]),
+    );
+    s = done(placeOnFloorAt(s, "base-cabinet@1", [-0.71, 0, -1.9]));
+    s = done(placeOnFloorAt(s, "stove@1", [0.15, 0, -1.9]));
+    s = done(
+      placeOnFloorAt(s, "wall-cabinet@1", [0, 0, 0], 0, aim(-0.71, 1.8)),
+    );
+    s = done(placeOnFloorAt(s, "hood-modern@1", [0, 0, 0], 0, aim(0.15, 1.8)));
+    expect(x(s, "k4")).toBeCloseTo(-0.71, 6);
+    expect(x(s, "k5")).toBeCloseTo(0.15, 6);
+    // w2 comes 0.1 m in: everything on w1 moves along by 0.1 m.
+    const moved = done(moveWall(s, { wall: "w2", by: 0.1 }));
+    expect(x(moved, "k1")).toBeCloseTo(-1.47, 6);
+    expect(x(moved, "k4")).toBeCloseTo(-0.61, 6);
+    expect(x(moved, "k5")).toBeCloseTo(0.25, 6);
+  });
+
   it("leaves a wall cabinet where it is when only low parts pass under it", () => {
     let s = done(placeOnFloorAt(closed(), "base-cabinet@1", [0.57, 0, -1.9]));
     s = done(placeOnFloorAt(s, "base-cabinet@1", [-0.29, 0, -1.9]));

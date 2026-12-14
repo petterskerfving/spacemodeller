@@ -135,12 +135,12 @@ function affectedEntities(model: Model, command: Command): Entity[] {
     case "Disconnect":
       return existing(command.from.entity, command.to.entity);
     case "Slide": {
-      // The part sliding and everything that moves with it.
+      // The parts sliding and everything that moves with them.
       const resolved = resolve(model, command);
+      const moves = [command, ...(command.with ?? [])];
       return existing(
         ...new Set([
-          command.from.entity,
-          command.to.entity,
+          ...moves.flatMap((m) => [m.from.entity, m.to.entity]),
           ...(resolved.ok
             ? movedByChanges(model, command.from.entity, resolved.changes)
             : []),
