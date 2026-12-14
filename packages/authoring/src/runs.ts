@@ -738,20 +738,36 @@ function letGo(
 }
 
 /**
- * Where a part of `type` with its back at `along` (and `up`) on `line` could be held
+ * Where the part `entity`, with its back at `along` (and `up`) on `line`, could be held
  * instead, such as a hood over a stove: the nearest free line within `RUN_SNAP` of where
- * its held connector would be, leaving out lines of `except`. Undefined for a type that
- * is never held, or with no such line near.
+ * its held connector would be, leaving out lines of `except`. Undefined for a part that
+ * is never held, or with no such line near. Judged where it would stop on `line`, clear
+ * of fronts and within the line's ends as `settle` keeps it, so a part put past a wall's
+ * end or into a front by a stove there is held as one put where it stops. Never held from
+ * a line too short for it.
  */
 function hostFor(
   model: Model,
-  type: TypeRef,
+  entity: EntityId,
   line: ConnectorRef,
   along: number,
   up: number | undefined,
   except: ReadonlySet<EntityId>,
 ) {
-  if (!heldConnectorOf(model, type)) return undefined;
+  const type = model.entities.get(entity)?.components.instanceOf;
+  if (!type || !heldConnectorOf(model, type)) return undefined;
+  const moving = single(model, entity, line, up);
+  if (moving) {
+    along = clearOfFronts(model, line, moving, along);
+    const span = spanOf(model, line);
+    if (span) {
+      const lo = span[0] - moving.offsetLeft;
+      const hi = span[1] - moving.offsetRight;
+      // On a line too short for it nowhere is within its ends: `settle` refuses it there.
+      if (hi < lo) return undefined;
+      along = Math.min(Math.max(along, lo), hi);
+    }
+  }
   const back = frameOnLine(model, line, along, up);
   const held = back && heldAt(model, type, back);
   const near = held && hostsNear(model, type, held, except)[0];
@@ -1243,7 +1259,14 @@ export function placeInRun(
       const created = editor.dispatch(part);
       if (!created.ok) return created;
       // Over a part that can hold it, such as a hood over a stove, it is held there.
-      const host = hostFor(editor.model, type, line, along, height, new Set());
+      const host = hostFor(
+        editor.model,
+        part.id,
+        line,
+        along,
+        height,
+        new Set([part.id]),
+      );
       if (host) {
         const commands: Command[] = [part];
         const failed = hang(editor, commands, part.id, host.line, host.along);
@@ -1502,11 +1525,7 @@ export function slideRunPart(
   const ownUp = runPartUp(model, entity);
   const toUp = up ?? ownUp;
   // Taken over a part that can hold it, such as a hood over a stove, it is held there.
-  const type = model.entities.get(entity)?.components.instanceOf;
-  const host =
-    type === undefined
-      ? undefined
-      : hostFor(model, type, target, along, toUp, new Set([entity]));
+  const host = hostFor(model, entity, target, along, toUp, new Set([entity]));
   if (host) {
     return act(session, (editor) => {
       const commands: Command[] = [];
@@ -1857,7 +1876,17 @@ export function moveHeld(
       );
     }
   }
-  const stay = own && own.distance <= RUN_SNAP ? own : other;
+  const to = moved(back);
+  const wall = linesNear(model, type, to).find(
+    (l) => l.up !== undefined && l.distance <= reach,
+  );
+  const up = wall ? nearestUp(model, wall.line, to) : undefined;
+  // Judged where it would stop on the wall too, as a part placed there would be.
+  const onWall =
+    wall && up !== undefined
+      ? hostFor(model, entity, wall.line, wall.along, up, new Set([entity]))
+      : undefined;
+  const stay = own && own.distance <= RUN_SNAP ? own : (other ?? onWall);
   if (stay) {
     return act(session, (editor) => {
       const commands: Command[] = [];
@@ -1871,11 +1900,6 @@ export function moveHeld(
       return { ok: true, commands, label, entity };
     });
   }
-  const to = moved(back);
-  const wall = linesNear(model, type, to).find(
-    (l) => l.up !== undefined && l.distance <= reach,
-  );
-  const up = wall ? nearestUp(model, wall.line, to) : undefined;
   if (!wall || up === undefined) {
     return refuse(
       "no-line-near",

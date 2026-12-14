@@ -63,6 +63,29 @@ const catalog: Catalog = {
         },
       ],
     },
+    {
+      // A foot as long as the wall's, but a face only 0.5 m long: too short for a hood.
+      id: "stub@1",
+      connectors: [
+        {
+          name: "foot",
+          kind: "foot",
+          frame: { position: [0, 0, 0] },
+          line: { direction: [1, 0, 0], ends: [0, 8] },
+        },
+        {
+          name: "face",
+          kind: "face",
+          frame: { position: [0, 0, 0] },
+          surface: {
+            direction: [1, 0, 0],
+            up: [0, 1, 0],
+            ends: [0, 0.5],
+            upEnds: [0, 3],
+          },
+        },
+      ],
+    },
     section("section@1", "Section", false),
     section("stove@1", "Stove", true),
     hanging("cabinet@1", "Cabinet", false),
@@ -160,6 +183,31 @@ function start(): Session {
   });
 }
 
+const side = { entity: "side", connector: "face" };
+
+/** `start` with a second wall round the corner at x = 8, running along +z, facing -x. */
+function cornered(): Session {
+  const seed: Command[] = [
+    {
+      type: "CreateEntity",
+      id: "wall",
+      instanceOf: "wall@1",
+      transform: { position: [0, 0, 0] },
+    },
+    {
+      type: "CreateEntity",
+      id: "side",
+      instanceOf: "wall@1",
+      transform: { position: [8, 0, 0], yaw: -Math.PI / 2 },
+    },
+  ];
+  let n = 0;
+  return startSession(catalog, seed, {
+    actor: "test",
+    newId: () => `p${++n}`,
+  });
+}
+
 function ok(result: ActionResult): Session {
   if (!result.ok) {
     throw new Error(result.violations.map((v) => v.message).join("; "));
@@ -212,6 +260,62 @@ describe("a hood held over a stove", () => {
     let session = ok(placeInRun(start(), "stove@1", foot, 2));
     session = ok(placeInRun(session, "hood@1", face, 2, 2.9));
     expect(at(session, "p2")).toEqual([2, 1.9, 0.2]);
+  });
+
+  it("goes onto a stove by the wall's end when placed past it", () => {
+    // Put 40 cm from the stove's middle, the hood stops at the wall's end 20 cm from it.
+    let session = ok(placeInRun(start(), "stove@1", foot, 7.5));
+    session = ok(placeInRun(session, "hood@1", face, 7.9));
+    expect(parentOf(session.editor.model, "p2")).toBe("p1");
+    expect(at(session, "p2")).toEqual([7.5, 1.5, 0.2]);
+  });
+
+  it("stays on the wall by its end with no stove within 30 cm of where it stops", () => {
+    let session = ok(placeInRun(start(), "stove@1", foot, 7.3));
+    session = ok(placeInRun(session, "hood@1", face, 7.9));
+    expect(hostOf(session.editor.model, "p2")).toBeUndefined();
+    expect(at(session, "p2")).toEqual([7.7, 1.5, 0.2]);
+  });
+
+  it("goes onto a stove when a front round the corner stops it within 30 cm", () => {
+    // A cabinet on a wall round the corner (x = 8, facing -x) has its front at x = 7.6.
+    // Put 40 cm from the stove's middle, the hood stops against it 20 cm from it.
+    let session = ok(placeInRun(cornered(), "cabinet@1", side, 0.3));
+    session = ok(placeInRun(session, "stove@1", foot, 7.1));
+    session = ok(placeInRun(session, "hood@1", face, 7.5));
+    expect(parentOf(session.editor.model, "p3")).toBe("p2");
+    expect(at(session, "p3")).toEqual([7.1, 1.5, 0.2]);
+  });
+
+  it("is not held where it does not fit on the wall", () => {
+    const seed: Command[] = [
+      {
+        type: "CreateEntity",
+        id: "stub",
+        instanceOf: "stub@1",
+        transform: { position: [0, 0, 0] },
+      },
+    ];
+    let n = 0;
+    let session = startSession(catalog, seed, {
+      actor: "test",
+      newId: () => `p${++n}`,
+    });
+    session = ok(
+      placeInRun(
+        session,
+        "stove@1",
+        { entity: "stub", connector: "foot" },
+        0.3,
+      ),
+    );
+    const placed = placeInRun(
+      session,
+      "hood@1",
+      { entity: "stub", connector: "face" },
+      0.3,
+    );
+    expect(codes(placed)).toEqual(["past-line-end"]);
   });
 
   it("does not make a stove need a hood", () => {
@@ -311,6 +415,13 @@ describe("moving a held hood", () => {
     expect(at(session, "p2")).toEqual([4, 1.5, 0.2]);
   });
 
+  it("takes it onto a stove by the wall's end when moved past it", () => {
+    let session = ok(placeInRun(held(), "stove@1", foot, 7.5));
+    session = ok(moveHeld(session, "p2", [5.9, 0, 0], 1.5));
+    expect(parentOf(session.editor.model, "p2")).toBe("p3");
+    expect(at(session, "p2")).toEqual([7.5, 1.5, 0.2]);
+  });
+
   it("refuses a part that is not held", () => {
     const session = ok(placeInRun(start(), "hood@1", face, 2));
     expect(codes(moveHeld(session, "p1", [0, 0.1, 0], 1.5))).toEqual([
@@ -324,6 +435,14 @@ describe("moving a held hood", () => {
     session = ok(slideRunPart(session, "p2", 2.2));
     expect(parentOf(session.editor.model, "p2")).toBe("p1");
     expect(at(session, "p2")).toEqual([2, 1.5, 0.2]);
+  });
+
+  it("is taken onto a stove by the wall's end when dragged past it", () => {
+    let session = ok(placeInRun(start(), "stove@1", foot, 7.5));
+    session = ok(placeInRun(session, "hood@1", face, 4));
+    session = ok(slideRunPart(session, "p2", 7.9));
+    expect(parentOf(session.editor.model, "p2")).toBe("p1");
+    expect(at(session, "p2")).toEqual([7.5, 1.5, 0.2]);
   });
 });
 
