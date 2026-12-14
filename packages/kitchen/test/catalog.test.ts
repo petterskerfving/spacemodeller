@@ -40,7 +40,9 @@ const BASE = [
   "drawer-cabinet@1",
   "sink-cabinet@1",
   "stove@1",
+  "stove@2",
   "stove-electric@1",
+  "stove-electric@2",
   "fridge-built-in@1",
 ];
 const WALL_SECTIONS = [
@@ -57,7 +59,7 @@ const wallTypes = kitchenCatalog.types.filter((t) =>
 );
 
 describe("the kitchen catalog", () => {
-  it("installs six base sections and five wall sections that line up in runs", () => {
+  it("installs eight base sections and five wall sections that line up in runs", () => {
     const editor = createEditor({ actor: "test" });
     expect(editor.install(kitchenCatalog).ok).toBe(true);
     expect([...editor.model.types.keys()]).toEqual(SECTIONS);
@@ -102,7 +104,14 @@ describe("the kitchen catalog", () => {
   });
 
   it("has a line up the wall from the middle of each stove's back, which a hood is held on", () => {
-    for (const id of ["stove@1", "stove-electric@1"]) {
+    // From @2, a hood's bottom at least 75 cm over a gas hob and 65 cm over an electric
+    // one, on the 0.9 m counter; at most 1 m over either. @1 stays as first published.
+    for (const [id, lowest] of [
+      ["stove@1", 1.4],
+      ["stove-electric@1", 1.4],
+      ["stove@2", 1.65],
+      ["stove-electric@2", 1.55],
+    ] as const) {
       const line = kitchenCatalog.types
         .find((t) => t.id === id)
         ?.connectors?.find((c) => c.name === "hood");
@@ -110,7 +119,7 @@ describe("the kitchen catalog", () => {
         name: "hood",
         kind: "stove-hood-line",
         frame: { position: [0, 0, -0.45] },
-        line: { direction: [0, 1, 0], ends: [1.4, 1.9] },
+        line: { direction: [0, 1, 0], ends: [lowest, 1.9] },
       });
     }
     for (const id of ["hood-modern@1", "hood-large@1"]) {
@@ -124,6 +133,23 @@ describe("the kitchen catalog", () => {
         frame: { position: [0, 0, -0.285] },
         instead: "back",
       });
+    }
+  });
+
+  it("advises on where the sink, stove and fridge stand, by their categories", () => {
+    expect(kitchenCatalog.checks?.map((c) => [c.id, c.spacing])).toEqual([
+      ["sink-stove-worktop@1", { from: "sink", to: "stove", atLeast: 0.6 }],
+      ["fridge-stove-apart@1", { from: "fridge", to: "stove", atLeast: 0.5 }],
+      ["stove-side-wall@1", { from: "stove", toLineEnd: true, atLeast: 0.3 }],
+    ]);
+    // Each category a check names is one of the base sections'.
+    const categories = new Set(
+      kitchenCatalog.types.flatMap((t) => t.categories ?? []),
+    );
+    for (const check of kitchenCatalog.checks ?? []) {
+      for (const c of [check.spacing.from, check.spacing.to]) {
+        if (c !== undefined) expect(categories.has(c)).toBe(true);
+      }
     }
   });
 
@@ -247,22 +273,38 @@ describe("kitchen sections in a room", () => {
     expect(runOf(session.editor.model, "k1")).toEqual(["k1"]);
   });
 
-  it("holds a hood over a stove, its top with the wall cabinets', and moves it with the stove", () => {
-    let session = ok(placeInRun(room(), "stove@1", junction, 1));
+  it("holds a hood over a stove, high enough for its hob, and moves it with the stove", () => {
+    let session = ok(placeInRun(room(), "stove@2", junction, 1));
     session = ok(placeInRun(session, "hood-modern@1", wall, 1.1));
-    session = ok(placeInRun(session, "stove-electric@1", junction, 3));
+    session = ok(placeInRun(session, "stove-electric@2", junction, 3));
     session = ok(placeInRun(session, "hood-large@1", wall, 3));
     const at = (id: string) =>
       worldTransform(session.editor.model, id).position.map(
         (v) => Math.round(v * 1e6) / 1e6 + 0,
       );
-    // Over the middle of the stove, flat on the wall, its top at 2.23 m.
-    expect(at("k2")).toEqual([1, 1.43, -1.715]);
-    expect(at("k4")).toEqual([3, 1.49, -1.715]);
+    // Over the middle of the stove, flat on the wall. With its top at the wall row's
+    // 2.23 m, either hood would hang too low, so it goes up to the lowest its stove allows:
+    // 75 cm over the gas hob, 65 cm over the electric one.
+    expect(at("k2")).toEqual([1, 1.65, -1.715]);
+    expect(at("k4")).toEqual([3, 1.55, -1.715]);
     expect(parentOf(session.editor.model, "k2")).toBe("k1");
     expect(incomplete(session.editor.model)).toEqual([]);
     session = ok(slideRun(session, "k1", 5));
-    expect(at("k2")).toEqual([5, 1.43, -1.715]);
+    expect(at("k2")).toEqual([5, 1.65, -1.715]);
+  });
+
+  it("never hangs a hood lower over a stove than its hob allows, but higher where asked", () => {
+    let session = ok(placeInRun(room(), "stove-electric@2", junction, 1));
+    // Asked for with its top at 2 m, its bottom 1.2 m up: raised to 1.55 m.
+    session = ok(placeInRun(session, "hood-modern@1", wall, 1, 2));
+    session = ok(placeInRun(session, "stove@2", junction, 3));
+    // Asked for with its bottom 1.80 m up: kept there, within the line.
+    session = ok(placeInRun(session, "hood-large@1", wall, 3, 2.54));
+    const up = (id: string) =>
+      Math.round(worldTransform(session.editor.model, id).position[1] * 1e6) /
+      1e6;
+    expect(up("k2")).toBe(1.55);
+    expect(up("k4")).toBe(1.8);
   });
 
   it("lines a wall cabinet up over the base section below, at the wall row's height", () => {

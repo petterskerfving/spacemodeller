@@ -548,6 +548,16 @@ export function resolve(model: Model, command: Command): DispatchResult {
         violations.push(...templateProblems(model, catalog.types, template));
         changes.push({ kind: "template-added", template });
       }
+      const seenChecks = new Set<string>();
+      for (const check of catalog.checks ?? []) {
+        if (model.checks?.has(check.id) || seenChecks.has(check.id)) {
+          violations.push(
+            violation("check-exists", `Check ${check.id} is already defined`),
+          );
+        }
+        seenChecks.add(check.id);
+        changes.push({ kind: "check-added", check });
+      }
       if (violations.length > 0) return { ok: false, violations };
       return { ok: true, changes };
     }

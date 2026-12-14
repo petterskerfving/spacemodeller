@@ -6,8 +6,8 @@ import type { Catalog, Command, Model } from "@space-model/core";
 import { type ActionResult, act, type Session } from "./session.js";
 
 /**
- * The part of `catalog` that `model` lacks: its types and templates the model does not
- * have (a newer version of a type is a type of its own), with the connector kinds; or
+ * The part of `catalog` that `model` lacks: its types, templates and checks the model does
+ * not have (a newer version of a type is a type of its own), with the connector kinds; or
  * undefined if the model has it all.
  */
 export function missingFrom(
@@ -18,13 +18,17 @@ export function missingFrom(
   const templates = (catalog.templates ?? []).filter(
     (t) => !model.templates.has(t.id),
   );
-  if (types.length === 0 && templates.length === 0) return undefined;
+  const checks = (catalog.checks ?? []).filter((c) => !model.checks?.has(c.id));
+  if (types.length === 0 && templates.length === 0 && checks.length === 0) {
+    return undefined;
+  }
   return {
     name: catalog.name,
     ...(catalog.label === undefined ? {} : { label: catalog.label }),
     connectorKinds: catalog.connectorKinds,
     types,
     ...(templates.length === 0 ? {} : { templates }),
+    ...(checks.length === 0 ? {} : { checks }),
   };
 }
 
@@ -43,13 +47,18 @@ export function addCatalogs(
     if (!part) return [];
     const types = part.types.filter((t) => !taken.has(t.id));
     const templates = (part.templates ?? []).filter((t) => !taken.has(t.id));
-    for (const item of [...types, ...templates]) taken.add(item.id);
-    if (types.length === 0 && templates.length === 0) return [];
+    const checks = (part.checks ?? []).filter((c) => !taken.has(c.id));
+    for (const item of [...types, ...templates, ...checks]) taken.add(item.id);
+    if (types.length === 0 && templates.length === 0 && checks.length === 0) {
+      return [];
+    }
+    const { checks: _, ...rest } = part;
     return [
       {
-        ...part,
+        ...rest,
         types,
         ...(templates.length === 0 ? {} : { templates }),
+        ...(checks.length === 0 ? {} : { checks }),
       },
     ];
   });

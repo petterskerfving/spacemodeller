@@ -48,6 +48,32 @@ export interface Catalog {
   readonly types: readonly CatalogType[];
   /** Recurring arrangements of articles (see "Templates" in the spec). */
   readonly templates?: readonly CatalogTemplate[];
+  /** Advice on how parts stand to each other (see "Checks" in the spec). */
+  readonly checks?: readonly CatalogCheck[];
+}
+
+/**
+ * Advice, never a refusal: parts of one category at least so far from parts of another,
+ * or from the ends of the line they stand on, such as a stove from a sink. Plain data;
+ * nothing in the code names a check. The authoring layer works out what breaks it.
+ */
+export interface CatalogCheck {
+  /** Versioned id, such as "sink-stove-apart@1". */
+  readonly id: TypeRef;
+  /** What to do, for people, such as "Keep at least 60 cm of worktop between a sink and a stove." */
+  readonly advice: string;
+  readonly spacing: CheckSpacing;
+}
+
+/**
+ * Parts of category `from` at least `atLeast` metres, edge to edge along the line they
+ * stand on, from parts of category `to` on that line, or with `toLineEnd` from its ends.
+ */
+export interface CheckSpacing {
+  readonly from: string;
+  readonly to?: string;
+  readonly toLineEnd?: true;
+  readonly atLeast: number;
 }
 
 /**
@@ -459,6 +485,8 @@ export interface Model {
   readonly entities: ReadonlyMap<EntityId, Entity>;
   readonly types: ReadonlyMap<TypeRef, CatalogType>;
   readonly templates: ReadonlyMap<TypeRef, CatalogTemplate>;
+  /** Advice from the catalogs installed; absent in a model that has none. */
+  readonly checks?: ReadonlyMap<TypeRef, CatalogCheck>;
   readonly connectorKinds: ReadonlyMap<string, ConnectorKind>;
   /**
    * The domain modules of the editor that keeps this model: code, never logged or
@@ -484,6 +512,7 @@ export type Change =
   | { kind: "removed"; entity: EntityId }
   | { kind: "type-added"; type: CatalogType }
   | { kind: "template-added"; template: CatalogTemplate }
+  | { kind: "check-added"; check: CatalogCheck }
   | { kind: "connector-kind-added"; name: string; definition: ConnectorKind };
 
 /**

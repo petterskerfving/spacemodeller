@@ -70,6 +70,7 @@ export function installsTypes(entries: readonly LogEntry[]): boolean {
       (c) =>
         c.kind === "type-added" ||
         c.kind === "template-added" ||
+        c.kind === "check-added" ||
         c.kind === "connector-kind-added",
     ),
   );

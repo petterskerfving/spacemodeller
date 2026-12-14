@@ -1,5 +1,6 @@
 import {
   type ActionResult,
+  checkFindings,
   type Session,
   startSession,
   undo,
@@ -20,6 +21,8 @@ import {
 } from "@space-model/products/modules";
 import { describe, expect, it } from "vitest";
 import {
+  adviceIn,
+  describeFinding,
   dragAxis,
   isFreeRun,
   isRunPart,
@@ -505,6 +508,68 @@ describe("wall cabinets in the web view", () => {
   });
 });
 
+describe("kitchen checks", () => {
+  /** The checks not kept, each with its parts by type, and the distance in cm. */
+  const advice = (s: Session) =>
+    checkFindings(s.editor.model).map((f) => {
+      const types = f.entities.map(
+        (e) => s.editor.model.entities.get(e)?.components.instanceOf,
+      );
+      return `${f.check}: ${types.join(" ")} ${Math.round(f.distance * 100)}`;
+    });
+
+  it("advises worktop between a sink and a stove side by side", () => {
+    let s = done(placeOnFloorAt(closed(), "sink-cabinet@1", [-1, 0, -1.9]));
+    s = done(placeOnFloorAt(s, "stove@1", [-0.14, 0, -1.9]));
+    expect(advice(s)).toEqual([
+      "sink-stove-worktop@1: sink-cabinet@1 stove@1 0",
+    ]);
+  });
+
+  it("advises keeping a fridge from a stove, and a stove from a wall at its side", () => {
+    let s = done(
+      placeOnFloorAt(closed(), "fridge-built-in@1", [-1.57, 0, -1.9]),
+    );
+    s = done(placeOnFloorAt(s, "stove-electric@1", [-0.71, 0, -1.9]));
+    expect(advice(s)).toEqual([
+      "fridge-stove-apart@1: fridge-built-in@1 stove-electric@1 0",
+    ]);
+    // Against the wall at the other end: 2 cm from it.
+    s = done(placeOnFloorAt(s, "stove@1", [0.57, 0, -1.9]));
+    expect(advice(s)).toEqual([
+      "fridge-stove-apart@1: fridge-built-in@1 stove-electric@1 0",
+      "stove-side-wall@1: stove@1 0",
+    ]);
+  });
+
+  it("has no advice for a fridge, a cabinet and a stove clear of the wall", () => {
+    let s = done(
+      placeOnFloorAt(closed(), "fridge-built-in@1", [-1.57, 0, -1.9]),
+    );
+    s = done(placeOnFloorAt(s, "base-cabinet@1", [-0.71, 0, -1.9]));
+    s = done(placeOnFloorAt(s, "stove@1", [0.15, 0, -1.9]));
+    expect(advice(s)).toEqual([]);
+    expect(incomplete(s.editor.model)).toEqual([]);
+  });
+
+  it("says in words which parts, how far, and what to do", () => {
+    // The sink from -1.14 to -0.28 m, the stove against the wall at 1 m: 42 cm between.
+    let s = done(placeOnFloorAt(closed(), "sink-cabinet@1", [-0.71, 0, -1.9]));
+    s = done(placeOnFloorAt(s, "stove@1", [0.57, 0, -1.9]));
+    const model = s.editor.model;
+    expect(adviceIn(model).map((f) => describeFinding(model, f))).toEqual([
+      "Sink cabinet 1 and Stove 1 are 42 cm apart. Keep at least 60 cm of worktop between a sink and a stove.",
+      "Stove 1 is 0 cm from the end of its wall. Keep a stove at least 30 cm from a wall at its side.",
+    ]);
+  });
+
+  it("compares no parts on different walls", () => {
+    let s = done(placeOnFloorAt(closed(), "sink-cabinet@1", [-0.5, 0, -1.9]));
+    s = done(placeOnFloorAt(s, "stove@1", [-1.9, 0, 0]));
+    expect(advice(s).filter((a) => a.startsWith("sink-stove"))).toEqual([]);
+  });
+});
+
 describe("a hood over a stove in the web view", () => {
   const y = (s: Session, id: string) =>
     Number(worldTransform(s.editor.model, id).position[1].toFixed(6));
@@ -514,10 +579,11 @@ describe("a hood over a stove in the web view", () => {
   });
 
   it("hangs a hood aimed near a stove over it, and drags it up and down over it", () => {
-    let s = done(placeOnFloorAt(kitchen(), "stove@1", [1, 0, -1]));
-    // Aimed 20 cm beside the stove's middle, with the hood's middle at 2 m.
+    let s = done(placeOnFloorAt(kitchen(), "stove@2", [1, 0, -1]));
+    // Aimed 20 cm beside the stove's middle, with the hood's middle at 2 m: its bottom
+    // would be 1.60 m up, so it goes up to 1.65 m, 75 cm over the gas hob.
     s = done(placeOnFloorAt(s, "hood-modern@1", [0, 0, 0], 0, aim(1.2, 2)));
-    expect([x(s, "k2"), y(s, "k2")]).toEqual([1, 1.6]);
+    expect([x(s, "k2"), y(s, "k2")]).toEqual([1, 1.65]);
     expect(isRunPart(s.editor.model, "k2")).toBe(true);
     expect(isFreeRun(s.editor.model, "k2")).toBe(false);
     expect(dragAxis(s.editor.model, "k2")).toEqual({
@@ -527,22 +593,26 @@ describe("a hood over a stove in the web view", () => {
     });
     // ↑ raises it 10 cm; ← 10 cm keeps it over the stove.
     s = done(shift(s, "k2", [0, 0.1, 0]));
-    expect(y(s, "k2")).toBe(1.7);
+    expect(y(s, "k2")).toBe(1.75);
+    // ↓ twice: no lower than the stove allows.
+    s = done(shift(s, "k2", [0, -0.2, 0]));
+    expect(y(s, "k2")).toBe(1.65);
+    s = done(shift(s, "k2", [0, 0.1, 0]));
     const aside = shift(s, "k2", [-0.1, 0, 0]);
     expect(aside.ok ? [] : aside.violations.map((v) => v.code)).toEqual([
       "in-place",
     ]);
     // The stove moved along the wall takes the hood with it.
     s = done(shift(s, "k1", [2, 0, 0]));
-    expect([x(s, "k2"), y(s, "k2")]).toEqual([3, 1.7]);
+    expect([x(s, "k2"), y(s, "k2")]).toEqual([3, 1.75]);
     expect(incomplete(s.editor.model)).toEqual([]);
   });
 
   it("takes a hood dragged well aside off the stove, onto the wall", () => {
-    let s = done(placeOnFloorAt(kitchen(), "stove@1", [1, 0, -1]));
+    let s = done(placeOnFloorAt(kitchen(), "stove@2", [1, 0, -1]));
     s = done(placeOnFloorAt(s, "hood-modern@1", [0, 0, 0], 0, aim(1, 2)));
     s = done(shift(s, "k2", [-1, 0, 0]));
-    expect([x(s, "k2"), y(s, "k2")]).toEqual([0, 1.6]);
+    expect([x(s, "k2"), y(s, "k2")]).toEqual([0, 1.65]);
     expect(dragAxis(s.editor.model, "k2")?.along).toBe("wall");
     expect(incomplete(s.editor.model)).toEqual([]);
   });
@@ -550,7 +620,7 @@ describe("a hood over a stove in the web view", () => {
   it("hangs a hood aimed past a wall's end over a stove standing at it", () => {
     // The stove's middle is 50 cm from the corner with w3 (x = 1). Aimed 45 cm beside it,
     // the hood stops at the corner with its middle 7 cm beside it: it goes over the stove.
-    let s = done(placeOnFloorAt(closed(), "stove@1", [0.5, 0, -1.8]));
+    let s = done(placeOnFloorAt(closed(), "stove@2", [0.5, 0, -1.8]));
     expect(x(s, "k1")).toBe(0.5);
     s = done(placeOnFloorAt(s, "hood-modern@1", [0, 0, 0], 0, aim(0.95, 2)));
     expect(parentOf(s.editor.model, "k2")).toBe("k1");
@@ -563,7 +633,7 @@ describe("a hood over a stove in the web view", () => {
     let s = done(
       placeOnFloorAt(kitchen(), "hood-large@1", [0, 0, 0], 0, aim(0.5, 2)),
     );
-    s = done(placeOnFloorAt(s, "stove-electric@1", [0.4, 0, -1]));
+    s = done(placeOnFloorAt(s, "stove-electric@2", [0.4, 0, -1]));
     expect(x(s, "k1")).toBe(0.4);
     expect(incomplete(s.editor.model)).toEqual([]);
   });

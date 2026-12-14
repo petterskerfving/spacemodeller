@@ -239,6 +239,23 @@ export function runPartAlong(
 }
 
 /**
+ * Where `entity` reaches along the line its run stands on: from its nearer side
+ * connector to its further one, with the line; undefined for a part in no run on a line.
+ */
+export function runPartSpan(
+  model: Model,
+  entity: EntityId,
+): { line: ConnectorRef; from: number; to: number } | undefined {
+  const root = runRootOf(model, entity);
+  const run = runConnectorsOf(model, entity);
+  if (!root || !run) return undefined;
+  const a = connectorAlong(model, root.line, { entity, connector: run.left });
+  const b = connectorAlong(model, root.line, { entity, connector: run.right });
+  if (a === undefined || b === undefined) return undefined;
+  return { line: root.line, from: Math.min(a, b), to: Math.max(a, b) };
+}
+
+/**
  * How far along the line a part of `type` would have its left and right connectors,
  * relative to its back connector, standing on `line` (its back on the line, upright).
  */
