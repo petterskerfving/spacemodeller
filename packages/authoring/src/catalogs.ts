@@ -21,6 +21,7 @@ export function missingFrom(
   if (types.length === 0 && templates.length === 0) return undefined;
   return {
     name: catalog.name,
+    ...(catalog.label === undefined ? {} : { label: catalog.label }),
     connectorKinds: catalog.connectorKinds,
     types,
     ...(templates.length === 0 ? {} : { templates }),

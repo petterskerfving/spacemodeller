@@ -268,7 +268,7 @@ describe("the bookcase template", () => {
 
   it("opens with a hint to place something first, while the scene is empty", () => {
     expect(openingHint(startDemoSession().editor.model)).toContain(
-      "Place a Bookcase from Sets",
+      "Place a Bookcase from Storage",
     );
     expect(
       openingHint(startDemoSession({ seed: bookcaseSeed }).editor.model),

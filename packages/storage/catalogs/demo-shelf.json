@@ -1,5 +1,6 @@
 {
   "name": "demo-shelf",
+  "label": "Storage",
   "connectorKinds": {
     "hole": {
       "matesWith": ["peg"]

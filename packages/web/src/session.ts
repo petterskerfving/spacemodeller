@@ -68,6 +68,7 @@ export {
 } from "@space-model/authoring";
 
 let catalog: Catalog | undefined;
+let offered: readonly Catalog[] = [];
 
 /**
  * Sets the demo's catalog: every catalog the products SDK offers (the shelf parts and the
@@ -76,6 +77,7 @@ let catalog: Catalog | undefined;
  */
 export function setDemoCatalogs(catalogs: readonly Catalog[]): void {
   catalog = mergeCatalogs(catalogs.map((c) => c.name).join(", "), catalogs);
+  offered = catalogs;
   emptyFloor = undefined;
 }
 
@@ -84,6 +86,11 @@ export function demoCatalog(): Catalog {
   if (catalog === undefined)
     throw new Error("The catalogs have not been loaded yet");
   return catalog;
+}
+
+/** The catalogs on offer, each on its own, as set by `setDemoCatalogs`. */
+export function demoCatalogs(): readonly Catalog[] {
+  return offered;
 }
 
 /**
@@ -181,12 +188,71 @@ export function furnitureIn(model: Model): FurnitureItem[] {
 }
 
 /**
+ * A section of the palette: what one catalog on offer brings, headed by its label (its
+ * name if it has none). See "Palette sections" in the spec.
+ */
+export interface PaletteSection<P extends { readonly id: string }> {
+  /** The catalog's name, or `OTHER` for what no catalog on offer has. */
+  readonly key: string;
+  readonly label: string;
+  readonly parts: readonly P[];
+  readonly sets: readonly FurnitureItem[];
+  readonly articles: readonly FurnitureItem[];
+}
+
+/** The key of the section for what no catalog on offer brings. */
+export const OTHER = "other";
+
+/**
+ * The palette's parts and furniture grouped by the catalog on offer that has them, in the
+ * order the catalogs are offered, then a last "Other" section for the rest; sections with
+ * nothing in them are left out. An id is matched to a catalog by itself, else by its name
+ * without the version, so `bookcase@1` in an older shared model goes with the catalog that
+ * now offers `bookcase@2`.
+ */
+export function paletteSections<P extends { readonly id: string }>(
+  catalogs: readonly Catalog[],
+  parts: readonly P[],
+  furniture: readonly FurnitureItem[],
+): PaletteSection<P>[] {
+  const byId = new Map<string, string>();
+  const byName = new Map<string, string>();
+  for (const c of catalogs) {
+    for (const id of [
+      ...c.types.map((t) => t.id),
+      ...(c.templates ?? []).map((t) => t.id),
+    ]) {
+      if (!byId.has(id)) byId.set(id, c.name);
+      const name = versionOf(id)?.name ?? id;
+      if (!byName.has(name)) byName.set(name, c.name);
+    }
+  }
+  const keyOf = (id: string) =>
+    byId.get(id) ?? byName.get(versionOf(id)?.name ?? id) ?? OTHER;
+  const sections = [
+    ...catalogs.map((c) => ({ key: c.name, label: c.label ?? c.name })),
+    { key: OTHER, label: "Other" },
+  ].filter((s, i, all) => all.findIndex((t) => t.key === s.key) === i);
+  return sections
+    .map(({ key, label }) => ({
+      key,
+      label,
+      parts: parts.filter((p) => keyOf(p.id) === key),
+      sets: furniture.filter((f) => f.kind === "set" && keyOf(f.id) === key),
+      articles: furniture.filter(
+        (f) => f.kind === "article" && keyOf(f.id) === key,
+      ),
+    }))
+    .filter((s) => s.parts.length + s.sets.length + s.articles.length > 0);
+}
+
+/**
  * The status line's first words when the page opens. In an empty scene no part has
- * anywhere to attach, so it says to place something from Sets or Furniture first.
+ * anywhere to attach, so it says to place something on the floor first.
  */
 export function openingHint(model: Model): string {
   return model.entities.size === 0
-    ? "Place a Bookcase from Sets, or a set or piece of furniture, by clicking it and then the floor; then add shelves and pins from Parts."
+    ? "Place a Bookcase from Storage, or a set or piece of furniture, by clicking it and then the floor; then add shelves and pins from Parts."
     : "Pick a part on the left. The places it fits light up.";
 }
 

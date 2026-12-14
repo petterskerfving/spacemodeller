@@ -42,6 +42,8 @@ export interface ConnectorKind {
  */
 export interface Catalog {
   readonly name: string;
+  /** A name for people, such as "Storage", that a client may head the catalog's items with. */
+  readonly label?: string;
   readonly connectorKinds: Readonly<Record<string, ConnectorKind>>;
   readonly types: readonly CatalogType[];
   /** Recurring arrangements of articles (see "Templates" in the spec). */
