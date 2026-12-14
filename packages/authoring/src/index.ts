@@ -29,6 +29,7 @@ export {
 } from "./lines.js";
 export {
   isRunPart,
+  keepRunsWithinLines,
   type LineNear,
   linesNear,
   neighbourOf,

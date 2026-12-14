@@ -2,6 +2,7 @@ import {
   type ActionResult,
   type Session,
   startSession,
+  undo,
 } from "@space-model/authoring";
 import { worldTransform } from "@space-model/core";
 import { kitchenCatalog } from "@space-model/kitchen";
@@ -10,6 +11,7 @@ import {
   addWall,
   domainModules,
   joinPlanes,
+  moveWall,
 } from "@space-model/products/modules";
 import { describe, expect, it } from "vitest";
 import {
@@ -43,6 +45,46 @@ function kitchen(): Session {
 
 const x = (s: Session, id: string) =>
   Number(worldTransform(s.editor.model, id).position[0].toFixed(6));
+
+/** A closed room: w1 is z = -2 from x = -2 to 1, w3 is x = 1 facing -x. */
+function closed(): Session {
+  let s = kitchen();
+  s = done(
+    addWall(s, {
+      space: "room",
+      id: "w2",
+      through: [-2, 0],
+      facing: [1, 0],
+      meets: "w1",
+    }),
+  );
+  s = done(
+    addWall(s, {
+      space: "room",
+      id: "w3",
+      through: [1, 0],
+      facing: [-1, 0],
+      meets: "w1",
+    }),
+  );
+  s = done(
+    addWall(s, {
+      space: "room",
+      id: "w4",
+      through: [0, 1],
+      facing: [0, -1],
+      meets: "w3",
+    }),
+  );
+  s = done(
+    joinPlanes(s, {
+      space: "room",
+      planes: ["w4", "w2"],
+      corner: "convex",
+    }),
+  );
+  return s;
+}
 
 describe("kitchen sections in the web view", () => {
   it("are placed against the nearest wall, not where the pointer is", () => {
@@ -144,44 +186,6 @@ describe("kitchen sections in the web view", () => {
 
   it("stop at the end of their wall, and are refused where a row has no room", () => {
     // A closed room 3 m wide along w1 (z = -2, from x = -2 to 1).
-    const closed = () => {
-      let s = kitchen();
-      s = done(
-        addWall(s, {
-          space: "room",
-          id: "w2",
-          through: [-2, 0],
-          facing: [1, 0],
-          meets: "w1",
-        }),
-      );
-      s = done(
-        addWall(s, {
-          space: "room",
-          id: "w3",
-          through: [1, 0],
-          facing: [-1, 0],
-          meets: "w1",
-        }),
-      );
-      s = done(
-        addWall(s, {
-          space: "room",
-          id: "w4",
-          through: [0, 1],
-          facing: [0, -1],
-          meets: "w3",
-        }),
-      );
-      s = done(
-        joinPlanes(s, {
-          space: "room",
-          planes: ["w4", "w2"],
-          corner: "convex",
-        }),
-      );
-      return s;
-    };
     let s = closed();
     s = done(placeOnFloorAt(s, "base-cabinet@1", [-1, 0, -1.5]));
     // Dragged towards the corner close along w1, it stops with its right side at the
@@ -211,5 +215,33 @@ describe("kitchen sections in the web view", () => {
     expect(refused.ok ? "" : refused.violations[0]?.message).toBe(
       "there is no room for it before the end of the wall",
     );
+  });
+
+  it("follow the end of a wall that gets shorter, and refuse it where they no longer fit", () => {
+    // A row of two flush with the right corner (x = 1), and one alone further left.
+    // Placed at x = 0.8 it stops at the corner.
+    let s = done(placeOnFloorAt(closed(), "base-cabinet@1", [0.8, 0, -1.95]));
+    s = done(placeOnFloorAt(s, "base-cabinet@1", [-0.4, 0, -1.9]));
+    s = done(placeOnFloorAt(s, "stove@1", [-1.5, 0, -1.9]));
+    const ids = [...s.editor.model.entities]
+      .filter(([, e]) => e.components.instanceOf !== undefined)
+      .map(([id]) => id)
+      .filter((id) => isRunPart(s.editor.model, id));
+    const [a, b, stove] = ids as [string, string, string];
+    expect(runOf(s.editor.model, a)).toEqual([b, a]);
+    expect(x(s, a)).toBeCloseTo(0.57, 6);
+    expect(x(s, stove)).toBeCloseTo(-1.5, 6);
+    // w3 moves 0.4 m in: the row follows its end, and pushes the stove along by 5 cm.
+    const shorter = done(moveWall(s, { wall: "w3", by: 0.4 }));
+    expect(x(shorter, a)).toBeCloseTo(0.17, 6);
+    expect(x(shorter, b)).toBeCloseTo(-0.69, 6);
+    expect(x(shorter, stove)).toBeCloseTo(-1.55, 6);
+    // One step: undone, all three are back.
+    const back = undo(shorter);
+    expect(x(back, a)).toBeCloseTo(0.57, 6);
+    expect(x(back, stove)).toBeCloseTo(-1.5, 6);
+    // 3 x 0.86 = 2.58 m no longer fits in 2.55 m: the wall does not move.
+    const refused = moveWall(s, { wall: "w3", by: 0.45 });
+    expect(refused.ok).toBe(false);
   });
 });

@@ -1189,3 +1189,126 @@ export function runMoveTarget(
   const along = runPartAlongAfter(model, entity, by);
   return along === undefined ? undefined : { line: root.line, along };
 }
+
+/** Where `point` is along `line` from its start, in metres, not held within its ends. */
+function rawAlong(
+  model: Model,
+  line: ConnectorRef,
+  point: Vec3,
+): number | undefined {
+  const start = pointAlong(model, line, 0);
+  const one = pointAlong(model, line, 1);
+  if (!start || !one) return undefined;
+  let along = 0;
+  for (let i = 0; i < 3; i++) {
+    along +=
+      ((point[i] as number) - (start[i] as number)) *
+      ((one[i] as number) - (start[i] as number));
+  }
+  return along;
+}
+
+/**
+ * Slides every run that stands past an end of its line back within it, as after a wall
+ * was shortened (decided with the owner 14 Dec 2026): a run past an end comes back to
+ * stand flush with it, pushing the runs beside it on the same line along as far as they
+ * must go. Where the runs on a line no longer fit between its ends, it is refused as
+ * `past-line-end`. Runs within their line do not move. For domain actions that change
+ * lines, such as moving a wall: they send these commands after their own, in one step.
+ */
+export function keepRunsWithinLines(editor: Editor): Commands {
+  const model = editor.model;
+  type Placed = {
+    root: EntityId;
+    back: ConnectorRef;
+    at: number;
+    left: number;
+    right: number;
+  };
+  const byLine = new Map<string, { line: ConnectorRef; runs: Placed[] }>();
+  const seen = new Set<EntityId>();
+  for (const id of model.entities.keys()) {
+    if (seen.has(id) || !isRunPart(model, id)) continue;
+    const parts = runOf(model, id);
+    for (const p of parts) seen.add(p);
+    const root = runRootOf(model, id);
+    const rootRun = root ? runConnectorsOf(model, root.root) : undefined;
+    if (!root || !rootRun || !spanOf(model, root.line)) continue;
+    const back = { entity: root.root, connector: rootRun.back };
+    const backAt = connectorPosition(model, back);
+    const at = backAt ? rawAlong(model, root.line, backAt) : undefined;
+    let left = Number.POSITIVE_INFINITY;
+    let right = Number.NEGATIVE_INFINITY;
+    for (const p of parts) {
+      const run = runConnectorsOf(model, p);
+      if (!run) continue;
+      for (const connector of [run.left, run.right]) {
+        const pos = connectorPosition(model, { entity: p, connector });
+        const a = pos ? rawAlong(model, root.line, pos) : undefined;
+        if (a === undefined) continue;
+        left = Math.min(left, a);
+        right = Math.max(right, a);
+      }
+    }
+    if (at === undefined || !Number.isFinite(left)) continue;
+    const key = `${root.line.entity}/${root.line.connector}`;
+    const entry = byLine.get(key) ?? { line: root.line, runs: [] };
+    entry.runs.push({ root: root.root, back, at, left, right });
+    byLine.set(key, entry);
+  }
+  const commands: Command[] = [];
+  for (const { line, runs } of byLine.values()) {
+    const span = spanOf(model, line);
+    if (!span) continue;
+    runs.sort((a, b) => a.left - b.left);
+    const shift = runs.map(() => 0);
+    // From the far end back: each run no further than the end or the run after it.
+    let limit = span[1];
+    for (let i = runs.length - 1; i >= 0; i--) {
+      const r = runs[i] as Placed;
+      const over = r.right + (shift[i] as number) - limit;
+      if (over > 1e-9) shift[i] = (shift[i] as number) - over;
+      limit = r.left + (shift[i] as number);
+    }
+    // From the near end on: each run no nearer than the start or the run before it.
+    limit = span[0];
+    for (let i = 0; i < runs.length; i++) {
+      const r = runs[i] as Placed;
+      const under = limit - (r.left + (shift[i] as number));
+      if (under > 1e-9) shift[i] = (shift[i] as number) + under;
+      limit = r.right + (shift[i] as number);
+    }
+    const last = runs.at(-1);
+    if (
+      last &&
+      last.right + (shift[runs.length - 1] as number) > span[1] + 1e-6
+    ) {
+      return refuse(
+        "past-line-end",
+        `The runs along ${nameOf(model, line.entity)} no longer fit between its ends`,
+        last.root,
+      );
+    }
+    // Moving towards the start, the nearest first; towards the end, the furthest first.
+    const order = runs
+      .map((r, i) => ({ r, by: shift[i] as number }))
+      .filter((m) => Math.abs(m.by) > 1e-9);
+    order.sort((a, b) =>
+      a.by < 0 && b.by < 0
+        ? a.r.left - b.r.left
+        : a.by > 0 && b.by > 0
+          ? b.r.left - a.r.left
+          : a.by - b.by,
+    );
+    for (const { r, by } of order) {
+      const failed = apply(editor, commands, {
+        type: "Slide",
+        from: r.back,
+        to: line,
+        along: r.at + by,
+      });
+      if (failed) return failed;
+    }
+  }
+  return { ok: true, commands };
+}

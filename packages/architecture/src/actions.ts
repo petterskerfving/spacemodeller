@@ -2,7 +2,12 @@
 // one undoable step. The caller gives ids, so actions stay pure; edges an action makes
 // are named after their planes, `<plane>~<other plane>`.
 
-import { type ActionResult, act, type Session } from "@space-model/authoring";
+import {
+  type ActionResult,
+  act,
+  keepRunsWithinLines,
+  type Session,
+} from "@space-model/authoring";
 import type {
   Command,
   Editor,
@@ -51,10 +56,20 @@ function step(
     if (!Array.isArray(commands)) return { ok: false, violations: [commands] };
     const sent = send(editor, commands);
     if (!sent.ok) return sent;
+    // A wall that got shorter takes the rows along it with its end (see "Runs along a
+    // line" in the spec), in the same step.
+    const kept = keepRunsWithinLines(editor);
+    if (!kept.ok) return kept;
     const created = commands.flatMap((c) =>
       c.type === "CreateEntity" ? [c.id] : [],
     );
-    return { ok: true, commands: sent.commands, label, entity, created };
+    return {
+      ok: true,
+      commands: [...sent.commands, ...kept.commands],
+      label,
+      entity,
+      created,
+    };
   });
 }
 
