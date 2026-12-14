@@ -17,7 +17,7 @@ import {
   type TypeRef,
   type Violation,
 } from "@space-model/core";
-import { addToAssemblyOn, type Commands, moveOn } from "./assembly.js";
+import { addToAssemblyOn, type Commands, heldBy, moveOn } from "./assembly.js";
 import {
   attachingConnectors,
   compatibleKinds,
@@ -641,6 +641,24 @@ export type RemoveResult =
  * unplaced; the incomplete status says which.
  */
 export function remove(session: Session, entity: EntityId): RemoveResult {
+  // A panel a bookcase holds is deleted only with its bookcase: on its own it would take
+  // every shelf pin in it off its peg.
+  const model = session.editor.model;
+  const holder = heldBy(model, entity);
+  if (holder !== undefined) {
+    const name = (id: EntityId) =>
+      model.entities.get(id)?.components.label ?? id;
+    return {
+      ok: false,
+      violations: [
+        {
+          code: "held-by-template",
+          message: `${name(entity)} is not deleted on its own: it is part of ${name(holder)}`,
+          entity,
+        },
+      ],
+    };
+  }
   // A fork, so the session's own editor is never changed.
   const editor = session.editor.fork();
   const typeRef = editor.model.entities.get(entity)?.components.instanceOf;

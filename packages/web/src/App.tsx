@@ -873,7 +873,7 @@ function Builder({
           : ` Drag it, or press ↑/↓, to move it along the hole rows (${Math.round(pitch * 1000)} mm each).`;
       setStatus({
         tone: "info",
-        text: `Selected ${e?.components.label ?? entity}${type ? ` (${labelOf(type)})` : ""}.${moves} Backspace deletes it; double-click selects its unit; Esc lets go.`,
+        text: `Selected ${e?.components.label ?? entity}${type ? ` (${labelOf(type)})` : ""}.${moves} ${heldBy(model, entity) === undefined ? "Backspace deletes it" : "It moves and is deleted only with its unit"}; double-click selects its unit; Esc lets go.`,
       });
     },
     [model, labelOf],

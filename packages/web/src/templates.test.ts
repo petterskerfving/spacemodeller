@@ -3,6 +3,7 @@ import {
   anchorOf,
   attach,
   placement,
+  remove,
   startSession,
 } from "@space-model/authoring";
 import type { Command } from "@space-model/core";
@@ -244,6 +245,12 @@ describe("the bookcase template", () => {
     expect(howToMove(set.session.editor.model, set.step.created)).toBe(
       "Double-click it to select the whole group; drag a part to move it.",
     );
+  });
+
+  it("refuses to delete a panel of a bookcase on its own", () => {
+    const result = remove(startDemoSession(), "panel-left");
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.violations[0]?.code).toBe("held-by-template");
   });
 
   it("does not offer to replace a panel of a bookcase", () => {

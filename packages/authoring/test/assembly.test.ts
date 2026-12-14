@@ -278,7 +278,16 @@ describe("a frame that holds its panels", () => {
     expect(parentOf(moved.editor.model, shelf)).toBe("frame-1");
   });
 
-  it("refuses to replace a panel, or to push, turn, delete or replace its slot type", () => {
+  it("frees the panels when the frame is deleted, so they can be deleted then", () => {
+    const { session, panel } = framedShelf();
+    const result = remove(session, "frame-1");
+    if (!result.ok) throw new Error(result.violations[0]?.message);
+    // Deleting a group keeps its parts standing, as for any group.
+    expect(result.session.editor.model.entities.has(panel)).toBe(true);
+    expect(remove(result.session, panel).ok).toBe(true);
+  });
+
+  it("refuses to delete or replace a panel, or to push, turn, delete or replace its slot type", () => {
     const { session, panel } = framedShelf();
     const tries: [string, ActionResult][] = [
       ["replace", replaceArticle(session, panel, "oak-panel@1")],
@@ -289,6 +298,7 @@ describe("a frame that holds its panels", () => {
       ["push", pushSlotType(session, "frame-1", "left", 0.1)],
       ["turn", turnSlotType(session, "frame-1", "left", Math.PI / 2)],
       ["delete", deleteSlotType(session, "frame-1", "left")],
+      ["delete one", remove(session, panel)],
     ];
     for (const [what, result] of tries) {
       expect(result.ok, what).toBe(false);

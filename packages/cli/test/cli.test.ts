@@ -528,6 +528,10 @@ describe("edit actions", () => {
     expect(refused.err).toContain("held-by-template");
     expect(refused.err).toContain("Nothing was written");
     expect(readFileSync(model, "utf8")).toBe(before);
+    const deleted = await cli("delete", model, "panel-left");
+    expect(deleted.code).toBe(1);
+    expect(deleted.err).toContain("held-by-template");
+    expect(readFileSync(model, "utf8")).toBe(before);
 
     const at = worldTransform(loadModel(model).model, "shelf-1");
     const up = await cli(
