@@ -15,12 +15,16 @@ import { describe, expect, it } from "vitest";
 import {
   floorMesh,
   type Mesh,
+  nextRoomId,
+  nextWallId,
   planeSummary,
   roomBounds,
   rooms,
   unionBounds,
   WALL_HEIGHT,
+  wallFacing,
   wallMesh,
+  wallMoveSummary,
 } from "./scene.js";
 
 function done(result: ActionResult): Session {
@@ -194,5 +198,41 @@ describe("rooms in the 3D view", () => {
       unionBounds(bounds, { min: [0, 0, 0], max: [1, 1, 1] })?.min,
     ).toEqual([0, 0, 0]);
     expect(unionBounds(undefined, bounds)).toBe(bounds);
+  });
+});
+
+describe("editing walls in the view", () => {
+  it("finds a wall's facing in the world, turned with its space", () => {
+    let s = startSession(architectureCatalog, [], {
+      actor: "test",
+      modules: domainModules,
+    });
+    s = done(addSpace(s, { id: "turned", at: [1, 0, 1], yaw: Math.PI / 2 }));
+    s = done(
+      addWall(s, { space: "turned", id: "t", through: [0, 0], facing: [1, 0] }),
+    );
+    const facing = wallFacing(s.editor.model, "t") as Vec3;
+    expect(facing[0]).toBeCloseTo(0, 9);
+    expect(facing[2]).toBeCloseTo(-1, 9);
+    expect(wallFacing(s.editor.model, "turned-floor")).toBeUndefined();
+  });
+
+  it("names new rooms and walls by the first free number", () => {
+    const model = room().editor.model;
+    expect(nextRoomId(model)).toBe("room-1");
+    expect(nextWallId(model, "living")).toBe("living-w1");
+  });
+
+  it("tells how far a wall moved and the room's width across it", () => {
+    const model = room().editor.model;
+    expect(wallMoveSummary(model, "w2", 0.3)).toMatch(
+      /^Wall w2 moved in 30 cm; the room is \d/,
+    );
+    expect(wallMoveSummary(model, "w2", -0.05)).toMatch(
+      /^Wall w2 moved out 5 cm/,
+    );
+    expect(wallMoveSummary(corner().editor.model, "w1", 0)).toBe(
+      "Wall w1 where it was.",
+    );
   });
 });

@@ -151,9 +151,24 @@ export function addWall(
     facing: readonly [x: number, z: number];
     meets?: EntityId;
     corner?: Corner;
+    /**
+     * A second wall it meets, at its other end, as when the last wall drawn closes a
+     * room on the first: joined in the same step.
+     */
+    closes?: EntityId;
+    closingCorner?: Corner;
   },
 ): ActionResult {
-  const { space, id, through, facing, meets, corner = "convex" } = options;
+  const {
+    space,
+    id,
+    through,
+    facing,
+    meets,
+    corner = "convex",
+    closes,
+    closingCorner = "convex",
+  } = options;
   return step(session, `Add wall ${id}`, id, (editor) => {
     const model = editor.model;
     if (!spaceOf(model, space)) {
@@ -172,11 +187,20 @@ export function addWall(
       };
     }
     const planes = planesOf(model, space);
-    if (meets !== undefined && planes.get(meets)?.role !== "wall") {
+    for (const other of [meets, closes]) {
+      if (other !== undefined && planes.get(other)?.role !== "wall") {
+        return {
+          code: "no-wall",
+          message: `${other} is not a wall of ${space}`,
+          entity: other,
+        };
+      }
+    }
+    if (meets !== undefined && meets === closes) {
       return {
-        code: "no-wall",
-        message: `${meets} is not a wall of ${space}`,
-        entity: meets,
+        code: "joined-twice",
+        message: `Wall ${id} cannot meet ${meets} at both ends`,
+        entity: id,
       };
     }
     const normal: Vec3 = [facing[0] / size, 0, facing[1] / size];
@@ -196,7 +220,49 @@ export function addWall(
         createEdge(space, edgeIdOf(id, meets), [id, meets], corner),
       );
     }
+    if (closes !== undefined) {
+      commands.push(
+        createEdge(space, edgeIdOf(id, closes), [id, closes], closingCorner),
+      );
+    }
     return commands;
+  });
+}
+
+/**
+ * Moves a wall `by` metres along the way it faces (negative: back), keeping the edges
+ * that join it, so its corners move and the walls it meets stretch. What is mated to its
+ * junction moves with it.
+ */
+export function moveWall(
+  session: Session,
+  options: { wall: EntityId; by: number },
+): ActionResult {
+  const { wall, by } = options;
+  return step(session, `Move wall ${wall}`, wall, (editor) => {
+    const plane = planeOf(editor.model, wall);
+    if (plane?.role !== "wall") {
+      return {
+        code: "no-wall",
+        message: `${wall} is not a wall`,
+        entity: wall,
+      };
+    }
+    if (!Number.isFinite(by)) {
+      return {
+        code: "invalid-distance",
+        message: `Wall ${wall} must move a finite distance`,
+        entity: wall,
+      };
+    }
+    return [
+      {
+        type: "SetDomainComponent",
+        entity: wall,
+        component: PLANE,
+        value: { ...plane, offset: plane.offset + by },
+      },
+    ];
   });
 }
 

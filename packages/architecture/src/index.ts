@@ -8,6 +8,7 @@ import catalogJson from "../catalogs/architecture.json" with { type: "json" };
 export * from "./actions.js";
 export * from "./components.js";
 export * from "./describe.js";
+export * from "./drawing.js";
 export {
   type CornerMismatch,
   type EdgeGeometry,

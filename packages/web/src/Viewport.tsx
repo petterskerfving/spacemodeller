@@ -1,4 +1,4 @@
-import { Edges, Grid, OrbitControls, useGLTF } from "@react-three/drei";
+import { Edges, Grid, Line, OrbitControls, useGLTF } from "@react-three/drei";
 import { Canvas, type ThreeEvent, useThree } from "@react-three/fiber";
 import type { EntityId, TypeRef, Vec3 } from "@space-model/core";
 import {
@@ -51,6 +51,11 @@ interface Props {
   /** When to frame the camera, and on what. */
   frame: FrameRequest;
   parts: readonly PartView[];
+  /**
+   * The line of corners of a room being drawn, in the world, ending where the pointer
+   * is: drawn on the floor with a dot at each corner.
+   */
+  sketch: readonly Vec3[] | undefined;
   /** The rooms: their walls and floors, drawn from inside only. */
   rooms: readonly RoomView[];
   /** The wall or floor picked, drawn tinted. */
@@ -557,10 +562,13 @@ function Room({
   room,
   chosen,
   onPick,
+  onPress,
 }: {
   room: RoomView;
   chosen: EntityId | undefined;
   onPick: ((plane: EntityId) => void) | undefined;
+  /** When given, pressing on the chosen wall may begin dragging it. */
+  onPress: StartDrag | undefined;
 }) {
   const walls = useMemo(
     () => room.walls.map((w) => geometryOf(wallMesh(w, WALL_RGB))),
@@ -592,6 +600,23 @@ function Room({
             if (e.delta > CLICK_SLOP) return;
             onPick(plane);
           },
+          ...(onPress && plane === chosen
+            ? {
+                onPointerDown: (e: ThreeEvent<PointerEvent>) => {
+                  if (e.button !== 0) return;
+                  e.stopPropagation();
+                  onPress(e.point.clone(), [e.clientX, e.clientY], plane);
+                },
+                onPointerOver: () => {
+                  if (document.body.style.cursor === "")
+                    document.body.style.cursor = "grab";
+                },
+                onPointerOut: () => {
+                  if (document.body.style.cursor === "grab")
+                    document.body.style.cursor = "";
+                },
+              }
+            : {}),
         }
       : { raycast: () => null };
   const tint = (plane: EntityId) =>
@@ -642,6 +667,27 @@ function Room({
     </group>
   );
 }
+
+/** A room being drawn: its corners as dots and the line through them, on the floor. */
+function Sketch({ points }: { points: readonly Vec3[] }) {
+  const lifted = points.map((p): Vec3 => [p[0], p[1] + 0.002, p[2]]);
+  return (
+    <group raycast={() => null}>
+      {lifted.length > 1 && (
+        <Line points={lifted} color={SKETCH_COLOUR} lineWidth={3} />
+      )}
+      {lifted.map((p, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: corners keep their order.
+        <mesh key={i} position={p} raycast={() => null}>
+          <sphereGeometry args={[i === 0 ? 0.06 : 0.04, 16, 8]} />
+          <meshBasicMaterial color={SKETCH_COLOUR} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+const SKETCH_COLOUR = "#2f6fdf";
 
 /** Half the side of the square of floor that takes the pointer while placing (metres). */
 const FLOOR_REACH = 20;
@@ -736,6 +782,7 @@ export function Viewport(props: Props) {
           room={r}
           chosen={props.chosenPlane}
           onPick={props.onPickPlane}
+          onPress={props.drag ? press : undefined}
         />
       ))}
       {props.parts.map((p) => (
@@ -762,6 +809,7 @@ export function Viewport(props: Props) {
         />
       ))}
       {props.floor && <Floor {...props.floor} />}
+      {props.sketch && <Sketch points={props.sketch} />}
       {props.spots.map((s) => (
         <SpotMarker
           key={s.key}
