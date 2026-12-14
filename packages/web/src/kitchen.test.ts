@@ -344,6 +344,17 @@ describe("kitchen sections with no room", () => {
     expect(incomplete(s.editor.model)).toEqual([]);
   });
 
+  it("join a row when put within half their depth of its line, front to back", () => {
+    const first = done(placeOnFloorAt(empty(), CABINET, [0, 0, 0]));
+    // 45 cm in front of the row's line: it joins, lined up with it.
+    const joined = done(placeOnFloorAt(first, CABINET, [0.9, 0, 0.45]));
+    expect(runOf(joined.editor.model, "k1")).toEqual(["k1", "k2"]);
+    expect(at(joined, "k2").position[2]).toBeCloseTo(0, 6);
+    // 50 cm off, it stands on its own.
+    const apart = done(placeOnFloorAt(first, CABINET, [0.9, 0, -0.5]));
+    expect(runOf(apart.editor.model, "k1")).toEqual(["k1"]);
+  });
+
   it("take the way they are put facing, and a row turns as a whole", () => {
     let s = done(placeOnFloorAt(empty(), CABINET, [0, 0, 0], Math.PI / 2));
     expect(at(s, "k1").yaw).toBeCloseTo(Math.PI / 2, 9);

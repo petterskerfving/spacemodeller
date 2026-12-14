@@ -1642,10 +1642,20 @@ function settleFree(
     shape.back,
   );
   const moving = new Set(order);
-  /** Whether `middle` is within RUN_SNAP of the line through `row`'s parts' middles. */
+  // How far off a row's line, front to back, its parts still join it: half their depth
+  // (decided with the owner 14 Dec 2026: 45 cm for kitchen sections), with no wall to
+  // line them up, and never less than RUN_SNAP.
+  const [near, far] = depthOf(
+    model,
+    order.map((p) => model.entities.get(p)?.components.instanceOf),
+  );
+  const reach = Number.isFinite(far - near)
+    ? Math.max(RUN_SNAP, (far - near) / 2)
+    : RUN_SNAP;
+  /** Whether `middle` is within `reach` of the line through `row`'s parts' middles. */
   const inLine = (row: FreeRow) =>
     across(sub(middle, add(row.backAt, rotateY(ahead, row.yaw))), row.axis) <=
-    RUN_SNAP;
+    reach + 1e-9;
   const rows = freeRows(model, moving);
   // Into a row, at the seam nearest its middle.
   if (order.length === 1) {
