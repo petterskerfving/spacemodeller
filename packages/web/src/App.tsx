@@ -15,6 +15,7 @@ import {
   moveWall,
   planeOf,
   removePlane,
+  squareEnd,
 } from "@space-model/products/modules";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Camera, Vector3 } from "three";
@@ -361,6 +362,32 @@ function Builder({
   // A room being drawn, and where the pointer is on the floor meanwhile.
   const [drawing, setDrawing] = useState<RoomDrawing | undefined>();
   const [sketchAt, setSketchAt] = useState<Vec3 | undefined>();
+  // Whether Option or Shift is held: while drawing a room, walls then go at any angle
+  // rather than square.
+  const [freeAngle, setFreeAngle] = useState(false);
+  useEffect(() => {
+    const track = (e: KeyboardEvent) => setFreeAngle(e.altKey || e.shiftKey);
+    const reset = () => setFreeAngle(false);
+    window.addEventListener("keydown", track);
+    window.addEventListener("keyup", track);
+    window.addEventListener("blur", reset);
+    return () => {
+      window.removeEventListener("keydown", track);
+      window.removeEventListener("keyup", track);
+      window.removeEventListener("blur", reset);
+    };
+  }, []);
+  // Where a wall drawn to a point on the floor ends: square to the one before, unless
+  // Option or Shift is held (see "Square corners when drawing rooms" in the spec).
+  const drawnEnd = useCallback(
+    (point: Vec3): Vec3 => {
+      if (!drawing?.space || freeAngle) return point;
+      const [ox, oy, oz] = drawing.origin;
+      const [x, z] = squareEnd(drawing.points, [point[0] - ox, point[2] - oz]);
+      return [ox + x, oy, oz + z];
+    },
+    [drawing, freeAngle],
+  );
   const wallDragRef = useRef<WallDrag | undefined>(undefined);
   const [wallDrag, setWallDragState] = useState<WallDrag | undefined>();
   const setWallDrag = useCallback((next: WallDrag | undefined) => {
@@ -679,8 +706,9 @@ function Builder({
   const drawStatus: Status | undefined = (() => {
     const last = drawing?.points[drawing.points.length - 1];
     if (!drawing?.space || !last || !sketchAt) return undefined;
-    const x = sketchAt[0] - drawing.origin[0] - last[0];
-    const z = sketchAt[2] - drawing.origin[2] - last[1];
+    const end = drawnEnd(sketchAt);
+    const x = end[0] - drawing.origin[0] - last[0];
+    const z = end[2] - drawing.origin[2] - last[1];
     const first = drawing.points[0] as FloorPoint;
     const closes =
       drawing.walls.length >= 2 &&
@@ -692,7 +720,7 @@ function Builder({
       tone: "info",
       text: closes
         ? "Click to close the room here, on its first corner."
-        : `This wall would be ${metres(Math.hypot(x, z))} long. Click to add it; Enter or Esc stops with the room open.`,
+        : `This wall would be ${metres(Math.hypot(x, z))} long. Click to add it; hold Option or Shift for any angle; Enter or Esc stops with the room open.`,
     };
   })();
   const shownStatus =
@@ -1016,13 +1044,17 @@ function Builder({
         return;
       }
       const space = d.space;
-      const p: FloorPoint = [point[0] - d.origin[0], point[2] - d.origin[2]];
+      const end = drawnEnd(point);
+      const p: FloorPoint = [end[0] - d.origin[0], end[2] - d.origin[2]];
       const first = d.points[0] as FloorPoint;
       const last = d.points[d.points.length - 1] as FloorPoint;
       const prev = d.points[d.points.length - 2];
+      // Closing goes by where the click was, square or not, so the first corner can
+      // always be reached.
+      const at: FloorPoint = [point[0] - d.origin[0], point[2] - d.origin[2]];
       const closing =
         d.walls.length >= 2 &&
-        Math.hypot(p[0] - first[0], p[1] - first[1]) < CLOSE_REACH;
+        Math.hypot(at[0] - first[0], at[1] - first[1]) < CLOSE_REACH;
       const to = closing ? first : p;
       const facing = drawnFacing(last, to);
       if (!facing) {
@@ -1082,7 +1114,7 @@ function Builder({
         },
       );
     },
-    [drawing, act],
+    [drawing, act, drawnEnd],
   );
   // Picking a part or a set to place stops drawing.
   useEffect(() => {
@@ -1095,9 +1127,9 @@ function Builder({
     if (!drawing) return undefined;
     const [ox, oy, oz] = drawing.origin;
     const corners = drawing.points.map((p): Vec3 => [ox + p[0], oy, oz + p[1]]);
-    const all = sketchAt ? [...corners, sketchAt] : corners;
+    const all = sketchAt ? [...corners, drawnEnd(sketchAt)] : corners;
     return all.length > 0 ? all : undefined;
-  }, [drawing, sketchAt]);
+  }, [drawing, sketchAt, drawnEnd]);
 
   // A picked wall moves along the way it faces: dragged, or with ↑/↓.
   const chosenWall =

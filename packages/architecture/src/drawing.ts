@@ -46,3 +46,48 @@ export function cornerOf(
   if (Math.abs(turn) < 1e-6) return undefined;
   return turn < 0 ? "convex" : "concave";
 }
+
+/** How near (metres) a corner snaps into line with the first corner, to close square. */
+export const LINE_UP_REACH = 0.2;
+
+/**
+ * Where a wall drawn from the last of `corners` towards `pointer` ends when corners are
+ * square: the first wall runs along x or z, whichever is nearer the pointer; each later
+ * wall turns 90° from the one before, ending where the pointer is along that way. Once two
+ * walls are drawn, an end within LINE_UP_REACH of being in line with the first corner
+ * snaps into line, so the wall that closes the room is square too. With no corner yet,
+ * the pointer itself.
+ */
+export function squareEnd(
+  corners: readonly FloorPoint[],
+  pointer: FloorPoint,
+): FloorPoint {
+  const last = corners[corners.length - 1];
+  if (!last) return pointer;
+  const dx = pointer[0] - last[0];
+  const dz = pointer[1] - last[1];
+  const prev = corners[corners.length - 2];
+  if (!prev) {
+    return Math.abs(dx) >= Math.abs(dz)
+      ? [pointer[0], last[1]]
+      : [last[0], pointer[1]];
+  }
+  const ux = last[0] - prev[0];
+  const uz = last[1] - prev[1];
+  const length = Math.hypot(ux, uz);
+  if (!(length > 0)) return pointer;
+  // Square to the wall before: the way it faces, or back.
+  const n: FloorPoint = [-uz / length, ux / length];
+  let t = dx * n[0] + dz * n[1];
+  const first = corners[0] as FloorPoint;
+  if (corners.length >= 3) {
+    const inLine = (first[0] - last[0]) * n[0] + (first[1] - last[1]) * n[1];
+    if (
+      Math.abs(inLine) >= SHORTEST_WALL &&
+      Math.abs(t - inLine) < LINE_UP_REACH
+    )
+      t = inLine;
+  }
+  // `+ 0` turns -0 into 0.
+  return [last[0] + n[0] * t + 0, last[1] + n[1] * t + 0];
+}

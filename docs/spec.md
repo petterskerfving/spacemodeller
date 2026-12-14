@@ -746,6 +746,17 @@ Chosen while building, confirmed by the owner on 14 Dec 2026:
 
 Not in this slice: labels in the 3D view, adding a single wall to an existing room, moving a corner, connecting rooms, ceilings and openings. Placing furniture still uses a floor at world height 0 (see "Drawing rooms").
 
+#### Square corners when drawing rooms (14 Dec 2026)
+
+Decided with the owner on the "Square corners when drawing rooms" card, 14 Dec 2026:
+
+- **Square by default.** While drawing a room, each wall turns 90° from the one before, left or right: the click is taken along that square direction, ending where the pointer is along it. Holding Option or Shift draws the wall at any angle, as before. A wall drawn at an angle is followed by walls square to it.
+- **The first wall** runs along x or z of the space, whichever is nearer the pointer, unless Option or Shift is held.
+- **Closing square.** Once two walls are drawn, a corner within 20 cm of being in line with the first corner snaps into line, so the wall that closes the room is square too. Clicking within 20 cm of the first corner closes the room as before, judged by where the click is, square or not.
+- The preview and the length in the status line show the wall as it would be added. `squareEnd` in the architecture package's drawing helpers gives where a square wall ends; the web view applies it.
+
+Not in this slice: continuing a drawing after stopping (the card "Continue drawing a room after stopping"), angles other than 90°.
+
 ### Native clients
 
 Client SDKs for Swift and Kotlin are generated from the OpenAPI spec. Native 3D views can load the glTF projection. For live previews during manipulation they either ask the server or, later, embed the core through a JavaScript runtime.
