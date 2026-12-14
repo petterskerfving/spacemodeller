@@ -118,7 +118,7 @@ describe("the tops of the tables", () => {
         to: { entity: "table", connector: "top" },
         along: 0.5,
         up: 0,
-        turn: 0.25,
+        yaw: 0.25,
       }).ok,
     ).toBe(true);
     expect(worldTransform(editor.model, "vase").position[1]).toBeCloseTo(

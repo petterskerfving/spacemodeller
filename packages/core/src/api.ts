@@ -261,7 +261,7 @@ export interface ConnectorDef {
  * `upEnds` up; either may be left out for no bound. A derived surface may have
  * `Infinity` as its upper `upEnds`, such as a wall with no ceiling yet. On a level
  * surface (both directions horizontal), such as the top of a table, the point may also be
- * turned on it by the mate's `turn`.
+ * turned on it by the mate's `yaw`, relative to the surface's frame.
  */
 export interface ConnectorSurface {
   readonly direction: Vec3;
@@ -277,8 +277,8 @@ export interface SlideMove {
   along: number;
   /** On a surface, the new place up it; left out, the part keeps its height. */
   up?: number;
-  /** On a level surface, the new turn on it; left out, the part keeps its turn. */
-  turn?: number;
+  /** On a level surface, the new yaw on it; left out, the part keeps its yaw on it. */
+  yaw?: number;
 }
 
 /**
@@ -351,10 +351,10 @@ export type Command =
       /** Metres up a surface connector; required when one side is a surface, refused otherwise. */
       up?: number;
       /**
-       * Radians the point side is turned on a level surface connector, anticlockwise seen
-       * from above, as yaw is; left out, none. Refused unless one side is a level surface.
+       * The point side's yaw on a level surface connector, relative to the surface's frame
+       * (radians); left out, none. Refused unless one side is a level surface.
        */
-      turn?: number;
+      yaw?: number;
     }
   /** Removes the mate between two connectors, given in either order. */
   | { type: "Disconnect"; from: ConnectorRef; to: ConnectorRef }
@@ -498,8 +498,8 @@ export interface Mate {
   along?: number;
   /** Metres up the surface connector of the mate, when one side is a surface. */
   up?: number;
-  /** Radians the point side is turned on a level surface connector, when not zero. */
-  turn?: number;
+  /** The point side's yaw on a level surface connector, relative to its frame, when not zero. */
+  yaw?: number;
 }
 
 export interface Entity {

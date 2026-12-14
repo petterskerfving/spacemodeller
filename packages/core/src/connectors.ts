@@ -45,16 +45,17 @@ function scale(v: Vec3, by: number): Vec3 {
 /**
  * A connector's frame in its part's local axes. On a lattice, the connector at `at`; on a
  * line, the place `along` metres from its start (the start when `along` is not given); on
- * a surface, the place `along` metres along it and `up` metres up it, turned by `turn`.
+ * a surface, the place `along` metres along it and `up` metres up it, turned by `onSurface`,
+ * the mate's yaw relative to the surface's frame.
  */
 export function localFrame(
   def: ConnectorDef,
   at?: readonly [number, number],
   along?: number,
   up?: number,
-  turn?: number,
+  onSurface?: number,
 ): Frame {
-  const yaw = (def.frame.yaw ?? 0) + (def.surface ? (turn ?? 0) : 0);
+  const yaw = (def.frame.yaw ?? 0) + (def.surface ? (onSurface ?? 0) : 0);
   const base = def.frame.position;
   const [dx, dy, dz] =
     def.grid && at
@@ -214,20 +215,20 @@ export function isLevel(surface: ConnectorSurface): boolean {
 }
 
 /**
- * Why `turn` cannot be used on this pair of connectors, or undefined when it can: a part
- * turns only on a level surface, by a finite angle. Left out, it is always fine.
+ * Why a mate's `yaw` cannot be used on this pair of connectors, or undefined when it can:
+ * a part turns only on a level surface, by a finite angle. Left out, it is always fine.
  */
-export function turnProblem(
+export function yawProblem(
   from: { ref: ConnectorRef; def: ConnectorDef },
   to: { ref: ConnectorRef; def: ConnectorDef },
-  turn: number | undefined,
+  yaw: number | undefined,
 ): Violation | undefined {
-  if (turn === undefined) return undefined;
+  if (yaw === undefined) return undefined;
   const entity = from.ref.entity;
-  if (!Number.isFinite(turn)) {
+  if (!Number.isFinite(yaw)) {
     return violation(
-      "invalid-turn",
-      `${turn} is not a finite number of radians`,
+      "invalid-yaw",
+      `${yaw} is not a finite number of radians`,
       entity,
     );
   }

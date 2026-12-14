@@ -68,16 +68,16 @@ function placementFor(world: Frame, local: Frame): Frame {
   };
 }
 
-/** A connector's local frame; on a line or surface, at the mate's place (and turn) on it. */
+/** A connector's local frame; on a line or surface, at the mate's place (and yaw) on it. */
 function connectorFrame(
   model: Model,
   r: ConnectorRef,
   along?: number,
   up?: number,
-  turn?: number,
+  yaw?: number,
 ): Frame | undefined {
   const found = lookupConnector(model, r);
-  return found.ok ? localFrame(found.def, r.at, along, up, turn) : undefined;
+  return found.ok ? localFrame(found.def, r.at, along, up, yaw) : undefined;
 }
 
 /** `world` expressed relative to `placement`: the inverse of `worldFrame`. */
@@ -149,14 +149,14 @@ export function solve(model: Model): Solution {
         mine,
         mate.along,
         mate.up,
-        mate.turn,
+        mate.yaw,
       );
       const theirsLocal = connectorFrame(
         model,
         theirs,
         mate.along,
         mate.up,
-        mate.turn,
+        mate.yaw,
       );
       if (!mineLocal || !theirsLocal) continue;
 

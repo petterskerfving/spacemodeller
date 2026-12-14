@@ -69,7 +69,7 @@ function setup(yaw = 0) {
     transform: { position: [2, 0, 1], yaw },
   });
   const top = { entity: "table", connector: "top" };
-  const lamp = (id: string, along: number, up: number, turn?: number) => {
+  const lamp = (id: string, along: number, up: number, yaw?: number) => {
     editor.dispatch({ type: "CreateEntity", id, instanceOf: "lamp@1" });
     return editor.dispatch({
       type: "Connect",
@@ -77,7 +77,7 @@ function setup(yaw = 0) {
       to: top,
       along,
       up,
-      ...(turn === undefined ? {} : { turn }),
+      ...(yaw === undefined ? {} : { yaw }),
     });
   };
   return { editor, lamp, top };
@@ -109,9 +109,9 @@ describe("level surfaces", () => {
     expect(at.position[2]).toBeCloseTo(0.5, 9);
     expect(at.yaw).toBeCloseTo((3 * Math.PI) / 4, 9);
     expect(editor.model.entities.get("l")?.components.mates?.[0]).toMatchObject(
-      { along: 0.5, up: 0, turn: Math.PI / 4 },
+      { along: 0.5, up: 0, yaw: Math.PI / 4 },
     );
-    // Turning the table carries the lamp round with it, keeping its turn on the top.
+    // Turning the table carries the lamp round with it, keeping its yaw on the top.
     editor.dispatch({
       type: "MoveEntity",
       entity: "table",
@@ -123,7 +123,7 @@ describe("level surfaces", () => {
     expect(after.yaw).toBeCloseTo(Math.PI / 4, 9);
   });
 
-  it("agrees with a parent transform that puts the part at its turn", () => {
+  it("agrees with a parent transform that puts the part at its yaw on the top", () => {
     const { editor, lamp } = setup(0.4);
     expect(lamp("l", 0.5, 0.2, 0.3).ok).toBe(true);
     const parent = (yaw: number) =>
@@ -147,7 +147,7 @@ describe("level surfaces", () => {
       to: { entity: "table", connector: "top" },
       along: 0,
       up: 0,
-      turn: Math.PI / 2,
+      yaw: Math.PI / 2,
     });
     expect(result.ok).toBe(true);
     // The plug, 0.1 m in front of the lamp's middle, sits on the table's middle; the lamp
@@ -158,7 +158,7 @@ describe("level surfaces", () => {
     expect(at.yaw).toBeCloseTo(Math.PI / 2, 9);
   });
 
-  it("slides and turns on the top, keeping the turn when it is left out", () => {
+  it("slides and turns on the top, keeping its yaw when it is left out", () => {
     const { editor, lamp, top } = setup();
     expect(lamp("l", 0, 0, 0.3).ok).toBe(true);
     const from = { entity: "l", connector: "bottom" };
@@ -167,19 +167,18 @@ describe("level surfaces", () => {
     ).toBe(true);
     expect(worldTransform(editor.model, "l").yaw).toBeCloseTo(0.3, 9);
     expect(
-      editor.dispatch({ type: "Slide", from, to: top, along: 0.2, turn: -1 })
-        .ok,
+      editor.dispatch({ type: "Slide", from, to: top, along: 0.2, yaw: -1 }).ok,
     ).toBe(true);
     const at = worldTransform(editor.model, "l");
     expect(at.yaw).toBeCloseTo(-1, 9);
     expect(at.position[2]).toBeCloseTo(1.1, 9);
-    // Turned back to none, the mate stores no turn on either side.
+    // Turned back to none, the mate stores no yaw on either side.
     expect(
-      editor.dispatch({ type: "Slide", from, to: top, along: 0.2, turn: 0 }).ok,
+      editor.dispatch({ type: "Slide", from, to: top, along: 0.2, yaw: 0 }).ok,
     ).toBe(true);
     for (const id of ["l", "table"]) {
       expect(
-        editor.model.entities.get(id)?.components.mates?.[0]?.turn,
+        editor.model.entities.get(id)?.components.mates?.[0]?.yaw,
       ).toBeUndefined();
     }
   });
@@ -202,9 +201,9 @@ describe("level surfaces", () => {
     expect(codes(result)).toEqual(["parts-overlap"]);
   });
 
-  it("refuses a turn that is not finite, not on a surface or not level", () => {
+  it("refuses a yaw that is not finite, not on a surface or not level", () => {
     const { editor, lamp } = setup();
-    expect(codes(lamp("a", 0, 0, Number.NaN))).toEqual(["invalid-turn"]);
+    expect(codes(lamp("a", 0, 0, Number.NaN))).toEqual(["invalid-yaw"]);
     editor.dispatch({
       type: "CreateEntity",
       id: "board",
@@ -218,7 +217,7 @@ describe("level surfaces", () => {
       to: { entity: "board", connector: "face" },
       along: 1,
       up: 1,
-      turn: 0.5,
+      yaw: 0.5,
     });
     expect(codes(onTheBoard)).toEqual(["not-level"]);
     editor.dispatch({ type: "CreateEntity", id: "u", instanceOf: "lamp@1" });
@@ -226,29 +225,29 @@ describe("level surfaces", () => {
       type: "Connect",
       from: { entity: "u", connector: "bottom" },
       to: { entity: "t", connector: "plug" },
-      turn: 0.5,
+      yaw: 0.5,
     });
     expect(codes(pointToPoint)).toContain("not-a-surface");
   });
 
-  it("parses turn in Connect and Slide", () => {
+  it("parses yaw in Connect and Slide", () => {
     const from = { entity: "l", connector: "bottom" };
     const to = { entity: "table", connector: "top" };
     expect(
-      parseCommand({ type: "Connect", from, to, along: 0, up: 0, turn: 1 }),
-    ).toMatchObject({ turn: 1 });
+      parseCommand({ type: "Connect", from, to, along: 0, up: 0, yaw: 1 }),
+    ).toMatchObject({ yaw: 1 });
     expect(
       parseCommand({
         type: "Slide",
         from,
         to,
         along: 0,
-        turn: 1,
-        with: [{ from, to, along: 0, turn: 2 }],
+        yaw: 1,
+        with: [{ from, to, along: 0, yaw: 2 }],
       }),
-    ).toMatchObject({ turn: 1, with: [{ turn: 2 }] });
+    ).toMatchObject({ yaw: 1, with: [{ yaw: 2 }] });
     expect(() =>
-      parseCommand({ type: "Connect", from, to, along: 0, up: 0, turn: "x" }),
+      parseCommand({ type: "Connect", from, to, along: 0, up: 0, yaw: "x" }),
     ).toThrow();
   });
 });

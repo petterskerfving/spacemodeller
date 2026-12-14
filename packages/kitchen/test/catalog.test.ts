@@ -230,7 +230,7 @@ describe("the tops of the base sections", () => {
         transform: { position: [1, 0, 2], yaw: Math.PI / 2 },
       }).ok,
     ).toBe(true);
-    const cup = (id: string, along: number, up: number, turn?: number) => {
+    const cup = (id: string, along: number, up: number, yaw?: number) => {
       editor.dispatch({ type: "CreateEntity", id, instanceOf: "cup@1" });
       return editor.dispatch({
         type: "Connect",
@@ -238,7 +238,7 @@ describe("the tops of the base sections", () => {
         to: { entity: "base", connector: "top" },
         along,
         up,
-        ...(turn === undefined ? {} : { turn }),
+        ...(yaw === undefined ? {} : { yaw }),
       });
     };
     return { editor, cup };
