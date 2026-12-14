@@ -20,6 +20,7 @@ import {
   dragAxis,
   facingOf,
   furnitureIn,
+  holdsMembers,
   howToMove,
   isAttachable,
   isTemplateGroup,
@@ -245,6 +246,19 @@ describe("the bookcase template", () => {
     expect(howToMove(set.session.editor.model, set.step.created)).toBe(
       "Double-click it to select the whole group; drag a part to move it.",
     );
+  });
+
+  it("deletes Bookcase 1 whole, with its panels; a dining set's group is not", () => {
+    const start = startDemoSession();
+    expect(holdsMembers(start.editor.model, "unit")).toBe(true);
+    const result = remove(start, "unit");
+    if (!result.ok) throw new Error(result.violations[0]?.message);
+    expect(result.session.editor.model.entities.size).toBe(0);
+    const set = placeOnFloorAt(start, "dining-set@1", [0.3, 0, 3]);
+    if (!set.ok) throw new Error("not placed");
+    expect(
+      holdsMembers(set.session.editor.model, set.step.created[0] ?? ""),
+    ).toBe(false);
   });
 
   it("refuses to delete a panel of a bookcase on its own", () => {

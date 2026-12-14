@@ -58,6 +58,7 @@ import {
   furnitureIn,
   gapsIn,
   heldBy,
+  holdsMembers,
   howToMove,
   isArticle,
   isAttachable,
@@ -848,7 +849,7 @@ function Builder({
       if (e?.components.members !== undefined) {
         setStatus({
           tone: "info",
-          text: `Selected ${e.components.label ?? entity} and all its parts. Drag it along the floor, or use the arrow keys: ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; Option/Alt + ←/→ turns it 90°, with Shift 15°. Esc lets go.`,
+          text: `Selected ${e.components.label ?? entity} and all its parts. Drag it along the floor, or use the arrow keys: ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; Option/Alt + ←/→ turns it 90°, with Shift 15°.${holdsMembers(model, entity) ? " Backspace deletes it with all its parts." : ""} Esc lets go.`,
         });
         return;
       }
@@ -1595,7 +1596,13 @@ function Builder({
 
   const deleteChosen = useCallback(() => {
     if (!chosen) return;
-    if (model.entities.get(chosen)?.components.members !== undefined) {
+    // A group is deleted only whole, and only one that holds its members, such as a
+    // bookcase: its panels, shelves and pins go with it.
+    const whole = holdsMembers(model, chosen);
+    if (
+      model.entities.get(chosen)?.components.members !== undefined &&
+      !whole
+    ) {
       setStatus({
         tone: "info",
         text: "Deleting a whole unit is not offered here; select a part to delete it.",
@@ -1613,7 +1620,9 @@ function Builder({
         setHighlight(undefined);
         setStatus({
           tone: "ok",
-          text: `${result.step.label}. Anything else that rested on it stays; see Incomplete.${redone ? REDONE : ""}`,
+          text: whole
+            ? `${result.step.label}.${redone ? REDONE : ""}`
+            : `${result.step.label}. Anything else that rested on it stays; see Incomplete.${redone ? REDONE : ""}`,
         });
       },
     );

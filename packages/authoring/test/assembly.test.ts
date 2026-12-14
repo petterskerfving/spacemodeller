@@ -27,6 +27,7 @@ import {
   startSession,
   supportingParts,
   turnSlotType,
+  undo,
 } from "../src/index.js";
 import { beamCatalog, shelfCatalog } from "./catalogs.js";
 
@@ -278,13 +279,25 @@ describe("a frame that holds its panels", () => {
     expect(parentOf(moved.editor.model, shelf)).toBe("frame-1");
   });
 
-  it("frees the panels when the frame is deleted, so they can be deleted then", () => {
-    const { session, panel } = framedShelf();
-    const result = remove(session, "frame-1");
+  it("deletes the frame whole, panels, shelf and pins, as one undoable step", () => {
+    const { session } = framedShelf();
+    // A side panel standing on its own, which the frame does not take with it.
+    const placed = placeArticle(session, "side-panel@1", {
+      position: [3, 0, 0],
+    });
+    if (!placed.ok) throw new Error(placed.violations[0]?.message);
+    const before = placed.session.editor.model;
+    const result = remove(placed.session, "frame-1");
     if (!result.ok) throw new Error(result.violations[0]?.message);
-    // Deleting a group keeps its parts standing, as for any group.
-    expect(result.session.editor.model.entities.has(panel)).toBe(true);
-    expect(remove(result.session, panel).ok).toBe(true);
+    expect([...result.session.editor.model.entities.keys()]).toEqual([
+      placed.step.entity,
+    ]);
+    expect(result.step.label).toBe(
+      `Delete Frame 1 with its ${before.entities.size - 2} parts`,
+    );
+    expect(undo(result.session).editor.model.entities.size).toBe(
+      before.entities.size,
+    );
   });
 
   it("refuses to delete or replace a panel, or to push, turn, delete or replace its slot type", () => {

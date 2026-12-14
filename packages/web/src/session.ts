@@ -55,6 +55,7 @@ export {
   breakTemplate,
   deleteSlotType,
   heldBy,
+  holdsMembers,
   movesAlone,
   pushSlotType,
   type RemoveResult,

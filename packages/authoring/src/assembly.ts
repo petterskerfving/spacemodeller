@@ -91,6 +91,44 @@ export function addToAssemblyOn(
   ]);
 }
 
+/**
+ * Whether `group` was placed from a template that holds its members
+ * (`membersMoveAlone: false`), such as a bookcase. Such a group moves, turns and is
+ * deleted whole.
+ */
+export function holdsMembers(model: Model, group: EntityId): boolean {
+  const template = model.entities.get(group)?.components.template;
+  return (
+    template !== undefined &&
+    model.templates.get(template)?.membersMoveAlone === false
+  );
+}
+
+/**
+ * Everything a group that holds its members takes with it when deleted: the group, its
+ * members, and everything under any of them in the parent tree, the deepest first so
+ * each part goes before what it rests on.
+ */
+export function wholeOf(model: Model, group: EntityId): EntityId[] {
+  const roots = [
+    group,
+    ...(model.entities.get(group)?.components.members ?? []),
+  ];
+  const all = new Set<EntityId>();
+  for (const root of roots) for (const id of subtree(model, root)) all.add(id);
+  const depth = (id: EntityId): number => {
+    let d = 0;
+    for (
+      let p = model.entities.get(id)?.components.parent;
+      p !== undefined;
+      d++
+    )
+      p = model.entities.get(p)?.components.parent;
+    return d;
+  };
+  return [...all].sort((a, b) => depth(b) - depth(a));
+}
+
 /** An entity and everything under it in the parent tree. */
 function subtree(model: Model, root: EntityId): Set<EntityId> {
   const out = new Set<EntityId>([root]);

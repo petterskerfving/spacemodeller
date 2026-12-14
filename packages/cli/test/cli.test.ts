@@ -546,6 +546,10 @@ describe("edit actions", () => {
     expect(text).toContain("shelf-1: 0.290 m above the floor");
     expect(text).toContain("Incomplete: nothing");
     expect((await cli("move", model, "unit", "--to", "1,0,0")).code).toBe(0);
+    // Deleting the bookcase takes its panels, shelf and pins with it.
+    const gone = await cli("delete", model, "unit");
+    expect(gone.err).toBe("");
+    expect((await cli("get", model)).out).not.toContain("panel-left");
   });
 
   it("keeps the way a part held by mates faces when moving it", async () => {

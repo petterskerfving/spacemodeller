@@ -17,7 +17,14 @@ import {
   type TypeRef,
   type Violation,
 } from "@space-model/core";
-import { addToAssemblyOn, type Commands, heldBy, moveOn } from "./assembly.js";
+import {
+  addToAssemblyOn,
+  type Commands,
+  heldBy,
+  holdsMembers,
+  moveOn,
+  wholeOf,
+} from "./assembly.js";
 import {
   attachingConnectors,
   compatibleKinds,
@@ -663,8 +670,12 @@ export function remove(session: Session, entity: EntityId): RemoveResult {
   const editor = session.editor.fork();
   const typeRef = editor.model.entities.get(entity)?.components.instanceOf;
   const what = typeRef ? labelOf(editor, typeRef) : "group";
-  const supports = supportingParts(editor.model, entity);
-  const commands: Command[] = [entity, ...supports].map((e) => ({
+  // A group that holds its members, such as a bookcase, goes whole: its panels, shelves
+  // and pins with it. Any other group leaves its parts standing.
+  const whole = holdsMembers(model, entity);
+  const supports = whole ? [] : supportingParts(editor.model, entity);
+  const targets = whole ? wholeOf(model, entity) : [entity, ...supports];
+  const commands: Command[] = targets.map((e) => ({
     type: "DeleteEntity",
     entity: e,
   }));
@@ -675,7 +686,9 @@ export function remove(session: Session, entity: EntityId): RemoveResult {
   const name = session.editor.model.entities.get(entity)?.components.label;
   const step: Step = {
     seq: session.steps.length + 1,
-    label: `Delete ${name ?? `${what} ${entity}`}${withSupports(supports.length)}`,
+    label: whole
+      ? `Delete ${name ?? `${what} ${entity}`} with its ${targets.length - 1} parts`
+      : `Delete ${name ?? `${what} ${entity}`}${withSupports(supports.length)}`,
     entity,
     created: [],
     commands,
