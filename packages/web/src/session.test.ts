@@ -17,8 +17,8 @@ import {
   type AttachResult,
   assemblyOf,
   attach,
+  bookcaseSeed,
   DRAG_FLOOR_STEP,
-  demoSeed,
   dragAxis,
   nudge,
   type RemoveResult,
@@ -59,18 +59,24 @@ function pins(session: Session, row: number): Session {
 describe("hints in the web view", () => {
   it("marks the holes where a pin would also meet a waiting shelf seat", () => {
     // A shelf with its pins, then one pin taken away: its seat waits over the hole.
-    let s = ok(attach(startSession(), "shelf@1", hole("panel-left", 2, 9)));
+    let s = ok(
+      attach(
+        startSession({ seed: bookcaseSeed }),
+        "shelf@1",
+        hole("panel-left", 2, 9),
+      ),
+    );
     s = ok(remove(s, "shelf-pin-2")); // the left back pin
     const all = spots(s.editor.model, "shelf-pin@1");
     expect([...snugSpots(s, "shelf-pin@1", all)]).toEqual([
       "panel-left/hole/7,9",
     ]);
     // With four pins in a row, every pin is a snug place for a shelf.
-    const four = pins(startSession(), 12);
+    const four = pins(startSession({ seed: bookcaseSeed }), 12);
     const forShelf = spots(four.editor.model, "shelf@1");
     expect(snugSpots(four, "shelf@1", forShelf).size).toBe(4);
     // Nothing waits on an empty unit: a shelf fits in any hole, but completes nothing.
-    const empty = startSession();
+    const empty = startSession({ seed: bookcaseSeed });
     expect(
       snugSpots(empty, "shelf@1", spots(empty.editor.model, "shelf@1")).size,
     ).toBe(0);
@@ -81,7 +87,7 @@ describe("hints in the web view", () => {
   });
 
   it("stays quick with many loose pins: only spots near a waiting connector are tried", () => {
-    let s = startSession();
+    let s = startSession({ seed: bookcaseSeed });
     for (const row of [2, 5, 8, 11, 14, 17, 20]) s = pins(s, row); // 28 pins, no shelves
     const forShelf = spots(s.editor.model, "shelf@1");
     expect(forShelf).toHaveLength(2 * 9 * 25); // 28 ledges and the 422 free holes
@@ -108,7 +114,13 @@ const codes = (result: ActionResult) =>
 
 describe("moving in the web view", () => {
   const withShelf = (row: number) =>
-    ok(attach(startSession(), "shelf@1", hole("panel-left", 2, row)));
+    ok(
+      attach(
+        startSession({ seed: bookcaseSeed }),
+        "shelf@1",
+        hole("panel-left", 2, row),
+      ),
+    );
 
   it("moves a shelf one hole row, its pins following into the holes there", () => {
     const s = withShelf(6);
@@ -160,7 +172,7 @@ describe("moving in the web view", () => {
           id: "room",
           transform: { position: [0, 0, 0], yaw: Math.PI / 2 },
         },
-        ...demoSeed.map((c) =>
+        ...bookcaseSeed.map((c) =>
           c.type === "CreateEntity" && c.id === "unit"
             ? { ...c, parent: "room" }
             : c,
@@ -178,7 +190,13 @@ describe("moving in the web view", () => {
 
 describe("dragging in the web view", () => {
   const withShelf = (row: number) =>
-    ok(attach(startSession(), "shelf@1", hole("panel-left", 2, row)));
+    ok(
+      attach(
+        startSession({ seed: bookcaseSeed }),
+        "shelf@1",
+        hole("panel-left", 2, row),
+      ),
+    );
 
   it("drags a shelf along the hole rows and an assembly along the floor, nothing else", () => {
     const model = withShelf(6).editor.model;
@@ -274,7 +292,7 @@ describe("dragging reads the catalog, not the demo's numbers", () => {
     })),
   };
   // The right panel mirrored as in the demo, and shifted so its holes line up.
-  const seed: Command[] = demoSeed.map((c) =>
+  const seed: Command[] = bookcaseSeed.map((c) =>
     c.type === "CreateEntity" && c.id === "panel-right"
       ? { ...c, transform: { position: [0.636, 0, 0.2], yaw: Math.PI } }
       : c,
