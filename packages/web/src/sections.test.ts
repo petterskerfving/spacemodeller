@@ -85,7 +85,7 @@ describe("the palette's sections", () => {
     expect(paletteSections([shelves, dining], [], [])).toEqual([]);
   });
 
-  it("gives the demo a Storage, a Dining, a Living and a Kitchen section", () => {
+  it("gives the demo a Storage, a Dining, a Living, a Kitchen and an Accessories section", () => {
     const session = startDemoSession();
     const model = session.editor.model;
     const sections = paletteSections(
@@ -98,6 +98,7 @@ describe("the palette's sections", () => {
       "Dining",
       "Living",
       "Kitchen",
+      "Accessories",
       "Rooms",
     ]);
     // The architecture catalog's doors go under the palette's own Rooms section instead,
@@ -108,6 +109,7 @@ describe("the palette's sections", () => {
       "Dining",
       "Living",
       "Kitchen",
+      "Accessories",
     ]);
     expect(split.openings.map((o) => o.id)).toEqual([
       "door@1",

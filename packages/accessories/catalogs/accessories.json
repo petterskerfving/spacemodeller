@@ -1,0 +1,23 @@
+{
+  "name": "accessories",
+  "label": "Accessories",
+  "connectorKinds": {
+    "top-surface-bottom": { "matesWith": ["top-surface"] }
+  },
+  "types": [
+    {
+      "id": "accessory-box@1",
+      "label": "Accessory (placeholder)",
+      "categories": ["accessory"],
+      "connectors": [
+        {
+          "name": "bottom",
+          "kind": "top-surface-bottom",
+          "frame": { "position": [0, 0, 0] }
+        }
+      ],
+      "envelope": { "size": [0.2, 0.3, 0.2], "min": [-0.1, 0, -0.1] },
+      "behaviours": [{ "type": "no-overlap" }]
+    }
+  ]
+}

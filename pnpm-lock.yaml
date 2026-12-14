@@ -24,6 +24,22 @@ importers:
         specifier: ^5.0.3
         version: 5.0.3(@types/node@26.6.4)(vite@8.4.2(@types/node@26.6.4)(esbuild@0.28.2)(tsx@4.23.15))
 
+  packages/accessories:
+    dependencies:
+      '@space-model/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      '@space-model/authoring':
+        specifier: workspace:*
+        version: link:../authoring
+      '@space-model/dining':
+        specifier: workspace:*
+        version: link:../dining
+      '@space-model/kitchen':
+        specifier: workspace:*
+        version: link:../kitchen
+
   packages/architecture:
     dependencies:
       '@space-model/authoring':
@@ -113,6 +129,9 @@ importers:
 
   packages/products:
     dependencies:
+      '@space-model/accessories':
+        specifier: workspace:*
+        version: link:../accessories
       '@space-model/architecture':
         specifier: workspace:*
         version: link:../architecture
@@ -183,6 +202,9 @@ importers:
         specifier: ^0.187.0
         version: 0.187.0
     devDependencies:
+      '@space-model/accessories':
+        specifier: workspace:*
+        version: link:../accessories
       '@space-model/dining':
         specifier: workspace:*
         version: link:../dining

@@ -139,7 +139,7 @@ describe("new", () => {
     const result = await cli("new", model, "--catalog", "ikea");
     expect(result.code).toBe(1);
     expect(result.err).toMatch(
-      /unknown catalog ikea \(known: demo-shelf, dining, living, kitchen, architecture\)/,
+      /unknown catalog ikea \(known: demo-shelf, dining, living, kitchen, accessories, architecture\)/,
     );
     expect((await cli("get", model)).code).toBe(1); // no file
   });

@@ -37,6 +37,7 @@ import {
 import { lineMatesOf, nearestAlong, nearestUp, surfaceHit } from "./lines.js";
 import type { ActionResult, Maker, Session } from "./session.js";
 import { act } from "./session.js";
+import { deleteStandingOn } from "./tops.js";
 
 /**
  * Metres within which a part dropped near the free end of a run snaps to it. A part
@@ -1675,6 +1676,7 @@ export function removeRunPart(
     const failed =
       releaseHeld(editor, commands, entity) ??
       leaveRun(editor, commands, entity) ??
+      deleteStandingOn(editor, commands, entity) ??
       apply(editor, commands, { type: "DeleteEntity", entity });
     if (failed) return failed;
     return {
@@ -1824,10 +1826,12 @@ export function removeRun(session: Session, entity: EntityId): ActionResult {
       if (failed) return failed;
     }
     for (const part of parts) {
-      const failed = apply(editor, commands, {
-        type: "DeleteEntity",
-        entity: part,
-      });
+      const failed =
+        deleteStandingOn(editor, commands, part) ??
+        apply(editor, commands, {
+          type: "DeleteEntity",
+          entity: part,
+        });
       if (failed) return failed;
     }
     return {
@@ -3166,10 +3170,12 @@ export function removeFreeRunPart(
       );
       if (failed) return failed;
     }
-    const failed = apply(editor, commands, {
-      type: "DeleteEntity",
-      entity,
-    });
+    const failed =
+      deleteStandingOn(editor, commands, entity) ??
+      apply(editor, commands, {
+        type: "DeleteEntity",
+        entity,
+      });
     if (failed) return failed;
     return {
       ok: true,
