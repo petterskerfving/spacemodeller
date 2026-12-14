@@ -563,10 +563,37 @@ describe("kitchen checks", () => {
     ]);
   });
 
-  it("compares no parts on different walls", () => {
-    let s = done(placeOnFloorAt(closed(), "sink-cabinet@1", [-0.5, 0, -1.9]));
-    s = done(placeOnFloorAt(s, "stove@1", [-1.9, 0, 0]));
-    expect(advice(s).filter((a) => a.startsWith("sink-stove"))).toEqual([]);
+  // The corner of w1 (z = -2) and w2 (x = -2): both rows' fronts are 0.9 m out, so they
+  // meet at (-1.1, -1.1).
+  it("advises round the corner, along the worktop's front", () => {
+    // The sink from x = -0.9 to -0.04 on w1, its front corner 20 cm from where the fronts
+    // meet; the stove on w2 from z = -1.1, its front corner where they meet.
+    let s = done(placeOnFloorAt(closed(), "sink-cabinet@1", [-0.47, 0, -1.9]));
+    s = done(placeOnFloorAt(s, "stove@2", [-1.9, 0, -0.67]));
+    expect(advice(s)).toEqual([
+      "sink-stove-worktop@1: sink-cabinet@1 stove@2 20",
+    ]);
+    // A cabinet's width further along w1, and the advice is kept.
+    s = done(placeOnFloorAt(closed(), "sink-cabinet@1", [0.39, 0, -1.9]));
+    s = done(placeOnFloorAt(s, "stove@2", [-1.9, 0, -0.67]));
+    expect(advice(s)).toEqual([]);
+  });
+
+  it("finds a fridge in the corner touching a stove round it", () => {
+    let s = done(
+      placeOnFloorAt(closed(), "fridge-built-in@1", [-1.57, 0, -1.9]),
+    );
+    s = done(placeOnFloorAt(s, "stove@2", [-1.9, 0, -0.67]));
+    expect(advice(s)).toEqual([
+      "fridge-stove-apart@1: fridge-built-in@1 stove@2 0",
+    ]);
+  });
+
+  it("compares no parts on walls facing each other", () => {
+    // w2 and w3 meet at no corner, whatever stands on them.
+    let s = done(placeOnFloorAt(closed(), "sink-cabinet@1", [-1.9, 0, 0]));
+    s = done(placeOnFloorAt(s, "stove@2", [0.9, 0, 0]));
+    expect(advice(s)).toEqual([]);
   });
 });
 
