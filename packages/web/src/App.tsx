@@ -17,7 +17,14 @@ import {
   type PendingItem,
   type Remote,
 } from "./remote.js";
-import { parts, type Spot, shifted, spots } from "./scene.js";
+import {
+  parts,
+  planeSummary,
+  rooms,
+  type Spot,
+  shifted,
+  spots,
+} from "./scene.js";
 import {
   type ActionResult,
   type AttachResult,
@@ -306,6 +313,8 @@ function Builder({
   // A part or assembly chosen in the scene, to move or delete. Only while no palette part
   // is picked.
   const [chosen, setChosen] = useState<string | undefined>();
+  // The wall or floor picked in the view: shown and told, not moved or deleted from here.
+  const [chosenPlane, setChosenPlane] = useState<string | undefined>();
   // The article whose whole slot type is selected (a second click on it), if any: the
   // slot type level counts only while that article is still the chosen one.
   const [slotLevelFor, setSlotLevelFor] = useState<string | undefined>();
@@ -438,6 +447,7 @@ function Builder({
   }, [remote, outbox]);
 
   const drawn = useMemo(() => parts(model), [model]);
+  const roomsDrawn = useMemo(() => rooms(model), [model]);
   // The chosen part or assembly with everything that moves with it, drawn outlined.
   const outlined = useMemo(
     () =>
@@ -795,6 +805,25 @@ function Builder({
       choose(entity);
     },
     [chosen, choose, model, slotLevel, nameOf],
+  );
+
+  const pickPlane = useCallback(
+    (plane: string) => {
+      choose(undefined);
+      setChosenPlane(plane);
+      setStatus({
+        tone: "info",
+        text: `${planeSummary(model, plane) ?? plane} Esc lets go.`,
+      });
+    },
+    [choose, model],
+  );
+  const selectPart = useCallback(
+    (entity: string | undefined, clicks?: number) => {
+      setChosenPlane(undefined);
+      clickPart(entity, clicks);
+    },
+    [clickPart],
   );
 
   // Arrow keys move the chosen part one hole row up or down, or the chosen assembly along
@@ -1222,6 +1251,7 @@ function Builder({
         setSelected(undefined);
         setHovered(undefined);
         setChosen(undefined);
+        setChosenPlane(undefined);
         setStatus({ tone: "info", text: "Part put down." });
       }
     };
@@ -1457,6 +1487,7 @@ function Builder({
       <main className="stage">
         <Viewport
           parts={drawn}
+          rooms={roomsDrawn}
           spots={shown}
           hovered={hovered?.key}
           snug={snug}
@@ -1466,7 +1497,9 @@ function Builder({
           onHover={setHovered}
           onPick={pick}
           selected={outlined}
-          onSelect={selected || placing ? undefined : clickPart}
+          onSelect={selected || placing ? undefined : selectPart}
+          chosenPlane={chosenPlane}
+          onPickPlane={selected || placing ? undefined : pickPlane}
           onSelectAssembly={selected || placing ? undefined : chooseAssembly}
           camera={camera}
           frame={frame}

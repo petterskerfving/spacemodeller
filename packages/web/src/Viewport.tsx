@@ -9,15 +9,31 @@ import {
   useRef,
   useState,
 } from "react";
-import { type Camera, Plane, Raycaster, Vector2, Vector3 } from "three";
+import {
+  BufferAttribute,
+  BufferGeometry,
+  type Camera,
+  FrontSide,
+  Plane,
+  Raycaster,
+  Vector2,
+  Vector3,
+} from "three";
 import { assetUrl } from "./assets.js";
 import {
+  type Bounds,
   boundsOf,
   EMPTY_BOUNDS,
+  floorMesh,
   frameView,
+  type Mesh,
   OPENING_DIRECTION,
   type PartView,
+  type RoomView,
+  roomBounds,
   type Spot,
+  unionBounds,
+  wallMesh,
 } from "./scene.js";
 
 /**
@@ -35,6 +51,15 @@ interface Props {
   /** When to frame the camera, and on what. */
   frame: FrameRequest;
   parts: readonly PartView[];
+  /** The rooms: their walls and floors, drawn from inside only. */
+  rooms: readonly RoomView[];
+  /** The wall or floor picked, drawn tinted. */
+  chosenPlane: EntityId | undefined;
+  /**
+   * When given, clicking a wall or a floor picks its plane. Without it, rooms take no
+   * pointer events, so what is behind or on them is picked instead, as when placing.
+   */
+  onPickPlane: ((plane: EntityId) => void) | undefined;
   spots: readonly Spot[];
   /** The key of the spot under the pointer, as the app knows it. */
   hovered: string | undefined;
@@ -183,10 +208,13 @@ function DragController({
 function CameraFramer({
   frame,
   parts,
+  rooms,
   onFramed,
 }: {
   frame: FrameRequest;
   parts: readonly PartView[];
+  /** What the rooms draw, framed with the parts when there is no selection. */
+  rooms: Bounds | undefined;
   onFramed: (distance: number) => void;
 }) {
   const camera = useThree((state) => state.camera);
@@ -196,15 +224,16 @@ function CameraFramer({
   } | null;
   const size = useThree((state) => state.size);
   // Only a new request frames: parts changing, or the window resizing, never moves it.
-  const latest = useRef({ parts, frame, size, onFramed });
-  latest.current = { parts, frame, size, onFramed };
+  const latest = useRef({ parts, rooms, frame, size, onFramed });
+  latest.current = { parts, rooms, frame, size, onFramed };
   const seq = frame.seq;
   // biome-ignore lint/correctness/useExhaustiveDependencies: framing follows `seq` alone.
   useEffect(() => {
     if (!controls) return;
-    const { parts, frame, size, onFramed } = latest.current;
+    const { parts, rooms, frame, size, onFramed } = latest.current;
+    const everything = unionBounds(boundsOf(parts), rooms);
     const bounds =
-      boundsOf(parts, frame.only) ?? boundsOf(parts) ?? EMPTY_BOUNDS;
+      (frame.only && boundsOf(parts, frame.only)) ?? everything ?? EMPTY_BOUNDS;
     const direction: Vec3 = frame.keep
       ? [
           camera.position.x - controls.target.x,
@@ -499,6 +528,121 @@ function SpotMarker({
   );
 }
 
+const WALL_RGB: Vec3 = [0.86, 0.84, 0.8];
+/** Multiplies a picked wall's or floor's colour. */
+const CHOSEN_TINT = "#9fc3ff";
+const FLOOR_RGBA = [0.91, 0.89, 0.85, 1];
+
+function geometryOf(mesh: Mesh): BufferGeometry {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute(
+    "position",
+    new BufferAttribute(new Float32Array(mesh.positions), 3),
+  );
+  geometry.setAttribute(
+    "color",
+    new BufferAttribute(new Float32Array(mesh.colours), 4),
+  );
+  geometry.setIndex(mesh.indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/**
+ * A room: its floors and walls in the space's frame, drawn from inside only, so walls
+ * between the camera and the room vanish. They take no pointer events: what is in the
+ * room is picked through them.
+ */
+function Room({
+  room,
+  chosen,
+  onPick,
+}: {
+  room: RoomView;
+  chosen: EntityId | undefined;
+  onPick: ((plane: EntityId) => void) | undefined;
+}) {
+  const walls = useMemo(
+    () => room.walls.map((w) => geometryOf(wallMesh(w, WALL_RGB))),
+    [room],
+  );
+  const floors = useMemo(
+    () =>
+      room.floors.map((f) => ({
+        id: f.floor,
+        open: f.open,
+        geometry: geometryOf(floorMesh(f, FLOOR_RGBA)),
+      })),
+    [room],
+  );
+  useEffect(
+    () => () => {
+      for (const g of walls) g.dispose();
+      for (const f of floors) f.geometry.dispose();
+    },
+    [walls, floors],
+  );
+  // Front faces only take the pointer, as they are the only ones drawn.
+  const pointer = (plane: EntityId) =>
+    onPick
+      ? {
+          onClick: (e: ThreeEvent<MouseEvent>) => {
+            e.stopPropagation();
+            // A drag that orbits the camera is not a click.
+            if (e.delta > CLICK_SLOP) return;
+            onPick(plane);
+          },
+        }
+      : { raycast: () => null };
+  const tint = (plane: EntityId) =>
+    plane === chosen ? CHOSEN_TINT : "#ffffff";
+  return (
+    <group position={[...room.position]} rotation={[0, room.yaw, 0]}>
+      {floors.map((f, i) => (
+        <mesh
+          // biome-ignore lint/suspicious/noArrayIndexKey: a floor's outlines keep their order.
+          key={`${f.id}-${i}`}
+          geometry={f.geometry}
+          renderOrder={-1}
+          {...pointer(f.id)}
+        >
+          <meshStandardMaterial
+            vertexColors
+            color={tint(f.id)}
+            side={FrontSide}
+            transparent={f.open}
+            opacity={f.open ? 0.6 : 1}
+            depthWrite={!f.open}
+            polygonOffset
+            polygonOffsetFactor={1}
+            polygonOffsetUnits={1}
+          />
+        </mesh>
+      ))}
+      {walls.map((g, i) => {
+        const span = room.walls[i];
+        if (!span) return null;
+        return (
+          <mesh
+            key={`${span.wall}~${span.floor}`}
+            geometry={g}
+            {...pointer(span.wall)}
+          >
+            {/* Drawn in the transparent pass; faded ends must not hide what is behind. */}
+            <meshStandardMaterial
+              vertexColors
+              color={tint(span.wall)}
+              side={FrontSide}
+              transparent
+              depthWrite={false}
+            />
+          </mesh>
+        );
+      })}
+    </group>
+  );
+}
+
 /** Half the side of the square of floor that takes the pointer while placing (metres). */
 const FLOOR_REACH = 20;
 
@@ -565,6 +709,7 @@ export function Viewport(props: Props) {
       <CameraFramer
         frame={props.frame}
         parts={props.parts}
+        rooms={roomBounds(props.rooms)}
         onFramed={(d) => setFade(Math.max(4, d * 3))}
       />
       <DragController drag={props.drag} start={startDrag} />
@@ -572,7 +717,10 @@ export function Viewport(props: Props) {
       <ambientLight intensity={0.7} />
       <directionalLight position={[2, 3, 2]} intensity={1.6} />
       <directionalLight position={[-2, 1, -1]} intensity={0.4} />
+      {/* First of the see-through things, so the walls, which write no depth, are
+          drawn over it rather than under it. */}
       <Grid
+        renderOrder={-2}
         position={[0, -0.0005, 0]}
         args={[4, 4]}
         cellSize={0.032}
@@ -582,6 +730,14 @@ export function Viewport(props: Props) {
         fadeDistance={fade}
         infiniteGrid
       />
+      {props.rooms.map((r) => (
+        <Room
+          key={r.space}
+          room={r}
+          chosen={props.chosenPlane}
+          onPick={props.onPickPlane}
+        />
+      ))}
       {props.parts.map((p) => (
         <Part
           key={p.id}
