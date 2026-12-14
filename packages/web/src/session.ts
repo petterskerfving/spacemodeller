@@ -71,6 +71,7 @@ export {
   runRootOf,
   type Session,
   type Step,
+  seamOffset,
   turnSlotType,
   undo,
 } from "@space-model/authoring";

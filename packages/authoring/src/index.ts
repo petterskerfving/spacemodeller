@@ -47,6 +47,7 @@ export {
   runPartAlongAfter,
   runRootOf,
   type Side,
+  seamOffset,
   slideRun,
   slideRunPart,
 } from "./runs.js";

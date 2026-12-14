@@ -77,6 +77,7 @@ import {
   runOf,
   runRootOf,
   type Session,
+  seamOffset,
   shift,
   slotInfo,
   snapAlong,
@@ -676,10 +677,14 @@ function Builder({
         );
       }
       if (drag.result?.ok && isRunPart(drag.base.editor.model, drag.entity)) {
-        // Along its wall, where the core put it, snapped to a row if it joins one.
-        return parts(drag.result.session.editor.model).filter((p) =>
-          faded.has(p.id),
-        );
+        // Along its wall, where the core put it, snapped to a row if it joins one; going
+        // in between two parts, on the seam between them, so the order is plain.
+        const after = drag.result.session.editor.model;
+        const seam = drag.whole
+          ? undefined
+          : seamOffset(drag.base.editor.model, after, drag.entity);
+        const moved = parts(after).filter((p) => faded.has(p.id));
+        return seam ? shifted(moved, seam) : moved;
       }
       return shifted(
         drawn.filter((p) => faded.has(p.id)),
@@ -690,9 +695,14 @@ function Builder({
       // The group where it would go, red if the core refuses it there.
       if (placement.ok) {
         const created = new Set(placement.step.created);
-        return parts(placement.session.editor.model).filter((p) =>
-          created.has(p.id),
-        );
+        const after = placement.session.editor.model;
+        const only = placement.step.created[0];
+        const seam =
+          placement.step.created.length === 1 && only !== undefined
+            ? seamOffset(model, after, only)
+            : undefined;
+        const placed = parts(after).filter((p) => created.has(p.id));
+        return seam ? shifted(placed, seam) : placed;
       }
       return placing && floorAt
         ? onEmptyFloor(placing, floorAt, placingYaw)
@@ -702,7 +712,17 @@ function Builder({
     // The part and the supporting parts it brings.
     const created = new Set(preview.step.created);
     return parts(preview.session.editor.model).filter((p) => created.has(p.id));
-  }, [preview, drag, drawn, faded, placement, placing, floorAt, placingYaw]);
+  }, [
+    preview,
+    drag,
+    drawn,
+    faded,
+    placement,
+    placing,
+    floorAt,
+    placingYaw,
+    model,
+  ]);
 
   // While a spot is hovered, the status says what the core would make of it.
   const hoverStatus: Status | undefined =

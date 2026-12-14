@@ -537,7 +537,18 @@ function insertInto(
       left: moving.offsetLeft,
       right: moving.offsetRight,
     };
-    const k = parts.filter((p) => p.back < along).length;
+    // At the seam nearest its middle, the row's two ends counting as seams too (the
+    // owner's direction, 14 Dec 2026: what a drop does is plain from where it shows).
+    const middle = along + (moving.offsetLeft + moving.offsetRight) / 2;
+    const seams = [...parts.map((p) => p.left), last.right];
+    let k = 0;
+    for (let j = 1; j < seams.length; j++) {
+      if (
+        Math.abs(middle - (seams[j] as number)) <
+        Math.abs(middle - (seams[k] as number))
+      )
+        k = j;
+    }
     const order = [...parts.slice(0, k), self, ...parts.slice(k)];
     const from = k === 0 ? first.left - (self.right - self.left) : first.left;
     const commands: Command[] = [];
@@ -1311,4 +1322,49 @@ export function keepRunsWithinLines(editor: Editor): Commands {
     }
   }
   return { ok: true, commands };
+}
+
+/**
+ * For showing a part on its way into a row (the owner's direction, 14 Dec 2026): where
+ * `entity` goes in between two parts of a row in `after` that stood side by side in
+ * `before`, the offset along its line from where it stands in `after` to straddling the
+ * seam between those two as they stand in `before`. Undefined where it does not go in
+ * between two parts, such as at a row's end, where it is shown where it will stand.
+ */
+export function seamOffset(
+  before: Model,
+  after: Model,
+  entity: EntityId,
+): Vec3 | undefined {
+  const order = runOf(after, entity);
+  const i = order.indexOf(entity);
+  const left = order[i - 1];
+  const right = order[i + 1];
+  if (i < 0 || left === undefined || right === undefined) return undefined;
+  const rest = runOf(before, left).filter((p) => p !== entity);
+  const at = rest.indexOf(left);
+  if (at < 0 || rest[at + 1] !== right) return undefined;
+  const rightRun = runConnectorsOf(before, right);
+  const self = runConnectorsOf(after, entity);
+  if (!rightRun || !self) return undefined;
+  const seam = connectorPosition(before, {
+    entity: right,
+    connector: rightRun.left,
+  });
+  const a = connectorPosition(after, { entity, connector: self.left });
+  const b = connectorPosition(after, { entity, connector: self.right });
+  if (!seam || !a || !b) return undefined;
+  const d = [0, 1, 2].map((k) => (b[k] as number) - (a[k] as number));
+  const length = Math.hypot(...d);
+  if (length === 0) return undefined;
+  const along = [0, 1, 2].reduce(
+    (sum, k) =>
+      sum +
+      ((seam[k] as number) - ((a[k] as number) + (b[k] as number)) / 2) *
+        ((d[k] as number) / length),
+    0,
+  );
+  return [0, 1, 2].map(
+    (k) => (along * (d[k] as number)) / length,
+  ) as unknown as Vec3;
 }

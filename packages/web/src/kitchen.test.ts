@@ -20,6 +20,7 @@ import {
   movesOnFloor,
   placeOnFloorAt,
   runOf,
+  seamOffset,
   shift,
 } from "./session.js";
 
@@ -243,5 +244,53 @@ describe("kitchen sections in the web view", () => {
     // 3 x 0.86 = 2.58 m no longer fits in 2.55 m: the wall does not move.
     const refused = moveWall(s, { wall: "w3", by: 0.45 });
     expect(refused.ok).toBe(false);
+  });
+
+  it("show a section going in between two on the seam between them, and at a row's end where it will stand", () => {
+    const cabinets = (t: Session) =>
+      [...t.editor.model.entities]
+        .filter(([, e]) => e.components.instanceOf !== undefined)
+        .map(([id]) => id)
+        .filter((id) => isRunPart(t.editor.model, id));
+    // A row of three along w1, 0.86 m each: seams at x -1.43, -0.57, 0.29 and 1.15.
+    let s = done(placeOnFloorAt(kitchen(), "base-cabinet@1", [-1, 0, -1.9]));
+    s = done(placeOnFloorAt(s, "base-cabinet@1", [-0.1, 0, -1.9]));
+    s = done(placeOnFloorAt(s, "base-cabinet@1", [0.75, 0, -1.9]));
+    const [a, b, c] = cabinets(s) as [string, string, string];
+    expect(runOf(s.editor.model, a)).toEqual([a, b, c]);
+    expect(x(s, b)).toBeCloseTo(-0.14, 6);
+    // Placed with its middle nearest the seam between the first two, it goes in there
+    // and the two after it yield; it is shown straddling that seam.
+    const placed = done(placeOnFloorAt(s, "stove@1", [-0.45, 0, -1.9]));
+    const stove = cabinets(placed).find(
+      (id) => !s.editor.model.entities.has(id),
+    );
+    expect(runOf(placed.editor.model, a)).toEqual([a, stove, b, c]);
+    expect(x(placed, stove as string)).toBeCloseTo(-0.14, 6);
+    expect(x(placed, b)).toBeCloseTo(0.72, 6);
+    const shown = seamOffset(
+      s.editor.model,
+      placed.editor.model,
+      stove as string,
+    );
+    expect(shown?.[0]).toBeCloseTo(-0.43, 6);
+    expect(shown?.[2]).toBeCloseTo(0, 6);
+    // Nearest the row's far end it goes on the end, and is shown where it will stand.
+    const atEnd = done(placeOnFloorAt(s, "stove@1", [1.0, 0, -1.9]));
+    const last = cabinets(atEnd).find((id) => !s.editor.model.entities.has(id));
+    expect(runOf(atEnd.editor.model, a).at(-1)).toBe(last);
+    expect(
+      seamOffset(s.editor.model, atEnd.editor.model, last as string),
+    ).toBeUndefined();
+    // Dragged in from further along the wall, the same: shown on the seam it goes into.
+    const loose = done(placeOnFloorAt(s, "stove@1", [-3, 0, -1.9]));
+    const d = cabinets(loose).find(
+      (id) => !s.editor.model.entities.has(id),
+    ) as string;
+    const dragged = done(shift(loose, d, [x(s, b) - x(loose, d) + 0.05, 0, 0]));
+    expect(runOf(dragged.editor.model, a)).toEqual([a, b, d, c]);
+    expect(
+      seamOffset(loose.editor.model, dragged.editor.model, d)?.[0],
+    ).toBeCloseTo(-0.43, 6);
   });
 });
