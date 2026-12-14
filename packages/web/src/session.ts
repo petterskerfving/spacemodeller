@@ -12,12 +12,14 @@ import {
   followSlotType,
   follows,
   heldBy,
+  hostOf,
   isFreeRun,
   isRunPart,
   kindsMatingWith,
   linesNear,
   move,
   moveFree,
+  moveHeld,
   moveMember,
   movesAlone,
   type NewId,
@@ -70,7 +72,9 @@ export {
   breakTemplate,
   deleteSlotType,
   heldBy,
+  heldOn,
   holdsMembers,
+  hostOf,
   isFreeRun,
   isRunPart,
   linesNear,
@@ -702,7 +706,9 @@ function atTheWall(result: ActionResult): ActionResult {
  * by where it lands; it keeps its facing. A part that lines up along a wall, such as a
  * kitchen section, slides along its wall by the part of `by` along it, or turns onto
  * another wall once moved nearer to it: alone, to another place in its row or out of it
- * (`in-place` where its place does not change), or with `wholeRun` its whole row (see "Runs along a line" in the spec). Anything else is nudged.
+ * (`in-place` where its place does not change), or with `wholeRun` its whole row (see "Runs along a line" in the spec). A part held over
+ * another, such as a hood over a stove, goes up or down over it, or comes off it once
+ * taken more than 30 cm aside (`moveHeld`). Anything else is nudged.
  */
 export function shift(
   session: Session,
@@ -711,6 +717,11 @@ export function shift(
   wholeRun = false,
 ): ActionResult {
   const model = session.editor.model;
+  if (hostOf(model, entity)) {
+    // Held over another part, such as a hood over a stove: up and down over it, or off it
+    // once taken more than 30 cm aside.
+    return atTheWall(moveHeld(session, entity, by, WALL_REACH));
+  }
   if (isFreeRun(model, entity)) {
     // On the floor: anywhere, joining a row it is moved by, or onto a wall within reach.
     const at = placement(model, entity);
@@ -866,7 +877,7 @@ export function dragAxis(model: Model, entity: EntityId): DragAxis | undefined {
   if (isRunPart(model, entity)) {
     // Hung on a wall: dragged on the wall's plane, along it and up and down.
     const at =
-      runPartUp(model, entity) === undefined
+      runPartUp(model, entity) === undefined && !hostOf(model, entity)
         ? undefined
         : placement(model, entity);
     if (at) {

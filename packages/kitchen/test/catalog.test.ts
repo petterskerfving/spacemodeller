@@ -17,7 +17,13 @@ import {
   slideRunPart,
   startSession,
 } from "@space-model/authoring";
-import { type Catalog, createEditor, worldTransform } from "@space-model/core";
+import {
+  type Catalog,
+  createEditor,
+  incomplete,
+  parentOf,
+  worldTransform,
+} from "@space-model/core";
 // The GLB reader is the dining package's tooling, used here by tests only.
 import { bounds, readGlb } from "@space-model/dining/glb";
 import { describe, expect, it } from "vitest";
@@ -92,6 +98,32 @@ describe("the kitchen catalog", () => {
       expect(at("left")?.frame.position).toEqual([-0.43, h, -d / 2]);
       expect(at("right")?.frame.position).toEqual([0.43, h, -d / 2]);
       expect(at("left")?.kind).toBe("kitchen-wall-side");
+    }
+  });
+
+  it("has a line up the wall from the middle of each stove's back, which a hood is held on", () => {
+    for (const id of ["stove@1", "stove-electric@1"]) {
+      const line = kitchenCatalog.types
+        .find((t) => t.id === id)
+        ?.connectors?.find((c) => c.name === "hood");
+      expect(line).toEqual({
+        name: "hood",
+        kind: "stove-hood-line",
+        frame: { position: [0, 0, -0.45] },
+        line: { direction: [0, 1, 0], ends: [1.4, 1.9] },
+      });
+    }
+    for (const id of ["hood-modern@1", "hood-large@1"]) {
+      const held = kitchenCatalog.types
+        .find((t) => t.id === id)
+        ?.connectors?.find((c) => c.name === "stove");
+      // At the bottom middle of its back, standing in for its back on the wall.
+      expect(held).toEqual({
+        name: "stove",
+        kind: "hood-on-stove",
+        frame: { position: [0, 0, -0.285] },
+        instead: "back",
+      });
     }
   });
 
@@ -185,6 +217,24 @@ describe("kitchen sections in a room", () => {
     expect(at("k4")).toEqual([2.72, 1.84, -1.78]);
     // The sink's row and the cabinets' row are apart.
     expect(runOf(session.editor.model, "k1")).toEqual(["k1"]);
+  });
+
+  it("holds a hood over a stove, its top with the wall cabinets', and moves it with the stove", () => {
+    let session = ok(placeInRun(room(), "stove@1", junction, 1));
+    session = ok(placeInRun(session, "hood-modern@1", wall, 1.1));
+    session = ok(placeInRun(session, "stove-electric@1", junction, 3));
+    session = ok(placeInRun(session, "hood-large@1", wall, 3));
+    const at = (id: string) =>
+      worldTransform(session.editor.model, id).position.map(
+        (v) => Math.round(v * 1e6) / 1e6 + 0,
+      );
+    // Over the middle of the stove, flat on the wall, its top at 2.23 m.
+    expect(at("k2")).toEqual([1, 1.43, -1.715]);
+    expect(at("k4")).toEqual([3, 1.49, -1.715]);
+    expect(parentOf(session.editor.model, "k2")).toBe("k1");
+    expect(incomplete(session.editor.model)).toEqual([]);
+    session = ok(slideRun(session, "k1", 5));
+    expect(at("k2")).toEqual([5, 1.43, -1.715]);
   });
 
   it("refuses a wall cabinet over the fridge unless it is hung higher", () => {

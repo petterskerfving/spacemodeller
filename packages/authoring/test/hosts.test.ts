@@ -1,0 +1,360 @@
+import {
+  type Catalog,
+  type Command,
+  incomplete,
+  parentOf,
+  worldTransform,
+} from "@space-model/core";
+import { describe, expect, it } from "vitest";
+import {
+  type ActionResult,
+  heldOn,
+  hostOf,
+  isFreeRun,
+  moveHeld,
+  placeInRun,
+  removeRun,
+  removeRunPart,
+  runOf,
+  type Session,
+  slideRun,
+  slideRunPart,
+  startSession,
+  undo,
+} from "../src/index.js";
+
+// A wall along x, facing +z: its foot (a line) and its face above it (a surface). Sections
+// and stoves 0.6 m wide stand on the foot; a stove offers a line up the wall from the
+// middle of its back, 1.4 to 1.9 m up. Cabinets and hoods 0.6 m wide, 0.7 m high and
+// 0.4 m deep hang on the face by the top of their back, at 2.2 m unless placed otherwise;
+// a hood can be held on a stove's line instead, by the bottom of its back.
+const catalog: Catalog = {
+  name: "hosts",
+  connectorKinds: {
+    foot: { matesWith: ["back"] },
+    back: { matesWith: ["foot"] },
+    face: { matesWith: ["hang"] },
+    hang: { matesWith: ["face"] },
+    side: { matesWith: ["side"] },
+    "wall-side": { matesWith: ["wall-side"] },
+    holder: { matesWith: ["held"] },
+    held: { matesWith: ["holder"] },
+  },
+  types: [
+    {
+      id: "wall@1",
+      connectors: [
+        {
+          name: "foot",
+          kind: "foot",
+          frame: { position: [0, 0, 0] },
+          line: { direction: [1, 0, 0], ends: [0, 8] },
+        },
+        {
+          name: "face",
+          kind: "face",
+          frame: { position: [0, 0, 0] },
+          surface: {
+            direction: [1, 0, 0],
+            up: [0, 1, 0],
+            ends: [0, 8],
+            upEnds: [0, 3],
+          },
+        },
+      ],
+    },
+    section("section@1", "Section", false),
+    section("stove@1", "Stove", true),
+    hanging("cabinet@1", "Cabinet", false),
+    hanging("hood@1", "Hood", true),
+  ],
+};
+
+type V = [number, number, number];
+
+function section(id: string, label: string, stove: boolean) {
+  return {
+    id,
+    label,
+    connectors: [
+      ...(stove
+        ? [
+            {
+              name: "hood",
+              kind: "holder",
+              frame: { position: [0, 0, -0.3] as V },
+              line: { direction: [0, 1, 0] as V, ends: [1.4, 1.9] as const },
+            },
+          ]
+        : []),
+      {
+        name: "back",
+        kind: "back",
+        frame: { position: [0, 0, -0.3] as V },
+        required: "when-available" as const,
+      },
+      { name: "left", kind: "side", frame: { position: [-0.3, 0, 0] as V } },
+      { name: "right", kind: "side", frame: { position: [0.3, 0, 0] as V } },
+    ],
+    envelope: { size: [0.6, 0.9, 0.6] as V, min: [-0.3, 0, -0.3] as V },
+    behaviours: [{ type: "no-overlap" }],
+    run: { back: "back", left: "left", right: "right" },
+  };
+}
+
+function hanging(id: string, label: string, hood: boolean) {
+  const h = 0.7;
+  return {
+    id,
+    label,
+    connectors: [
+      ...(hood
+        ? [
+            {
+              name: "stove",
+              kind: "held",
+              frame: { position: [0, 0, -0.2] as V },
+              instead: "back",
+            },
+          ]
+        : []),
+      {
+        name: "back",
+        kind: "hang",
+        frame: { position: [0, h, -0.2] as V },
+        required: true,
+      },
+      {
+        name: "left",
+        kind: "wall-side",
+        frame: { position: [-0.3, h, 0] as V },
+      },
+      {
+        name: "right",
+        kind: "wall-side",
+        frame: { position: [0.3, h, 0] as V },
+      },
+    ],
+    envelope: { size: [0.6, h, 0.4] as V, min: [-0.3, 0, -0.2] as V },
+    behaviours: [{ type: "no-overlap" }],
+    run: { back: "back", left: "left", right: "right", up: 2.2 },
+  };
+}
+
+const face = { entity: "wall", connector: "face" };
+const foot = { entity: "wall", connector: "foot" };
+
+function start(): Session {
+  const seed: Command[] = [
+    {
+      type: "CreateEntity",
+      id: "wall",
+      instanceOf: "wall@1",
+      transform: { position: [0, 0, 0] },
+    },
+  ];
+  let n = 0;
+  return startSession(catalog, seed, {
+    actor: "test",
+    newId: () => `p${++n}`,
+  });
+}
+
+function ok(result: ActionResult): Session {
+  if (!result.ok) {
+    throw new Error(result.violations.map((v) => v.message).join("; "));
+  }
+  return result.session;
+}
+
+const codes = (result: ActionResult) =>
+  result.ok ? [] : result.violations.map((v) => v.code);
+
+const at = (session: Session, id: string) =>
+  worldTransform(session.editor.model, id).position.map(
+    (v) => Math.round(v * 1e6) / 1e6 + 0,
+  );
+
+const gaps = (session: Session) => incomplete(session.editor.model);
+
+describe("a hood held over a stove", () => {
+  it("goes onto a stove's line when placed over it, the stove its parent", () => {
+    let session = ok(placeInRun(start(), "stove@1", foot, 2));
+    session = ok(placeInRun(session, "hood@1", face, 2.1));
+    const model = session.editor.model;
+    // Over the stove's middle, at the height it was put (its top at 2.2 m).
+    expect(at(session, "p2")).toEqual([2, 1.5, 0.2]);
+    expect(parentOf(model, "p2")).toBe("p1");
+    expect(hostOf(model, "p2")).toMatchObject({ host: "p1" });
+    expect(hostOf(model, "p2")?.along).toBeCloseTo(1.5, 9);
+    expect(heldOn(model, "p1")).toEqual(["p2"]);
+    // Held by the stove, it needs no wall; and it is no row on the floor.
+    expect(gaps(session)).toEqual([]);
+    expect(isFreeRun(model, "p2")).toBe(false);
+  });
+
+  it("is taken by a stove placed under it later, keeping its height", () => {
+    let session = ok(placeInRun(start(), "hood@1", face, 1.2, 2.4));
+    session = ok(placeInRun(session, "stove@1", foot, 1));
+    expect(at(session, "p1")).toEqual([1, 1.7, 0.2]);
+    expect(parentOf(session.editor.model, "p1")).toBe("p2");
+    expect(gaps(session)).toEqual([]);
+  });
+
+  it("stays on the wall with no stove within 30 cm under it", () => {
+    let session = ok(placeInRun(start(), "hood@1", face, 1.35));
+    session = ok(placeInRun(session, "stove@1", foot, 1));
+    expect(hostOf(session.editor.model, "p1")).toBeUndefined();
+    expect(at(session, "p1")).toEqual([1.35, 1.5, 0.2]);
+  });
+
+  it("is held within the line's ends, 1.4 to 1.9 m up", () => {
+    let session = ok(placeInRun(start(), "stove@1", foot, 2));
+    session = ok(placeInRun(session, "hood@1", face, 2, 2.9));
+    expect(at(session, "p2")).toEqual([2, 1.9, 0.2]);
+  });
+
+  it("does not make a stove need a hood", () => {
+    const session = ok(placeInRun(start(), "stove@1", foot, 2));
+    expect(gaps(session)).toEqual([]);
+  });
+
+  it("follows its stove however far the stove moves", () => {
+    let session = ok(placeInRun(start(), "stove@1", foot, 1));
+    session = ok(placeInRun(session, "hood@1", face, 1));
+    session = ok(slideRun(session, "p1", 6));
+    expect(at(session, "p1")).toEqual([6, 0, 0.3]);
+    expect(at(session, "p2")).toEqual([6, 1.5, 0.2]);
+    expect(gaps(session)).toEqual([]);
+  });
+
+  it("follows its stove moved alone out of its row", () => {
+    let session = ok(placeInRun(start(), "section@1", foot, 1));
+    session = ok(placeInRun(session, "stove@1", foot, 1.6));
+    session = ok(placeInRun(session, "hood@1", face, 1.6));
+    expect(parentOf(session.editor.model, "p3")).toBe("p2");
+    session = ok(slideRunPart(session, "p2", 5));
+    expect(at(session, "p3")).toEqual([5, 1.5, 0.2]);
+  });
+
+  it("leaves its row of wall cabinets, which stay where they are", () => {
+    let session = ok(placeInRun(start(), "cabinet@1", face, 1));
+    session = ok(placeInRun(session, "hood@1", face, 1.6));
+    session = ok(placeInRun(session, "cabinet@1", face, 2.2));
+    expect(runOf(session.editor.model, "p1")).toEqual(["p1", "p2", "p3"]);
+    session = ok(placeInRun(session, "stove@1", foot, 1.6));
+    const model = session.editor.model;
+    expect(parentOf(model, "p2")).toBe("p4");
+    expect(runOf(model, "p1")).toEqual(["p1"]);
+    expect(runOf(model, "p3")).toEqual(["p3"]);
+    expect(at(session, "p1")).toEqual([1, 1.5, 0.2]);
+    expect(at(session, "p3")).toEqual([2.2, 1.5, 0.2]);
+    expect(gaps(session)).toEqual([]);
+  });
+
+  it("is taken by a stove slid under it", () => {
+    let session = ok(placeInRun(start(), "hood@1", face, 4));
+    session = ok(placeInRun(session, "stove@1", foot, 1));
+    expect(hostOf(session.editor.model, "p1")).toBeUndefined();
+    session = ok(slideRun(session, "p2", 4.2));
+    expect(parentOf(session.editor.model, "p1")).toBe("p2");
+    expect(at(session, "p1")).toEqual([4.2, 1.5, 0.2]);
+  });
+
+  it("is not taken where it would run into something", () => {
+    // A cabinet hung low beside where the hood would go keeps it on the wall.
+    let session = ok(placeInRun(start(), "hood@1", face, 2, 2.9));
+    session = ok(placeInRun(session, "cabinet@1", face, 2.6, 2.3));
+    session = ok(placeInRun(session, "stove@1", foot, 2.3));
+    expect(hostOf(session.editor.model, "p1")).toBeUndefined();
+  });
+});
+
+describe("moving a held hood", () => {
+  function held(): Session {
+    const session = ok(placeInRun(start(), "stove@1", foot, 2));
+    return ok(placeInRun(session, "hood@1", face, 2));
+  }
+
+  it("raises and lowers it along the stove's line, within its ends", () => {
+    let session = ok(moveHeld(held(), "p2", [0, 0.1, 0], 1.5));
+    expect(at(session, "p2")).toEqual([2, 1.6, 0.2]);
+    session = ok(moveHeld(session, "p2", [0, 1, 0], 1.5));
+    expect(at(session, "p2")).toEqual([2, 1.9, 0.2]);
+    expect(codes(moveHeld(session, "p2", [0, 0.1, 0], 1.5))).toEqual([
+      "in-place",
+    ]);
+  });
+
+  it("keeps it over the stove when moved less than 30 cm aside", () => {
+    expect(codes(moveHeld(held(), "p2", [0.2, 0, 0], 1.5))).toEqual([
+      "in-place",
+    ]);
+    const session = ok(moveHeld(held(), "p2", [0.2, 0.1, 0], 1.5));
+    expect(at(session, "p2")).toEqual([2, 1.6, 0.2]);
+  });
+
+  it("takes it off onto the wall when moved further", () => {
+    const session = ok(moveHeld(held(), "p2", [0.5, 0, 0], 1.5));
+    const model = session.editor.model;
+    expect(hostOf(model, "p2")).toBeUndefined();
+    expect(parentOf(model, "p2")).toBeUndefined();
+    expect(at(session, "p2")).toEqual([2.5, 1.5, 0.2]);
+    expect(heldOn(model, "p1")).toEqual([]);
+    expect(gaps(session)).toEqual([]);
+  });
+
+  it("takes it onto another stove it is moved over", () => {
+    let session = ok(placeInRun(held(), "stove@1", foot, 4));
+    session = ok(moveHeld(session, "p2", [2, 0, 0], 1.5));
+    expect(parentOf(session.editor.model, "p2")).toBe("p3");
+    expect(at(session, "p2")).toEqual([4, 1.5, 0.2]);
+  });
+
+  it("refuses a part that is not held", () => {
+    const session = ok(placeInRun(start(), "hood@1", face, 2));
+    expect(codes(moveHeld(session, "p1", [0, 0.1, 0], 1.5))).toEqual([
+      "not-held",
+    ]);
+  });
+
+  it("is taken onto a stove when dragged over it alone along the wall", () => {
+    let session = ok(placeInRun(start(), "stove@1", foot, 2));
+    session = ok(placeInRun(session, "hood@1", face, 4));
+    session = ok(slideRunPart(session, "p2", 2.2));
+    expect(parentOf(session.editor.model, "p2")).toBe("p1");
+    expect(at(session, "p2")).toEqual([2, 1.5, 0.2]);
+  });
+});
+
+describe("deleting a stove under a hood", () => {
+  it("leaves the hood on the wall where it is", () => {
+    let session = ok(placeInRun(start(), "stove@1", foot, 2));
+    session = ok(placeInRun(session, "hood@1", face, 2, 2.5));
+    session = ok(removeRunPart(session, "p1"));
+    const model = session.editor.model;
+    expect(model.entities.has("p1")).toBe(false);
+    expect(at(session, "p2")).toEqual([2, 1.8, 0.2]);
+    expect(parentOf(model, "p2")).toBeUndefined();
+    expect(gaps(session)).toEqual([]);
+  });
+
+  it("leaves it on the wall when the stove's whole row is deleted", () => {
+    let session = ok(placeInRun(start(), "section@1", foot, 1.4));
+    session = ok(placeInRun(session, "stove@1", foot, 2));
+    session = ok(placeInRun(session, "hood@1", face, 2));
+    session = ok(removeRun(session, "p1"));
+    expect([...session.editor.model.entities.keys()]).toEqual(["wall", "p3"]);
+    expect(at(session, "p3")).toEqual([2, 1.5, 0.2]);
+    expect(gaps(session)).toEqual([]);
+  });
+
+  it("undoes as one step", () => {
+    let session = ok(placeInRun(start(), "stove@1", foot, 2));
+    session = ok(placeInRun(session, "hood@1", face, 2));
+    session = ok(removeRunPart(session, "p1"));
+    session = undo(session);
+    expect(parentOf(session.editor.model, "p2")).toBe("p1");
+    expect(at(session, "p2")).toEqual([2, 1.5, 0.2]);
+  });
+});

@@ -499,3 +499,55 @@ describe("wall cabinets in the web view", () => {
     expect(y(s, "k1")).toBe(1.45);
   });
 });
+
+describe("a hood over a stove in the web view", () => {
+  const y = (s: Session, id: string) =>
+    Number(worldTransform(s.editor.model, id).position[1].toFixed(6));
+  const aim = (along: number, height: number) => ({
+    origin: [along, height, 2] as Vec3,
+    direction: [0, 0, -1] as Vec3,
+  });
+
+  it("hangs a hood aimed near a stove over it, and drags it up and down over it", () => {
+    let s = done(placeOnFloorAt(kitchen(), "stove@1", [1, 0, -1]));
+    // Aimed 20 cm beside the stove's middle, with the hood's middle at 2 m.
+    s = done(placeOnFloorAt(s, "hood-modern@1", [0, 0, 0], 0, aim(1.2, 2)));
+    expect([x(s, "k2"), y(s, "k2")]).toEqual([1, 1.6]);
+    expect(isRunPart(s.editor.model, "k2")).toBe(true);
+    expect(isFreeRun(s.editor.model, "k2")).toBe(false);
+    expect(dragAxis(s.editor.model, "k2")).toEqual({
+      along: "wall",
+      step: 0.01,
+      facing: [0, 0, 1],
+    });
+    // ↑ raises it 10 cm; ← 10 cm keeps it over the stove.
+    s = done(shift(s, "k2", [0, 0.1, 0]));
+    expect(y(s, "k2")).toBe(1.7);
+    const aside = shift(s, "k2", [-0.1, 0, 0]);
+    expect(aside.ok ? [] : aside.violations.map((v) => v.code)).toEqual([
+      "in-place",
+    ]);
+    // The stove moved along the wall takes the hood with it.
+    s = done(shift(s, "k1", [2, 0, 0]));
+    expect([x(s, "k2"), y(s, "k2")]).toEqual([3, 1.7]);
+    expect(incomplete(s.editor.model)).toEqual([]);
+  });
+
+  it("takes a hood dragged well aside off the stove, onto the wall", () => {
+    let s = done(placeOnFloorAt(kitchen(), "stove@1", [1, 0, -1]));
+    s = done(placeOnFloorAt(s, "hood-modern@1", [0, 0, 0], 0, aim(1, 2)));
+    s = done(shift(s, "k2", [-1, 0, 0]));
+    expect([x(s, "k2"), y(s, "k2")]).toEqual([0, 1.6]);
+    expect(dragAxis(s.editor.model, "k2")?.along).toBe("wall");
+    expect(incomplete(s.editor.model)).toEqual([]);
+  });
+
+  it("puts a hood placed first over a stove placed under it later", () => {
+    let s = done(
+      placeOnFloorAt(kitchen(), "hood-large@1", [0, 0, 0], 0, aim(0.5, 2)),
+    );
+    s = done(placeOnFloorAt(s, "stove-electric@1", [0.4, 0, -1]));
+    expect(x(s, "k1")).toBe(0.4);
+    expect(incomplete(s.editor.model)).toEqual([]);
+  });
+});

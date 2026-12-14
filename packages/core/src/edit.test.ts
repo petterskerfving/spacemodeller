@@ -720,3 +720,112 @@ function editorWithCatalog(catalog: Catalog): boolean {
   const parsed = parseCommand({ type: "InstallCatalog", catalog });
   return createEditor({ actor: "test" }).dispatch(parsed).ok;
 }
+
+describe("a connector that stands in for another (instead)", () => {
+  // A hood hangs on a wall by its back, or on a stove's line instead.
+  const hoodCatalog = (instead: string): Catalog => ({
+    name: "hoods",
+    connectorKinds: {
+      back: { matesWith: ["wall"] },
+      wall: { matesWith: ["back"] },
+      held: { matesWith: ["holder"] },
+      holder: { matesWith: ["held"] },
+    },
+    types: [
+      {
+        id: "hood@1",
+        connectors: [
+          {
+            name: "back",
+            kind: "back",
+            frame: { position: [0, 1, 0] },
+            required: true,
+          },
+          {
+            name: "stove",
+            kind: "held",
+            frame: { position: [0, 0, 0] },
+            instead,
+          },
+        ],
+      },
+      {
+        id: "stove@1",
+        connectors: [
+          {
+            name: "hood",
+            kind: "holder",
+            frame: { position: [0, 0, 0] },
+            line: { direction: [0, 1, 0], ends: [1.4, 1.9] },
+          },
+        ],
+      },
+    ],
+  });
+
+  it("meets the requirement of the connector it names once mated", () => {
+    const editor = createEditor({ actor: "test" });
+    expect(editor.install(hoodCatalog("back")).ok).toBe(true);
+    for (const command of [
+      {
+        type: "CreateEntity",
+        id: "stove",
+        instanceOf: "stove@1",
+        transform: { position: [0, 0, 0] },
+      },
+      { type: "CreateEntity", id: "hood", instanceOf: "hood@1" },
+    ] as Command[]) {
+      expect(editor.dispatch(command).ok).toBe(true);
+    }
+    expect(incomplete(editor.model)).toEqual([
+      { entity: "hood", kind: "unplaced" },
+      { entity: "hood", kind: "unconnected", connector: "back" },
+    ]);
+    expect(
+      editor.dispatch({
+        type: "Connect",
+        from: { entity: "hood", connector: "stove" },
+        to: { entity: "stove", connector: "hood" },
+        along: 1.5,
+      }).ok,
+    ).toBe(true);
+    expect(incomplete(editor.model)).toEqual([]);
+    expect(worldTransform(editor.model, "hood").position).toEqual([0, 1.5, 0]);
+  });
+
+  it("parses", () => {
+    expect(editorWithCatalog(hoodCatalog("back"))).toBe(true);
+    const bad = hoodCatalog("back") as unknown as {
+      types: { connectors: { instead?: unknown }[] }[];
+    };
+    const connector = bad.types[0]?.connectors[1];
+    if (connector) connector.instead = 3;
+    expect(() =>
+      parseCommand({ type: "InstallCatalog", catalog: bad }),
+    ).toThrow(/instead/);
+  });
+
+  it("is refused naming itself, a missing connector, or on a line", () => {
+    const codesOf = (catalog: Catalog) => {
+      const editor = createEditor({ actor: "test" });
+      const result = editor.install(catalog);
+      return result.ok ? [] : result.violations.map((v) => v.code);
+    };
+    expect(codesOf(hoodCatalog("stove"))).toEqual(["invalid-connector"]);
+    expect(codesOf(hoodCatalog("front"))).toEqual(["invalid-connector"]);
+    const onLine = hoodCatalog("back");
+    const hood = onLine.types[0];
+    const [back, held] = hood?.connectors ?? [];
+    if (!hood || !back || !held) throw new Error("no hood");
+    const types = [
+      {
+        ...hood,
+        connectors: [back, { ...held, line: { direction: [1, 0, 0] } }],
+      },
+      onLine.types[1],
+    ];
+    expect(codesOf({ ...onLine, types } as Catalog)).toEqual([
+      "invalid-connector",
+    ]);
+  });
+});

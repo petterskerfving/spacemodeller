@@ -22,6 +22,16 @@ import {
 } from "@space-model/core";
 import type { Commands } from "./assembly.js";
 import { connectorPosition, placement } from "./connectors.js";
+import {
+  frameOnLine,
+  heldAt,
+  heldConnectorOf,
+  heldOn,
+  holdCommands,
+  hostOf,
+  hostsNear,
+  isHost,
+} from "./hosts.js";
 import { lineMatesOf, nearestAlong, nearestUp, surfaceHit } from "./lines.js";
 import type { ActionResult, Session } from "./session.js";
 import { act } from "./session.js";
@@ -487,6 +497,300 @@ function apply(editor: Editor, commands: Command[], command: Command) {
   return undefined;
 }
 
+type Failure = { ok: false; violations: readonly Violation[] };
+
+/**
+ * Takes `entity` out of its run, the parts on either side staying where they are: a side
+ * that loses its hold on the line stands on it by its nearest part. A part that is the
+ * run's root lets go of the line too. Nothing for a part in no run.
+ */
+function leaveRun(
+  editor: Editor,
+  commands: Command[],
+  entity: EntityId,
+): Failure | undefined {
+  const m = editor.model;
+  const run = runConnectorsOf(m, entity);
+  const root = runRootOf(m, entity);
+  if (!run || !root) return undefined;
+  const steps: Command[] = [];
+  const parts = runOf(m, entity);
+  const index = parts.indexOf(entity);
+  for (const side of ["left", "right"] as const) {
+    const neighbour = neighbourOf(m, entity, side);
+    if (neighbour === undefined) continue;
+    const theirs = runConnectorsOf(m, neighbour);
+    if (!theirs) continue;
+    steps.push({
+      type: "Disconnect",
+      from: { entity, connector: run[side] },
+      to: {
+        entity: neighbour,
+        connector: side === "left" ? theirs.right : theirs.left,
+      },
+    });
+    // The side keeps its hold unless the root was this part or beyond it.
+    const sideParts =
+      side === "left" ? parts.slice(0, index) : parts.slice(index + 1);
+    if (sideParts.includes(root.root)) continue;
+    const back = { entity: neighbour, connector: theirs.back };
+    const at = connectorAlong(m, root.line, back);
+    if (at === undefined) continue;
+    steps.push({
+      type: "Connect",
+      from: back,
+      to: root.line,
+      along: at,
+      ...upField(connectorUp(m, root.line, back)),
+    });
+  }
+  if (root.root === entity) {
+    steps.push({
+      type: "Disconnect",
+      from: { entity, connector: run.back },
+      to: root.line,
+    });
+  }
+  for (const command of steps) {
+    const failed = apply(editor, commands, command);
+    if (failed) return failed;
+  }
+  return undefined;
+}
+
+/**
+ * Hangs `entity` on another part's line (see "Parts held over another part" in the
+ * spec): out of its run, its neighbours staying put, then the line's part becomes its
+ * parent and its held connector is mated `along` the line.
+ */
+function hang(
+  editor: Editor,
+  commands: Command[],
+  entity: EntityId,
+  line: ConnectorRef,
+  along: number,
+): Failure | undefined {
+  const left = leaveRun(editor, commands, entity);
+  if (left) return left;
+  const hold = holdCommands(editor.model, entity, line, along);
+  if (!hold) return refuse("no-line", "The line is not placed", entity);
+  for (const command of hold) {
+    const failed = apply(editor, commands, command);
+    if (failed) return failed;
+  }
+  return undefined;
+}
+
+/** A single part about to settle on `line`, measured as a run of one. */
+function single(
+  model: Model,
+  entity: EntityId,
+  line: ConnectorRef,
+  up: number | undefined,
+): Moving | undefined {
+  const type = model.entities.get(entity)?.components.instanceOf;
+  const run = runConnectorsOf(model, entity);
+  const offsets = type ? sideOffsets(model, type, line) : undefined;
+  if (!type || !run || !offsets) return undefined;
+  return {
+    parts: new Set([entity]),
+    root: entity,
+    back: { entity, connector: run.back },
+    left: { entity, connector: run.left },
+    right: { entity, connector: run.right },
+    offsetLeft: offsets.left,
+    offsetRight: offsets.right,
+    onLine: false,
+    depth: depthOf(model, [type]),
+    ...upField(isSurface(model, line) ? up : undefined),
+  };
+}
+
+/**
+ * Lets go of the part held on `entity`'s lines, as before `entity` is deleted: it comes
+ * off the line, leaves its host and hangs where it is on the surface its back mates
+ * with, such as the wall behind (decided with the owner 14 Dec 2026), as a part placed
+ * there would, joining a row it touches. With no such surface within `RUN_SNAP` it keeps
+ * where it is in the world, standing on its own.
+ */
+function releaseHeld(
+  editor: Editor,
+  commands: Command[],
+  host: EntityId,
+): Failure | undefined {
+  for (const entity of heldOn(editor.model, host)) {
+    const failed = letGo(editor, commands, entity);
+    if (failed) return failed;
+  }
+  return undefined;
+}
+
+/** Takes the held part `entity` off its host, onto the surface behind it if any. */
+function letGo(
+  editor: Editor,
+  commands: Command[],
+  entity: EntityId,
+): Failure | undefined {
+  const m = editor.model;
+  const hosting = hostOf(m, entity);
+  const run = runConnectorsOf(m, entity);
+  const type = m.entities.get(entity)?.components.instanceOf;
+  if (!hosting || !run || !type) return undefined;
+  const back = connectorPosition(m, { entity, connector: run.back });
+  const wall = back
+    ? linesNear(m, type, back).find(
+        (l) => l.up !== undefined && l.distance <= RUN_SNAP,
+      )
+    : undefined;
+  for (const command of [
+    { type: "Disconnect", from: hosting.connector, to: hosting.line },
+    { type: "SetParent", entity },
+  ] as Command[]) {
+    const failed = apply(editor, commands, command);
+    if (failed) return failed;
+  }
+  const up = wall && back ? nearestUp(m, wall.line, back) : undefined;
+  if (!wall || up === undefined) return undefined;
+  const cleared = apply(editor, commands, { type: "ClearTransform", entity });
+  if (cleared) return cleared;
+  const moving = single(editor.model, entity, wall.line, up);
+  if (!moving) return refuse("no-line", "The wall is not placed", entity);
+  const settled = settle(editor, moving, wall.line, wall.along);
+  if (!settled.ok) return settled;
+  commands.push(...settled.commands);
+  return undefined;
+}
+
+/**
+ * Where a part of `type` with its back at `along` (and `up`) on `line` could be held
+ * instead, such as a hood over a stove: the nearest free line within `RUN_SNAP` of where
+ * its held connector would be, leaving out lines of `except`. Undefined for a type that
+ * is never held, or with no such line near.
+ */
+function hostFor(
+  model: Model,
+  type: TypeRef,
+  line: ConnectorRef,
+  along: number,
+  up: number | undefined,
+  except: ReadonlySet<EntityId>,
+) {
+  if (!heldConnectorOf(model, type)) return undefined;
+  const back = frameOnLine(model, line, along, up);
+  const held = back && heldAt(model, type, back);
+  const near = held && hostsNear(model, type, held, except)[0];
+  return near && near.distance <= RUN_SNAP ? near : undefined;
+}
+
+/**
+ * Takes onto the lines of the parts in `hosts`, such as stoves just placed or moved,
+ * the parts that could be held there and are not held yet, such as a hood on the wall
+ * above (decided with the owner 14 Dec 2026): each line takes the nearest whose held
+ * connector is within `RUN_SNAP` of it across the floor, at its height kept within the
+ * line's ends. Where the core refuses that, such as a hood that would run into a wall
+ * cabinet, the part stays where it is.
+ */
+function holdUnder(
+  editor: Editor,
+  commands: Command[],
+  hosts: readonly EntityId[],
+): void {
+  for (const host of hosts) {
+    if (heldOn(editor.model, host).length > 0) continue;
+    const m = editor.model;
+    let best:
+      | {
+          entity: EntityId;
+          line: ConnectorRef;
+          along: number;
+          distance: number;
+        }
+      | undefined;
+    for (const [id, e] of m.entities) {
+      const type = e.components.instanceOf;
+      const held = heldConnectorOf(m, type);
+      if (!type || !held || hostOf(m, id) || hosts.includes(id)) continue;
+      const at = placement(m, id);
+      if (!at) continue;
+      const world = connectorPositionFrame(m, id, held.name);
+      if (!world) continue;
+      const near = hostsNear(m, type, world).find(
+        (h) => h.line.entity === host,
+      );
+      if (!near || near.distance > RUN_SNAP) continue;
+      if (best && best.distance <= near.distance) continue;
+      best = {
+        entity: id,
+        line: near.line,
+        along: near.along,
+        distance: near.distance,
+      };
+    }
+    if (!best) continue;
+    const trial = editor.fork();
+    const tried: Command[] = [];
+    if (hang(trial, tried, best.entity, best.line, best.along)) continue;
+    for (const command of tried) {
+      if (apply(editor, commands, command)) break;
+    }
+  }
+}
+
+/** Where a part's connector is in the world, as a frame facing its way. */
+function connectorPositionFrame(
+  model: Model,
+  entity: EntityId,
+  connector: string,
+) {
+  const at = placement(model, entity);
+  const position = connectorPosition(model, { entity, connector });
+  const def = connectorDefinition(model, { entity, connector });
+  if (!at || !position || !def) return undefined;
+  return { position, yaw: at.yaw + (def.frame.yaw ?? 0) };
+}
+
+/** The parts in `after` that offer lines to hold parts on and are new or have moved. */
+function movedHosts(before: Model, after: Model): EntityId[] {
+  const out: EntityId[] = [];
+  for (const id of after.entities.keys()) {
+    if (!isHost(after, id)) continue;
+    const was = before.entities.has(id) ? placement(before, id) : undefined;
+    const now = placement(after, id);
+    if (!now) continue;
+    if (
+      !was ||
+      Math.hypot(
+        now.position[0] - was.position[0],
+        now.position[1] - was.position[1],
+        now.position[2] - was.position[2],
+      ) > 1e-9 ||
+      Math.abs(now.yaw - was.yaw) > 1e-9
+    ) {
+      out.push(id);
+    }
+  }
+  return out;
+}
+
+type Acting = Parameters<typeof act>[1];
+
+/**
+ * `run`, followed by taking onto the lines of the parts it placed or moved what they can
+ * hold, such as a stove placed under a hood (see `holdUnder`), in the same step.
+ */
+function holding(run: Acting): Acting {
+  return (editor, make) => {
+    const before = editor.model;
+    const result = run(editor, make);
+    if (!result.ok) return result;
+    const more: Command[] = [];
+    holdUnder(editor, more, movedHosts(before, editor.model));
+    return more.length === 0
+      ? result
+      : { ...result, commands: [...result.commands, ...more] };
+  };
+}
+
 /**
  * Puts the run `moving` on `line` with its root's back `along` metres from the line's
  * start, snapping to the free end of another run within `RUN_SNAP`: then it hangs on that
@@ -818,38 +1122,55 @@ export function placeInRun(
       `${type} hangs on a surface: say how high, or give its type a run height`,
     );
   }
-  return act(session, (editor, make) => {
-    const offsets = sideOffsets(editor.model, type, line);
-    if (!offsets) return refuse("no-line", "The line is not placed");
-    const part = make.part(type);
-    const created = editor.dispatch(part);
-    if (!created.ok) return created;
-    const settled = settle(
-      editor,
-      {
-        parts: new Set([part.id]),
-        root: part.id,
-        back: { entity: part.id, connector: run.back },
-        left: { entity: part.id, connector: run.left },
-        right: { entity: part.id, connector: run.right },
-        offsetLeft: offsets.left,
-        offsetRight: offsets.right,
-        onLine: false,
-        depth: depthOf(editor.model, [type]),
-        ...upField(height),
-      },
-      line,
-      along,
-    );
-    if (!settled.ok) return settled;
-    return {
-      ok: true,
-      commands: [part, ...settled.commands],
-      label: `Add ${part.label ?? part.id}`,
-      entity: part.id,
-      created: [part.id],
-    };
-  });
+  return act(
+    session,
+    holding((editor, make) => {
+      const offsets = sideOffsets(editor.model, type, line);
+      if (!offsets) return refuse("no-line", "The line is not placed");
+      const part = make.part(type);
+      const created = editor.dispatch(part);
+      if (!created.ok) return created;
+      // Over a part that can hold it, such as a hood over a stove, it is held there.
+      const host = hostFor(editor.model, type, line, along, height, new Set());
+      if (host) {
+        const commands: Command[] = [part];
+        const failed = hang(editor, commands, part.id, host.line, host.along);
+        if (failed) return failed;
+        return {
+          ok: true,
+          commands,
+          label: `Add ${part.label ?? part.id}`,
+          entity: part.id,
+          created: [part.id],
+        };
+      }
+      const settled = settle(
+        editor,
+        {
+          parts: new Set([part.id]),
+          root: part.id,
+          back: { entity: part.id, connector: run.back },
+          left: { entity: part.id, connector: run.left },
+          right: { entity: part.id, connector: run.right },
+          offsetLeft: offsets.left,
+          offsetRight: offsets.right,
+          onLine: false,
+          depth: depthOf(editor.model, [type]),
+          ...upField(height),
+        },
+        line,
+        along,
+      );
+      if (!settled.ok) return settled;
+      return {
+        ok: true,
+        commands: [part, ...settled.commands],
+        label: `Add ${part.label ?? part.id}`,
+        entity: part.id,
+        created: [part.id],
+      };
+    }),
+  );
 }
 
 /**
@@ -881,33 +1202,37 @@ export function slideRun(
       entity,
     );
   }
-  return act(session, (editor) => {
-    const found = movingRun(editor.model, entity);
-    if (!found) return refuse("not-in-a-run", "The run is not placed", entity);
-    const target = line ?? root.line;
-    const commands: Command[] = [];
-    const onto = ontoLine(editor, commands, found, root.line, target);
-    if ("ok" in onto) return onto;
-    const moving =
-      up !== undefined &&
-      onto.up !== undefined &&
-      nowUp !== undefined &&
-      rootUp !== undefined
-        ? { ...onto, up: rootUp + (up - nowUp) }
-        : onto;
-    const settled = settle(editor, moving, target, rootAt + (along - now));
-    if (!settled.ok) return settled;
-    const parts = moving.parts.size;
-    return {
-      ok: true,
-      commands: [...commands, ...settled.commands],
-      label:
-        parts === 1
-          ? `Move ${nameOf(model, entity)}`
-          : `Move the run of ${parts} with ${nameOf(model, entity)}`,
-      entity,
-    };
-  });
+  return act(
+    session,
+    holding((editor) => {
+      const found = movingRun(editor.model, entity);
+      if (!found)
+        return refuse("not-in-a-run", "The run is not placed", entity);
+      const target = line ?? root.line;
+      const commands: Command[] = [];
+      const onto = ontoLine(editor, commands, found, root.line, target);
+      if ("ok" in onto) return onto;
+      const moving =
+        up !== undefined &&
+        onto.up !== undefined &&
+        nowUp !== undefined &&
+        rootUp !== undefined
+          ? { ...onto, up: rootUp + (up - nowUp) }
+          : onto;
+      const settled = settle(editor, moving, target, rootAt + (along - now));
+      if (!settled.ok) return settled;
+      const parts = moving.parts.size;
+      return {
+        ok: true,
+        commands: [...commands, ...settled.commands],
+        label:
+          parts === 1
+            ? `Move ${nameOf(model, entity)}`
+            : `Move the run of ${parts} with ${nameOf(model, entity)}`,
+        entity,
+      };
+    }),
+  );
 }
 
 /** A part of a run as it stands along its line: where its back and sides are. */
@@ -1044,6 +1369,20 @@ export function slideRunPart(
   const rowUp = runPartUp(model, root.root);
   const ownUp = runPartUp(model, entity);
   const toUp = up ?? ownUp;
+  // Taken over a part that can hold it, such as a hood over a stove, it is held there.
+  const type = model.entities.get(entity)?.components.instanceOf;
+  const host =
+    type === undefined
+      ? undefined
+      : hostFor(model, type, target, along, toUp, new Set([entity]));
+  if (host) {
+    return act(session, (editor) => {
+      const commands: Command[] = [];
+      const failed = hang(editor, commands, entity, host.line, host.along);
+      if (failed) return failed;
+      return { ok: true, commands, label, entity };
+    });
+  }
   const inRow =
     rest.length > 0 &&
     sameRef(target, root.line) &&
@@ -1065,55 +1404,76 @@ export function slideRunPart(
       );
     }
     const order = [...rest.slice(0, best), self, ...rest.slice(best)];
-    return act(session, (editor) => {
-      const commands: Command[] = [];
-      for (const command of [
-        ...unchain(parts, root),
-        ...chain(order, root.line, rowFrom, rowUp),
-      ]) {
-        const failed = apply(editor, commands, command);
-        if (failed) return failed;
-      }
-      const past = pastLineEnd(editor.model, entity);
-      if (past) return past;
-      return { ok: true, commands, label, entity };
-    });
+    return act(
+      session,
+      holding((editor) => {
+        const commands: Command[] = [];
+        for (const command of [
+          ...unchain(parts, root),
+          ...chain(order, root.line, rowFrom, rowUp),
+        ]) {
+          const failed = apply(editor, commands, command);
+          if (failed) return failed;
+        }
+        const past = pastLineEnd(editor.model, entity);
+        if (past) return past;
+        return { ok: true, commands, label, entity };
+      }),
+    );
   }
-  return act(session, (editor) => {
-    const commands: Command[] = [];
-    if (rest.length > 0) {
-      // Out of the row: the rest closes up behind it, its first part staying put.
-      for (const command of [
-        ...unchain(parts, root),
-        ...chain(rest, root.line, restFrom, rowUp),
-      ]) {
-        const failed = apply(editor, commands, command);
-        if (failed) return failed;
+  return act(
+    session,
+    holding((editor) => {
+      const commands: Command[] = [];
+      if (rest.length > 0) {
+        // Out of the row: the rest closes up behind it, its first part staying put.
+        for (const command of [
+          ...unchain(parts, root),
+          ...chain(rest, root.line, restFrom, rowUp),
+        ]) {
+          const failed = apply(editor, commands, command);
+          if (failed) return failed;
+        }
+        const type = editor.model.entities.get(entity)?.components.instanceOf;
+        const offsets = type
+          ? sideOffsets(editor.model, type, target)
+          : undefined;
+        if (!type || !offsets) {
+          return refuse("no-line", "The line is not placed", entity);
+        }
+        const settled = settle(
+          editor,
+          {
+            parts: new Set([entity]),
+            root: entity,
+            back: { entity, connector: self.run.back },
+            left: { entity, connector: self.run.left },
+            right: { entity, connector: self.run.right },
+            offsetLeft: offsets.left,
+            offsetRight: offsets.right,
+            onLine: false,
+            depth: depthOf(editor.model, [type]),
+            ...upField(isSurface(editor.model, target) ? toUp : undefined),
+          },
+          target,
+          along,
+        );
+        if (!settled.ok) return settled;
+        return {
+          ok: true,
+          commands: [...commands, ...settled.commands],
+          label,
+          entity,
+        };
       }
-      const type = editor.model.entities.get(entity)?.components.instanceOf;
-      const offsets = type
-        ? sideOffsets(editor.model, type, target)
-        : undefined;
-      if (!type || !offsets) {
-        return refuse("no-line", "The line is not placed", entity);
-      }
-      const settled = settle(
-        editor,
-        {
-          parts: new Set([entity]),
-          root: entity,
-          back: { entity, connector: self.run.back },
-          left: { entity, connector: self.run.left },
-          right: { entity, connector: self.run.right },
-          offsetLeft: offsets.left,
-          offsetRight: offsets.right,
-          onLine: false,
-          depth: depthOf(editor.model, [type]),
-          ...upField(isSurface(editor.model, target) ? toUp : undefined),
-        },
-        target,
-        along,
-      );
+      const found = movingRun(editor.model, entity);
+      if (!found)
+        return refuse("not-in-a-run", "The part is not placed", entity);
+      const onto = ontoLine(editor, commands, found, root.line, target);
+      if ("ok" in onto) return onto;
+      const moving =
+        up !== undefined && onto.up !== undefined ? { ...onto, up } : onto;
+      const settled = settle(editor, moving, target, along);
       if (!settled.ok) return settled;
       return {
         ok: true,
@@ -1121,22 +1481,8 @@ export function slideRunPart(
         label,
         entity,
       };
-    }
-    const found = movingRun(editor.model, entity);
-    if (!found) return refuse("not-in-a-run", "The part is not placed", entity);
-    const onto = ontoLine(editor, commands, found, root.line, target);
-    if ("ok" in onto) return onto;
-    const moving =
-      up !== undefined && onto.up !== undefined ? { ...onto, up } : onto;
-    const settled = settle(editor, moving, target, along);
-    if (!settled.ok) return settled;
-    return {
-      ok: true,
-      commands: [...commands, ...settled.commands],
-      label,
-      entity,
-    };
-  });
+    }),
+  );
 }
 
 /**
@@ -1148,7 +1494,6 @@ export function removeRunPart(
   entity: EntityId,
 ): ActionResult {
   const model = session.editor.model;
-  const root = runRootOf(model, entity);
   if (!isRunPart(model, entity)) {
     return refuse(
       "not-a-run-part",
@@ -1157,46 +1502,12 @@ export function removeRunPart(
     );
   }
   return act(session, (editor) => {
-    const m = editor.model;
     const commands: Command[] = [];
-    const steps: Command[] = [];
-    if (root) {
-      for (const side of ["left", "right"] as const) {
-        const neighbour = neighbourOf(m, entity, side);
-        if (neighbour === undefined) continue;
-        // The side keeps its hold unless the root was the deleted part or beyond it.
-        const beyond = runOf(m, entity);
-        const index = beyond.indexOf(entity);
-        const sideParts =
-          side === "left" ? beyond.slice(0, index) : beyond.slice(index + 1);
-        if (sideParts.includes(root.root)) continue;
-        const theirs = runConnectorsOf(m, neighbour);
-        if (!theirs) continue;
-        const back = { entity: neighbour, connector: theirs.back };
-        const at = connectorAlong(m, root.line, back);
-        if (at === undefined) continue;
-        steps.push({
-          type: "Disconnect",
-          from: { entity, connector: runConnectorsOf(m, entity)?.[side] ?? "" },
-          to: {
-            entity: neighbour,
-            connector: side === "left" ? theirs.right : theirs.left,
-          },
-        });
-        steps.push({
-          type: "Connect",
-          from: back,
-          to: root.line,
-          along: at,
-          ...upField(connectorUp(m, root.line, back)),
-        });
-      }
-    }
-    steps.push({ type: "DeleteEntity", entity });
-    for (const command of steps) {
-      const failed = apply(editor, commands, command);
-      if (failed) return failed;
-    }
+    const failed =
+      releaseHeld(editor, commands, entity) ??
+      leaveRun(editor, commands, entity) ??
+      apply(editor, commands, { type: "DeleteEntity", entity });
+    if (failed) return failed;
     return {
       ok: true,
       commands,
@@ -1338,6 +1649,11 @@ export function removeRun(session: Session, entity: EntityId): ActionResult {
   }
   return act(session, (editor) => {
     const commands: Command[] = [];
+    // What the parts hold, such as a hood over a stove, stays on the wall.
+    for (const part of parts) {
+      const failed = releaseHeld(editor, commands, part);
+      if (failed) return failed;
+    }
     for (const part of parts) {
       const failed = apply(editor, commands, {
         type: "DeleteEntity",
@@ -1352,6 +1668,106 @@ export function removeRun(session: Session, entity: EntityId): ActionResult {
         parts.length === 1
           ? `Delete ${nameOf(model, entity)}`
           : `Delete the run of ${parts.length} with ${nameOf(model, entity)}`,
+      entity,
+    };
+  });
+}
+
+/**
+ * Moves `entity`, a part held on another part's line such as a hood over a stove, by `by`
+ * in the world (decided with the owner 14 Dec 2026). Taken no further than `RUN_SNAP`
+ * from its line across the floor, it stays held, going up or down the line by the part of
+ * `by` along it, kept within the line's ends (`in-place` where that changes nothing).
+ * Taken further, it comes off: onto another free line that could hold it within
+ * `RUN_SNAP`, or else onto the surface its back mates with within `reach`, such as the
+ * wall, as a part placed there would (`no-line-near` with none). One step labelled
+ * "Move …".
+ */
+export function moveHeld(
+  session: Session,
+  entity: EntityId,
+  by: Vec3,
+  reach: number,
+): ActionResult {
+  const model = session.editor.model;
+  const hosting = hostOf(model, entity);
+  const type = model.entities.get(entity)?.components.instanceOf;
+  const run = runConnectorsOf(model, entity);
+  const held =
+    hosting &&
+    connectorPositionFrame(model, entity, hosting.connector.connector);
+  const back = run && connectorPosition(model, { entity, connector: run.back });
+  if (!hosting || !type || !run || !held || !back) {
+    return refuse(
+      "not-held",
+      `${nameOf(model, entity)} is not held on another part`,
+      entity,
+    );
+  }
+  const label = `Move ${nameOf(model, entity)}`;
+  const moved = (p: Vec3): Vec3 => [p[0] + by[0], p[1] + by[1], p[2] + by[2]];
+  const target = { position: moved(held.position), yaw: held.yaw };
+  const near = hostsNear(model, type, target, new Set([entity]), entity);
+  const own = near.find((h) => sameRef(h.line, hosting.line));
+  const other = near.find(
+    (h) => !sameRef(h.line, hosting.line) && h.distance <= RUN_SNAP,
+  );
+  if (own && own.distance <= RUN_SNAP) {
+    if (Math.abs(own.along - hosting.along) < 1e-9) {
+      const aside = Math.hypot(by[0], by[2]) > 0 && by[1] === 0;
+      return refuse(
+        "in-place",
+        aside
+          ? `${nameOf(model, entity)} stays over ${nameOf(model, hosting.host)}; it comes off only when taken more than ${RUN_SNAP * 100} cm aside`
+          : `${nameOf(model, entity)} is as ${by[1] > 0 ? "high" : "low"} as it goes over ${nameOf(model, hosting.host)}`,
+        entity,
+      );
+    }
+  }
+  const stay = own && own.distance <= RUN_SNAP ? own : other;
+  if (stay) {
+    return act(session, (editor) => {
+      const commands: Command[] = [];
+      const failed =
+        apply(editor, commands, {
+          type: "Disconnect",
+          from: hosting.connector,
+          to: hosting.line,
+        }) ?? hang(editor, commands, entity, stay.line, stay.along);
+      if (failed) return failed;
+      return { ok: true, commands, label, entity };
+    });
+  }
+  const to = moved(back);
+  const wall = linesNear(model, type, to).find(
+    (l) => l.up !== undefined && l.distance <= reach,
+  );
+  const up = wall ? nearestUp(model, wall.line, to) : undefined;
+  if (!wall || up === undefined) {
+    return refuse(
+      "no-line-near",
+      `${model.types.get(type)?.label ?? type} hangs on a wall; there is none within ${reach} m`,
+      entity,
+    );
+  }
+  return act(session, (editor) => {
+    const commands: Command[] = [];
+    for (const command of [
+      { type: "Disconnect", from: hosting.connector, to: hosting.line },
+      { type: "SetParent", entity },
+      { type: "ClearTransform", entity },
+    ] as Command[]) {
+      const failed = apply(editor, commands, command);
+      if (failed) return failed;
+    }
+    const moving = single(editor.model, entity, wall.line, up);
+    if (!moving) return refuse("no-line", "The wall is not placed", entity);
+    const settled = settle(editor, moving, wall.line, wall.along);
+    if (!settled.ok) return settled;
+    return {
+      ok: true,
+      commands: [...commands, ...settled.commands],
+      label,
       entity,
     };
   });
@@ -1573,7 +1989,11 @@ export function needsALine(model: Model, type: TypeRef): boolean {
 
 /** True for a run part none of whose run stands on a line: it stands on the floor. */
 export function isFreeRun(model: Model, entity: EntityId): boolean {
-  return isRunPart(model, entity) && runRootOf(model, entity) === undefined;
+  return (
+    isRunPart(model, entity) &&
+    runRootOf(model, entity) === undefined &&
+    hostOf(model, entity) === undefined
+  );
 }
 
 /** Where a type's run connectors are in its own axes, and its width between its sides. */
@@ -1984,29 +2404,32 @@ export function placeFree(
       `${model.types.get(type)?.label ?? type} cannot stand on the floor: it hangs on a line or surface, and there is none`,
     );
   }
-  return act(session, (editor, make) => {
-    const part = make.part(type);
-    const created = editor.dispatch(part);
-    if (!created.ok) return created;
-    const commands: Command[] = [part];
-    const left = add(position, rotateY(shape.left, yaw));
-    const failed = settleFree(
-      editor,
-      commands,
-      [part.id],
-      new Set([part.id]),
-      left,
-      yaw,
-    );
-    if (failed) return failed;
-    return {
-      ok: true,
-      commands,
-      label: `Add ${part.label ?? part.id}`,
-      entity: part.id,
-      created: [part.id],
-    };
-  });
+  return act(
+    session,
+    holding((editor, make) => {
+      const part = make.part(type);
+      const created = editor.dispatch(part);
+      if (!created.ok) return created;
+      const commands: Command[] = [part];
+      const left = add(position, rotateY(shape.left, yaw));
+      const failed = settleFree(
+        editor,
+        commands,
+        [part.id],
+        new Set([part.id]),
+        left,
+        yaw,
+      );
+      if (failed) return failed;
+      return {
+        ok: true,
+        commands,
+        label: `Add ${part.label ?? part.id}`,
+        entity: part.id,
+        created: [part.id],
+      };
+    }),
+  );
 }
 
 /**
@@ -2042,88 +2465,95 @@ export function moveFree(
     alone || ids.length === 1
       ? `Move ${nameOf(model, entity)}`
       : `Move the run of ${ids.length} with ${nameOf(model, entity)}`;
-  return act(session, (editor) => {
-    const commands: Command[] = [];
-    const moving = new Set(order);
-    if (alone) {
-      const rest = row.parts.filter((p) => p.id !== entity);
-      const { total: width } = widthsOf(model, [entity]);
-      const restLeft = (rest[0] as Laid).left;
-      const restWidth = widthsOf(
-        model,
-        rest.map((p) => p.id),
-      ).total;
-      const middle = (self.left + self.right) / 2 + dot(by, row.axis);
-      const off = across(by, row.axis);
-      const inRow =
-        !onto &&
-        off <= reachOf(model, [entity]) + 1e-9 &&
-        middle >= restLeft - RUN_SNAP - width / 2 &&
-        middle <= restLeft + restWidth + RUN_SNAP + width / 2;
-      if (inRow) {
-        // To the place among the rest whose middles it has passed; the row stays put.
-        let at = restLeft;
-        let k = 0;
-        for (const p of rest) {
-          const w = p.right - p.left;
-          if (at + w / 2 < middle) k++;
-          at += w;
-        }
-        const now = ids.indexOf(entity);
-        if (k === now) {
-          return refuse(
-            "in-place",
-            `${nameOf(model, entity)} is already in that place in its row`,
+  return act(
+    session,
+    holding((editor) => {
+      const commands: Command[] = [];
+      const moving = new Set(order);
+      if (alone) {
+        const rest = row.parts.filter((p) => p.id !== entity);
+        const { total: width } = widthsOf(model, [entity]);
+        const restLeft = (rest[0] as Laid).left;
+        const restWidth = widthsOf(
+          model,
+          rest.map((p) => p.id),
+        ).total;
+        const middle = (self.left + self.right) / 2 + dot(by, row.axis);
+        const off = across(by, row.axis);
+        const inRow =
+          !onto &&
+          off <= reachOf(model, [entity]) + 1e-9 &&
+          middle >= restLeft - RUN_SNAP - width / 2 &&
+          middle <= restLeft + restWidth + RUN_SNAP + width / 2;
+        if (inRow) {
+          // To the place among the rest whose middles it has passed; the row stays put.
+          let at = restLeft;
+          let k = 0;
+          for (const p of rest) {
+            const w = p.right - p.left;
+            if (at + w / 2 < middle) k++;
+            at += w;
+          }
+          const now = ids.indexOf(entity);
+          if (k === now) {
+            return refuse(
+              "in-place",
+              `${nameOf(model, entity)} is already in that place in its row`,
+              entity,
+            );
+          }
+          const restIds = rest.map((p) => p.id);
+          const newOrder = [
+            ...restIds.slice(0, k),
             entity,
+            ...restIds.slice(k),
+          ];
+          const failed = rebuildFree(
+            editor,
+            commands,
+            newOrder,
+            new Set(ids),
+            row.origin,
+            row.yaw,
           );
+          if (failed) return failed;
+          return { ok: true, commands, label, entity };
         }
+        // Out of the row: the rest closes up, keeping its first part where it is.
         const restIds = rest.map((p) => p.id);
-        const newOrder = [...restIds.slice(0, k), entity, ...restIds.slice(k)];
         const failed = rebuildFree(
           editor,
           commands,
-          newOrder,
+          restIds,
           new Set(ids),
-          row.origin,
+          add(row.origin, scale(row.axis, restLeft)),
           row.yaw,
         );
         if (failed) return failed;
+      }
+      if (onto) {
+        // `onto.along` is where the dragged part's back goes; the first part's is found from it.
+        const offset = alone ? 0 : self.back - (row.parts[0] as Laid).back;
+        const failed = ontoLineFromFloor(editor, commands, order, onto, offset);
+        if (failed) return failed;
         return { ok: true, commands, label, entity };
       }
-      // Out of the row: the rest closes up, keeping its first part where it is.
-      const restIds = rest.map((p) => p.id);
-      const failed = rebuildFree(
+      const firstLeft = add(
+        add(row.origin, scale(row.axis, alone ? self.left : 0)),
+        by,
+      );
+      const failed = settleFree(
         editor,
         commands,
-        restIds,
-        new Set(ids),
-        add(row.origin, scale(row.axis, restLeft)),
+        order,
+        moving,
+        firstLeft,
         row.yaw,
       );
       if (failed) return failed;
-    }
-    if (onto) {
-      // `onto.along` is where the dragged part's back goes; the first part's is found from it.
-      const offset = alone ? 0 : self.back - (row.parts[0] as Laid).back;
-      const failed = ontoLineFromFloor(editor, commands, order, onto, offset);
-      if (failed) return failed;
       return { ok: true, commands, label, entity };
-    }
-    const firstLeft = add(
-      add(row.origin, scale(row.axis, alone ? self.left : 0)),
-      by,
-    );
-    const failed = settleFree(
-      editor,
-      commands,
-      order,
-      moving,
-      firstLeft,
-      row.yaw,
-    );
-    if (failed) return failed;
-    return { ok: true, commands, label, entity };
-  });
+    }),
+  );
 }
 
 /**
@@ -2210,30 +2640,33 @@ export function turnFree(
       entity,
     );
   }
-  return act(session, (editor) => {
-    const { total } = widthsOf(model, ids);
-    const middle = add(row.origin, scale(row.axis, total / 2));
-    const axis = rotateY(row.axis, by);
-    const commands: Command[] = [];
-    const failed = rebuildFree(
-      editor,
-      commands,
-      ids,
-      new Set(ids),
-      sub(middle, scale(axis, total / 2)),
-      row.yaw + by,
-    );
-    if (failed) return failed;
-    return {
-      ok: true,
-      commands,
-      label:
-        ids.length === 1
-          ? `Turn ${nameOf(model, entity)}`
-          : `Turn the run of ${ids.length} with ${nameOf(model, entity)}`,
-      entity,
-    };
-  });
+  return act(
+    session,
+    holding((editor) => {
+      const { total } = widthsOf(model, ids);
+      const middle = add(row.origin, scale(row.axis, total / 2));
+      const axis = rotateY(row.axis, by);
+      const commands: Command[] = [];
+      const failed = rebuildFree(
+        editor,
+        commands,
+        ids,
+        new Set(ids),
+        sub(middle, scale(axis, total / 2)),
+        row.yaw + by,
+      );
+      if (failed) return failed;
+      return {
+        ok: true,
+        commands,
+        label:
+          ids.length === 1
+            ? `Turn ${nameOf(model, entity)}`
+            : `Turn the run of ${ids.length} with ${nameOf(model, entity)}`,
+        entity,
+      };
+    }),
+  );
 }
 
 /**
@@ -2257,6 +2690,8 @@ export function removeFreeRunPart(
   const i = ids.indexOf(entity);
   return act(session, (editor) => {
     const commands: Command[] = [];
+    const released = releaseHeld(editor, commands, entity);
+    if (released) return released;
     const after = ids.slice(i + 1);
     const next = row.parts[i + 1];
     if (next) {

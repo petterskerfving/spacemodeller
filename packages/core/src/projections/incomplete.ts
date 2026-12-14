@@ -24,8 +24,11 @@ export function incomplete(
     if (!entity || typeRef === undefined) continue;
     if (!placements.has(id)) gaps.push({ entity: id, kind: "unplaced" });
     for (const def of model.types.get(typeRef)?.connectors ?? []) {
+      // Met by its own mate, or by a mate of a connector that stands in for it.
       const mated = (entity.components.mates ?? []).some(
-        (m) => m.connector === def.name,
+        (m) =>
+          m.connector === def.name ||
+          standsInFor(model, typeRef, m.connector, def.name),
       );
       const required =
         def.required === "when-available"
@@ -37,6 +40,22 @@ export function incomplete(
     }
   }
   return gaps;
+}
+
+/**
+ * True if `connector` of `type` says it meets the requirement of `other` once mated
+ * (`instead`), such as a hood's connector held by a stove's line for its wall back.
+ */
+function standsInFor(
+  model: Model,
+  type: string,
+  connector: string,
+  other: string,
+): boolean {
+  return (
+    model.types.get(type)?.connectors?.find((c) => c.name === connector)
+      ?.instead === other
+  );
 }
 
 /** True if the kinds `a` and `b` can be mated, as either kind's `matesWith` says. */
