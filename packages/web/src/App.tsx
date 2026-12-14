@@ -61,11 +61,11 @@ import {
   holdsMembers,
   howToMove,
   isArticle,
-  isAttachable,
   isTemplateGroup,
   movesOnFloor,
   moveTarget,
   onEmptyFloor,
+  partsIn,
   placeOnFloorAt,
   pushSlotType,
   redo,
@@ -438,7 +438,7 @@ function Builder({
     setDragState(next);
   }, []);
   const types = session.catalog.types;
-  const attachable = useMemo(() => types.filter(isAttachable), [types]);
+  const attachable = useMemo(() => partsIn(types), [types]);
   const furniture = useMemo(() => furnitureIn(model), [model]);
   // The article an article picked under Furniture replaces: the chosen one, if any. One
   // its template holds, such as a bookcase's side panel, is not replaced on its own.

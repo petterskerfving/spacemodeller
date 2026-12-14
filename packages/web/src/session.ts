@@ -96,6 +96,48 @@ export function isAttachable(type: {
   return (type.categories ?? []).length === 0;
 }
 
+/**
+ * The ids among `ids` that are the newest installed version of their name: `name@N` is
+ * left out when `name@M` with a larger M is among them too. The palette lists only these,
+ * so a type or template republished as a new version, such as `side-panel@2`, does not
+ * appear twice; the older version stays installed, and parts of it keep working. An id
+ * not of the form `name@N` is kept.
+ */
+export function newestVersions(ids: Iterable<string>): Set<string> {
+  const all = [...ids];
+  const parse = (id: string) => {
+    const at = id.lastIndexOf("@");
+    const version = at < 0 ? Number.NaN : Number(id.slice(at + 1));
+    return Number.isInteger(version)
+      ? { name: id.slice(0, at), version }
+      : undefined;
+  };
+  const newest = new Map<string, number>();
+  for (const id of all) {
+    const v = parse(id);
+    if (v && v.version > (newest.get(v.name) ?? Number.NEGATIVE_INFINITY))
+      newest.set(v.name, v.version);
+  }
+  return new Set(
+    all.filter((id) => {
+      const v = parse(id);
+      return !v || newest.get(v.name) === v.version;
+    }),
+  );
+}
+
+/**
+ * The palette's parts: every type that is attached rather than placed on the floor (see
+ * `isAttachable`), newest versions only (see `newestVersions`, which compares all types,
+ * so `side-panel@1` goes once `side-panel@2` is there, though only the first is a part).
+ */
+export function partsIn<
+  T extends { readonly id: string; readonly categories?: readonly string[] },
+>(types: readonly T[]): T[] {
+  const newest = newestVersions(types.map((t) => t.id));
+  return types.filter((t) => newest.has(t.id) && isAttachable(t));
+}
+
 /** Something the palette places on the floor: a template's set, or a single article. */
 export interface FurnitureItem {
   readonly id: string;
@@ -105,14 +147,18 @@ export interface FurnitureItem {
 
 /**
  * What the model can place on the floor: its templates, then every article (a type with
- * categories), in catalog order.
+ * categories), in catalog order, newest versions only (see `newestVersions`).
  */
 export function furnitureIn(model: Model): FurnitureItem[] {
-  const sets = [...model.templates.values()].map(
-    (t): FurnitureItem => ({ id: t.id, label: t.label ?? t.id, kind: "set" }),
-  );
+  const newestSets = newestVersions(model.templates.keys());
+  const newestTypes = newestVersions(model.types.keys());
+  const sets = [...model.templates.values()]
+    .filter((t) => newestSets.has(t.id))
+    .map(
+      (t): FurnitureItem => ({ id: t.id, label: t.label ?? t.id, kind: "set" }),
+    );
   const articles = [...model.types.values()]
-    .filter((t) => (t.categories ?? []).length > 0)
+    .filter((t) => newestTypes.has(t.id) && (t.categories ?? []).length > 0)
     .map(
       (t): FurnitureItem => ({
         id: t.id,

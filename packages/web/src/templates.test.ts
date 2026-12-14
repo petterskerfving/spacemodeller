@@ -26,7 +26,9 @@ import {
   isTemplateGroup,
   movesOnFloor,
   moveTarget,
+  newestVersions,
   onEmptyFloor,
+  partsIn,
   placeOnFloorAt,
   pushSlotType,
   replaceWith,
@@ -148,6 +150,60 @@ describe("a model made before the bookcase template", () => {
     const added = ok(addCatalogs(old, [demoShelfCatalog]));
     expect(added.editor.model.templates.has("bookcase@2")).toBe(true);
     ok(placeOnFloorAt(added, "bookcase@2", [2, 0, 0]));
+  });
+});
+
+describe("the palette lists newest versions only", () => {
+  it("keeps the newest version of each name, and ids without one", () => {
+    expect([
+      ...newestVersions([
+        "side-panel@1",
+        "shelf@1",
+        "side-panel@2",
+        "side-panel@10",
+        "lamp",
+      ]),
+    ]).toEqual(["shelf@1", "side-panel@10", "lamp"]);
+  });
+
+  it("drops side-panel@1 from Parts, since side-panel@2 is installed", () => {
+    const parts = partsIn(startDemoSession().catalog.types).map((t) => t.id);
+    expect(parts).not.toContain("side-panel@1");
+    expect(parts).toContain("shelf@1");
+  });
+
+  it("lists one Bookcase in a model made while bookcase@1 was offered", () => {
+    // The demo shelf as #48 published it: side-panel@1 with a category, bookcase@1.
+    const bookcase = demoShelfCatalog.templates?.find(
+      (t) => t.id === "bookcase@2",
+    );
+    if (!bookcase) throw new Error("no bookcase@2");
+    const during = {
+      ...demoShelfCatalog,
+      types: demoShelfCatalog.types
+        .filter((t) => t.id !== "side-panel@2")
+        .map((t) =>
+          t.id === "side-panel@1" ? { ...t, categories: ["side-panel"] } : t,
+        ),
+      templates: [
+        {
+          ...bookcase,
+          id: "bookcase@1",
+          slots: bookcase.slots.map((slot) => ({
+            ...slot,
+            fill: "side-panel@1",
+          })),
+        },
+      ],
+    };
+    const old = startSession(during, [], { actor: "web" });
+    const added = ok(addCatalogs(old, [demoShelfCatalog]));
+    const model = added.editor.model;
+    expect(model.templates.has("bookcase@1")).toBe(true);
+    expect(furnitureIn(model).map((f) => f.id)).toEqual([
+      "bookcase@2",
+      "side-panel@2",
+    ]);
   });
 });
 
