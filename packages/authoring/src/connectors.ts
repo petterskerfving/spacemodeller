@@ -89,7 +89,9 @@ export function kindsMatingWith(model: Model, type: TypeRef): Set<string> {
 
 /**
  * The connectors a new part attaches with: those it needs (marked required in its type),
- * or all of them if it needs none. Lattice connectors are left out, since a new part
+ * or all of them if it needs none. A connector required only when something it could
+ * mate with is there (`"when-available"`) is not needed here: a kitchen section with no
+ * room attaches by its sides as by its back. Lattice connectors are left out, since a new part
  * cannot say which lattice point to use. A choice of action, not a model rule: hanging a
  * shelf pin from a shelf by its ledge is valid, but leaves its peg open.
  */
@@ -100,7 +102,7 @@ export function attachingConnectors(
   const plain = (model.types.get(type)?.connectors ?? []).filter(
     (c) => !c.grid && !c.line,
   );
-  const required = plain.filter((c) => c.required);
+  const required = plain.filter((c) => c.required === true);
   return required.length > 0 ? required : plain;
 }
 
@@ -186,7 +188,9 @@ export function supportsFor(
 ): Support[] {
   const def = model.types
     .get(type)
-    ?.connectors?.find((c) => c.name === connector && c.required && !c.grid);
+    ?.connectors?.find(
+      (c) => c.name === connector && c.required === true && !c.grid,
+    );
   if (!def) return [];
   const kinds = compatibleKinds(model, def.kind);
   const out: Support[] = [];
@@ -200,13 +204,16 @@ export function supportsFor(
   return out;
 }
 
-/** The required connectors of `type` that are not on a lattice. */
+/**
+ * The connectors of `type` that are always required (`required: true`) and not on a
+ * lattice; one required only when available is the model's to judge (`incomplete`).
+ */
 export function requiredConnectors(
   model: Model,
   type: TypeRef,
 ): ConnectorDef[] {
   return (model.types.get(type)?.connectors ?? []).filter(
-    (c) => c.required && !c.grid,
+    (c) => c.required === true && !c.grid,
   );
 }
 

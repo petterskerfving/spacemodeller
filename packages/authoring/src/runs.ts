@@ -1621,14 +1621,11 @@ function settleFree(
       at = add(at, scale(axis, own.width));
     }
   }
-  /**
-   * Whether the moving parts would join `row`: their middle within `reach` of the line
-   * through its parts' middles, or put down where they would overlap one of its parts
-   * (decided with the owner 14 Dec 2026), however far off its line that is.
-   */
-  const inLine = (row: FreeRow) =>
-    across(sub(middle, add(row.backAt, rotateY(ahead, row.yaw))), row.axis) <=
-      reach + 1e-9 ||
+  /** How far the moving parts' middle is from the line through `row`'s parts' middles. */
+  const offLine = (row: FreeRow) =>
+    across(sub(middle, add(row.backAt, rotateY(ahead, row.yaw))), row.axis);
+  /** Whether the moving parts, put down as they are, would overlap one of `row`'s parts. */
+  const onRow = (row: FreeRow) =>
     row.parts.some((p) => {
       const at = placement(model, p.id);
       const type = model.entities.get(p.id)?.components.instanceOf;
@@ -1637,7 +1634,21 @@ function settleFree(
         theirs !== undefined && footprints.some((f) => overlaps(f, theirs))
       );
     });
-  const rows = freeRows(model, moving);
+  /**
+   * Whether the moving parts would join `row`: their middle within `reach` of its line,
+   * or put down where they would overlap one of its parts (decided with the owner 14 Dec
+   * 2026), however far off its line that is.
+   */
+  const inLine = (row: FreeRow) => offLine(row) <= reach + 1e-9 || onRow(row);
+  // The rows in the order they are tried: those the parts would overlap first, then by
+  // how near their line is, so with two rows close by the one dropped onto wins; where
+  // that one refuses, the next is tried.
+  const rows = freeRows(model, moving)
+    .filter(inLine)
+    .map((row) => ({ row, on: onRow(row), off: offLine(row) }))
+    .sort((a, b) => Number(b.on) - Number(a.on) || a.off - b.off)
+    .map(({ row }) => row);
+  let refused: Refusal | undefined;
   // Into a row, at the seam nearest its middle.
   if (order.length === 1) {
     for (const row of rows) {
@@ -1645,7 +1656,6 @@ function settleFree(
       const last = row.parts.at(-1);
       if (!first || !last) continue;
       const along = dot(sub(middle, row.origin), row.axis);
-      if (!inLine(row)) continue;
       if (!(along > first.left && along < last.right)) continue;
       const seams = [...row.parts.map((p) => p.left), last.right];
       let k = 0;
@@ -1661,7 +1671,6 @@ function settleFree(
       const after = row.origin;
       const before = sub(row.origin, scale(row.axis, width));
       const ways = k === 0 ? [before, after] : [after, before];
-      let refused: Refusal | undefined;
       for (const at of ways) {
         const failed = tryOn(editor, commands, (trial, out) =>
           rebuildFree(
@@ -1676,7 +1685,6 @@ function settleFree(
         if (!failed) return undefined;
         refused ??= failed;
       }
-      return refused;
     }
   }
   // Onto a row's end.
@@ -1686,7 +1694,6 @@ function settleFree(
     const first = row.parts[0];
     const last = row.parts.at(-1);
     if (!first || !last) continue;
-    if (!inLine(row)) continue;
     // Our ends, were we to face the row's way, about our middle.
     const along = dot(sub(middle, row.origin), row.axis);
     const ownLeft = along - width / 2;
@@ -1714,17 +1721,22 @@ function settleFree(
     }
   }
   snaps.sort((a, b) => a.gap - b.gap);
-  const snap = snaps[0];
-  if (snap) {
-    return rebuildFree(
-      editor,
-      commands,
-      snap.order,
-      new Set([...involved, ...snap.order]),
-      snap.left,
-      snap.row.yaw,
+  for (const snap of snaps) {
+    const failed = tryOn(editor, commands, (trial, out) =>
+      rebuildFree(
+        trial,
+        out,
+        snap.order,
+        new Set([...involved, ...snap.order]),
+        snap.left,
+        snap.row.yaw,
+      ),
     );
+    if (!failed) return undefined;
+    refused ??= failed;
   }
+  // Meant to join a row, it could not: refused as the first row it was tried in refused it.
+  if (refused) return refused;
   return rebuildFree(editor, commands, order, involved, left, yaw);
 }
 

@@ -3,6 +3,7 @@ import { incomplete, worldTransform } from "@space-model/core";
 import { describe, expect, it } from "vitest";
 import {
   type ActionResult,
+  attachingConnectors,
   isFreeRun,
   linesNear,
   moveFree,
@@ -12,6 +13,7 @@ import {
   removeFreeRunPart,
   removeRun,
   removeRunPart,
+  requiredConnectors,
   runMoveTarget,
   runOf,
   runPartAlong,
@@ -579,6 +581,17 @@ describe("runs standing free on the floor", () => {
     expect(at(session, "s2").position[2]).toBeCloseTo(0, 9);
   });
 
+  it("does not count a back required only when available as always needed", () => {
+    // Attached by hand, a section may use its sides as well as its back.
+    const model = floor().editor.model;
+    expect(requiredConnectors(model, "section@1")).toEqual([]);
+    expect(attachingConnectors(model, "section@1").map((c) => c.name)).toEqual([
+      "back",
+      "left",
+      "right",
+    ]);
+  });
+
   it("stands a part apart where it is not near a row", () => {
     const session = row(1, 2.5);
     expect(runOf(session.editor.model, "s2")).toEqual(["s2"]);
@@ -604,6 +617,21 @@ describe("runs standing free on the floor", () => {
     expect(at(session, "s1").position[0]).toBeCloseTo(0.4, 9);
     expect(at(session, "s2").position[0]).toBeCloseTo(1.6, 9);
     expect(own(session, "s1")).toBe(true);
+  });
+
+  it("tries a row it is dropped onto before a nearer one that has no room", () => {
+    // Row s1, s2 along z = 0, hemmed in by loose s3 and s4 at either end; s5 stands
+    // apart in front of it at z = 0.65.
+    let session = row(1, 1.6, 2.6, 0);
+    session = ok(placeFree(session, "section@1", [1.3, 0, 0.65]));
+    expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2"]);
+    expect(runOf(session.editor.model, "s5")).toEqual(["s5"]);
+    // Dropped between the two rows, within reach of the first's line and overlapping
+    // both: the first has no room, so it goes into the second, which makes room.
+    session = ok(placeFree(session, "section@1", [1.3, 0, 0.3]));
+    expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2"]);
+    expect(runOf(session.editor.model, "s5")).toEqual(["s6", "s5"]);
+    expect(at(session, "s6").position[2]).toBeCloseTo(0.65, 9);
   });
 
   it("moves a whole row, which keeps together", () => {

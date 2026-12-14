@@ -18,6 +18,7 @@ export {
   type Place,
   placement,
   placesFor,
+  requiredConnectors,
   type Support,
   supportedAttachments,
   supportsFor,
