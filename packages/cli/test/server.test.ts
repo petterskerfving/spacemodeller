@@ -338,3 +338,49 @@ describe("rooms on the server", () => {
     );
   });
 });
+
+describe("the models on the server", () => {
+  it("lists them, and deletes one by name", async () => {
+    expect((await sm("models")).out).toBe(`No models on ${SERVER}.`);
+    await newUnit();
+    expect((await sm("new", "other", "--catalog", "demo-shelf")).code).toBe(0);
+    const listed = await sm("models");
+    expect(listed.code).toBe(0);
+    expect(listed.out.split("\n")).toEqual([
+      "other  1 action, changed 2026-12-12 09:30 UTC",
+      expect.stringMatching(
+        /^unit {2}\d+ actions, changed 2026-12-12 09:30 UTC$/,
+      ),
+    ]);
+
+    const deleted = await sm("delete-model", "unit");
+    expect(deleted).toMatchObject({
+      code: 0,
+      out: `Deleted unit from ${SERVER}.`,
+    });
+    expect((await sm("models")).out).toMatch(/^other {2}/);
+    expect((await sm("get", "unit")).code).toBe(1);
+
+    const again = await sm("delete-model", "unit");
+    expect(again.code).toBe(1);
+    expect(again.err).toContain("there is no model called unit");
+  });
+
+  it("works on a server only, and refuses a name the server would not take", async () => {
+    const local = await cli({}, "models");
+    expect(local.code).toBe(2);
+    expect(local.err).toContain("works on a server only");
+    expect((await cli({}, "delete-model", "unit")).code).toBe(2);
+    // SM_SERVER is enough.
+    expect((await cli({ SM_SERVER: SERVER }, "models")).code).toBe(0);
+    expect((await sm("delete-model", "Unit_1")).code).toBe(2);
+    expect((await sm("models", "extra")).code).toBe(2);
+  });
+
+  it("says when the server cannot be reached", async () => {
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("refused")));
+    const res = await sm("models");
+    expect(res.code).toBe(1);
+    expect(res.err).toContain(`cannot reach the server at ${SERVER}: refused`);
+  });
+});

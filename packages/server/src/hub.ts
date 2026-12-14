@@ -38,6 +38,15 @@ export type Outcome =
 
 export type Listener = (entries: readonly LogEntry[]) => void;
 
+/** A model as the server lists it. */
+export interface ModelSummary {
+  name: string;
+  /** How many actions its log holds, undo and redo included. */
+  actions: number;
+  /** When its newest action was accepted, in UTC ISO 8601; absent before stamping. */
+  changed?: string;
+}
+
 export interface Hub {
   /** The model's log, or undefined if there is no such model. */
   log(model: string): Promise<readonly LogEntry[] | undefined>;
@@ -46,8 +55,18 @@ export interface Hub {
    * that does not exist starts it, so the first client sends the catalog and the scene.
    */
   submit(model: string, submission: Submission): Promise<Outcome>;
-  /** Calls `listener` with the entries of every accepted write; returns how to stop. */
-  listen(model: string, listener: Listener): () => void;
+  /**
+   * Calls `listener` with the entries of every accepted write, and `deleted` once if the
+   * model is deleted, after which neither is called again; returns how to stop.
+   */
+  listen(model: string, listener: Listener, deleted?: () => void): () => void;
+  /** Every model the server holds, sorted by name. */
+  list(): Promise<ModelSummary[]>;
+  /**
+   * Deletes the model once the writes already queued for it are done: its log is put
+   * aside and its listeners are told. False if there is no such model.
+   */
+  remove(model: string): Promise<boolean>;
 }
 
 export interface HubOptions {
@@ -59,6 +78,7 @@ export function createHub(store: LogStore, options: HubOptions = {}): Hub {
   const now = options.now ?? (() => new Date());
   const editors = new Map<string, Editor>();
   const listeners = new Map<string, Set<Listener>>();
+  const deletedListeners = new Map<string, Set<() => void>>();
   // Writes to one model run one at a time, in the order they arrive.
   const queues = new Map<string, Promise<unknown>>();
   // Loads under way, shared by every caller, so two readers of a model not yet in
@@ -137,25 +157,67 @@ export function createHub(store: LogStore, options: HubOptions = {}): Hub {
     return { kind: "accepted", entries };
   }
 
+  /** Runs `task` after everything already queued for the model, in turn. */
+  function queue<T>(model: string, task: () => Promise<T>): Promise<T> {
+    const before = queues.get(model) ?? Promise.resolve();
+    const next = before.then(task);
+    // A failed task must not stop the ones after it.
+    queues.set(
+      model,
+      next.catch(() => undefined),
+    );
+    return next;
+  }
+
+  async function remove(model: string): Promise<boolean> {
+    // A load under way would otherwise put the editor back after it is dropped.
+    await loading.get(model);
+    const removed = await store.remove(model, now().toISOString());
+    editors.delete(model);
+    if (!removed) return false;
+    listeners.delete(model);
+    const told = deletedListeners.get(model) ?? new Set();
+    deletedListeners.delete(model);
+    for (const deleted of told) deleted();
+    return true;
+  }
+
   return {
     async log(model) {
       return (await load(model))?.log;
     },
     submit(model, submission) {
-      const before = queues.get(model) ?? Promise.resolve();
-      const next = before.then(() => write(model, submission));
-      // A failed write must not stop the ones after it.
-      queues.set(
-        model,
-        next.catch(() => undefined),
-      );
-      return next;
+      return queue(model, () => write(model, submission));
     },
-    listen(model, listener) {
+    listen(model, listener, deleted) {
       const set = listeners.get(model) ?? new Set();
       set.add(listener);
       listeners.set(model, set);
-      return () => set.delete(listener);
+      const told = deletedListeners.get(model) ?? new Set();
+      if (deleted) told.add(deleted);
+      deletedListeners.set(model, told);
+      return () => {
+        set.delete(listener);
+        if (deleted) told.delete(deleted);
+      };
+    },
+    async list() {
+      const names = (await store.list()).sort();
+      return Promise.all(
+        names.map(async (name): Promise<ModelSummary> => {
+          // Read from the store, not loaded, so listing never keeps every model in memory.
+          const log = editors.get(name)?.log ?? (await store.read(name)) ?? [];
+          const last = log.at(-1);
+          return {
+            name,
+            actions: last?.action ?? 0,
+            ...(last?.at === undefined ? {} : { changed: last.at }),
+          };
+        }),
+      );
+    },
+    remove(model) {
+      return queue(model, () => remove(model));
     },
   };
 }

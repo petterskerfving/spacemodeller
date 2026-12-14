@@ -29,11 +29,14 @@ import {
 } from "react";
 import { type Camera, Vector3 } from "three";
 import { ulid } from "./ids.js";
+import { ModelsSection, pageFor } from "./ModelsSection.js";
 import { type Opened, openWith } from "./opening.js";
 import {
+  createModels,
   createOutbox,
   type Intent,
   listen,
+  MissingModel,
   type PendingItem,
   type Remote,
 } from "./remote.js";
@@ -53,6 +56,7 @@ import {
 } from "./scene.js";
 import {
   browserStorage,
+  MODELS,
   ROOMS,
   readClosed,
   toggled,
@@ -308,24 +312,37 @@ function describeGap(gap: Gap): string {
 /** Model names the server accepts: lower-case letters, digits and dashes. */
 const MODEL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
-/**
- * The shared model named in the address (`?model=kitchen`), and this tab's name in its
- * log, kept for the tab's life. Undefined for the local demo.
- */
-function remoteFromLocation(): Remote | undefined {
-  const model = new URLSearchParams(window.location.search).get("model");
-  if (model === null || !MODEL_NAME.test(model)) return undefined;
+/** This tab's name in the logs of shared models, kept for the tab's life. */
+function tabActor(): string {
   let actor = sessionStorage.getItem("sm-actor");
   if (actor === null) {
     actor = `web-${ulid().slice(-4).toLowerCase()}`;
     sessionStorage.setItem("sm-actor", actor);
   }
-  return { model, actor, application: "web", modules: domainModules };
+  return actor;
 }
 
 /**
- * The local demo, or a shared model from the server: opened by following its log, and
- * started with the demo scene if it does not exist yet.
+ * The shared model named in the address (`?model=kitchen`), as this tab. Undefined for
+ * the local demo.
+ */
+function remoteFromLocation(): Remote | undefined {
+  const model = new URLSearchParams(window.location.search).get("model");
+  if (model === null || !MODEL_NAME.test(model)) return undefined;
+  return {
+    model,
+    actor: tabActor(),
+    application: "web",
+    modules: domainModules,
+  };
+}
+
+/** The models on the server that served the page. */
+const models = createModels();
+
+/**
+ * The local demo, or a shared model from the server, opened by following its log. A
+ * model that does not exist is not made; the page says so.
  */
 export function App() {
   const remote = useMemo(remoteFromLocation, []);
@@ -344,6 +361,16 @@ export function App() {
       current = false;
     };
   }, [remote]);
+  if (opened instanceof MissingModel) {
+    return (
+      <div className="loading error">
+        There is no model called <strong>{opened.model}</strong> on the server;
+        it may have been deleted.{" "}
+        <a href={pageFor(undefined)}>Open the local demo</a>, where the Models
+        section lists the models there are and saves new ones.
+      </div>
+    );
+  }
   if (opened instanceof Error) {
     return (
       <div className="loading error">
@@ -574,6 +601,8 @@ function Builder({
   // (see "Pending actions are shown at once" in the spec). What waits is listed in the
   // steps panel; the view is the server's log with them on top.
   const [pending, setPending] = useState<readonly PendingItem[]>([]);
+  // The shared model was deleted on the server while open here.
+  const [deleted, setDeleted] = useState(false);
   const [outbox] = useState(() =>
     remote
       ? createOutbox(remote, initial, {
@@ -636,8 +665,18 @@ function Builder({
   // A shared model: take in what others send, as it is accepted.
   useEffect(() => {
     if (!remote || !outbox) return;
-    return listen(remote, outbox.followed().editor.log.length, (entries) =>
-      outbox.receive(entries),
+    return listen(
+      remote,
+      outbox.followed().editor.log.length,
+      (entries) => outbox.receive(entries),
+      () => {
+        outbox.close(`${remote.model} was deleted`);
+        setDeleted(true);
+        setStatus({
+          tone: "error",
+          text: `${remote.model} was deleted on the server; nothing more is sent. Open the local demo or another model.`,
+        });
+      },
     );
   }, [remote, outbox]);
 
@@ -2203,17 +2242,38 @@ function Builder({
       <aside className="palette">
         <h1>Space Modeller</h1>
         <p className="muted">Catalogue: {session.catalog.name}</p>
-        {remote ? (
+        {remote && deleted ? (
+          <p className="shared deleted small">
+            <strong>{remote.model}</strong> was deleted on the server.{" "}
+            <a href={pageFor(undefined)}>Open the local demo</a>.
+          </p>
+        ) : remote ? (
           <p className="shared small">
             Shared model <strong>{remote.model}</strong>; you are {remote.actor}
-            .{pending.length > 0 ? ` Sending ${pending.length}…` : ""}
+            .{pending.length > 0 ? ` Sending ${pending.length}…` : ""}{" "}
+            <a href={pageFor(undefined)}>Local demo</a>
           </p>
         ) : (
           <p className="muted small">
-            Local demo. Add <code>?model=name</code> to the address to share a
-            model through the server.
+            Local demo, in this tab only. Save it below to share it through the
+            server.
           </p>
         )}
+        <PaletteSection
+          id={MODELS}
+          label="Models"
+          open={!closed.has(MODELS)}
+          onToggle={toggleSection}
+        >
+          <ModelsSection
+            models={models}
+            current={remote?.model}
+            log={remote ? undefined : () => latest.current.editor.log}
+            author={{ actor: remote?.actor ?? tabActor(), application: "web" }}
+            onStatus={(tone, text) => setStatus({ tone, text })}
+            stale={deleted ? 1 : 0}
+          />
+        </PaletteSection>
         <PaletteSection
           id={ROOMS}
           label="Rooms"

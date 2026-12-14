@@ -4,15 +4,13 @@
 // `after` is always its own log length. Listening for what others send is the web view's,
 // since how to keep a stream open differs between clients.
 
-import {
-  type ActionResult,
-  type AttachResult,
-  type RemoveResult,
-  type Session,
-  sceneAction,
+import type {
+  ActionResult,
+  AttachResult,
+  RemoveResult,
+  Session,
 } from "@space-model/authoring";
 import {
-  type Catalog,
   type Command,
   createEditor,
   type DomainModule,
@@ -155,24 +153,22 @@ export function start(
   return send(remote, 0, action);
 }
 
-/**
- * An editor following the model's log. A model that does not exist yet is started with
- * the catalog and the scene as its first action; if another client starts it at the
- * same moment, theirs is followed.
- */
-export async function open(
-  remote: Remote,
-  catalog: Catalog,
-  seed: readonly Command[],
-): Promise<Editor> {
-  let entries = await fetchLog(remote);
-  if (entries === undefined) {
-    const started = await start(remote, sceneAction(catalog, seed));
-    if (started.kind === "rejected") {
-      throw new Error(started.violations.map((v) => v.message).join("; "));
-    }
-    entries = (await fetchLog(remote)) ?? [];
+/** There is no model of that name on the server: never made, or deleted. */
+export class MissingModel extends Error {
+  constructor(readonly model: string) {
+    super(`There is no model called ${model} on the server`);
+    this.name = "MissingModel";
   }
+}
+
+/**
+ * An editor following the model's log. A model that does not exist is never made here
+ * (decided with the owner 14 Dec 2026): it throws `MissingModel`. Models are made by
+ * saving one (`createModels().save`), by the CLI's `new`, or with `start`.
+ */
+export async function open(remote: Remote): Promise<Editor> {
+  const entries = await fetchLog(remote);
+  if (entries === undefined) throw new MissingModel(remote.model);
   return follow(remote.actor, entries, remote.modules);
 }
 

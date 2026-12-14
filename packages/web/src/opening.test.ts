@@ -1,8 +1,13 @@
 // Opening a shared model with the catalogs on offer, with the real server app in-process
 // (see remote.test.ts): a model made before a catalog was offered gets what it lacks.
 
-import { start } from "@space-model/client";
-import { createProducts, type LoadedCatalog } from "@space-model/products";
+import { sceneAction } from "@space-model/authoring";
+import { MissingModel, start } from "@space-model/client";
+import {
+  createProducts,
+  type LoadedCatalog,
+  mergeCatalogs,
+} from "@space-model/products";
 import { publish } from "@space-model/products/publish";
 import { createApp, createHub, memoryStore } from "@space-model/server";
 import { demoShelfCatalog } from "@space-model/storage";
@@ -16,7 +21,6 @@ import {
   vi,
 } from "vitest";
 import { openWith } from "./opening.js";
-import { open } from "./remote.js";
 import { demoSeed, gapsIn, placeOnFloorAt } from "./session.js";
 
 let loaded: readonly LoadedCatalog[];
@@ -42,7 +46,7 @@ const labels = (o: Awaited<ReturnType<typeof openWith>>) => [
 describe("opening a shared model", () => {
   it("adds the catalogs a model made with fewer lacks, as one step, once", async () => {
     // As a page before the products domain made it: the shelf catalog only.
-    await open(remote("old-web"), demoShelfCatalog, demoSeed);
+    await start(remote("old-web"), sceneAction(demoShelfCatalog, demoSeed));
     const first = await openWith(loaded, remote("web-a"), newId);
     expect(first.notice).toEqual({
       tone: "ok",
@@ -57,14 +61,30 @@ describe("opening a shared model", () => {
     ]);
   });
 
+  it("never makes a model that does not exist", async () => {
+    const missing = await openWith(loaded, remote("web-a"), newId).catch(
+      (e: unknown) => e,
+    );
+    expect(missing).toBeInstanceOf(MissingModel);
+    expect((await fetch("http://models.test/api/models/old")).status).toBe(404);
+  });
+
   it("adds nothing to a model made with every catalog on offer", async () => {
+    const every = loaded.map((l) => l.catalog);
+    await start(
+      remote("web-0"),
+      sceneAction(
+        mergeCatalogs(every.map((c) => c.name).join(", "), every),
+        demoSeed,
+      ),
+    );
     const made = await openWith(loaded, remote("web-a"), newId);
     expect(made.notice).toBeUndefined();
     expect(labels(made)).toEqual(["Set the scene"]);
   });
 
   it("says so when adding the catalogs is refused", async () => {
-    await open(remote("old-web"), demoShelfCatalog, demoSeed);
+    await start(remote("old-web"), sceneAction(demoShelfCatalog, demoSeed));
     // A catalog on offer that the core refuses: its template fills a slot with a type
     // no catalog has.
     const [shelf] = loaded;

@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   fetchLog,
   follow,
+  MissingModel,
   MODEL_NAME,
+  open,
   type Remote,
   ServerError,
   send,
@@ -105,5 +107,21 @@ describe("the model server client", () => {
     expect(() => follow("t", broken)).toThrow(
       /The model's log does not replay: /,
     );
+  });
+});
+
+describe("opening a model", () => {
+  it("follows a model that exists, and never makes one that does not", async () => {
+    const missing = await open(remote).catch((e: unknown) => e);
+    expect(missing).toBeInstanceOf(MissingModel);
+    expect(missing).toMatchObject({
+      model: "m",
+      message: "There is no model called m on the server",
+    });
+    expect(await fetchLog(remote)).toBeUndefined();
+
+    await start(remote, scene);
+    const editor = await open(remote);
+    expect(editor.log.map((e) => e.label)).toEqual(["Set the scene"]);
   });
 });

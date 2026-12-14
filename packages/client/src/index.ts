@@ -1,4 +1,13 @@
 export {
+  type Author,
+  createModels,
+  type ModelSummary,
+  type Models,
+  ModelsError,
+  type Saved,
+  stepsOf,
+} from "./models.js";
+export {
   createOutbox,
   type Outbox,
   type OutboxListener,
@@ -9,6 +18,7 @@ export {
   fetchLog,
   follow,
   type Intent,
+  MissingModel,
   MODEL_NAME,
   open,
   type Performed,

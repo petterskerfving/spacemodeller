@@ -4,6 +4,7 @@ export {
   type Hub,
   type HubOptions,
   type Listener,
+  type ModelSummary,
   type Outcome,
   type Submission,
 } from "./hub.js";
