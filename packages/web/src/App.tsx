@@ -65,6 +65,7 @@ import {
   movesOnFloor,
   moveTarget,
   onEmptyFloor,
+  openingHint,
   partsIn,
   placeOnFloorAt,
   pushSlotType,
@@ -342,8 +343,8 @@ function Builder({
   const [status, setStatus] = useState<Status>({
     tone: notice?.tone ?? "info",
     text: notice
-      ? `${notice.text} Pick a part on the left. The places it fits light up.`
-      : "Pick a part on the left. The places it fits light up.",
+      ? `${notice.text} ${openingHint(initial.editor.model)}`
+      : openingHint(initial.editor.model),
   });
   const [highlight, setHighlight] = useState<string | undefined>();
   // A template picked in the palette to place on the floor, and where the pointer is on

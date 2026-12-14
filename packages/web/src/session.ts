@@ -180,6 +180,16 @@ export function furnitureIn(model: Model): FurnitureItem[] {
   return [...sets, ...articles];
 }
 
+/**
+ * The status line's first words when the page opens. In an empty scene no part has
+ * anywhere to attach, so it says to place something from Sets or Furniture first.
+ */
+export function openingHint(model: Model): string {
+  return model.entities.size === 0
+    ? "Place a Bookcase from Sets, or a set or piece of furniture, by clicking it and then the floor; then add shelves and pins from Parts."
+    : "Pick a part on the left. The places it fits light up.";
+}
+
 /** The group new parts join, as in the CLI's example unit. */
 export const UNIT = "unit";
 

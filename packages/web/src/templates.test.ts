@@ -29,6 +29,7 @@ import {
   moveTarget,
   newestVersions,
   onEmptyFloor,
+  openingHint,
   partsIn,
   placeOnFloorAt,
   pushSlotType,
@@ -263,6 +264,15 @@ describe("the bookcase template", () => {
     const model = startDemoSession().editor.model;
     expect(model.entities.size).toBe(0);
     expect(furnitureIn(model).map((f) => f.id)).toContain("bookcase@2");
+  });
+
+  it("opens with a hint to place something first, while the scene is empty", () => {
+    expect(openingHint(startDemoSession().editor.model)).toContain(
+      "Place a Bookcase from Sets",
+    );
+    expect(
+      openingHint(startDemoSession({ seed: bookcaseSeed }).editor.model),
+    ).toBe("Pick a part on the left. The places it fits light up.");
   });
 
   it("builds Bookcase 1 from the bookcase template, as the demo once started", () => {
