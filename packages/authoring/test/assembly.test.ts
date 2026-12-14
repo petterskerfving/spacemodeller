@@ -1,3 +1,4 @@
+import type { Catalog } from "@space-model/core";
 import {
   billOfMaterials,
   type Command,
@@ -13,6 +14,7 @@ import {
   addToAssembly,
   attach,
   move,
+  placeTemplate,
   type RemoveResult,
   remove,
   type Session,
@@ -113,6 +115,82 @@ describe("attaching in an assembly", () => {
       { type: "side-panel@1", count: 2 },
     ]);
     expect(incomplete(model)).toEqual([]);
+  });
+});
+
+/** The test shelving with its two panels as a template, as a frame to place whole. */
+const framed: Catalog = {
+  ...shelfCatalog,
+  types: shelfCatalog.types.map((t) =>
+    t.id === "side-panel@1" ? { ...t, categories: ["side-panel"] } : t,
+  ),
+  templates: [
+    {
+      id: "frame@1",
+      label: "Frame",
+      slots: [
+        {
+          id: "left",
+          categories: ["side-panel"],
+          fill: "side-panel@1",
+          transform: { position: [0, 0, 0] },
+        },
+        {
+          id: "right",
+          categories: ["side-panel"],
+          fill: "side-panel@1",
+          transform: { position: [0.636, 0, 0.288], yaw: Math.PI },
+        },
+      ],
+    },
+  ],
+};
+
+describe("attaching to a frame placed from a template", () => {
+  it("puts the part in the frame its target is in, not the session's group", () => {
+    let session = startSession(framed, [], { actor: "test", group: "none" });
+    session = ok(placeTemplate(session, "frame@1", { position: [0, 0, 0] }));
+    session = ok(placeTemplate(session, "frame@1", { position: [2, 0, 0] }));
+    const model0 = session.editor.model;
+    const [, second] = ["frame-1", "frame-2"].map(
+      (g) => model0.entities.get(g)?.components.slots?.left ?? "",
+    );
+    const result = attach(session, "shelf@1", hole(second ?? "", 2, 6));
+    session = ok(result);
+    const shelf = result.ok ? result.step.entity : "";
+    const model = session.editor.model;
+    expect(parentOf(model, shelf)).toBe("frame-2");
+    expect(model.entities.get("frame-2")?.components.members).toContain(shelf);
+    expect(model.entities.get("frame-1")?.components.members).not.toContain(
+      shelf,
+    );
+    for (const pin of supportingParts(model, shelf)) {
+      expect(parentOf(model, pin)).toBe(shelf);
+      expect(model.entities.get("frame-2")?.components.members).toContain(pin);
+    }
+    // The shelf sits between the second frame's panels, 2 m along x.
+    expect(worldTransform(model, shelf).position[0]).toBeCloseTo(2.018, 9);
+    expect(incomplete(model)).toEqual([]);
+    expect(rebuilt(session)).toEqual(model);
+  });
+
+  it("moves the frame with its shelves", () => {
+    let session = startSession(framed, [], { actor: "test" });
+    session = ok(placeTemplate(session, "frame@1", { position: [0, 0, 0] }));
+    const panel =
+      session.editor.model.entities.get("frame-1")?.components.slots?.left ??
+      "";
+    const result = attach(session, "shelf@1", hole(panel, 2, 6));
+    session = ok(result);
+    const shelf = result.ok ? result.step.entity : "";
+    const before = worldTransform(session.editor.model, shelf).position;
+    session = ok(move(session, "frame-1", { position: [1, 0, 0] }));
+    near(worldTransform(session.editor.model, shelf).position, [
+      before[0] + 1,
+      before[1],
+      before[2],
+    ]);
+    expect(incomplete(session.editor.model)).toEqual([]);
   });
 });
 

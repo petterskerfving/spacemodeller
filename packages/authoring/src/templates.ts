@@ -110,6 +110,21 @@ export function templateGroupOf(
   return members.includes(entity) ? parent : undefined;
 }
 
+/**
+ * True for an article that moves and turns on its own: a part whose type has categories,
+ * unless it is in a template group whose template has no anchor or no join distance,
+ * which holds its members where they are. A bookcase's side panels are such articles:
+ * the bookcase moves and turns as a whole, and a panel never alone. A side panel
+ * standing free moves on its own, as a chair does.
+ */
+export function movesAlone(model: Model, entity: EntityId): boolean {
+  if (categoriesOf(model, entity).length === 0) return false;
+  const group = templateGroupOf(model, entity);
+  if (group === undefined) return true;
+  const template = templateOf(model, group);
+  return template?.anchor !== undefined && template.joinDistance !== undefined;
+}
+
 /** The slot `entity` fills in `group`, if any. */
 export function slotOf(
   model: Model,
@@ -704,7 +719,8 @@ export function followSlotType(
  * as one step labelled "Turn …", adding to the facing it has (see "Turning furniture" in
  * the spec). A group, such as a set for its anchor, turns about its own origin and
  * carries its members; an article turns about its origin where it stands, through
- * `moveMember`, so it keeps its group. Anything else is refused as `not-turnable`, and
+ * `moveMember`, so it keeps its group, unless its group holds it (see `movesAlone`).
+ * Anything else is refused as `not-turnable`, and
  * the core refuses a turn that would overlap.
  */
 export function turn(
@@ -718,7 +734,7 @@ export function turn(
   const target = dragTarget(model, entity);
   const e = model.entities.get(target);
   let moved: ActionResult;
-  if (categoriesOf(model, target).length > 0) {
+  if (movesAlone(model, target)) {
     const at = placement(model, target);
     if (!at)
       return refuse(

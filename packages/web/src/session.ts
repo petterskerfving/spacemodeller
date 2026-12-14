@@ -14,6 +14,7 @@ import {
   kindsMatingWith,
   move,
   moveMember,
+  movesAlone,
   type NewId,
   openConnectors,
   placeArticle,
@@ -52,6 +53,7 @@ export {
   attach,
   breakTemplate,
   deleteSlotType,
+  movesAlone,
   pushSlotType,
   type RemoveResult,
   redo,
@@ -131,14 +133,16 @@ export function gapsIn(model: Model): Gap[] {
 }
 
 /**
- * The unit, an assembly anchored at the origin, and its two side panels standing 0.6 m
- * apart, as in the CLI's shelving-unit example. Parts attached later join the unit.
+ * The unit, a bookcase placed from the demo shelf's `bookcase@1` template at the origin:
+ * an assembly whose two side panels fill the template's slots, 0.6 m apart, as in the
+ * CLI's shelving-unit example. Shelves attached to its panels join it.
  */
 export const demoSeed: readonly Command[] = [
   {
     type: "CreateEntity",
     id: UNIT,
-    label: "Bookcase",
+    label: "Bookcase 1",
+    template: "bookcase@1",
     transform: { position: [0, 0, 0] },
   },
   {
@@ -155,8 +159,8 @@ export const demoSeed: readonly Command[] = [
     parent: UNIT,
     transform: { position: [0.636, 0, 0.288], yaw: Math.PI },
   },
-  { type: "AddToGroup", group: UNIT, member: "panel-left" },
-  { type: "AddToGroup", group: UNIT, member: "panel-right" },
+  { type: "AddToGroup", group: UNIT, member: "panel-left", slot: "left" },
+  { type: "AddToGroup", group: UNIT, member: "panel-right", slot: "right" },
 ];
 
 /**
@@ -433,7 +437,7 @@ export function movesOnFloor(model: Model, entity: EntityId): boolean {
   const e = model.entities.get(entity);
   return (
     e !== undefined &&
-    (e.components.members !== undefined || isArticle(model, entity))
+    (e.components.members !== undefined || movesAlone(model, entity))
   );
 }
 
@@ -448,7 +452,7 @@ export function shift(
   by: Vec3,
 ): ActionResult {
   const model = session.editor.model;
-  if (!isArticle(model, entity)) return nudge(session, entity, by);
+  if (!movesAlone(model, entity)) return nudge(session, entity, by);
   const at = placement(model, entity);
   if (!at) return nudge(session, entity, by);
   return moveMember(session, entity, {

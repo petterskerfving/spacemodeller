@@ -18,6 +18,7 @@
     {
       "id": "side-panel@1",
       "label": "Side panel",
+      "categories": ["side-panel"],
       "envelope": {
         "size": [0.018, 0.8, 0.288]
       },
@@ -124,6 +125,31 @@
             "yaw": 3.141592653589793
           },
           "required": true
+        }
+      ]
+    }
+  ],
+  "templates": [
+    {
+      "id": "bookcase@1",
+      "label": "Bookcase",
+      "slots": [
+        {
+          "id": "left",
+          "categories": ["side-panel"],
+          "fill": "side-panel@1",
+          "transform": {
+            "position": [0, 0, 0]
+          }
+        },
+        {
+          "id": "right",
+          "categories": ["side-panel"],
+          "fill": "side-panel@1",
+          "transform": {
+            "position": [0.636, 0, 0.288],
+            "yaw": 3.141592653589793
+          }
         }
       ]
     }
