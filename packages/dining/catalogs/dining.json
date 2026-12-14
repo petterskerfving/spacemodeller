@@ -1,5 +1,6 @@
 {
   "name": "dining",
+  "label": "Dining",
   "connectorKinds": {},
   "types": [
     {

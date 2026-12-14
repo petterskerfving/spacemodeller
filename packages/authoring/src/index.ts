@@ -5,6 +5,8 @@
 export {
   addToAssemblyOn,
   type Commands,
+  heldBy,
+  holdsMembers,
   moveOn,
 } from "./assembly.js";
 export { addCatalogs, missingFrom } from "./catalogs.js";
@@ -61,6 +63,7 @@ export {
   type AttachResult,
   act,
   addToAssembly,
+  assemblyAt,
   attach,
   type Maker,
   move,
@@ -89,6 +92,7 @@ export {
   follows,
   footprintDistance,
   moveMember,
+  movesAlone,
   placeArticle,
   placeTemplate,
   pushSlotType,

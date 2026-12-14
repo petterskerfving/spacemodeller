@@ -1,5 +1,6 @@
 {
   "name": "kitchen",
+  "label": "Kitchen",
   "connectorKinds": {
     "wall-floor-back": {
       "matesWith": ["wall-floor-junction"]

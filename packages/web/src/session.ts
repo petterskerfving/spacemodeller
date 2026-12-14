@@ -11,6 +11,7 @@ import {
   fits,
   followSlotType,
   follows,
+  heldBy,
   isFreeRun,
   isRunPart,
   kindsMatingWith,
@@ -18,6 +19,7 @@ import {
   move,
   moveFree,
   moveMember,
+  movesAlone,
   type NewId,
   openConnectors,
   placeArticle,
@@ -63,9 +65,12 @@ export {
   attach,
   breakTemplate,
   deleteSlotType,
+  heldBy,
+  holdsMembers,
   isFreeRun,
   isRunPart,
   linesNear,
+  movesAlone,
   pushSlotType,
   type RemoveResult,
   RUN_SNAP,
@@ -85,6 +90,7 @@ export {
 } from "@space-model/authoring";
 
 let catalog: Catalog | undefined;
+let offered: readonly Catalog[] = [];
 
 /**
  * Sets the demo's catalog: every catalog the products SDK offers (the shelf parts and the
@@ -93,6 +99,7 @@ let catalog: Catalog | undefined;
  */
 export function setDemoCatalogs(catalogs: readonly Catalog[]): void {
   catalog = mergeCatalogs(catalogs.map((c) => c.name).join(", "), catalogs);
+  offered = catalogs;
   emptyFloor = undefined;
 }
 
@@ -101,6 +108,11 @@ export function demoCatalog(): Catalog {
   if (catalog === undefined)
     throw new Error("The catalogs have not been loaded yet");
   return catalog;
+}
+
+/** The catalogs on offer, each on its own, as set by `setDemoCatalogs`. */
+export function demoCatalogs(): readonly Catalog[] {
+  return offered;
 }
 
 /**
@@ -113,6 +125,59 @@ export function isAttachable(type: {
   return (type.categories ?? []).length === 0;
 }
 
+/** `name@N`, N whole digits, as its name and version; any other id gives undefined. */
+function versionOf(id: string): { name: string; version: number } | undefined {
+  const match = /^(.+)@(\d+)$/.exec(id);
+  return match
+    ? { name: match[1] ?? "", version: Number(match[2]) }
+    : undefined;
+}
+
+/**
+ * The ids among `ids` that no newer installed version supersedes: `name@N` is left out
+ * when `installed` (by default `ids` itself) has `name@M` with a larger M. The palette
+ * lists only these, so a type or template republished as a new version, such as
+ * `side-panel@2`, does not appear twice; the older version stays installed, and parts of
+ * it keep working. Only what is installed hides an id, so a model whose newer catalog
+ * could not be added keeps listing what it can place. An id not of the form `name@N`,
+ * N whole digits, is kept.
+ */
+export function newestVersions(
+  ids: Iterable<string>,
+  installed?: Iterable<string>,
+): Set<string> {
+  const all = [...ids];
+  const newest = new Map<string, number>();
+  for (const id of installed ?? all) {
+    const v = versionOf(id);
+    if (v && v.version > (newest.get(v.name) ?? Number.NEGATIVE_INFINITY))
+      newest.set(v.name, v.version);
+  }
+  return new Set(
+    all.filter((id) => {
+      const v = versionOf(id);
+      return !v || v.version >= (newest.get(v.name) ?? v.version);
+    }),
+  );
+}
+
+/**
+ * The palette's parts: every type among `types` (the catalogs on offer) that is attached
+ * rather than placed on the floor (see `isAttachable`), less those a newer version in
+ * `installed` (the model's types) supersedes (see `newestVersions`). All installed types
+ * count, so `side-panel@1` goes once `side-panel@2` is installed, though only the first is
+ * a part.
+ */
+export function partsIn<
+  T extends { readonly id: string; readonly categories?: readonly string[] },
+>(types: readonly T[], installed: Iterable<string>): T[] {
+  const newest = newestVersions(
+    types.map((t) => t.id),
+    installed,
+  );
+  return types.filter((t) => newest.has(t.id) && isAttachable(t));
+}
+
 /** Something the palette places on the floor: a template's set, or a single article. */
 export interface FurnitureItem {
   readonly id: string;
@@ -122,14 +187,18 @@ export interface FurnitureItem {
 
 /**
  * What the model can place on the floor: its templates, then every article (a type with
- * categories), in catalog order.
+ * categories), in catalog order, newest versions only (see `newestVersions`).
  */
 export function furnitureIn(model: Model): FurnitureItem[] {
-  const sets = [...model.templates.values()].map(
-    (t): FurnitureItem => ({ id: t.id, label: t.label ?? t.id, kind: "set" }),
-  );
+  const newestSets = newestVersions(model.templates.keys());
+  const newestTypes = newestVersions(model.types.keys());
+  const sets = [...model.templates.values()]
+    .filter((t) => newestSets.has(t.id))
+    .map(
+      (t): FurnitureItem => ({ id: t.id, label: t.label ?? t.id, kind: "set" }),
+    );
   const articles = [...model.types.values()]
-    .filter((t) => (t.categories ?? []).length > 0)
+    .filter((t) => newestTypes.has(t.id) && (t.categories ?? []).length > 0)
     .map(
       (t): FurnitureItem => ({
         id: t.id,
@@ -138,6 +207,75 @@ export function furnitureIn(model: Model): FurnitureItem[] {
       }),
     );
   return [...sets, ...articles];
+}
+
+/**
+ * A section of the palette: what one catalog on offer brings, headed by its label (its
+ * name if it has none). See "Palette sections" in the spec.
+ */
+export interface PaletteSection<P extends { readonly id: string }> {
+  /** The catalog's name, or `OTHER` for what no catalog on offer has. */
+  readonly key: string;
+  readonly label: string;
+  readonly parts: readonly P[];
+  readonly sets: readonly FurnitureItem[];
+  readonly articles: readonly FurnitureItem[];
+}
+
+/** The key of the section for what no catalog on offer brings. */
+export const OTHER = "other";
+
+/**
+ * The palette's parts and furniture grouped by the catalog on offer that has them, in the
+ * order the catalogs are offered, then a last "Other" section for the rest; sections with
+ * nothing in them are left out. An id is matched to a catalog by itself, else by its name
+ * without the version, so `bookcase@1` in an older shared model goes with the catalog that
+ * now offers `bookcase@2`.
+ */
+export function paletteSections<P extends { readonly id: string }>(
+  catalogs: readonly Catalog[],
+  parts: readonly P[],
+  furniture: readonly FurnitureItem[],
+): PaletteSection<P>[] {
+  const byId = new Map<string, string>();
+  const byName = new Map<string, string>();
+  for (const c of catalogs) {
+    for (const id of [
+      ...c.types.map((t) => t.id),
+      ...(c.templates ?? []).map((t) => t.id),
+    ]) {
+      if (!byId.has(id)) byId.set(id, c.name);
+      const name = versionOf(id)?.name ?? id;
+      if (!byName.has(name)) byName.set(name, c.name);
+    }
+  }
+  const keyOf = (id: string) =>
+    byId.get(id) ?? byName.get(versionOf(id)?.name ?? id) ?? OTHER;
+  const sections = [
+    ...catalogs.map((c) => ({ key: c.name, label: c.label ?? c.name })),
+    { key: OTHER, label: "Other" },
+  ].filter((s, i, all) => all.findIndex((t) => t.key === s.key) === i);
+  return sections
+    .map(({ key, label }) => ({
+      key,
+      label,
+      parts: parts.filter((p) => keyOf(p.id) === key),
+      sets: furniture.filter((f) => f.kind === "set" && keyOf(f.id) === key),
+      articles: furniture.filter(
+        (f) => f.kind === "article" && keyOf(f.id) === key,
+      ),
+    }))
+    .filter((s) => s.parts.length + s.sets.length + s.articles.length > 0);
+}
+
+/**
+ * The status line's first words when the page opens. In an empty scene no part has
+ * anywhere to attach, so it says to place something on the floor first.
+ */
+export function openingHint(model: Model): string {
+  return model.entities.size === 0
+    ? "Place a Bookcase from Storage, or a set or piece of furniture, by clicking it and then the floor; then add shelves and pins from Parts."
+    : "Pick a part on the left. The places it fits light up.";
 }
 
 /** The group new parts join, as in the CLI's example unit. */
@@ -153,42 +291,57 @@ export function gapsIn(model: Model): Gap[] {
 }
 
 /**
- * The unit, an assembly anchored at the origin, and its two side panels standing 0.6 m
- * apart, as in the CLI's shelving-unit example. Parts attached later join the unit.
+ * The scene the page starts with: empty, the catalogs installed and nothing placed
+ * (decided with the owner 14 Dec 2026). A new shared model starts the same way.
  */
-export const demoSeed: readonly Command[] = [
+export const demoSeed: readonly Command[] = [];
+
+/**
+ * Bookcase 1, placed from the demo shelf's `bookcase@2` template at the origin, as the
+ * page started with before it started empty: an assembly whose two side panels fill the
+ * template's slots, 0.6 m apart, as in the CLI's shelving-unit example. Tests start from
+ * it with `startDemoSession({ seed: bookcaseSeed })`.
+ */
+export const bookcaseSeed: readonly Command[] = [
   {
     type: "CreateEntity",
     id: UNIT,
-    label: "Bookcase",
+    label: "Bookcase 1",
+    template: "bookcase@2",
     transform: { position: [0, 0, 0] },
   },
   {
     type: "CreateEntity",
     id: "panel-left",
-    instanceOf: "side-panel@1",
+    instanceOf: "side-panel@2",
     parent: UNIT,
     transform: { position: [0, 0, 0] },
   },
   {
     type: "CreateEntity",
     id: "panel-right",
-    instanceOf: "side-panel@1",
+    instanceOf: "side-panel@2",
     parent: UNIT,
     transform: { position: [0.636, 0, 0.288], yaw: Math.PI },
   },
-  { type: "AddToGroup", group: UNIT, member: "panel-left" },
-  { type: "AddToGroup", group: UNIT, member: "panel-right" },
+  { type: "AddToGroup", group: UNIT, member: "panel-left", slot: "left" },
+  { type: "AddToGroup", group: UNIT, member: "panel-right", slot: "right" },
 ];
 
 /**
- * The demo shelf: its catalog and the two panels; new parts join the unit. For a shared
- * model, `editor` follows the server's log, and `newId` gives new parts their ids.
+ * The demo: its catalogs and the starting scene, `demoSeed` unless `seed` is given. Parts
+ * attached to a member of the unit, if there is one, join it. For a shared model,
+ * `editor` follows the server's log, and `newId` gives new parts their ids.
  */
 export function startDemoSession(
-  options: { actor?: string; editor?: Editor; newId?: NewId } = {},
+  options: {
+    actor?: string;
+    editor?: Editor;
+    newId?: NewId;
+    seed?: readonly Command[];
+  } = {},
 ): Session {
-  return startSession(demoCatalog(), demoSeed, {
+  return startSession(demoCatalog(), options.seed ?? demoSeed, {
     actor: options.actor ?? "web",
     group: UNIT,
     modules: domainModules,
@@ -472,7 +625,7 @@ export function movesOnFloor(model: Model, entity: EntityId): boolean {
   return (
     e !== undefined &&
     (e.components.members !== undefined ||
-      isArticle(model, entity) ||
+      movesAlone(model, entity) ||
       isRunPart(model, entity))
   );
 }
@@ -566,7 +719,7 @@ export function shift(
         : slideRunPart(session, entity, to, target.line),
     );
   }
-  if (!isArticle(model, entity)) return nudge(session, entity, by);
+  if (!movesAlone(model, entity)) return nudge(session, entity, by);
   const at = placement(model, entity);
   if (!at) return nudge(session, entity, by);
   return moveMember(session, entity, {
@@ -592,6 +745,17 @@ export const rotate = turnAction;
 
 /** How far a dragged assembly moves along the floor in one step (metres). */
 export const DRAG_FLOOR_STEP = 0.01;
+
+/**
+ * How to move a set just placed, for the status line: `created` is the group, then its
+ * articles. A set whose articles move alone, such as a dining set, is moved by dragging
+ * a part (its anchor moves it all); a bookcase, whose panels are held, only as a whole.
+ */
+export function howToMove(model: Model, created: readonly EntityId[]): string {
+  return created.slice(1).some((id) => movesAlone(model, id))
+    ? "Double-click it to select the whole group; drag a part to move it."
+    : "Double-click it to select the whole group, and drag it to move it.";
+}
 
 /** Whether `entity` is a group placed from a template, such as a dining set. */
 export function isTemplateGroup(model: Model, entity: EntityId): boolean {
@@ -710,6 +874,7 @@ export function canReplace(
   type: TypeRef,
   all: boolean,
 ): boolean {
+  if (heldBy(model, entity) !== undefined) return false;
   const info = slotInfo(model, entity);
   const categories = model.types.get(type)?.categories ?? [];
   if (!info) return categories.length > 0;

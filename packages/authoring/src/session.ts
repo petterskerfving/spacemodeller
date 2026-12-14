@@ -17,7 +17,14 @@ import {
   type TypeRef,
   type Violation,
 } from "@space-model/core";
-import { addToAssemblyOn, type Commands, moveOn } from "./assembly.js";
+import {
+  addToAssemblyOn,
+  type Commands,
+  heldBy,
+  holdsMembers,
+  moveOn,
+  wholeOf,
+} from "./assembly.js";
 import {
   attachingConnectors,
   compatibleKinds,
@@ -383,6 +390,8 @@ function addSupports(attempt: Attempt, id: EntityId, type: TypeRef): Tried {
 /**
  * Attaches a new part of `type` at `target`, a connector on a part already placed, with
  * the supporting parts it needs (see the spec, "Supporting parts come with the part").
+ * The new parts join the assembly `target` is in (see `assemblyAt`), else the
+ * session's group if `target` is one of its members.
  * The part attaches by one of its own connectors, or through a new supporting part put
  * at `target` (a shelf through a pin in a hole). Each way is tried from the current
  * state; the one that ends with the most mates on the part is kept, and the core rejects
@@ -396,7 +405,9 @@ export function attach(
 ): AttachResult {
   const model = session.editor.model;
   const label = labelOf(session.editor, type);
-  const group = session.group;
+  const group =
+    assemblyAt(model, target.entity) ??
+    memberOf(model, target.entity, session.group);
 
   // Each way, as the commands that put the part (and maybe one support) in place.
   const ways: ((attempt: Attempt) => Tried)[] = [];
@@ -512,6 +523,42 @@ export function attach(
 }
 
 /**
+ * The assembly a part attached to `entity` joins: the nearest group among `entity` and
+ * its ancestors in the parent tree (see the spec, "Assemblies"), so a shelf attached to
+ * a panel of the second bookcase joins that bookcase. Undefined for a part in no
+ * assembly, such as a panel of a flat unit; the session's group is used then, if the
+ * part is its member (see `memberOf`).
+ */
+export function assemblyAt(
+  model: Model,
+  entity: EntityId,
+): EntityId | undefined {
+  let at: EntityId | undefined = entity;
+  while (at !== undefined) {
+    const e = model.entities.get(at);
+    if (e?.components.members !== undefined) return at;
+    at = e?.components.parent;
+  }
+  return undefined;
+}
+
+/**
+ * `group` if `entity` is one of its members, else undefined. A part attached to
+ * something in no assembly joins the session's group only through a member of it, such
+ * as a panel of the flat phase 1 unit. A side panel standing on its own is no member, so
+ * what is attached to it stays free rather than joining a bookcase it is not part of.
+ */
+function memberOf(
+  model: Model,
+  entity: EntityId,
+  group: EntityId | undefined,
+): EntityId | undefined {
+  if (group === undefined) return undefined;
+  const members = model.entities.get(group)?.components.members ?? [];
+  return members.includes(entity) ? group : undefined;
+}
+
+/**
  * The parent links of an attached part (see the spec, "Assemblies"): the part moves with
  * the session's group, if that is placed, and the supporting parts made with it move with
  * the part. Parts that were already there keep their parent, so a beam laid across two
@@ -601,12 +648,34 @@ export type RemoveResult =
  * unplaced; the incomplete status says which.
  */
 export function remove(session: Session, entity: EntityId): RemoveResult {
+  // A panel a bookcase holds is deleted only with its bookcase: on its own it would take
+  // every shelf pin in it off its peg.
+  const model = session.editor.model;
+  const holder = heldBy(model, entity);
+  if (holder !== undefined) {
+    const name = (id: EntityId) =>
+      model.entities.get(id)?.components.label ?? id;
+    return {
+      ok: false,
+      violations: [
+        {
+          code: "held-by-template",
+          message: `${name(entity)} is not deleted on its own: it is part of ${name(holder)}`,
+          entity,
+        },
+      ],
+    };
+  }
   // A fork, so the session's own editor is never changed.
   const editor = session.editor.fork();
   const typeRef = editor.model.entities.get(entity)?.components.instanceOf;
   const what = typeRef ? labelOf(editor, typeRef) : "group";
-  const supports = supportingParts(editor.model, entity);
-  const commands: Command[] = [entity, ...supports].map((e) => ({
+  // A group that holds its members, such as a bookcase, goes whole: its panels, shelves
+  // and pins with it. Any other group leaves its parts standing.
+  const whole = holdsMembers(model, entity);
+  const supports = whole ? [] : supportingParts(editor.model, entity);
+  const targets = whole ? wholeOf(model, entity) : [entity, ...supports];
+  const commands: Command[] = targets.map((e) => ({
     type: "DeleteEntity",
     entity: e,
   }));
@@ -617,7 +686,9 @@ export function remove(session: Session, entity: EntityId): RemoveResult {
   const name = session.editor.model.entities.get(entity)?.components.label;
   const step: Step = {
     seq: session.steps.length + 1,
-    label: `Delete ${name ?? `${what} ${entity}`}${withSupports(supports.length)}`,
+    label: whole
+      ? `Delete ${name ?? `${what} ${entity}`} with its ${targets.length - 1} parts`
+      : `Delete ${name ?? `${what} ${entity}`}${withSupports(supports.length)}`,
     entity,
     created: [],
     commands,

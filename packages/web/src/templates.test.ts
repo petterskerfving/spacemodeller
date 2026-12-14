@@ -1,8 +1,17 @@
-import { anchorOf, placement, startSession } from "@space-model/authoring";
+import {
+  addCatalogs,
+  anchorOf,
+  attach,
+  placement,
+  remove,
+  startSession,
+} from "@space-model/authoring";
+import type { Command } from "@space-model/core";
 import { demoShelfCatalog } from "@space-model/storage";
 import { describe, expect, it } from "vitest";
 import {
   type ActionResult,
+  bookcaseSeed,
   breakTemplate,
   canReplace,
   DRAG_FLOOR_STEP,
@@ -12,11 +21,16 @@ import {
   dragAxis,
   facingOf,
   furnitureIn,
+  holdsMembers,
+  howToMove,
   isAttachable,
   isTemplateGroup,
   movesOnFloor,
   moveTarget,
+  newestVersions,
   onEmptyFloor,
+  openingHint,
+  partsIn,
   placeOnFloorAt,
   pushSlotType,
   replaceWith,
@@ -40,7 +54,11 @@ function ok(result: ActionResult): Session {
 /** The demo with a dining set placed 3 m in front of the bookcase. */
 function withSet() {
   const session = ok(
-    placeOnFloorAt(startDemoSession(), "dining-set@1", [0.304, 0, 3.006]),
+    placeOnFloorAt(
+      startDemoSession({ seed: bookcaseSeed }),
+      "dining-set@1",
+      [0.304, 0, 3.006],
+    ),
   );
   const model = session.editor.model;
   const set = [...model.entities.keys()].find(
@@ -66,8 +84,11 @@ describe("the demo's catalog", () => {
   });
 
   it("offers the installed templates as sets, then every article", () => {
-    const items = furnitureIn(startDemoSession().editor.model);
+    const items = furnitureIn(
+      startDemoSession({ seed: bookcaseSeed }).editor.model,
+    );
     expect(items.filter((f) => f.kind === "set").map((f) => f.id)).toEqual([
+      "bookcase@2",
       "dining-set@1",
       "dining-set-round@1",
       "dining-set-glass@1",
@@ -87,7 +108,310 @@ describe("the demo's catalog", () => {
     const shelfOnly = startSession(demoShelfCatalog, demoSeed, {
       actor: "web",
     });
-    expect(furnitureIn(shelfOnly.editor.model)).toEqual([]);
+    expect(furnitureIn(shelfOnly.editor.model).map((f) => f.id)).toEqual([
+      "bookcase@2",
+      "side-panel@2",
+    ]);
+  });
+});
+
+describe("a model made before the bookcase template", () => {
+  // The demo shelf's catalog as installed before bookcase@2: no templates, and the side
+  // panel without a category. A published type never changes, so this is still
+  // side-panel@1 exactly.
+  const before = {
+    ...demoShelfCatalog,
+    types: demoShelfCatalog.types.filter((t) => t.id !== "side-panel@2"),
+    templates: [],
+  };
+  // The demo's scene before it: a plain unit with two side-panel@1 panels.
+  const demoSeedBefore: Command[] = [
+    {
+      type: "CreateEntity",
+      id: "unit",
+      label: "Bookcase",
+      transform: { position: [0, 0, 0] },
+    },
+    ...(["panel-left", "panel-right"] as const).map(
+      (id, i): Command => ({
+        type: "CreateEntity",
+        id,
+        instanceOf: "side-panel@1",
+        parent: "unit",
+        transform:
+          i === 0
+            ? { position: [0, 0, 0] }
+            : { position: [0.636, 0, 0.288], yaw: Math.PI },
+      }),
+    ),
+    { type: "AddToGroup", group: "unit", member: "panel-left" },
+    { type: "AddToGroup", group: "unit", member: "panel-right" },
+  ];
+
+  it("keeps side-panel@1 as it was published, without a category", () => {
+    const v1 = demoShelfCatalog.types.find((t) => t.id === "side-panel@1");
+    expect(v1?.categories).toBeUndefined();
+  });
+
+  it("adds the current catalog, and then places a bookcase", () => {
+    const old = startSession(before, demoSeedBefore, { actor: "web" });
+    const added = ok(addCatalogs(old, [demoShelfCatalog]));
+    expect(added.editor.model.templates.has("bookcase@2")).toBe(true);
+    ok(placeOnFloorAt(added, "bookcase@2", [2, 0, 0]));
+  });
+});
+
+describe("the palette lists newest versions only", () => {
+  it("keeps the newest version of each name, and ids without one", () => {
+    expect([
+      ...newestVersions([
+        "side-panel@1",
+        "shelf@1",
+        "side-panel@2",
+        "side-panel@10",
+        "lamp",
+      ]),
+    ]).toEqual(["shelf@1", "side-panel@10", "lamp"]);
+  });
+
+  it("reads only whole digits after the last @ as a version", () => {
+    expect([
+      ...newestVersions(["lamp@2", "lamp@1e3", "lamp@1.0", "lamp@", "lamp@ 3"]),
+    ]).toEqual(["lamp@2", "lamp@1e3", "lamp@1.0", "lamp@", "lamp@ 3"]);
+  });
+
+  it("drops side-panel@1 from Parts, since side-panel@2 is installed", () => {
+    const session = startDemoSession({ seed: bookcaseSeed });
+    const parts = partsIn(
+      session.catalog.types,
+      session.editor.model.types.keys(),
+    ).map((t) => t.id);
+    expect(parts).not.toContain("side-panel@1");
+    expect(parts).toContain("shelf@1");
+  });
+
+  it("keeps a part whose newer version is offered but not installed", () => {
+    // A model whose newer catalog could not be added: shelf@2 on offer, shelf@1 installed.
+    const shelf = demoShelfCatalog.types.find((t) => t.id === "shelf@1");
+    if (!shelf) throw new Error("no shelf@1");
+    const offered = [shelf, { ...shelf, id: "shelf@2" }];
+    expect(partsIn(offered, ["shelf@1"]).map((t) => t.id)).toEqual([
+      "shelf@1",
+      "shelf@2",
+    ]);
+    expect(partsIn(offered, ["shelf@1", "shelf@2"]).map((t) => t.id)).toEqual([
+      "shelf@2",
+    ]);
+  });
+
+  it("lists one Bookcase in a model made while bookcase@1 was offered", () => {
+    // The demo shelf as #48 published it: side-panel@1 with a category, bookcase@1.
+    const bookcase = demoShelfCatalog.templates?.find(
+      (t) => t.id === "bookcase@2",
+    );
+    if (!bookcase) throw new Error("no bookcase@2");
+    const during = {
+      ...demoShelfCatalog,
+      types: demoShelfCatalog.types
+        .filter((t) => t.id !== "side-panel@2")
+        .map((t) =>
+          t.id === "side-panel@1" ? { ...t, categories: ["side-panel"] } : t,
+        ),
+      templates: [
+        {
+          ...bookcase,
+          id: "bookcase@1",
+          slots: bookcase.slots.map((slot) => ({
+            ...slot,
+            fill: "side-panel@1",
+          })),
+        },
+      ],
+    };
+    const old = startSession(during, [], { actor: "web" });
+    const added = ok(addCatalogs(old, [demoShelfCatalog]));
+    const model = added.editor.model;
+    expect(model.templates.has("bookcase@1")).toBe(true);
+    expect(furnitureIn(model).map((f) => f.id)).toEqual([
+      "bookcase@2",
+      "side-panel@2",
+    ]);
+  });
+});
+
+describe("the bookcase template", () => {
+  /** The demo with a second bookcase placed 2 m along x from the first. */
+  function withSecond() {
+    const session = ok(
+      placeOnFloorAt(
+        startDemoSession({ seed: bookcaseSeed }),
+        "bookcase@2",
+        [2, 0, 0],
+      ),
+    );
+    const model = session.editor.model;
+    const bookcase = [...model.entities.keys()].find(
+      (id) => model.entities.get(id)?.components.label === "Bookcase 2",
+    );
+    const panel = bookcase
+      ? model.entities.get(bookcase)?.components.slots?.left
+      : undefined;
+    if (!bookcase || !panel) throw new Error("no second bookcase");
+    return { session, bookcase, panel };
+  }
+
+  it("starts the demo empty, the catalogs installed and the bookcase on offer", () => {
+    const model = startDemoSession().editor.model;
+    expect(model.entities.size).toBe(0);
+    expect(furnitureIn(model).map((f) => f.id)).toContain("bookcase@2");
+  });
+
+  it("opens with a hint to place something first, while the scene is empty", () => {
+    expect(openingHint(startDemoSession().editor.model)).toContain(
+      "Place a Bookcase from Storage",
+    );
+    expect(
+      openingHint(startDemoSession({ seed: bookcaseSeed }).editor.model),
+    ).toBe("Pick a part on the left. The places it fits light up.");
+  });
+
+  it("builds Bookcase 1 from the bookcase template, as the demo once started", () => {
+    const model = startDemoSession({ seed: bookcaseSeed }).editor.model;
+    expect(isTemplateGroup(model, "unit")).toBe(true);
+    expect(model.entities.get("unit")?.components.slots).toEqual({
+      left: "panel-left",
+      right: "panel-right",
+    });
+  });
+
+  it("places a second bookcase whose shelves join it", () => {
+    const { session, bookcase, panel } = withSecond();
+    const result = attach(session, "shelf@1", {
+      entity: panel,
+      connector: "hole",
+      at: [2, 6],
+    });
+    if (!result.ok) throw new Error(result.violations[0]?.message);
+    const model = result.session.editor.model;
+    const shelf = result.step.entity;
+    expect(model.entities.get(shelf)?.components.parent).toBe(bookcase);
+    expect(model.entities.get("unit")?.components.members).not.toContain(shelf);
+  });
+
+  it("moves and turns as a whole, never a panel alone", () => {
+    const { session, bookcase, panel } = withSecond();
+    const model = session.editor.model;
+    expect(moveTarget(model, panel)).toBe(panel);
+    expect(movesOnFloor(model, panel)).toBe(false);
+    expect(dragAxis(model, panel)).toBeUndefined();
+    expect(rotate(session, panel, TURN_STEP_LARGE).ok).toBe(false);
+    expect(movesOnFloor(model, bookcase)).toBe(true);
+    expect(rotate(session, bookcase, TURN_STEP_LARGE).ok).toBe(true);
+  });
+
+  it("leaves a pin on a side panel standing on its own out of Bookcase 1", () => {
+    const session = ok(
+      placeOnFloorAt(
+        startDemoSession({ seed: bookcaseSeed }),
+        "side-panel@2",
+        [0, 0, 2],
+      ),
+    );
+    const model = session.editor.model;
+    const loose = [...model.entities.keys()].find(
+      (id) =>
+        model.entities.get(id)?.components.instanceOf === "side-panel@2" &&
+        model.entities.get(id)?.components.parent === undefined,
+    );
+    if (!loose) throw new Error("no loose panel");
+    const result = attach(session, "shelf-pin@1", {
+      entity: loose,
+      connector: "hole",
+      at: [2, 6],
+    });
+    if (!result.ok) throw new Error(result.violations[0]?.message);
+    const after = result.session.editor.model;
+    expect(after.entities.get(result.step.entity)?.components.parent).toBe(
+      undefined,
+    );
+    expect(after.entities.get("unit")?.components.members).not.toContain(
+      result.step.entity,
+    );
+    expect(shift(result.session, "unit", [0.1, 0, 0]).ok).toBe(true);
+  });
+
+  it("tells how to move a set just placed: a bookcase only as a whole", () => {
+    const bookcase = placeOnFloorAt(
+      startDemoSession({ seed: bookcaseSeed }),
+      "bookcase@2",
+      [2, 0, 0],
+    );
+    if (!bookcase.ok) throw new Error("not placed");
+    expect(
+      howToMove(bookcase.session.editor.model, bookcase.step.created),
+    ).toBe(
+      "Double-click it to select the whole group, and drag it to move it.",
+    );
+    const set = placeOnFloorAt(
+      startDemoSession({ seed: bookcaseSeed }),
+      "dining-set@1",
+      [0.3, 0, 3],
+    );
+    if (!set.ok) throw new Error("not placed");
+    expect(howToMove(set.session.editor.model, set.step.created)).toBe(
+      "Double-click it to select the whole group; drag a part to move it.",
+    );
+  });
+
+  it("deletes Bookcase 1 whole, with its panels; a dining set's group is not", () => {
+    const start = startDemoSession({ seed: bookcaseSeed });
+    expect(holdsMembers(start.editor.model, "unit")).toBe(true);
+    const result = remove(start, "unit");
+    if (!result.ok) throw new Error(result.violations[0]?.message);
+    expect(result.session.editor.model.entities.size).toBe(0);
+    const set = placeOnFloorAt(start, "dining-set@1", [0.3, 0, 3]);
+    if (!set.ok) throw new Error("not placed");
+    expect(
+      holdsMembers(set.session.editor.model, set.step.created[0] ?? ""),
+    ).toBe(false);
+  });
+
+  it("refuses to delete a panel of a bookcase on its own", () => {
+    const result = remove(
+      startDemoSession({ seed: bookcaseSeed }),
+      "panel-left",
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.violations[0]?.code).toBe("held-by-template");
+  });
+
+  it("does not offer to replace a panel of a bookcase", () => {
+    const model = startDemoSession({ seed: bookcaseSeed }).editor.model;
+    expect(canReplace(model, "panel-left", "side-panel@2", false)).toBe(false);
+    expect(canReplace(model, "panel-left", "side-panel@2", true)).toBe(false);
+  });
+
+  it("lets a side panel placed on its own move along the floor", () => {
+    const session = ok(
+      placeOnFloorAt(
+        startDemoSession({ seed: bookcaseSeed }),
+        "side-panel@2",
+        [0, 0, 2],
+      ),
+    );
+    const model = session.editor.model;
+    const panel = [...model.entities.keys()].find(
+      (id) =>
+        model.entities.get(id)?.components.instanceOf === "side-panel@2" &&
+        model.entities.get(id)?.components.parent === undefined,
+    );
+    if (!panel) throw new Error("no loose panel");
+    expect(movesOnFloor(model, panel)).toBe(true);
+    const moved = ok(shift(session, panel, [0.5, 0, 0]));
+    expect(placement(moved.editor.model, panel)?.position[0]).toBeCloseTo(
+      0.5,
+      9,
+    );
   });
 });
 
@@ -104,7 +428,7 @@ describe("placeOnFloorAt", () => {
 
   it("is refused where it would overlap the bookcase", () => {
     const result = placeOnFloorAt(
-      startDemoSession(),
+      startDemoSession({ seed: bookcaseSeed }),
       "dining-set@1",
       [0.3, 0, 0],
     );
@@ -160,7 +484,11 @@ describe("moving the articles of a template", () => {
 
   it("places a lounge and moves its armchair out of it, with no lounge code", () => {
     const placed = ok(
-      placeOnFloorAt(startDemoSession(), "lounge@1", [4, 0, 3]),
+      placeOnFloorAt(
+        startDemoSession({ seed: bookcaseSeed }),
+        "lounge@1",
+        [4, 0, 3],
+      ),
     );
     const model = placed.editor.model;
     const armchair = [...model.entities.keys()].find(
@@ -173,7 +501,7 @@ describe("moving the articles of a template", () => {
   });
 
   it("still nudges a shelf part as before", () => {
-    const session = startDemoSession();
+    const session = startDemoSession({ seed: bookcaseSeed });
     expect(movesOnFloor(session.editor.model, "panel-left")).toBe(false);
   });
 });
@@ -301,7 +629,7 @@ describe("turning", () => {
   it("places a set turned by the given facing", () => {
     const placed = ok(
       placeOnFloorAt(
-        startDemoSession(),
+        startDemoSession({ seed: bookcaseSeed }),
         "dining-set@1",
         [0.3, 0, 3],
         Math.PI / 2,

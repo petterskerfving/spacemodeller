@@ -42,6 +42,8 @@ export interface ConnectorKind {
  */
 export interface Catalog {
   readonly name: string;
+  /** A name for people, such as "Storage", that a client may head the catalog's items with. */
+  readonly label?: string;
   readonly connectorKinds: Readonly<Record<string, ConnectorKind>>;
   readonly types: readonly CatalogType[];
   /** Recurring arrangements of articles (see "Templates" in the spec). */
@@ -64,6 +66,12 @@ export interface CatalogTemplate {
    * group or joins it. Leaving and joining by distance need both this and `anchor`.
    */
   readonly joinDistance?: number;
+  /**
+   * Whether an article in the group moves and turns on its own, as a chair in a dining
+   * set does. False holds the members where they are, so the group moves only as a whole,
+   * as a bookcase's side panels do. True when left out.
+   */
+  readonly membersMoveAlone?: boolean;
 }
 
 export interface TemplateSlot {

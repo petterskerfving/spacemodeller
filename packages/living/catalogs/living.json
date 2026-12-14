@@ -1,5 +1,6 @@
 {
   "name": "living",
+  "label": "Living",
   "connectorKinds": {},
   "types": [
     {

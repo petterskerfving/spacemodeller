@@ -1,3 +1,4 @@
+import type { Catalog } from "@space-model/core";
 import {
   billOfMaterials,
   type Command,
@@ -12,12 +13,21 @@ import {
   type AttachResult,
   addToAssembly,
   attach,
+  deleteSlotType,
   move,
+  moveMember,
+  placeArticle,
+  placeTemplate,
+  pushSlotType,
   type RemoveResult,
   remove,
+  replaceArticle,
+  replaceSlotType,
   type Session,
   startSession,
   supportingParts,
+  turnSlotType,
+  undo,
 } from "../src/index.js";
 import { beamCatalog, shelfCatalog } from "./catalogs.js";
 
@@ -113,6 +123,234 @@ describe("attaching in an assembly", () => {
       { type: "side-panel@1", count: 2 },
     ]);
     expect(incomplete(model)).toEqual([]);
+  });
+});
+
+/** The test shelving with its two panels as a template, as a frame to place whole. */
+const framed: Catalog = {
+  ...shelfCatalog,
+  types: [
+    ...shelfCatalog.types.map((t) =>
+      t.id === "side-panel@1" ? { ...t, categories: ["side-panel"] } : t,
+    ),
+    // Another panel that fits the frame's slots, to try replacing one with.
+    ...shelfCatalog.types
+      .filter((t) => t.id === "side-panel@1")
+      .map((t) => ({
+        ...t,
+        id: "oak-panel@1",
+        label: "Oak panel",
+        categories: ["side-panel"],
+      })),
+  ],
+  templates: [
+    {
+      id: "frame@1",
+      label: "Frame",
+      membersMoveAlone: false,
+      slots: [
+        {
+          id: "left",
+          categories: ["side-panel"],
+          fill: "side-panel@1",
+          transform: { position: [0, 0, 0] },
+        },
+        {
+          id: "right",
+          categories: ["side-panel"],
+          fill: "side-panel@1",
+          transform: { position: [0.636, 0, 0.288], yaw: Math.PI },
+        },
+      ],
+    },
+  ],
+};
+
+describe("attaching to a frame placed from a template", () => {
+  it("puts the part in the frame its target is in, not the session's group", () => {
+    let session = startSession(framed, [], { actor: "test", group: "none" });
+    session = ok(placeTemplate(session, "frame@1", { position: [0, 0, 0] }));
+    session = ok(placeTemplate(session, "frame@1", { position: [2, 0, 0] }));
+    const model0 = session.editor.model;
+    const [, second] = ["frame-1", "frame-2"].map(
+      (g) => model0.entities.get(g)?.components.slots?.left ?? "",
+    );
+    const result = attach(session, "shelf@1", hole(second ?? "", 2, 6));
+    session = ok(result);
+    const shelf = result.ok ? result.step.entity : "";
+    const model = session.editor.model;
+    expect(parentOf(model, shelf)).toBe("frame-2");
+    expect(model.entities.get("frame-2")?.components.members).toContain(shelf);
+    expect(model.entities.get("frame-1")?.components.members).not.toContain(
+      shelf,
+    );
+    for (const pin of supportingParts(model, shelf)) {
+      expect(parentOf(model, pin)).toBe(shelf);
+      expect(model.entities.get("frame-2")?.components.members).toContain(pin);
+    }
+    // The shelf sits between the second frame's panels, 2 m along x.
+    expect(worldTransform(model, shelf).position[0]).toBeCloseTo(2.018, 9);
+    expect(incomplete(model)).toEqual([]);
+    expect(rebuilt(session)).toEqual(model);
+  });
+
+  it("moves the frame with its shelves", () => {
+    let session = startSession(framed, [], { actor: "test" });
+    session = ok(placeTemplate(session, "frame@1", { position: [0, 0, 0] }));
+    const panel =
+      session.editor.model.entities.get("frame-1")?.components.slots?.left ??
+      "";
+    const result = attach(session, "shelf@1", hole(panel, 2, 6));
+    session = ok(result);
+    const shelf = result.ok ? result.step.entity : "";
+    const before = worldTransform(session.editor.model, shelf).position;
+    session = ok(move(session, "frame-1", { position: [1, 0, 0] }));
+    near(worldTransform(session.editor.model, shelf).position, [
+      before[0] + 1,
+      before[1],
+      before[2],
+    ]);
+    expect(incomplete(session.editor.model)).toEqual([]);
+  });
+});
+
+describe("attaching to a side panel standing on its own", () => {
+  it("leaves the part free, so the session's frame still moves", () => {
+    let session = startSession(framed, [], { actor: "test", group: "frame-1" });
+    session = ok(placeTemplate(session, "frame@1", { position: [0, 0, 0] }));
+    const placed = placeArticle(session, "side-panel@1", {
+      position: [3, 0, 0],
+    });
+    session = ok(placed);
+    const loose = placed.ok ? placed.step.entity : "";
+    const result = attach(session, "shelf-pin@1", hole(loose, 2, 6));
+    session = ok(result);
+    const pin = result.ok ? result.step.entity : "";
+    const model = session.editor.model;
+    expect(parentOf(model, pin)).toBeUndefined();
+    expect(model.entities.get("frame-1")?.components.members).not.toContain(
+      pin,
+    );
+    // Before the fix the pin joined the frame and pinned it in place.
+    expect(move(session, "frame-1", { position: [1, 0, 0] }).ok).toBe(true);
+  });
+});
+
+describe("a frame that holds its panels", () => {
+  /** A frame with a shelf on the holes of row 6 of its left panel. */
+  function framedShelf() {
+    let session = startSession(framed, [], { actor: "test" });
+    session = ok(placeTemplate(session, "frame@1", { position: [0, 0, 0] }));
+    const panel =
+      session.editor.model.entities.get("frame-1")?.components.slots?.left ??
+      "";
+    const result = attach(session, "shelf@1", hole(panel, 2, 6));
+    return {
+      session: ok(result),
+      panel,
+      shelf: result.ok ? result.step.entity : "",
+    };
+  }
+
+  it("refuses to move a panel alone, and changes nothing", () => {
+    const { session, panel } = framedShelf();
+    const result = moveMember(session, panel, { position: [0, 0, 1] });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.violations[0]?.code).toBe("held-by-template");
+    expect(worldTransform(session.editor.model, panel).position).toEqual([
+      0, 0, 0,
+    ]);
+  });
+
+  it("refuses the assembly move of a panel too, but moves the frame", () => {
+    const { session, panel, shelf } = framedShelf();
+    const result = move(session, panel, { position: [0, 0, 1] });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.violations[0]?.code).toBe("held-by-template");
+    expect(result.ok || result.violations[0]?.message).toBe(
+      `${panel} moves only with Frame 1`,
+    );
+    const moved = ok(move(session, "frame-1", { position: [1, 0, 0] }));
+    expect(worldTransform(moved.editor.model, panel).position[0]).toBeCloseTo(
+      1,
+      9,
+    );
+    expect(incomplete(moved.editor.model)).toEqual([]);
+    expect(parentOf(moved.editor.model, shelf)).toBe("frame-1");
+  });
+
+  it("deletes the frame whole, panels, shelf and pins, as one undoable step", () => {
+    const { session } = framedShelf();
+    // A side panel standing on its own, which the frame does not take with it.
+    const placed = placeArticle(session, "side-panel@1", {
+      position: [3, 0, 0],
+    });
+    if (!placed.ok) throw new Error(placed.violations[0]?.message);
+    const before = placed.session.editor.model;
+    const result = remove(placed.session, "frame-1");
+    if (!result.ok) throw new Error(result.violations[0]?.message);
+    expect([...result.session.editor.model.entities.keys()]).toEqual([
+      placed.step.entity,
+    ]);
+    expect(result.step.label).toBe(
+      `Delete Frame 1 with its ${before.entities.size - 2} parts`,
+    );
+    expect(undo(result.session).editor.model.entities.size).toBe(
+      before.entities.size,
+    );
+  });
+
+  it("refuses to delete or replace a panel, or to push, turn, delete or replace its slot type", () => {
+    const { session, panel } = framedShelf();
+    const tries: [string, ActionResult][] = [
+      ["replace", replaceArticle(session, panel, "oak-panel@1")],
+      [
+        "replace all",
+        replaceSlotType(session, "frame-1", "left", "oak-panel@1"),
+      ],
+      ["push", pushSlotType(session, "frame-1", "left", 0.1)],
+      ["turn", turnSlotType(session, "frame-1", "left", Math.PI / 2)],
+      ["delete", deleteSlotType(session, "frame-1", "left")],
+      ["delete one", remove(session, panel)],
+    ];
+    for (const [what, result] of tries) {
+      expect(result.ok, what).toBe(false);
+      if (!result.ok)
+        expect(result.violations[0]?.code, what).toBe("held-by-template");
+    }
+    // Nothing changed: the shelf's pins are still in the panel.
+    expect(incomplete(session.editor.model)).toEqual([]);
+  });
+
+  it("still moves a shelf along the holes, its pins plugged in at the new row", () => {
+    const { session, shelf } = framedShelf();
+    const model = session.editor.model;
+    const local = model.entities.get(shelf)?.components.transform;
+    if (!local) throw new Error("the shelf has no transform");
+    const moved = ok(
+      move(session, shelf, {
+        position: [
+          local.position[0],
+          local.position[1] + 3 * PITCH,
+          local.position[2],
+        ],
+        yaw: local.yaw ?? 0,
+      }),
+    );
+    const after = moved.editor.model;
+    expect(incomplete(after)).toEqual([]);
+    expect(worldTransform(after, shelf).position[1]).toBeCloseTo(
+      worldTransform(model, shelf).position[1] + 3 * PITCH,
+      9,
+    );
+    for (const pin of supportingParts(after, shelf)) {
+      const peg = after.entities
+        .get(pin)
+        ?.components.mates?.find((m) => m.connector === "peg");
+      expect(peg?.other.at?.[1]).toBe(9);
+    }
+    // The shelf is still the frame's.
+    expect(parentOf(after, shelf)).toBe("frame-1");
   });
 });
 
