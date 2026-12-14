@@ -166,10 +166,34 @@ describe("the palette lists newest versions only", () => {
     ]).toEqual(["shelf@1", "side-panel@10", "lamp"]);
   });
 
+  it("reads only whole digits after the last @ as a version", () => {
+    expect([
+      ...newestVersions(["lamp@2", "lamp@1e3", "lamp@1.0", "lamp@", "lamp@ 3"]),
+    ]).toEqual(["lamp@2", "lamp@1e3", "lamp@1.0", "lamp@", "lamp@ 3"]);
+  });
+
   it("drops side-panel@1 from Parts, since side-panel@2 is installed", () => {
-    const parts = partsIn(startDemoSession().catalog.types).map((t) => t.id);
+    const session = startDemoSession();
+    const parts = partsIn(
+      session.catalog.types,
+      session.editor.model.types.keys(),
+    ).map((t) => t.id);
     expect(parts).not.toContain("side-panel@1");
     expect(parts).toContain("shelf@1");
+  });
+
+  it("keeps a part whose newer version is offered but not installed", () => {
+    // A model whose newer catalog could not be added: shelf@2 on offer, shelf@1 installed.
+    const shelf = demoShelfCatalog.types.find((t) => t.id === "shelf@1");
+    if (!shelf) throw new Error("no shelf@1");
+    const offered = [shelf, { ...shelf, id: "shelf@2" }];
+    expect(partsIn(offered, ["shelf@1"]).map((t) => t.id)).toEqual([
+      "shelf@1",
+      "shelf@2",
+    ]);
+    expect(partsIn(offered, ["shelf@1", "shelf@2"]).map((t) => t.id)).toEqual([
+      "shelf@2",
+    ]);
   });
 
   it("lists one Bookcase in a model made while bookcase@1 was offered", () => {

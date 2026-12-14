@@ -96,45 +96,56 @@ export function isAttachable(type: {
   return (type.categories ?? []).length === 0;
 }
 
+/** `name@N`, N whole digits, as its name and version; any other id gives undefined. */
+function versionOf(id: string): { name: string; version: number } | undefined {
+  const match = /^(.+)@(\d+)$/.exec(id);
+  return match
+    ? { name: match[1] ?? "", version: Number(match[2]) }
+    : undefined;
+}
+
 /**
- * The ids among `ids` that are the newest installed version of their name: `name@N` is
- * left out when `name@M` with a larger M is among them too. The palette lists only these,
- * so a type or template republished as a new version, such as `side-panel@2`, does not
- * appear twice; the older version stays installed, and parts of it keep working. An id
- * not of the form `name@N` is kept.
+ * The ids among `ids` that no newer installed version supersedes: `name@N` is left out
+ * when `installed` (by default `ids` itself) has `name@M` with a larger M. The palette
+ * lists only these, so a type or template republished as a new version, such as
+ * `side-panel@2`, does not appear twice; the older version stays installed, and parts of
+ * it keep working. Only what is installed hides an id, so a model whose newer catalog
+ * could not be added keeps listing what it can place. An id not of the form `name@N`,
+ * N whole digits, is kept.
  */
-export function newestVersions(ids: Iterable<string>): Set<string> {
+export function newestVersions(
+  ids: Iterable<string>,
+  installed?: Iterable<string>,
+): Set<string> {
   const all = [...ids];
-  const parse = (id: string) => {
-    const at = id.lastIndexOf("@");
-    const version = at < 0 ? Number.NaN : Number(id.slice(at + 1));
-    return Number.isInteger(version)
-      ? { name: id.slice(0, at), version }
-      : undefined;
-  };
   const newest = new Map<string, number>();
-  for (const id of all) {
-    const v = parse(id);
+  for (const id of installed ?? all) {
+    const v = versionOf(id);
     if (v && v.version > (newest.get(v.name) ?? Number.NEGATIVE_INFINITY))
       newest.set(v.name, v.version);
   }
   return new Set(
     all.filter((id) => {
-      const v = parse(id);
-      return !v || newest.get(v.name) === v.version;
+      const v = versionOf(id);
+      return !v || v.version >= (newest.get(v.name) ?? v.version);
     }),
   );
 }
 
 /**
- * The palette's parts: every type that is attached rather than placed on the floor (see
- * `isAttachable`), newest versions only (see `newestVersions`, which compares all types,
- * so `side-panel@1` goes once `side-panel@2` is there, though only the first is a part).
+ * The palette's parts: every type among `types` (the catalogs on offer) that is attached
+ * rather than placed on the floor (see `isAttachable`), less those a newer version in
+ * `installed` (the model's types) supersedes (see `newestVersions`). All installed types
+ * count, so `side-panel@1` goes once `side-panel@2` is installed, though only the first is
+ * a part.
  */
 export function partsIn<
   T extends { readonly id: string; readonly categories?: readonly string[] },
->(types: readonly T[]): T[] {
-  const newest = newestVersions(types.map((t) => t.id));
+>(types: readonly T[], installed: Iterable<string>): T[] {
+  const newest = newestVersions(
+    types.map((t) => t.id),
+    installed,
+  );
   return types.filter((t) => newest.has(t.id) && isAttachable(t));
 }
 
