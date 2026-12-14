@@ -746,6 +746,18 @@ Chosen while building, confirmed by the owner on 14 Dec 2026:
 
 Not in this slice: labels in the 3D view, adding a single wall to an existing room, moving a corner, connecting rooms, ceilings and openings. Placing furniture still uses a floor at world height 0 (see "Drawing rooms").
 
+#### Square corners when drawing rooms (14 Dec 2026)
+
+Decided with the owner on the "Square corners when drawing rooms" card, 14 Dec 2026:
+
+- **Square by default.** While drawing a room, each wall turns 90° from the one before, left or right: the click is taken along that square direction, ending where the pointer is along it. Holding Option or Shift draws the wall at any angle, as before. A wall drawn at an angle is followed by walls square to it.
+- **The first wall** runs along x or z of the space, whichever is nearer the pointer, unless Option or Shift is held.
+- **Closing square.** Once two walls are drawn, a corner within 20 cm of being in line with the first corner snaps into line, so the wall that closes the room is square too. A click closes the room when either the click or the square wall's end is within 20 cm of the first corner, so a square wall never stops just short of it. If the last wall already runs straight at the first corner, closing adds no wall: the last wall is joined to the first one there.
+- **Option or Shift** is read from the pointer's own events (move and click) and, while drawing, from the keys, so the preview follows a key pressed without moving the pointer.
+- The preview, the length in the status line and the click all show and add the same wall, closing or not. `drawStep` in the architecture package's drawing helpers decides what a click does (the wall's end, whether it closes, whether it joins the last wall), using `squareEnd` for where a square wall ends; the web view applies it.
+
+Not in this slice: continuing a drawing after stopping (the card "Continue drawing a room after stopping"), angles other than 90°.
+
 ### Native clients
 
 Client SDKs for Swift and Kotlin are generated from the OpenAPI spec. Native 3D views can load the glTF projection. For live previews during manipulation they either ask the server or, later, embed the core through a JavaScript runtime.
