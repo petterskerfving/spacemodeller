@@ -160,6 +160,31 @@ function start(): Session {
   });
 }
 
+const side = { entity: "side", connector: "face" };
+
+/** `start` with a second wall round the corner at x = 8, running along +z, facing -x. */
+function cornered(): Session {
+  const seed: Command[] = [
+    {
+      type: "CreateEntity",
+      id: "wall",
+      instanceOf: "wall@1",
+      transform: { position: [0, 0, 0] },
+    },
+    {
+      type: "CreateEntity",
+      id: "side",
+      instanceOf: "wall@1",
+      transform: { position: [8, 0, 0], yaw: -Math.PI / 2 },
+    },
+  ];
+  let n = 0;
+  return startSession(catalog, seed, {
+    actor: "test",
+    newId: () => `p${++n}`,
+  });
+}
+
 function ok(result: ActionResult): Session {
   if (!result.ok) {
     throw new Error(result.violations.map((v) => v.message).join("; "));
@@ -227,6 +252,16 @@ describe("a hood held over a stove", () => {
     session = ok(placeInRun(session, "hood@1", face, 7.9));
     expect(hostOf(session.editor.model, "p2")).toBeUndefined();
     expect(at(session, "p2")).toEqual([7.7, 1.5, 0.2]);
+  });
+
+  it("goes onto a stove when a front round the corner stops it within 30 cm", () => {
+    // A cabinet on a wall round the corner (x = 8, facing -x) has its front at x = 7.6.
+    // Put 40 cm from the stove's middle, the hood stops against it 20 cm from it.
+    let session = ok(placeInRun(cornered(), "cabinet@1", side, 0.3));
+    session = ok(placeInRun(session, "stove@1", foot, 7.1));
+    session = ok(placeInRun(session, "hood@1", face, 7.5));
+    expect(parentOf(session.editor.model, "p3")).toBe("p2");
+    expect(at(session, "p3")).toEqual([7.1, 1.5, 0.2]);
   });
 
   it("does not make a stove need a hood", () => {
@@ -324,6 +359,13 @@ describe("moving a held hood", () => {
     session = ok(moveHeld(session, "p2", [2, 0, 0], 1.5));
     expect(parentOf(session.editor.model, "p2")).toBe("p3");
     expect(at(session, "p2")).toEqual([4, 1.5, 0.2]);
+  });
+
+  it("takes it onto a stove by the wall's end when moved past it", () => {
+    let session = ok(placeInRun(held(), "stove@1", foot, 7.5));
+    session = ok(moveHeld(session, "p2", [5.9, 0, 0], 1.5));
+    expect(parentOf(session.editor.model, "p2")).toBe("p3");
+    expect(at(session, "p2")).toEqual([7.5, 1.5, 0.2]);
   });
 
   it("refuses a part that is not held", () => {
