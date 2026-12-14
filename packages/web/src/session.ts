@@ -11,17 +11,22 @@ import {
   fits,
   followSlotType,
   follows,
+  isRunPart,
   kindsMatingWith,
   move,
   moveMember,
   type NewId,
   openConnectors,
   placeArticle,
+  placeInRunNear,
   placement,
   placeTemplate,
   replaceArticle,
   replaceSlotType,
+  runPartAlongAfter,
   type Session,
+  slideRun,
+  slideRunPart,
   slotOf,
   slotTypeMembers,
   slotTypeOf,
@@ -52,10 +57,15 @@ export {
   attach,
   breakTemplate,
   deleteSlotType,
+  isRunPart,
   pushSlotType,
   type RemoveResult,
+  RUN_SNAP,
   redo,
   remove,
+  removeRun,
+  removeRunPart,
+  runOf,
   type Session,
   type Step,
   turnSlotType,
@@ -398,10 +408,20 @@ export function placeOnFloorAt(
     position: [snap(point[0]), 0, snap(point[2])] as Vec3,
     yaw,
   };
+  if (session.editor.model.types.get(id)?.run) {
+    // Lines up along a wall: against the nearest one, where the pointer is along it.
+    return placeInRunNear(session, id, transform.position, WALL_REACH);
+  }
   return session.editor.model.templates.has(id)
     ? placeTemplate(session, id, transform)
     : placeArticle(session, id, transform);
 }
+
+/**
+ * How far from a wall (metres) the pointer may be for a part that lines up along walls,
+ * such as a kitchen section, to be placed against it.
+ */
+export const WALL_REACH = 1.5;
 
 let emptyFloor: Session | undefined;
 
@@ -433,21 +453,49 @@ export function movesOnFloor(model: Model, entity: EntityId): boolean {
   const e = model.entities.get(entity);
   return (
     e !== undefined &&
-    (e.components.members !== undefined || isArticle(model, entity))
+    (e.components.members !== undefined ||
+      isArticle(model, entity) ||
+      isRunPart(model, entity))
   );
 }
 
 /**
  * Moves `entity` by `by` (metres, in the world), as one step. An article goes through
  * the template move, which keeps it in its group, takes it out, or puts it in another,
- * by where it lands; it keeps its facing. Anything else is nudged.
+ * by where it lands; it keeps its facing. A part that lines up along a wall, such as a
+ * kitchen section, slides along its wall by the part of `by` along it: alone, taken out
+ * of its row if it is at an end, or with `wholeRun` its whole row (see "Runs along a
+ * line" in the spec). Anything else is nudged.
  */
 export function shift(
   session: Session,
   entity: EntityId,
   by: Vec3,
+  wholeRun = false,
 ): ActionResult {
   const model = session.editor.model;
+  if (isRunPart(model, entity)) {
+    const now = runPartAlongAfter(model, entity, [0, 0, 0]);
+    const along = runPartAlongAfter(model, entity, by);
+    if (now === undefined || along === undefined) {
+      return {
+        ok: false,
+        violations: [
+          {
+            code: "not-in-a-run",
+            message: `${entity} does not stand against a wall`,
+            entity,
+          },
+        ],
+      };
+    }
+    // Whole drag steps along the wall.
+    const to =
+      now + Math.round((along - now) / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP;
+    return wholeRun
+      ? slideRun(session, entity, to)
+      : slideRunPart(session, entity, to);
+  }
   if (!isArticle(model, entity)) return nudge(session, entity, by);
   const at = placement(model, entity);
   if (!at) return nudge(session, entity, by);
@@ -521,6 +569,9 @@ export type DragAxis =
 export function dragAxis(model: Model, entity: EntityId): DragAxis | undefined {
   const e = model.entities.get(entity);
   if (e === undefined) return undefined;
+  if (isRunPart(model, entity)) {
+    return { along: "floor", step: DRAG_FLOOR_STEP };
+  }
   if (movesOnFloor(model, entity)) {
     return e.components.transform === undefined
       ? undefined

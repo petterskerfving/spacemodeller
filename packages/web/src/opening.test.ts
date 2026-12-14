@@ -46,14 +46,14 @@ describe("opening a shared model", () => {
     const first = await openWith(loaded, remote("web-a"), newId);
     expect(first.notice).toEqual({
       tone: "ok",
-      text: "Add catalogs dining and living.",
+      text: "Add catalogs dining, living and kitchen.",
     });
     expect(first.session.editor.model.types.has("chair@1")).toBe(true);
     const again = await openWith(loaded, remote("web-b"), newId);
     expect(again.notice).toBeUndefined();
     expect(labels(again)).toEqual([
       "Set the scene",
-      "Add catalogs dining and living",
+      "Add catalogs dining, living and kitchen",
     ]);
   });
 

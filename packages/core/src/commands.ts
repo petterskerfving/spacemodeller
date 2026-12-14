@@ -472,6 +472,12 @@ export function resolve(model: Model, command: Command): DispatchResult {
             );
           }
         }
+        const runProblem = type.run && runConnectorsProblem(type);
+        if (runProblem) {
+          violations.push(
+            violation("invalid-run", `${type.id}: ${runProblem}`),
+          );
+        }
         if (model.types.has(type.id) || seen.has(type.id)) {
           violations.push(
             violation("type-exists", `Type ${type.id} is already defined`),
@@ -711,4 +717,25 @@ export function resolve(model: Model, command: Command): DispatchResult {
       };
     }
   }
+}
+
+/**
+ * What is wrong with a type's run connectors, if anything: each must name a point
+ * connector of the type (not a line or a lattice), and the three must differ.
+ */
+function runConnectorsProblem(type: CatalogType): string | undefined {
+  const run = type.run;
+  if (!run) return undefined;
+  const names = [run.back, run.left, run.right];
+  if (new Set(names).size !== 3) {
+    return "its run names the same connector twice";
+  }
+  for (const name of names) {
+    const def = type.connectors?.find((c) => c.name === name);
+    if (!def) return `its run names connector ${name}, which it does not have`;
+    if (def.line || def.grid) {
+      return `its run connector ${name} must be a single point, not a line or a lattice`;
+    }
+  }
+  return undefined;
 }

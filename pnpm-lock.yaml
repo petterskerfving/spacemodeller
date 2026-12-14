@@ -82,6 +82,22 @@ importers:
         specifier: workspace:*
         version: link:../core
 
+  packages/kitchen:
+    dependencies:
+      '@space-model/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      '@space-model/architecture':
+        specifier: workspace:*
+        version: link:../architecture
+      '@space-model/authoring':
+        specifier: workspace:*
+        version: link:../authoring
+      '@space-model/dining':
+        specifier: workspace:*
+        version: link:../dining
+
   packages/living:
     dependencies:
       '@space-model/core':
@@ -106,6 +122,9 @@ importers:
       '@space-model/dining':
         specifier: workspace:*
         version: link:../dining
+      '@space-model/kitchen':
+        specifier: workspace:*
+        version: link:../kitchen
       '@space-model/living':
         specifier: workspace:*
         version: link:../living
@@ -167,6 +186,9 @@ importers:
       '@space-model/dining':
         specifier: workspace:*
         version: link:../dining
+      '@space-model/kitchen':
+        specifier: workspace:*
+        version: link:../kitchen
       '@space-model/living':
         specifier: workspace:*
         version: link:../living

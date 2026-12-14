@@ -1,0 +1,265 @@
+{
+  "name": "kitchen",
+  "connectorKinds": {
+    "wall-floor-back": {
+      "matesWith": ["wall-floor-junction"]
+    },
+    "kitchen-side": {
+      "matesWith": ["kitchen-side"]
+    }
+  },
+  "types": [
+    {
+      "id": "base-cabinet@1",
+      "label": "Base cabinet",
+      "categories": ["kitchen-section", "cabinet"],
+      "connectors": [
+        {
+          "name": "back",
+          "kind": "wall-floor-back",
+          "frame": {
+            "position": [0, 0, -0.45]
+          }
+        },
+        {
+          "name": "left",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [-0.43, 0, 0]
+          }
+        },
+        {
+          "name": "right",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [0.43, 0, 0]
+          }
+        }
+      ],
+      "envelope": {
+        "size": [0.86, 0.9, 0.9],
+        "min": [-0.43, 0, -0.45]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "run": {
+        "back": "back",
+        "left": "left",
+        "right": "right"
+      }
+    },
+    {
+      "id": "drawer-cabinet@1",
+      "label": "Drawer cabinet",
+      "categories": ["kitchen-section", "cabinet", "drawers"],
+      "connectors": [
+        {
+          "name": "back",
+          "kind": "wall-floor-back",
+          "frame": {
+            "position": [0, 0, -0.45]
+          }
+        },
+        {
+          "name": "left",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [-0.43, 0, 0]
+          }
+        },
+        {
+          "name": "right",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [0.43, 0, 0]
+          }
+        }
+      ],
+      "envelope": {
+        "size": [0.86, 0.9, 0.9],
+        "min": [-0.43, 0, -0.45]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "run": {
+        "back": "back",
+        "left": "left",
+        "right": "right"
+      }
+    },
+    {
+      "id": "sink-cabinet@1",
+      "label": "Sink cabinet",
+      "categories": ["kitchen-section", "sink"],
+      "connectors": [
+        {
+          "name": "back",
+          "kind": "wall-floor-back",
+          "frame": {
+            "position": [0, 0, -0.45]
+          }
+        },
+        {
+          "name": "left",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [-0.43, 0, 0]
+          }
+        },
+        {
+          "name": "right",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [0.43, 0, 0]
+          }
+        }
+      ],
+      "envelope": {
+        "size": [0.86, 0.98, 0.9],
+        "min": [-0.43, 0, -0.45]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "run": {
+        "back": "back",
+        "left": "left",
+        "right": "right"
+      }
+    },
+    {
+      "id": "stove@1",
+      "label": "Stove",
+      "categories": ["kitchen-section", "stove", "appliance"],
+      "connectors": [
+        {
+          "name": "back",
+          "kind": "wall-floor-back",
+          "frame": {
+            "position": [0, 0, -0.45]
+          }
+        },
+        {
+          "name": "left",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [-0.43, 0, 0]
+          }
+        },
+        {
+          "name": "right",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [0.43, 0, 0]
+          }
+        }
+      ],
+      "envelope": {
+        "size": [0.86, 0.9, 0.9],
+        "min": [-0.43, 0, -0.45]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "run": {
+        "back": "back",
+        "left": "left",
+        "right": "right"
+      }
+    },
+    {
+      "id": "stove-electric@1",
+      "label": "Electric stove",
+      "categories": ["kitchen-section", "stove", "appliance"],
+      "connectors": [
+        {
+          "name": "back",
+          "kind": "wall-floor-back",
+          "frame": {
+            "position": [0, 0, -0.45]
+          }
+        },
+        {
+          "name": "left",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [-0.43, 0, 0]
+          }
+        },
+        {
+          "name": "right",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [0.43, 0, 0]
+          }
+        }
+      ],
+      "envelope": {
+        "size": [0.86, 0.9, 0.9],
+        "min": [-0.43, 0, -0.45]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "run": {
+        "back": "back",
+        "left": "left",
+        "right": "right"
+      }
+    },
+    {
+      "id": "fridge-built-in@1",
+      "label": "Built-in fridge",
+      "categories": ["kitchen-section", "fridge", "appliance"],
+      "connectors": [
+        {
+          "name": "back",
+          "kind": "wall-floor-back",
+          "frame": {
+            "position": [0, 0, -0.45]
+          }
+        },
+        {
+          "name": "left",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [-0.43, 0, 0]
+          }
+        },
+        {
+          "name": "right",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [0.43, 0, 0]
+          }
+        }
+      ],
+      "envelope": {
+        "size": [0.86, 1.7375, 0.9],
+        "min": [-0.43, 0, -0.45]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "run": {
+        "back": "back",
+        "left": "left",
+        "right": "right"
+      }
+    }
+  ]
+}

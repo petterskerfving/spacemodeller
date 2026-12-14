@@ -28,6 +28,26 @@ export {
   slideOn,
 } from "./lines.js";
 export {
+  isRunPart,
+  type LineNear,
+  linesNear,
+  neighbourOf,
+  placeInRun,
+  placeInRunNear,
+  RUN_SNAP,
+  type RunRoot,
+  removeRun,
+  removeRunPart,
+  runConnectorsOf,
+  runOf,
+  runPartAlong,
+  runPartAlongAfter,
+  runRootOf,
+  type Side,
+  slideRun,
+  slideRunPart,
+} from "./runs.js";
+export {
   type ActionResult,
   type AttachResult,
   act,

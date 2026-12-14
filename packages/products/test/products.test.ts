@@ -59,6 +59,7 @@ describe("the SDK", () => {
       "demo-shelf",
       "dining",
       "living",
+      "kitchen",
     ]);
     expect(loaded[1]?.catalog).toEqual(diningCatalog);
   });

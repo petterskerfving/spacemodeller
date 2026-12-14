@@ -99,6 +99,20 @@ export interface CatalogType {
   readonly envelope?: { readonly size: Vec3; readonly min?: Vec3 };
   /** Behaviours that apply to every instance of this type. */
   readonly behaviours?: readonly BehaviourSpec[];
+  /**
+   * Makes the part line up with others in a run along a line, such as kitchen sections
+   * along a wall (see "Runs along a line" in the spec): its connector mated with the line
+   * (`back`) and the point connectors on its sides where neighbours mate (`left` and
+   * `right`, as seen facing its front).
+   */
+  readonly run?: RunConnectors;
+}
+
+/** The connectors of a part that lines up in a run along a line, by name. */
+export interface RunConnectors {
+  readonly back: string;
+  readonly left: string;
+  readonly right: string;
 }
 
 /** A behaviour attached as data: its registry key and its parameters. */

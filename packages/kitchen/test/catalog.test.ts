@@ -1,0 +1,180 @@
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import {
+  addSpace,
+  addWall,
+  architectureCatalog,
+  architectureModule,
+  JUNCTION,
+} from "@space-model/architecture";
+import {
+  type ActionResult,
+  placeInRun,
+  runOf,
+  type Session,
+  slideRun,
+  slideRunPart,
+  startSession,
+} from "@space-model/authoring";
+import { type Catalog, createEditor, worldTransform } from "@space-model/core";
+// The GLB reader is the dining package's tooling, used here by tests only.
+import { bounds, readGlb } from "@space-model/dining/glb";
+import { describe, expect, it } from "vitest";
+import { assetFor, assetManifest, kitchenCatalog } from "../src/index.js";
+
+/** How far an asset may reach past its type's envelope, or fall short of it (metres). */
+const TOLERANCE = 0.005;
+
+const assetPath = (file: string) =>
+  resolve(import.meta.dirname, "../assets", file);
+
+const SECTIONS = [
+  "base-cabinet@1",
+  "drawer-cabinet@1",
+  "sink-cabinet@1",
+  "stove@1",
+  "stove-electric@1",
+  "fridge-built-in@1",
+];
+
+describe("the kitchen catalog", () => {
+  it("installs six base sections that line up in runs", () => {
+    const editor = createEditor({ actor: "test" });
+    expect(editor.install(kitchenCatalog).ok).toBe(true);
+    expect([...editor.model.types.keys()]).toEqual(SECTIONS);
+    for (const type of kitchenCatalog.types) {
+      expect(type.behaviours?.map((b) => b.type)).toEqual(["no-overlap"]);
+      expect(type.categories).toContain("kitchen-section");
+      expect(type.run).toEqual({ back: "back", left: "left", right: "right" });
+    }
+  });
+
+  it("installs beside the architecture catalog, sharing the wall's back kind", () => {
+    const editor = createEditor({ actor: "test" });
+    expect(editor.install(architectureCatalog).ok).toBe(true);
+    expect(editor.install(kitchenCatalog).ok).toBe(true);
+  });
+
+  it("has every section 0.86 m wide and 0.9 m deep, its back and sides on its box", () => {
+    for (const type of kitchenCatalog.types) {
+      expect(type.envelope?.size[0]).toBe(0.86);
+      expect(type.envelope?.size[2]).toBe(0.9);
+      const at = (name: string) =>
+        type.connectors?.find((c) => c.name === name)?.frame.position;
+      expect(at("back")).toEqual([0, 0, -0.45]);
+      expect(at("left")).toEqual([-0.43, 0, 0]);
+      expect(at("right")).toEqual([0.43, 0, 0]);
+    }
+  });
+});
+
+describe("the kitchen assets", () => {
+  it("has an asset for every section, each fitting its envelope at the bottom centre", () => {
+    for (const type of kitchenCatalog.types) {
+      const file = assetFor(type.id, "real-time");
+      expect(file, type.id).toBeDefined();
+      if (!file) continue;
+      expect(existsSync(assetPath(file))).toBe(true);
+      const { min, max } = bounds(readGlb(readFileSync(assetPath(file))).json);
+      const envelope = type.envelope;
+      if (!envelope) throw new Error(`${type.id} has no envelope`);
+      const low = envelope.min ?? [0, 0, 0];
+      for (const k of [0, 1, 2]) {
+        expect(Math.abs((min[k] ?? 0) - (low[k] ?? 0))).toBeLessThan(TOLERANCE);
+        expect(
+          Math.abs((max[k] ?? 0) - ((low[k] ?? 0) + (envelope.size[k] ?? 0))),
+        ).toBeLessThan(TOLERANCE);
+      }
+    }
+    expect(assetManifest.map((a) => a.type)).toEqual(SECTIONS);
+  });
+});
+
+describe("kitchen sections in a room", () => {
+  const catalog: Catalog = {
+    name: "kitchen-in-a-room",
+    connectorKinds: {
+      ...architectureCatalog.connectorKinds,
+      ...kitchenCatalog.connectorKinds,
+    },
+    types: kitchenCatalog.types,
+  };
+
+  function ok(result: ActionResult): Session {
+    if (!result.ok) {
+      throw new Error(result.violations.map((v) => v.message).join("; "));
+    }
+    return result.session;
+  }
+
+  // A room with a wall 2 m behind its origin, facing +z: its junction with the floor runs
+  // along +x from (0, 0, -2).
+  function room(): Session {
+    let n = 0;
+    let session = startSession(catalog, [], {
+      actor: "test",
+      modules: [architectureModule],
+      newId: () => `k${++n}`,
+    });
+    session = ok(addSpace(session, { id: "kitchen" }));
+    return ok(
+      addWall(session, {
+        space: "kitchen",
+        id: "w1",
+        through: [0, -2],
+        facing: [0, 1],
+      }),
+    );
+  }
+  const junction = { entity: "w1~kitchen-floor", connector: JUNCTION };
+
+  it("stands a section against the wall, facing into the room", () => {
+    const session = ok(placeInRun(room(), "sink-cabinet@1", junction, 1));
+    const at = worldTransform(session.editor.model, "k1");
+    expect(at.position[0]).toBeCloseTo(1, 9);
+    expect(at.position[2]).toBeCloseTo(-1.55, 9);
+    expect(at.yaw).toBeCloseTo(0, 9);
+  });
+
+  it("snaps sections together, slides the row and takes an end section out", () => {
+    let session = room();
+    for (const [type, along] of [
+      ["base-cabinet@1", 0],
+      ["sink-cabinet@1", 0.9],
+      ["stove@1", 1.75],
+    ] as const) {
+      session = ok(placeInRun(session, type, junction, along));
+    }
+    expect(runOf(session.editor.model, "k1")).toEqual(["k1", "k2", "k3"]);
+    const x = (id: string) =>
+      Number(worldTransform(session.editor.model, id).position[0].toFixed(9));
+    expect(["k1", "k2", "k3"].map(x)).toEqual([0, 0.86, 1.72]);
+
+    session = ok(slideRun(session, "k3", 2.72));
+    expect(["k1", "k2", "k3"].map(x)).toEqual([1, 1.86, 2.72]);
+
+    session = ok(slideRunPart(session, "k3", 4));
+    expect(runOf(session.editor.model, "k1")).toEqual(["k1", "k2"]);
+    expect(["k1", "k2", "k3"].map(x)).toEqual([1, 1.86, 4]);
+    expect(worldTransform(session.editor.model, "k3").position[2]).toBeCloseTo(
+      -1.55,
+      9,
+    );
+  });
+
+  it("moves the sections with the wall", () => {
+    let session = ok(placeInRun(room(), "stove@1", junction, 1));
+    session = ok(placeInRun(session, "base-cabinet@1", junction, 1.9));
+    const result = session.editor.dispatch({
+      type: "SetDomainComponent",
+      entity: "w1",
+      component: "architecture/plane",
+      value: { normal: [0, 0, 1], offset: -3, role: "wall" },
+    });
+    expect(result.ok).toBe(true);
+    expect(worldTransform(session.editor.model, "k2").position[2]).toBeCloseTo(
+      -2.55,
+      9,
+    );
+  });
+});

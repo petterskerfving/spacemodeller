@@ -219,9 +219,21 @@ function catalogType(value: unknown, path: string): CatalogType {
     "connectors",
     "envelope",
     "behaviours",
+    "run",
   ]);
   return {
     id: versionedId(rec.id, `${path}.id`),
+    ...maybe(
+      "run",
+      optional(rec, "run", path, (v, p) => {
+        const run = record(v, p, ["back", "left", "right"]);
+        return {
+          back: string(run.back, `${p}.back`),
+          left: string(run.left, `${p}.left`),
+          right: string(run.right, `${p}.right`),
+        };
+      }),
+    ),
     ...maybe("label", optional(rec, "label", path, string)),
     ...maybe("categories", optional(rec, "categories", path, strings)),
     ...maybe(
