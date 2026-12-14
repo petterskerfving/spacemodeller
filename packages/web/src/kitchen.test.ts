@@ -424,3 +424,45 @@ describe("kitchen sections with no room", () => {
     ).toEqual([]);
   });
 });
+
+describe("wall cabinets in the web view", () => {
+  const y = (s: Session, id: string) =>
+    Number(worldTransform(s.editor.model, id).position[1].toFixed(6));
+
+  it("refuses a wall cabinet with no room drawn", () => {
+    const s = startSession(kitchenCatalog, [], {
+      actor: "test",
+      modules: domainModules,
+    });
+    const result = placeOnFloorAt(s, "wall-cabinet@1", [0, 0, 0]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.violations[0]?.code).toBe("needs-a-line");
+      expect(result.violations[0]?.message).toMatch(/draw a room first/);
+    }
+  });
+
+  it("hangs a wall cabinet on the nearest wall at the pointer, its top 2.23 m up", () => {
+    const s = done(placeOnFloorAt(kitchen(), "wall-cabinet@1", [0.5, 0, -1]));
+    expect(x(s, "k1")).toBe(0.5);
+    expect(y(s, "k1")).toBe(1.45);
+    expect(dragAxis(s.editor.model, "k1")).toEqual({
+      along: "wall",
+      step: 0.01,
+      facing: [0, 0, 1],
+    });
+  });
+
+  it("raises a whole row straight up, and drags a cabinet along and up the wall", () => {
+    let s = done(placeOnFloorAt(kitchen(), "wall-cabinet@1", [0, 0, -1]));
+    s = done(placeOnFloorAt(s, "wall-cabinet@1", [0.9, 0, -1]));
+    expect(runOf(s.editor.model, "k1")).toEqual(["k1", "k2"]);
+    // ↑ on one cabinet raises its row by 10 cm.
+    s = done(shift(s, "k2", [0, 0.1, 0]));
+    expect([y(s, "k1"), y(s, "k2")]).toEqual([1.55, 1.55]);
+    // Dragged 50 cm down and 1 m along, the cabinet leaves its row.
+    s = done(shift(s, "k2", [1, -0.5, 0]));
+    expect(runOf(s.editor.model, "k1")).toEqual(["k1"]);
+    expect([x(s, "k2"), y(s, "k2")]).toEqual([1.86, 1.05]);
+  });
+});

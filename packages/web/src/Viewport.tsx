@@ -90,13 +90,16 @@ interface Props {
   camera: MutableRefObject<Camera | undefined>;
   /**
    * When given, pressing on a selected part and moving the pointer drags the selection
-   * instead of orbiting: up and down on a vertical plane facing the viewer, or along the
-   * floor. The offsets reported are where the pointer is on that plane, in the world,
+   * instead of orbiting: up and down on a vertical plane facing the viewer, along the
+   * floor, or on the plane of a wall facing `facing` (along it and up and down). The
+   * offsets reported are where the pointer is on that plane, in the world,
    * from where it was pressed, before any snapping.
    */
   drag:
     | {
-        along: "vertical" | "floor";
+        along: "vertical" | "floor" | "wall";
+        /** For `wall`, the way the wall faces, square to its plane. */
+        facing?: Vec3;
         /** The drag began, with `part` the part pressed. */
         onStart: (part: string) => void;
         onMove: (offset: Vec3) => void;
@@ -152,8 +155,14 @@ function DragController({
       const along = latest.current?.along;
       if (along === undefined) return;
       const plane = new Plane();
+      const facing = latest.current?.facing;
       if (along === "floor") {
         plane.setFromNormalAndCoplanarPoint(new Vector3(0, 1, 0), from);
+      } else if (along === "wall" && facing) {
+        plane.setFromNormalAndCoplanarPoint(
+          new Vector3(facing[0], facing[1], facing[2]).normalize(),
+          from,
+        );
       } else {
         // Vertical and square to the floor direction the camera faces.
         const normal = camera.getWorldDirection(new Vector3());
