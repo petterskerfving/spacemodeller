@@ -63,6 +63,46 @@ ol {
   list-style: none;
 }
 
+.palette .section summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 20px 0 8px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.palette .section summary::-webkit-details-marker {
+  display: none;
+}
+
+.palette .section summary::before {
+  content: "▸";
+  font-size: 10px;
+  color: #999;
+  transition: transform 0.1s;
+}
+
+.palette .section[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.palette .section summary h2 {
+  margin: 0;
+}
+
+.palette .section summary:hover h2 {
+  color: #333;
+}
+
+.palette h3 {
+  font-size: 11px;
+  font-weight: 600;
+  color: #888;
+  margin: 12px 0 6px;
+}
+
 .muted {
   color: #777;
   margin: 0;

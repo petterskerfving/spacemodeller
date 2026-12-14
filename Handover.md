@@ -41,6 +41,8 @@
 - `docs/spec.md` is the source of truth; `CLAUDE.md` holds the ground rules and the routine for starting and ending a session with Claude.
 - The backlog lives in Trello: https://trello.com/b/cHFih5hK/space-modeller (private). It was imported from `docs/Space Modeller - backlog for Trello (2026-12-01).md` with Trello's AI, which grouped some lines into one card; the board is the live backlog and the file is not kept in sync.
 
+- The palette is grouped into sections that open and close (14 Dec 2026, branch `feat/palette-sections`), see "Palette sections" in the spec: Rooms, then one section per catalog on offer headed by the catalog's new optional `label` (Storage, Dining, Living), with Parts, Sets and Furniture as sub-headings. What is closed is remembered in the browser.
+
 ## Known gaps
 
 - Fixed 13 Dec 2026 ("Web view opens a model the CLI created" card): the web view opens a shared model created by the CLI (`sm new --server`), which has no bookcase; its incomplete list now covers the whole model. Sets and furniture can be placed in such a model; shelf parts cannot, since none is placed on the floor. The camera stays framed on the origin, so a set placed there fills the view.

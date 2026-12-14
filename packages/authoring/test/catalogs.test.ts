@@ -34,6 +34,14 @@ describe("adding catalogs to a model that exists", () => {
     ]);
   });
 
+  it("keeps the catalog's label on what is missing", () => {
+    const s = startSession(base, [], { actor: "test" });
+    expect(
+      missingFrom(s.editor.model, { ...extra, label: "Extra" })?.label,
+    ).toBe("Extra");
+    expect(missingFrom(s.editor.model, extra)).not.toHaveProperty("label");
+  });
+
   it("installs the missing catalogs as one step, once", () => {
     const s = startSession(base, [], { actor: "test" });
     const result = addCatalogs(s, [base, extra]);

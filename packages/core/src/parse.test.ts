@@ -9,6 +9,7 @@ import {
 
 const catalog: Catalog = {
   name: "c",
+  label: "C",
   connectorKinds: {
     peg: { matesWith: ["hole"] },
     hole: { matesWith: ["peg"] },

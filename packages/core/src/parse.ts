@@ -307,6 +307,7 @@ function catalogTemplate(value: unknown, path: string): CatalogTemplate {
 export function parseCatalog(value: unknown, path = "catalog"): Catalog {
   const rec = record(value, path, [
     "name",
+    "label",
     "connectorKinds",
     "types",
     "templates",
@@ -324,6 +325,7 @@ export function parseCatalog(value: unknown, path = "catalog"): Catalog {
   }
   return {
     name: string(rec.name, `${path}.name`),
+    ...maybe("label", optional(rec, "label", path, string)),
     connectorKinds,
     types: array(rec.types, `${path}.types`).map((t, i) =>
       catalogType(t, `${path}.types[${i}]`),
