@@ -838,6 +838,15 @@ TypeScript end to end, because the core and its behaviours must run in the brows
 | 3D exchange | glTF |
 | Identity | External OIDC provider |
 
+**Postgres rather than a document database** (confirmed by the owner 14 Dec 2026, after weighing MongoDB). Commands, resolved changes and snapshots are JSON, which a document store would hold as they are, and Postgres keeps them as JSONB for the same reason. A model is still not one document: it is an append-only log (see "Persistence"), and as a single growing document it would meet MongoDB's 16 MB limit and make every write contend for it, so it would become a collection keyed by model and sequence either way. What decides it is everything around the log:
+
+- Appending a batch and advancing `models.current_sequence` is one transaction, and the primary key on model and sequence makes a write built on an old sequence fail instead of overwriting. MongoDB can do the same with a unique index and multi-document transactions, but only on a replica set, in development too.
+- Model references, tags, owners and sharing are relations; questions such as what references a model, or what a user may see, are joins.
+- With more than one server instance, `LISTEN/NOTIFY` can carry the broadcast of accepted actions between them without another service (MongoDB's change streams also need a replica set).
+- One managed database, widely and cheaply hosted, covers models, users and sharing.
+
+The server reaches storage only through its `LogStore` interface (files today), so the choice binds only the store that implements it and can be revisited there.
+
 Repository layout:
 
 ```
