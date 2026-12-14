@@ -355,6 +355,20 @@ describe("kitchen sections with no room", () => {
     expect(runOf(apart.editor.model, "k1")).toEqual(["k1"]);
   });
 
+  it("close up behind a middle section dragged out of the row", () => {
+    let s = done(placeOnFloorAt(empty(), CABINET, [0, 0, 0]));
+    s = done(placeOnFloorAt(s, CABINET, [0.86, 0, 0]));
+    s = done(placeOnFloorAt(s, CABINET, [1.72, 0, 0]));
+    expect(runOf(s.editor.model, "k1")).toEqual(["k1", "k2", "k3"]);
+    // What a drag shows before the drop: the middle one 1.5 m out, the rest closed up.
+    const dragged = done(shift(s, "k2", [0, 0, 1.5]));
+    const model = dragged.editor.model;
+    expect(runOf(model, "k1")).toEqual(["k1", "k3"]);
+    expect(at(dragged, "k1").position[0]).toBeCloseTo(0, 6);
+    expect(at(dragged, "k3").position[0]).toBeCloseTo(0.86, 6);
+    expect(at(dragged, "k2").position[2]).toBeCloseTo(1.5, 6);
+  });
+
   it("take the way they are put facing, and a row turns as a whole", () => {
     let s = done(placeOnFloorAt(empty(), CABINET, [0, 0, 0], Math.PI / 2));
     expect(at(s, "k1").yaw).toBeCloseTo(Math.PI / 2, 9);

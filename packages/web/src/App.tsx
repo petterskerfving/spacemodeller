@@ -613,13 +613,37 @@ function Builder({
     );
   }, [remote, outbox]);
 
+  // While dragging, the moving parts drawn faded where they are.
+  const faded = useMemo(
+    () =>
+      drag && !isZero(drag.offset)
+        ? drag.slot
+          ? new Set(drag.slot.facings.keys())
+          : drag.whole
+            ? new Set(runOf(drag.base.editor.model, drag.entity))
+            : subtree(drag.base.editor.model, drag.entity)
+        : new Set<string>(),
+    [drag],
+  );
+  // While a section in a row is dragged, the model as the core would leave it, so the
+  // row closes up behind it, or makes room for it, live; the dragged parts are drawn only
+  // as ghosts where they would go, not where they were.
+  const runDrag =
+    drag?.result?.ok === true &&
+    !isZero(drag.offset) &&
+    isRunPart(drag.base.editor.model, drag.entity)
+      ? drag.result.session.editor.model
+      : undefined;
   // While a wall is dragged, the model as it would be, so rooms and what is mated to the
   // wall move live.
   const shownModel =
     wallDrag?.result?.ok === true
       ? wallDrag.result.session.editor.model
-      : model;
-  const drawn = useMemo(() => parts(shownModel), [shownModel]);
+      : (runDrag ?? model);
+  const drawn = useMemo(() => {
+    const all = parts(shownModel);
+    return runDrag ? all.filter((p) => !faded.has(p.id)) : all;
+  }, [shownModel, runDrag, faded]);
   const roomsDrawn = useMemo(() => rooms(shownModel), [shownModel]);
   // The chosen part or assembly with everything that moves with it, drawn outlined.
   const outlined = useMemo(
@@ -695,18 +719,6 @@ function Builder({
     () =>
       selected && hovered ? attach(session, selected, hovered.ref) : undefined,
     [session, selected, hovered],
-  );
-  // While dragging, the moving parts drawn faded where they are.
-  const faded = useMemo(
-    () =>
-      drag && !isZero(drag.offset)
-        ? drag.slot
-          ? new Set(drag.slot.facings.keys())
-          : drag.whole
-            ? new Set(runOf(drag.base.editor.model, drag.entity))
-            : subtree(drag.base.editor.model, drag.entity)
-        : new Set<string>(),
-    [drag],
   );
   const ghosts = useMemo(() => {
     if (drag) {
@@ -958,7 +970,9 @@ function Builder({
         const name = e?.components.label ?? entity;
         const how =
           row.length === 1
-            ? "Drag it along its wall, or use the arrow keys; dropped near the end of a row, it joins that row."
+            ? isFreeRun(model, entity)
+              ? "Drag it anywhere on the floor, or turn it with Option/Alt + ←/→; dropped near the end of a row, it joins that row."
+              : "Drag it along its wall, or use the arrow keys; dropped near the end of a row, it joins that row."
             : `Drag it along its row of ${row.length} to change its place in it, or further away to take it out; the row closes up behind it. Click again to select the whole row.`;
         setStatus({
           tone: "info",
