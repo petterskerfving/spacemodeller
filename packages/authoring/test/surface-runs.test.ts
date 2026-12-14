@@ -16,6 +16,7 @@ import {
   slideRun,
   slideRunPart,
   startSession,
+  surfaceAimedAt,
 } from "../src/index.js";
 
 // A wall along x, facing +z, offering both its foot (a line) and its face above the foot
@@ -324,5 +325,55 @@ describe("runs on a surface", () => {
       Math.PI / 2,
       9,
     );
+  });
+});
+
+describe("aiming at a surface", () => {
+  const near = (v: number | undefined) =>
+    v === undefined ? undefined : Number(v.toFixed(6));
+
+  it("finds where the pointer's ray meets the wall, with the part's middle there", () => {
+    const aim = surfaceAimedAt(
+      start().editor.model,
+      "cabinet@1",
+      [1, 1.5, 3],
+      [0, 0, -1],
+    );
+    expect(aim?.line).toEqual(face);
+    expect(near(aim?.along)).toBe(1);
+    // The cabinet hangs by its top, 0.35 m above its middle.
+    expect(near(aim?.up)).toBe(1.85);
+    expect(near(aim?.distance)).toBe(3);
+  });
+
+  it("takes a slanting ray where it meets the wall", () => {
+    const aim = surfaceAimedAt(
+      start().editor.model,
+      "short-cabinet@1",
+      [0, 3, 2],
+      [1, -1, -2],
+    );
+    expect(near(aim?.along)).toBe(1);
+    expect(near(aim?.up)).toBe(2 + 0.175);
+  });
+
+  it("meets nothing from behind the wall, past its ends, or parallel to it", () => {
+    const model = start().editor.model;
+    expect(
+      surfaceAimedAt(model, "cabinet@1", [1, 1.5, -3], [0, 0, 1]),
+    ).toBeUndefined();
+    expect(
+      surfaceAimedAt(model, "cabinet@1", [7, 1.5, 3], [0, 0, -1]),
+    ).toBeUndefined();
+    expect(
+      surfaceAimedAt(model, "cabinet@1", [1, 3.5, 3], [0, 0, -1]),
+    ).toBeUndefined();
+    expect(
+      surfaceAimedAt(model, "cabinet@1", [1, 1.5, 3], [1, 0, 0]),
+    ).toBeUndefined();
+    // A section stands on the foot, not the face: nothing to aim at.
+    expect(
+      surfaceAimedAt(model, "section@1", [1, 0.5, 3], [0, 0, -1]),
+    ).toBeUndefined();
   });
 });

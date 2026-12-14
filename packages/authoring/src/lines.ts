@@ -193,3 +193,72 @@ export function slide(
     };
   });
 }
+
+/** Where a ray meets a surface: how far along the ray, and where on the surface. */
+export interface SurfaceHit {
+  /** Metres along the ray's (unit) direction from its origin. */
+  readonly distance: number;
+  readonly along: number;
+  readonly up: number;
+  /** True when the ray comes at the surface from the side its frame faces. */
+  readonly fromFront: boolean;
+}
+
+/**
+ * Where a ray from `origin` along `direction` (in the world) meets the plane of the
+ * surface `surface`, such as where a pointer meets a wall; undefined when it is not a
+ * placed surface, or the ray runs parallel to it or away from it. Not held within its
+ * ends: the caller says what counts.
+ */
+export function surfaceHit(
+  model: Model,
+  surface: ConnectorRef,
+  origin: Vec3,
+  direction: Vec3,
+): SurfaceHit | undefined {
+  const def = connectorDefinition(model, surface);
+  const at = placement(model, surface.entity);
+  if (!def?.surface || !at) return undefined;
+  const unit = (v: Vec3): Vec3 => {
+    const n = Math.hypot(v[0], v[1], v[2]);
+    return [v[0] / n, v[1] / n, v[2] / n];
+  };
+  const dot = (p: Vec3, q: Vec3) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+  const local = rotateY(def.frame.position, at.yaw);
+  const o: Vec3 = [
+    at.position[0] + local[0],
+    at.position[1] + local[1],
+    at.position[2] + local[2],
+  ];
+  const a = unit(rotateY(def.surface.direction, at.yaw));
+  const b = unit(rotateY(def.surface.up, at.yaw));
+  const n: Vec3 = [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+  const d = unit(direction);
+  const facing = dot(d, n);
+  if (Math.abs(facing) < 1e-9) return undefined;
+  const distance =
+    dot([o[0] - origin[0], o[1] - origin[1], o[2] - origin[2]], n) / facing;
+  if (!(distance > 0)) return undefined;
+  const r: Vec3 = [
+    origin[0] + d[0] * distance - o[0],
+    origin[1] + d[1] * distance - o[1],
+    origin[2] + d[2] * distance - o[2],
+  ];
+  // Along and up need not be square to each other: solve r = along a + up b.
+  const ab = dot(a, b);
+  const ra = dot(r, a);
+  const rb = dot(r, b);
+  const det = 1 - ab * ab;
+  const yaw = at.yaw + (def.frame.yaw ?? 0);
+  const front: Vec3 = [Math.sin(yaw), 0, Math.cos(yaw)];
+  return {
+    distance,
+    along: (ra - ab * rb) / det,
+    up: (rb - ab * ra) / det,
+    fromFront: dot(d, front) < 0,
+  };
+}

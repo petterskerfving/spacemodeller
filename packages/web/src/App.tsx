@@ -90,6 +90,7 @@ import {
   partsIn,
   placeOnFloorAt,
   pushSlotType,
+  type Ray,
   RUN_SNAP,
   redo,
   remove,
@@ -400,6 +401,15 @@ function Builder({
   // the floor. Only while no palette part is picked.
   const [placing, setPlacing] = useState<string | undefined>();
   const [floorAt, setFloorAt] = useState<Vec3 | undefined>();
+  // The pointer's ray while placing, for a wall cabinet to go where it meets a wall.
+  const [aim, setAim] = useState<Ray | undefined>();
+  const hoverFloor = useCallback(
+    (point: Vec3 | undefined, _free?: boolean, ray?: Ray) => {
+      setFloorAt(point);
+      setAim(point ? ray : undefined);
+    },
+    [],
+  );
   // Framing the camera: once when the page opens, then on F or "Fit view" (see
   // "Framing the camera" in the spec).
   const [frame, setFrame] = useState<FrameRequest>({ seq: 0, keep: false });
@@ -629,9 +639,9 @@ function Builder({
   const placement: ActionResult | undefined = useMemo(
     () =>
       placing && floorAt
-        ? placeOnFloorAt(session, placing, floorAt, placingYaw)
+        ? placeOnFloorAt(session, placing, floorAt, placingYaw, aim)
         : undefined,
-    [session, placing, floorAt, placingYaw],
+    [session, placing, floorAt, placingYaw, aim],
   );
   // While a section in a row is dragged, the model as the core would leave it, so the
   // row closes up behind it, or makes room for it, live; the dragged parts are drawn only
@@ -847,12 +857,12 @@ function Builder({
     status;
 
   const placeSet = useCallback(
-    (point: Vec3) => {
+    (point: Vec3, _free?: boolean, ray?: Ray) => {
       if (!placing) return;
       const set = placing;
       const isSet = furniture.find((f) => f.id === set)?.kind === "set";
       void act(
-        (s) => placeOnFloorAt(s, set, point, placingYaw),
+        (s) => placeOnFloorAt(s, set, point, placingYaw, ray),
         undefined,
         "Won't fit here",
         (result, redone) => {
@@ -2261,7 +2271,7 @@ function Builder({
           ghostsRejected={drag?.result?.ok === false || placement?.ok === false}
           floor={
             placing
-              ? { onHover: setFloorAt, onPick: placeSet }
+              ? { onHover: hoverFloor, onPick: placeSet }
               : drawing
                 ? { onHover: sketchOn, onPick: drawAt }
                 : undefined

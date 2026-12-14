@@ -22,7 +22,7 @@ import {
 } from "@space-model/core";
 import type { Commands } from "./assembly.js";
 import { connectorPosition, placement } from "./connectors.js";
-import { lineMatesOf, nearestAlong, nearestUp } from "./lines.js";
+import { lineMatesOf, nearestAlong, nearestUp, surfaceHit } from "./lines.js";
 import type { ActionResult, Session } from "./session.js";
 import { act } from "./session.js";
 
@@ -2330,4 +2330,52 @@ function overlaps(a: readonly Vec2[], b: readonly Vec2[]): boolean {
     }
   }
   return true;
+}
+
+/** A place on a surface, such as a wall, that a pointer aims at. */
+export interface SurfaceAim {
+  readonly line: ConnectorRef;
+  readonly along: number;
+  /** How far up the surface the part's back connector goes. */
+  readonly up: number;
+  /** Metres from the ray's origin to where it meets the surface. */
+  readonly distance: number;
+}
+
+/**
+ * The surface, such as a wall, that a part of `type` can hang on by its back and that a
+ * ray from `origin` along `direction` meets first from its front, within its ends: where
+ * a pointer aims at a wall. `along` is where the ray meets it, and `up` puts the part's
+ * middle there, so a part placed there is drawn round the pointer. Undefined when the ray
+ * meets no such surface.
+ */
+export function surfaceAimedAt(
+  model: Model,
+  type: TypeRef,
+  origin: Vec3,
+  direction: Vec3,
+): SurfaceAim | undefined {
+  const height = heightOf(model, [type]);
+  let best: SurfaceAim | undefined;
+  for (const near of linesNear(model, type, origin)) {
+    if (near.up === undefined) continue;
+    const def = connectorDefinition(model, near.line);
+    const hit = surfaceHit(model, near.line, origin, direction);
+    if (!def?.surface || !hit?.fromFront) continue;
+    const [lo, hi] = def.surface.ends ?? [-Infinity, Infinity];
+    const [low, high] = def.surface.upEnds ?? [-Infinity, Infinity];
+    if (hit.along < lo || hit.along > hi || hit.up < low || hit.up > high) {
+      continue;
+    }
+    if (best && best.distance <= hit.distance) continue;
+    const middle = height ? (height[0] + height[1]) / 2 : 0;
+    const rise = upwards(def) || 1;
+    best = {
+      line: near.line,
+      along: hit.along,
+      up: Math.max(low, Math.min(high, hit.up - middle / rise)),
+      distance: hit.distance,
+    };
+  }
+  return best;
 }

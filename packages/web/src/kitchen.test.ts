@@ -4,7 +4,7 @@ import {
   startSession,
   undo,
 } from "@space-model/authoring";
-import { incomplete, worldTransform } from "@space-model/core";
+import { incomplete, type Vec3, worldTransform } from "@space-model/core";
 import { kitchenCatalog } from "@space-model/kitchen";
 import {
   addSpace,
@@ -464,5 +464,38 @@ describe("wall cabinets in the web view", () => {
     s = done(shift(s, "k2", [1, -0.5, 0]));
     expect(runOf(s.editor.model, "k1")).toEqual(["k1"]);
     expect([x(s, "k2"), y(s, "k2")]).toEqual([1.86, 1.05]);
+  });
+
+  it("hangs a wall cabinet where the pointer meets the wall, round the pointer", () => {
+    // The pointer's ray runs level towards w1 at 1.6 m: the cabinet's middle goes there.
+    const aim = {
+      origin: [0.5, 1.6, 2] as Vec3,
+      direction: [0, 0, -1] as Vec3,
+    };
+    const s = done(
+      placeOnFloorAt(kitchen(), "wall-cabinet@1", [3, 0, 5], 0, aim),
+    );
+    expect(x(s, "k1")).toBe(0.5);
+    expect(y(s, "k1")).toBe(1.21);
+  });
+
+  it("joins a row near the pointer at the row's height", () => {
+    let s = done(placeOnFloorAt(kitchen(), "wall-cabinet@1", [0, 0, -1]));
+    const aim = {
+      origin: [0.9, 1.75, 2] as Vec3,
+      direction: [0, 0, -1] as Vec3,
+    };
+    s = done(placeOnFloorAt(s, "wall-cabinet@1", [0, 0, 0], 0, aim));
+    expect(runOf(s.editor.model, "k1")).toEqual(["k1", "k2"]);
+    expect(y(s, "k2")).toBe(1.45);
+  });
+
+  it("falls back to the nearest wall when the pointer meets none", () => {
+    // Aimed away from every wall: the floor point decides, at the default height.
+    const aim = { origin: [0.5, 1.6, 2] as Vec3, direction: [0, 0, 1] as Vec3 };
+    const s = done(
+      placeOnFloorAt(kitchen(), "wall-cabinet@1", [0.5, 0, -1], 0, aim),
+    );
+    expect(y(s, "k1")).toBe(1.45);
   });
 });

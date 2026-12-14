@@ -25,6 +25,7 @@ import {
   openConnectors,
   placeArticle,
   placeFree,
+  placeInRun,
   placeInRunNear,
   placement,
   placeTemplate,
@@ -42,6 +43,7 @@ import {
   slotTypeOf,
   startSession,
   supportedAttachments,
+  surfaceAimedAt,
   templateGroupOf,
   templateOf,
   turn as turnAction,
@@ -562,12 +564,17 @@ export function nudge(
  * to whole floor steps and facing +z, or turned by `yaw` (radians, anticlockwise seen
  * from above). An article dropped near a set with a place for it
  * joins that set. One undo step.
+ *
+ * A part that hangs on a wall, such as a wall cabinet, goes where `aim`, the pointer's
+ * ray, meets a wall, with its middle on the pointer, when it meets one; otherwise on the
+ * wall nearest `point`, at its own height.
  */
 export function placeOnFloorAt(
   session: Session,
   id: string,
   point: Vec3,
   yaw = 0,
+  aim?: Ray,
 ): ActionResult {
   const snap = (v: number) =>
     Math.round(v / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP + 0;
@@ -580,6 +587,23 @@ export function placeOnFloorAt(
     // it is put by; with one, against the nearest wall, where the pointer is along it. A
     // part that hangs on a wall, such as a wall cabinet, needs one (decided with the
     // owner 14 Dec 2026), and goes at its own height.
+    const onWall =
+      aim && needsALine(session.editor.model, id)
+        ? surfaceAimedAt(session.editor.model, id, aim.origin, aim.direction)
+        : undefined;
+    if (onWall) {
+      const step = (v: number) =>
+        Math.round(v / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP + 0;
+      return atTheWall(
+        placeInRun(
+          session,
+          id,
+          onWall.line,
+          step(onWall.along),
+          step(onWall.up),
+        ),
+      );
+    }
     if (linesNear(session.editor.model, id, transform.position).length === 0) {
       if (needsALine(session.editor.model, id)) {
         const label = session.editor.model.types.get(id)?.label ?? id;
@@ -609,6 +633,12 @@ export function placeOnFloorAt(
  * such as a kitchen section, to be placed against it.
  */
 export const WALL_REACH = 1.5;
+
+/** A ray in the world, such as the one under the pointer: where from, and which way. */
+export interface Ray {
+  readonly origin: Vec3;
+  readonly direction: Vec3;
+}
 
 let emptyFloor: Session | undefined;
 

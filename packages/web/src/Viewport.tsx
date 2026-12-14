@@ -36,6 +36,7 @@ import {
   unionBounds,
   wallMesh,
 } from "./scene.js";
+import type { Ray } from "./session.js";
 
 /**
  * A request to frame the camera (see "Framing the camera" in the spec): each new `seq`
@@ -117,8 +118,9 @@ interface Props {
    */
   floor:
     | {
-        onHover: (point: Vec3 | undefined, free?: boolean) => void;
-        onPick: (point: Vec3, free?: boolean) => void;
+        /** `ray` is the pointer's, for what goes where it meets a wall. */
+        onHover: (point: Vec3 | undefined, free?: boolean, ray?: Ray) => void;
+        onPick: (point: Vec3, free?: boolean, ray?: Ray) => void;
       }
     | undefined;
 }
@@ -710,26 +712,30 @@ function Floor({
   onHover,
   onPick,
 }: {
-  onHover: (point: Vec3 | undefined, free?: boolean) => void;
-  onPick: (point: Vec3, free?: boolean) => void;
+  onHover: (point: Vec3 | undefined, free?: boolean, ray?: Ray) => void;
+  onPick: (point: Vec3, free?: boolean, ray?: Ray) => void;
 }) {
   // Option or Shift, as the pointer event tells it.
   const free = (e: ThreeEvent<PointerEvent | MouseEvent>) =>
     e.nativeEvent.altKey || e.nativeEvent.shiftKey;
+  const ray = (e: ThreeEvent<PointerEvent | MouseEvent>): Ray => ({
+    origin: [e.ray.origin.x, e.ray.origin.y, e.ray.origin.z],
+    direction: [e.ray.direction.x, e.ray.direction.y, e.ray.direction.z],
+  });
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: a three.js object, not a DOM element; pointer events come from raycasting
     <mesh
       rotation={[-Math.PI / 2, 0, 0]}
       onPointerMove={(e) => {
         e.stopPropagation();
-        onHover([e.point.x, 0, e.point.z], free(e));
+        onHover([e.point.x, 0, e.point.z], free(e), ray(e));
       }}
       onPointerOut={() => onHover(undefined)}
       onClick={(e) => {
         e.stopPropagation();
         // A drag that orbits the camera is not a click.
         if (e.delta > CLICK_SLOP) return;
-        onPick([e.point.x, 0, e.point.z], free(e));
+        onPick([e.point.x, 0, e.point.z], free(e), ray(e));
       }}
     >
       <planeGeometry args={[FLOOR_REACH * 2, FLOOR_REACH * 2]} />
