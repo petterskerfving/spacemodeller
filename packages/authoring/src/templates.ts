@@ -15,6 +15,7 @@ import type {
   Vec3,
   Violation,
 } from "@space-model/core";
+import { heldBy } from "./assembly.js";
 import { placement } from "./connectors.js";
 import {
   type ActionResult,
@@ -108,6 +109,20 @@ export function templateGroupOf(
   if (!parent || !templateOf(model, parent)) return undefined;
   const members = model.entities.get(parent)?.components.members ?? [];
   return members.includes(entity) ? parent : undefined;
+}
+
+/**
+ * True for an article that moves and turns on its own: a part whose type has categories,
+ * unless it is in a template group whose template says `membersMoveAlone: false`, which
+ * holds its members where they are. A bookcase's side panels are such articles: the
+ * bookcase moves and turns as a whole, and a panel never alone. A side panel standing
+ * free moves on its own, as a chair does.
+ */
+export function movesAlone(model: Model, entity: EntityId): boolean {
+  return (
+    categoriesOf(model, entity).length > 0 &&
+    heldBy(model, entity) === undefined
+  );
 }
 
 /** The slot `entity` fills in `group`, if any. */
@@ -295,6 +310,8 @@ export function placeTemplate(
  * the group and in the slot it fills. Further away it leaves, its slot emptying, and
  * stands free where it was dropped, or joins the group it was dropped near: in the
  * nearest empty slot it fits, or at the top level holding no slot if none is empty.
+ * An article whose template holds its members (`membersMoveAlone: false`) is refused as
+ * `held-by-template`: it moves only with its group.
  */
 export function moveMember(
   session: Session,
@@ -307,6 +324,16 @@ export function moveMember(
   if (typeOf(model, entity) === undefined)
     return refuse("not-an-article", `${entity} is not an article`, entity);
   const from = templateGroupOf(model, entity);
+  // An article its template holds (`membersMoveAlone: false`) moves only with its group,
+  // as a bookcase's side panel does. Parts without categories, such as the bookcase's
+  // shelves, are not held: they move by the assembly move along their holes.
+  const holder = heldBy(model, entity);
+  if (holder !== undefined)
+    return refuse(
+      "held-by-template",
+      `${label(model, entity)} moves only with ${label(model, holder)}`,
+      entity,
+    );
   const to = templateGroupAt(model, entity, transform.position);
   const world: Transform = {
     position: transform.position,
@@ -704,7 +731,8 @@ export function followSlotType(
  * as one step labelled "Turn …", adding to the facing it has (see "Turning furniture" in
  * the spec). A group, such as a set for its anchor, turns about its own origin and
  * carries its members; an article turns about its origin where it stands, through
- * `moveMember`, so it keeps its group. Anything else is refused as `not-turnable`, and
+ * `moveMember`, so it keeps its group, unless its group holds it (see `movesAlone`).
+ * Anything else is refused as `not-turnable`, and
  * the core refuses a turn that would overlap.
  */
 export function turn(
@@ -718,7 +746,7 @@ export function turn(
   const target = dragTarget(model, entity);
   const e = model.entities.get(target);
   let moved: ActionResult;
-  if (categoriesOf(model, target).length > 0) {
+  if (movesAlone(model, target)) {
     const at = placement(model, target);
     if (!at)
       return refuse(

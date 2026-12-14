@@ -29,6 +29,33 @@ function fail(code: string, message: string, entity: EntityId): Commands {
   return { ok: false, violations: [{ code, message, entity }] };
 }
 
+/**
+ * The template group that holds `entity`, if one does: its parent, when that is a group
+ * placed from a template that says `membersMoveAlone: false` and `entity` is a member
+ * and an article (a part whose type has categories). A bookcase holds its side panels;
+ * its shelves have no categories, so it does not hold them.
+ */
+export function heldBy(model: Model, entity: EntityId): EntityId | undefined {
+  const e = model.entities.get(entity);
+  const type = e?.components.instanceOf;
+  if (!type || (model.types.get(type)?.categories?.length ?? 0) === 0)
+    return undefined;
+  const parent = e?.components.parent;
+  const group = parent === undefined ? undefined : model.entities.get(parent);
+  const template = group?.components.template;
+  if (
+    parent === undefined ||
+    template === undefined ||
+    model.templates.get(template)?.membersMoveAlone !== false ||
+    !(group?.components.members ?? []).includes(entity)
+  )
+    return undefined;
+  return parent;
+}
+
+const called = (model: Model, id: EntityId) =>
+  model.entities.get(id)?.components.label ?? id;
+
 /** Sends commands to `editor` in order; the first rejection ends it. */
 function send(editor: Editor, commands: readonly Command[]): Commands {
   for (const command of commands) {
@@ -114,6 +141,15 @@ export function moveOn(
   const model = editor.model;
   if (!model.entities.has(entity)) {
     return fail("unknown-entity", `Entity ${entity} does not exist`, entity);
+  }
+  // A held article, such as a bookcase's side panel, moves only with its group.
+  const holder = heldBy(model, entity);
+  if (holder !== undefined) {
+    return fail(
+      "held-by-template",
+      `${called(model, entity)} moves only with ${called(model, holder)}`,
+      entity,
+    );
   }
   const moving = subtree(model, entity);
 

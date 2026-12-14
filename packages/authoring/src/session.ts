@@ -383,6 +383,8 @@ function addSupports(attempt: Attempt, id: EntityId, type: TypeRef): Tried {
 /**
  * Attaches a new part of `type` at `target`, a connector on a part already placed, with
  * the supporting parts it needs (see the spec, "Supporting parts come with the part").
+ * The new parts join the assembly `target` is in (see `assemblyAt`), else the
+ * session's group.
  * The part attaches by one of its own connectors, or through a new supporting part put
  * at `target` (a shelf through a pin in a hole). Each way is tried from the current
  * state; the one that ends with the most mates on the part is kept, and the core rejects
@@ -396,7 +398,7 @@ export function attach(
 ): AttachResult {
   const model = session.editor.model;
   const label = labelOf(session.editor, type);
-  const group = session.group;
+  const group = assemblyAt(model, target.entity) ?? session.group;
 
   // Each way, as the commands that put the part (and maybe one support) in place.
   const ways: ((attempt: Attempt) => Tried)[] = [];
@@ -509,6 +511,25 @@ export function attach(
     step,
     mates: matesOf(best.editor, id),
   };
+}
+
+/**
+ * The assembly a part attached to `entity` joins: the nearest group among `entity` and
+ * its ancestors in the parent tree (see the spec, "Assemblies"), so a shelf attached to
+ * a panel of the second bookcase joins that bookcase. Undefined for a part in no
+ * assembly, such as a panel of a flat unit; the session's group is used then.
+ */
+export function assemblyAt(
+  model: Model,
+  entity: EntityId,
+): EntityId | undefined {
+  let at: EntityId | undefined = entity;
+  while (at !== undefined) {
+    const e = model.entities.get(at);
+    if (e?.components.members !== undefined) return at;
+    at = e?.components.parent;
+  }
+  return undefined;
 }
 
 /**

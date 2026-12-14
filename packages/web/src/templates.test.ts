@@ -1,4 +1,9 @@
-import { anchorOf, placement, startSession } from "@space-model/authoring";
+import {
+  anchorOf,
+  attach,
+  placement,
+  startSession,
+} from "@space-model/authoring";
 import { demoShelfCatalog } from "@space-model/storage";
 import { describe, expect, it } from "vitest";
 import {
@@ -68,6 +73,7 @@ describe("the demo's catalog", () => {
   it("offers the installed templates as sets, then every article", () => {
     const items = furnitureIn(startDemoSession().editor.model);
     expect(items.filter((f) => f.kind === "set").map((f) => f.id)).toEqual([
+      "bookcase@1",
       "dining-set@1",
       "dining-set-round@1",
       "dining-set-glass@1",
@@ -87,7 +93,81 @@ describe("the demo's catalog", () => {
     const shelfOnly = startSession(demoShelfCatalog, demoSeed, {
       actor: "web",
     });
-    expect(furnitureIn(shelfOnly.editor.model)).toEqual([]);
+    expect(furnitureIn(shelfOnly.editor.model).map((f) => f.id)).toEqual([
+      "bookcase@1",
+      "side-panel@1",
+    ]);
+  });
+});
+
+describe("the bookcase template", () => {
+  /** The demo with a second bookcase placed 2 m along x from the first. */
+  function withSecond() {
+    const session = ok(
+      placeOnFloorAt(startDemoSession(), "bookcase@1", [2, 0, 0]),
+    );
+    const model = session.editor.model;
+    const bookcase = [...model.entities.keys()].find(
+      (id) => model.entities.get(id)?.components.label === "Bookcase 2",
+    );
+    const panel = bookcase
+      ? model.entities.get(bookcase)?.components.slots?.left
+      : undefined;
+    if (!bookcase || !panel) throw new Error("no second bookcase");
+    return { session, bookcase, panel };
+  }
+
+  it("starts the demo with a bookcase placed from it", () => {
+    const model = startDemoSession().editor.model;
+    expect(isTemplateGroup(model, "unit")).toBe(true);
+    expect(model.entities.get("unit")?.components.slots).toEqual({
+      left: "panel-left",
+      right: "panel-right",
+    });
+  });
+
+  it("places a second bookcase whose shelves join it", () => {
+    const { session, bookcase, panel } = withSecond();
+    const result = attach(session, "shelf@1", {
+      entity: panel,
+      connector: "hole",
+      at: [2, 6],
+    });
+    if (!result.ok) throw new Error(result.violations[0]?.message);
+    const model = result.session.editor.model;
+    const shelf = result.step.entity;
+    expect(model.entities.get(shelf)?.components.parent).toBe(bookcase);
+    expect(model.entities.get("unit")?.components.members).not.toContain(shelf);
+  });
+
+  it("moves and turns as a whole, never a panel alone", () => {
+    const { session, bookcase, panel } = withSecond();
+    const model = session.editor.model;
+    expect(moveTarget(model, panel)).toBe(panel);
+    expect(movesOnFloor(model, panel)).toBe(false);
+    expect(dragAxis(model, panel)).toBeUndefined();
+    expect(rotate(session, panel, TURN_STEP_LARGE).ok).toBe(false);
+    expect(movesOnFloor(model, bookcase)).toBe(true);
+    expect(rotate(session, bookcase, TURN_STEP_LARGE).ok).toBe(true);
+  });
+
+  it("lets a side panel placed on its own move along the floor", () => {
+    const session = ok(
+      placeOnFloorAt(startDemoSession(), "side-panel@1", [0, 0, 2]),
+    );
+    const model = session.editor.model;
+    const panel = [...model.entities.keys()].find(
+      (id) =>
+        model.entities.get(id)?.components.instanceOf === "side-panel@1" &&
+        model.entities.get(id)?.components.parent === undefined,
+    );
+    if (!panel) throw new Error("no loose panel");
+    expect(movesOnFloor(model, panel)).toBe(true);
+    const moved = ok(shift(session, panel, [0.5, 0, 0]));
+    expect(placement(moved.editor.model, panel)?.position[0]).toBeCloseTo(
+      0.5,
+      9,
+    );
   });
 });
 
