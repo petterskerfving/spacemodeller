@@ -391,3 +391,58 @@ export function planeSummary(
   const role = value.role === "floor" ? "Floor" : "Ceiling";
   return `${role} ${name(plane)} of ${name(space)}, which is ${report.status}.`;
 }
+
+/** The way a wall faces, in the world: its plane's normal turned with its space. */
+export function wallFacing(model: Model, wall: EntityId): Vec3 | undefined {
+  const value = planeOf(model, wall);
+  const space = model.entities.get(wall)?.components.parent;
+  if (value?.role !== "wall" || space === undefined) return undefined;
+  const at = placement(model, space);
+  if (!at) return undefined;
+  const [x, , z] = value.normal;
+  const c = Math.cos(at.yaw);
+  const s = Math.sin(at.yaw);
+  return [c * x + s * z, 0, -s * x + c * z];
+}
+
+/** The first of `room-1`, `room-2`, … not taken, for a room drawn in the view. */
+export function nextRoomId(model: Model): EntityId {
+  for (let n = 1; ; n++) {
+    if (!model.entities.has(`room-${n}`)) return `room-${n}`;
+  }
+}
+
+/** The first of `<space>-w1`, `<space>-w2`, … not taken, for a wall drawn in the view. */
+export function nextWallId(model: Model, space: EntityId): EntityId {
+  for (let n = 1; ; n++) {
+    if (!model.entities.has(`${space}-w${n}`)) return `${space}-w${n}`;
+  }
+}
+
+/** Metres to two decimals, as "1.25 m". */
+export const metres = (m: number): string => `${Number(m.toFixed(2))} m`;
+
+/**
+ * What the status line says while a wall moves: how far, which way, and the room's width
+ * across it where a wall faces it.
+ */
+export function wallMoveSummary(
+  model: Model,
+  wall: EntityId,
+  by: number,
+): string {
+  const name = model.entities.get(wall)?.components.label ?? wall;
+  const cm = Math.round(Math.abs(by) * 100);
+  const moved =
+    cm === 0
+      ? `Wall ${name} where it was`
+      : `Wall ${name} moved ${by > 0 ? "in" : "out"} ${cm} cm`;
+  const space = model.entities.get(wall)?.components.parent;
+  const width =
+    space === undefined
+      ? undefined
+      : reportSpace(model, space).widths.find((w) => w.walls.includes(wall));
+  return width
+    ? `${moved}; the room is ${metres(width.width)} across it.`
+    : `${moved}.`;
+}

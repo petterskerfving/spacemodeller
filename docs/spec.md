@@ -724,6 +724,27 @@ Decided with the owner on the "Draw rooms in the web view" work, 14 Dec 2026: th
 - **Known gap:** placing furniture uses a floor at world height 0, so furniture placed in a space whose origin is higher or lower lands at 0, not on that space's floor. Placing into a room's floor comes with authoring rooms in the view.
 - **Not in this slice:** adding or moving walls in the view, ceilings, openings, measurements shown in the view, and rooms in the local demo (rooms come from a shared model, built with the CLI).
 
+#### Adding and moving walls in the view (14 Dec 2026)
+
+Decided with the owner on the "Add and move walls in the view" work, 14 Dec 2026:
+
+- **Drawing a room corner by corner.** A "Draw room" button starts drawing. The first click on the floor makes a new space there, with its floor. Each further click ends one wall and starts the next; walls face to the left of the drawing direction seen from above, so a room drawn counter-clockwise faces its walls inwards. Each corner is convex or concave from which way the line turned. Clicking the first corner closes the room.
+- **A room never has to be closed** (the owner's addition): Enter or Esc stops drawing and leaves it open, running on without end where nothing ends it, and it stays a valid room open, also once it is later connected to another space.
+- **Moving a wall.** A picked wall moves only along the way it faces, keeping its edges, so its corners move and the walls it meets stretch; what is mated to its junction moves with it. Drag it on the floor, or press ↑/↓, 10 cm a press, Shift 1 cm. Each drag or press is one undo step. Delete removes the wall with its edges.
+- **Measurements in the status line:** while drawing, how long the wall to the pointer would be; while moving, how far the wall has moved and the room's width across it, where a wall faces it. No labels in the 3D view yet.
+
+Chosen while building, for the owner to confirm:
+
+- New rooms are named `room-1`, `room-2`, … and their walls `<room>-w1`, `<room>-w2`, …, each the first number not taken. A label can be added later.
+- A click within 20 cm of the first corner, once two walls exist, closes the room.
+- ↑ moves a wall along its facing, into the room; ↓ moves it back out. A drag snaps to 1 cm, as a part's drag along the floor does.
+- A click that would run straight on from the wall it meets, or back along it, is refused with a message, as two parallel walls never meet. A click under 1 cm from the last corner is refused as too short.
+- Stopping after the first click leaves the space with only its floor; undo removes it.
+- Picking a part or a set to place stops drawing. Delete on a picked floor is refused: a floor goes with its room.
+- In the architecture package: `addWall` takes `closes` (and `closingCorner`), a second wall it meets at its other end, joined in the same step, so closing a room is one undo step. A new action `moveWall` moves a wall a distance along its facing by setting its plane's offset. `facingOf` and `cornerOf` turn the points clicked into a wall's facing and a corner.
+
+Not in this slice: labels in the 3D view, adding a single wall to an existing room, moving a corner, connecting rooms, ceilings and openings. Placing furniture still uses a floor at world height 0 (see "Drawing rooms").
+
 ### Native clients
 
 Client SDKs for Swift and Kotlin are generated from the OpenAPI spec. Native 3D views can load the glTF projection. For live previews during manipulation they either ask the server or, later, embed the core through a JavaScript runtime.

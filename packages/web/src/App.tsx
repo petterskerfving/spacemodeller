@@ -5,7 +5,17 @@ import {
   type Vec3,
 } from "@space-model/core";
 import { createProducts } from "@space-model/products";
-import { domainModules } from "@space-model/products/modules";
+import {
+  addSpace,
+  addWall,
+  cornerOf,
+  domainModules,
+  facingOf as drawnFacing,
+  type FloorPoint,
+  moveWall,
+  planeOf,
+  removePlane,
+} from "@space-model/products/modules";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Camera, Vector3 } from "three";
 import { ulid } from "./ids.js";
@@ -18,12 +28,17 @@ import {
   type Remote,
 } from "./remote.js";
 import {
+  metres,
+  nextRoomId,
+  nextWallId,
   parts,
   planeSummary,
   rooms,
   type Spot,
   shifted,
   spots,
+  wallFacing,
+  wallMoveSummary,
 } from "./scene.js";
 import {
   type ActionResult,
@@ -177,6 +192,33 @@ interface SlotDrag {
 
 const scaled = (v: Vec3, by: number): Vec3 => [v[0] * by, v[1] * by, v[2] * by];
 
+/**
+ * A room being drawn in the view, click by click: its space once the first click has made
+ * it, where that is in the world, the corners clicked in the space's frame, and the walls
+ * added so far, in order.
+ */
+interface RoomDrawing {
+  readonly space?: string;
+  readonly origin: Vec3;
+  readonly points: readonly FloorPoint[];
+  readonly walls: readonly string[];
+}
+
+/** How near the first corner a click closes the room drawn (metres). */
+const CLOSE_REACH = 0.2;
+
+/**
+ * A wall being dragged along the way it faces: the session it began from, its facing in
+ * the world, how far it is (snapped), and what the core made of moving it there.
+ */
+interface WallDrag {
+  readonly wall: string;
+  readonly facing: Vec3;
+  readonly base: Session;
+  readonly along: number;
+  readonly result: ActionResult | undefined;
+}
+
 /** "pushed in 10 cm" or "pulled back 10 cm". */
 function pushedBy(along: number): string {
   const cm = Math.round(Math.abs(along) * 100);
@@ -313,8 +355,17 @@ function Builder({
   // A part or assembly chosen in the scene, to move or delete. Only while no palette part
   // is picked.
   const [chosen, setChosen] = useState<string | undefined>();
-  // The wall or floor picked in the view: shown and told, not moved or deleted from here.
+  // The wall or floor picked in the view: a wall can be moved or deleted.
   const [chosenPlane, setChosenPlane] = useState<string | undefined>();
+  // A room being drawn, and where the pointer is on the floor meanwhile.
+  const [drawing, setDrawing] = useState<RoomDrawing | undefined>();
+  const [sketchAt, setSketchAt] = useState<Vec3 | undefined>();
+  const wallDragRef = useRef<WallDrag | undefined>(undefined);
+  const [wallDrag, setWallDragState] = useState<WallDrag | undefined>();
+  const setWallDrag = useCallback((next: WallDrag | undefined) => {
+    wallDragRef.current = next;
+    setWallDragState(next);
+  }, []);
   // The article whose whole slot type is selected (a second click on it), if any: the
   // slot type level counts only while that article is still the chosen one.
   const [slotLevelFor, setSlotLevelFor] = useState<string | undefined>();
@@ -446,8 +497,14 @@ function Builder({
     );
   }, [remote, outbox]);
 
-  const drawn = useMemo(() => parts(model), [model]);
-  const roomsDrawn = useMemo(() => rooms(model), [model]);
+  // While a wall is dragged, the model as it would be, so rooms and what is mated to the
+  // wall move live.
+  const shownModel =
+    wallDrag?.result?.ok === true
+      ? wallDrag.result.session.editor.model
+      : model;
+  const drawn = useMemo(() => parts(shownModel), [shownModel]);
+  const roomsDrawn = useMemo(() => rooms(shownModel), [shownModel]);
   // The chosen part or assembly with everything that moves with it, drawn outlined.
   const outlined = useMemo(
     () =>
@@ -606,7 +663,44 @@ function Builder({
           }
         : refusal("Won't fit here", placement.violations)
       : undefined;
-  const shownStatus = dragStatus ?? placeStatus ?? hoverStatus ?? status;
+  const wallStatus: Status | undefined = wallDrag
+    ? wallDrag.result?.ok === false
+      ? {
+          tone: "error",
+          text: `Can't move it there: ${wallDrag.result.violations[0]?.message ?? ""}`,
+        }
+      : {
+          tone: "info",
+          text: wallMoveSummary(shownModel, wallDrag.wall, wallDrag.along),
+        }
+    : undefined;
+  // While drawing, how long the wall to the pointer would be.
+  const drawStatus: Status | undefined = (() => {
+    const last = drawing?.points[drawing.points.length - 1];
+    if (!drawing?.space || !last || !sketchAt) return undefined;
+    const x = sketchAt[0] - drawing.origin[0] - last[0];
+    const z = sketchAt[2] - drawing.origin[2] - last[1];
+    const first = drawing.points[0] as FloorPoint;
+    const closes =
+      drawing.walls.length >= 2 &&
+      Math.hypot(
+        sketchAt[0] - drawing.origin[0] - first[0],
+        sketchAt[2] - drawing.origin[2] - first[1],
+      ) < CLOSE_REACH;
+    return {
+      tone: "info",
+      text: closes
+        ? "Click to close the room here, on its first corner."
+        : `This wall would be ${metres(Math.hypot(x, z))} long. Click to add it; Enter or Esc stops with the room open.`,
+    };
+  })();
+  const shownStatus =
+    wallStatus ??
+    dragStatus ??
+    drawStatus ??
+    placeStatus ??
+    hoverStatus ??
+    status;
 
   const placeSet = useCallback(
     (point: Vec3) => {
@@ -813,7 +907,11 @@ function Builder({
       setChosenPlane(plane);
       setStatus({
         tone: "info",
-        text: `${planeSummary(model, plane) ?? plane} Esc lets go.`,
+        text: `${planeSummary(model, plane) ?? plane} ${
+          planeOf(model, plane)?.role === "wall"
+            ? `Drag it or press ↑/↓ to move it in or out, ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; Delete removes it. `
+            : ""
+        }Esc lets go.`,
       });
     },
     [choose, model],
@@ -825,6 +923,239 @@ function Builder({
     },
     [clickPart],
   );
+
+  // Drawing a room: the first click on the floor makes its space there, each further
+  // click ends a wall, and a click on the first corner closes it.
+  const startDrawing = useCallback(() => {
+    setPlacing(undefined);
+    setFloorAt(undefined);
+    setSelected(undefined);
+    setHovered(undefined);
+    choose(undefined);
+    setChosenPlane(undefined);
+    setDrawing({ origin: [0, 0, 0], points: [], walls: [] });
+    setStatus({
+      tone: "info",
+      text: "Click on the floor where the room's first corner is. Walls face to the left of the way you draw, so draw counter-clockwise, seen from above, to face them inwards.",
+    });
+  }, [choose]);
+  const stopDrawing = useCallback(() => {
+    const d = drawing;
+    setDrawing(undefined);
+    setSketchAt(undefined);
+    if (!d?.space) {
+      setStatus({ tone: "info", text: "Stopped drawing; nothing added." });
+      return;
+    }
+    setStatus({
+      tone: "info",
+      text:
+        d.walls.length === 0
+          ? `Room ${d.space} has a floor and no walls yet; ⌘Z / Ctrl+Z removes it.`
+          : `Room ${d.space} left open with ${d.walls.length} wall${d.walls.length === 1 ? "" : "s"}; it runs on without end where nothing closes it.`,
+    });
+  }, [drawing]);
+  const drawAt = useCallback(
+    (point: Vec3) => {
+      const d = drawing;
+      if (!d) return;
+      const m = latest.current.editor.model;
+      if (d.space === undefined) {
+        const id = nextRoomId(m);
+        void act(
+          (s) => addSpace(s, { id, at: point }),
+          undefined,
+          "Room not started",
+          () => {
+            setDrawing({
+              space: id,
+              origin: point,
+              points: [[0, 0]],
+              walls: [],
+            });
+            setStatus({
+              tone: "info",
+              text: `Room ${id} started. Click where its first wall ends.`,
+            });
+          },
+        );
+        return;
+      }
+      const space = d.space;
+      const p: FloorPoint = [point[0] - d.origin[0], point[2] - d.origin[2]];
+      const first = d.points[0] as FloorPoint;
+      const last = d.points[d.points.length - 1] as FloorPoint;
+      const prev = d.points[d.points.length - 2];
+      const closing =
+        d.walls.length >= 2 &&
+        Math.hypot(p[0] - first[0], p[1] - first[1]) < CLOSE_REACH;
+      const to = closing ? first : p;
+      const facing = drawnFacing(last, to);
+      if (!facing) {
+        setStatus({
+          tone: "error",
+          text: "Too short: click at least 1 cm from the last corner.",
+        });
+        return;
+      }
+      const corner = prev ? cornerOf(prev, last, to) : undefined;
+      const closingCorner = closing
+        ? cornerOf(last, first, d.points[1] as FloorPoint)
+        : undefined;
+      if ((prev && !corner) || (closing && !closingCorner)) {
+        setStatus({
+          tone: "error",
+          text: "That runs straight on from the wall it meets; click where the room turns.",
+        });
+        return;
+      }
+      const id = nextWallId(m, space);
+      const meets = d.walls[d.walls.length - 1];
+      const firstWall = d.walls[0];
+      void act(
+        (s) =>
+          addWall(s, {
+            space,
+            id,
+            through: last,
+            facing,
+            ...(meets !== undefined && corner ? { meets, corner } : {}),
+            ...(closing && firstWall !== undefined && closingCorner
+              ? { closes: firstWall, closingCorner }
+              : {}),
+          }),
+        undefined,
+        "Wall not added",
+        () => {
+          if (closing) {
+            setDrawing(undefined);
+            setSketchAt(undefined);
+            setStatus({
+              tone: "ok",
+              text: `Room ${space} closed with ${d.walls.length + 1} walls.`,
+            });
+            return;
+          }
+          setDrawing({
+            ...d,
+            points: [...d.points, p],
+            walls: [...d.walls, id],
+          });
+          setStatus({
+            tone: "ok",
+            text: `Wall ${id} added. Click where the next ends, or on the first corner to close the room; Enter or Esc stops with it open.`,
+          });
+        },
+      );
+    },
+    [drawing, act],
+  );
+  // Picking a part or a set to place stops drawing.
+  useEffect(() => {
+    if (placing || selected) {
+      setDrawing(undefined);
+      setSketchAt(undefined);
+    }
+  }, [placing, selected]);
+  const sketch = useMemo(() => {
+    if (!drawing) return undefined;
+    const [ox, oy, oz] = drawing.origin;
+    const corners = drawing.points.map((p): Vec3 => [ox + p[0], oy, oz + p[1]]);
+    const all = sketchAt ? [...corners, sketchAt] : corners;
+    return all.length > 0 ? all : undefined;
+  }, [drawing, sketchAt]);
+
+  // A picked wall moves along the way it faces: dragged, or with ↑/↓.
+  const chosenWall =
+    chosenPlane !== undefined && planeOf(model, chosenPlane)?.role === "wall"
+      ? chosenPlane
+      : undefined;
+  const moveChosenWall = useCallback(
+    (by: number) => {
+      if (!chosenWall) return;
+      const wall = chosenWall;
+      void act(
+        (s) => moveWall(s, { wall, by }),
+        undefined,
+        "Not moved",
+        (result, redone) =>
+          setStatus({
+            tone: "ok",
+            text: `${wallMoveSummary(result.session.editor.model, wall, by)}${redone ? REDONE : ""}`,
+          }),
+      );
+    },
+    [chosenWall, act],
+  );
+  const deleteChosenPlane = useCallback(() => {
+    if (!chosenPlane) return;
+    if (!chosenWall) {
+      setStatus({
+        tone: "info",
+        text: "Only walls are deleted here; a floor goes with its room.",
+      });
+      return;
+    }
+    const wall = chosenWall;
+    void act(
+      (s) => removePlane(s, wall),
+      undefined,
+      "Not deleted",
+      () => {
+        setChosenPlane(undefined);
+        setStatus({
+          tone: "ok",
+          text: `Wall ${wall} deleted, with its corners.`,
+        });
+      },
+    );
+  }, [chosenPlane, chosenWall, act]);
+  const wallDragStart = useCallback(
+    (part: string) => {
+      const base = latest.current;
+      const facing = wallFacing(base.editor.model, part);
+      if (!facing) return;
+      setWallDrag({ wall: part, facing, base, along: 0, result: undefined });
+    },
+    [setWallDrag],
+  );
+  const wallDragMove = useCallback(
+    (raw: Vec3) => {
+      const d = wallDragRef.current;
+      if (!d) return;
+      const along = snapAlong(raw, d.facing);
+      if (along === d.along) return;
+      setWallDrag({
+        ...d,
+        along,
+        result:
+          along === 0
+            ? undefined
+            : moveWall(d.base, { wall: d.wall, by: along }),
+      });
+    },
+    [setWallDrag],
+  );
+  const wallDragDrop = useCallback(() => {
+    const d = wallDragRef.current;
+    setWallDrag(undefined);
+    if (!d?.result) return;
+    if (!d.result.ok) {
+      setStatus(refusal("Not moved", d.result.violations));
+      return;
+    }
+    const { wall, along } = d;
+    void act(
+      (s) => moveWall(s, { wall, by: along }),
+      remote ? undefined : d.result,
+      "Not moved",
+      (result) =>
+        setStatus({
+          tone: "ok",
+          text: wallMoveSummary(result.session.editor.model, wall, along),
+        }),
+    );
+  }, [setWallDrag, act, remote]);
 
   // Arrow keys move the chosen part one hole row up or down, or the chosen assembly along
   // the floor, through the authoring move: pins follow, or nothing changes.
@@ -1119,25 +1450,37 @@ function Builder({
 
   const dragProps = useMemo(
     () =>
-      slotChosen
+      chosenWall && !drawing
         ? {
             along: "floor" as const,
-            onStart: slotDragStart,
-            onMove: slotDragMove,
-            onDrop: slotDragDrop,
+            onStart: wallDragStart,
+            onMove: wallDragMove,
+            onDrop: wallDragDrop,
           }
-        : chosenAxis
+        : slotChosen
           ? {
-              along:
-                chosenAxis.along === "rows"
-                  ? ("vertical" as const)
-                  : ("floor" as const),
-              onStart: dragStart,
-              onMove: dragMove,
-              onDrop: dragDrop,
+              along: "floor" as const,
+              onStart: slotDragStart,
+              onMove: slotDragMove,
+              onDrop: slotDragDrop,
             }
-          : undefined,
+          : chosenAxis
+            ? {
+                along:
+                  chosenAxis.along === "rows"
+                    ? ("vertical" as const)
+                    : ("floor" as const),
+                onStart: dragStart,
+                onMove: dragMove,
+                onDrop: dragDrop,
+              }
+            : undefined,
     [
+      chosenWall,
+      drawing,
+      wallDragStart,
+      wallDragMove,
+      wallDragDrop,
       slotChosen,
       slotDragStart,
       slotDragMove,
@@ -1183,8 +1526,31 @@ function Builder({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // While dragging, only Esc counts: it cancels the drag.
-      if (dragRef.current && e.key !== "Escape") {
+      if ((dragRef.current || wallDragRef.current) && e.key !== "Escape") {
         e.preventDefault();
+        return;
+      }
+      if (e.key === "Escape" && wallDragRef.current) {
+        setWallDrag(undefined);
+        setStatus({ tone: "info", text: "Drag cancelled; the wall stays." });
+        return;
+      }
+      if (drawing && (e.key === "Enter" || e.key === "Escape")) {
+        e.preventDefault();
+        stopDrawing();
+        return;
+      }
+      if (chosenWall && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+        e.preventDefault();
+        moveChosenWall(
+          (e.key === "ArrowUp" ? 1 : -1) *
+            (e.shiftKey ? FINE_STEP : FLOOR_STEP),
+        );
+        return;
+      }
+      if (chosenPlane && (e.key === "Backspace" || e.key === "Delete")) {
+        e.preventDefault();
+        deleteChosenPlane();
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
@@ -1271,6 +1637,13 @@ function Builder({
     placing,
     setDrag,
     slotLevel,
+    drawing,
+    stopDrawing,
+    chosenWall,
+    chosenPlane,
+    moveChosenWall,
+    deleteChosenPlane,
+    setWallDrag,
   ]);
 
   return (
@@ -1289,6 +1662,22 @@ function Builder({
             model through the server.
           </p>
         )}
+        <h2>Rooms</h2>
+        <ul>
+          <li>
+            <button
+              type="button"
+              className={drawing ? "part selected" : "part"}
+              onClick={() => (drawing ? stopDrawing() : startDrawing())}
+            >
+              <span className="swatch" style={{ background: "#dbd6cc" }} />
+              <span className="name">Draw room</span>
+              <span className="muted small">
+                {drawing ? "click corners; Enter stops" : "corner by corner"}
+              </span>
+            </button>
+          </li>
+        </ul>
         <h2>Parts</h2>
         <ul>
           {attachable.map((t) => {
@@ -1497,17 +1886,24 @@ function Builder({
           onHover={setHovered}
           onPick={pick}
           selected={outlined}
-          onSelect={selected || placing ? undefined : selectPart}
+          onSelect={selected || placing || drawing ? undefined : selectPart}
           chosenPlane={chosenPlane}
-          onPickPlane={selected || placing ? undefined : pickPlane}
-          onSelectAssembly={selected || placing ? undefined : chooseAssembly}
+          onPickPlane={selected || placing || drawing ? undefined : pickPlane}
+          onSelectAssembly={
+            selected || placing || drawing ? undefined : chooseAssembly
+          }
+          sketch={sketch}
           camera={camera}
           frame={frame}
           drag={dragProps}
           faded={faded}
           ghostsRejected={drag?.result?.ok === false || placement?.ok === false}
           floor={
-            placing ? { onHover: setFloorAt, onPick: placeSet } : undefined
+            placing
+              ? { onHover: setFloorAt, onPick: placeSet }
+              : drawing
+                ? { onHover: setSketchAt, onPick: drawAt }
+                : undefined
           }
         />
         <button
