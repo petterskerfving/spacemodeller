@@ -63,6 +63,29 @@ const catalog: Catalog = {
         },
       ],
     },
+    {
+      // A foot as long as the wall's, but a face only 0.5 m long: too short for a hood.
+      id: "stub@1",
+      connectors: [
+        {
+          name: "foot",
+          kind: "foot",
+          frame: { position: [0, 0, 0] },
+          line: { direction: [1, 0, 0], ends: [0, 8] },
+        },
+        {
+          name: "face",
+          kind: "face",
+          frame: { position: [0, 0, 0] },
+          surface: {
+            direction: [1, 0, 0],
+            up: [0, 1, 0],
+            ends: [0, 0.5],
+            upEnds: [0, 3],
+          },
+        },
+      ],
+    },
     section("section@1", "Section", false),
     section("stove@1", "Stove", true),
     hanging("cabinet@1", "Cabinet", false),
@@ -262,6 +285,37 @@ describe("a hood held over a stove", () => {
     session = ok(placeInRun(session, "hood@1", face, 7.5));
     expect(parentOf(session.editor.model, "p3")).toBe("p2");
     expect(at(session, "p3")).toEqual([7.1, 1.5, 0.2]);
+  });
+
+  it("is not held where it does not fit on the wall", () => {
+    const seed: Command[] = [
+      {
+        type: "CreateEntity",
+        id: "stub",
+        instanceOf: "stub@1",
+        transform: { position: [0, 0, 0] },
+      },
+    ];
+    let n = 0;
+    let session = startSession(catalog, seed, {
+      actor: "test",
+      newId: () => `p${++n}`,
+    });
+    session = ok(
+      placeInRun(
+        session,
+        "stove@1",
+        { entity: "stub", connector: "foot" },
+        0.3,
+      ),
+    );
+    const placed = placeInRun(
+      session,
+      "hood@1",
+      { entity: "stub", connector: "face" },
+      0.3,
+    );
+    expect(codes(placed)).toEqual(["past-line-end"]);
   });
 
   it("does not make a stove need a hood", () => {
