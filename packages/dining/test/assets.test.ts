@@ -104,12 +104,35 @@ describe("normalise", () => {
     expect(again.bin).toEqual(glb.bin);
   });
 
-  it("refuses what is not a GLB, and rotated nodes", () => {
+  it("turns a rotated node's box, as the kit's plants are turned a quarter turn", () => {
+    const glb = kitModel();
+    // A quarter turn clockwise seen from above, and half the size, as the plants have.
+    const r = Math.SQRT1_2;
+    glb.json.nodes = [
+      { mesh: 0, rotation: [0, -r, 0, r], scale: [0.5, 0.5, 0.5] },
+    ];
+    const { min, max } = bounds(glb.json);
+    // x from 0 to 0.1 becomes z from 0 to 0.1, and z from -0.1 to 0 becomes x from 0 to 0.1.
+    const expected = [0, 0, 0, 0.1, 0.2, 0.1];
+    [...min, ...max].forEach((v, k) => {
+      expect(v, `${k}`).toBeCloseTo(expected[k] ?? 0, 9);
+    });
+    const normalised = bounds(normalise(glb, 2).json);
+    const centred = [-0.1, 0, -0.1, 0.1, 0.4, 0.1];
+    [...normalised.min, ...normalised.max].forEach((v, k) => {
+      expect(v, `${k}`).toBeCloseTo(centred[k] ?? 0, 9);
+    });
+  });
+
+  it("refuses what is not a GLB, and a rotated node with children", () => {
     expect(() =>
       readGlb(new TextEncoder().encode("not a model at all")),
     ).toThrow("Not a glTF binary file");
     const glb = kitModel();
-    glb.json.nodes = [{ mesh: 0, rotation: [0, 0.7, 0, 0.7] }];
-    expect(() => bounds(glb.json)).toThrow("rotated");
+    glb.json.nodes = [
+      { rotation: [0, 0.7, 0, 0.7], children: [1] },
+      { mesh: 0 },
+    ];
+    expect(() => bounds(glb.json)).toThrow("rotated and has children");
   });
 });

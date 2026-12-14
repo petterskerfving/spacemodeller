@@ -142,3 +142,19 @@ export {
   turn,
   turnSlotType,
 } from "./templates.js";
+export {
+  deleteStandingOn,
+  moveOnTop,
+  moveOnTopTo,
+  type OnTop,
+  partOnTop,
+  placeOnTop,
+  standingConnectorOf,
+  standingOn,
+  standsOnTops,
+  type TopPlace,
+  topAimedAt,
+  topAt,
+  topOf,
+  turnOnTop,
+} from "./tops.js";

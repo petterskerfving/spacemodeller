@@ -83,10 +83,27 @@ export function writeGlb({ json, bin }: Glb): Uint8Array {
   return out;
 }
 
+/** `v` turned by the unit quaternion `q` ([x, y, z, w], as glTF writes it). */
+function rotate(q: readonly number[], v: readonly number[]): number[] {
+  const [x = 0, y = 0, z = 0, w = 1] = q;
+  const [a = 0, b = 0, c = 0] = v;
+  // t = 2 (q.xyz × v); v' = v + w t + q.xyz × t
+  const tx = 2 * (y * c - z * b);
+  const ty = 2 * (z * a - x * c);
+  const tz = 2 * (x * b - y * a);
+  return [
+    a + w * tx + (y * tz - z * ty),
+    b + w * ty + (z * tx - x * tz),
+    c + w * tz + (x * ty - y * tx),
+  ];
+}
+
 /**
  * The axis-aligned bounds of the default scene, from the accessors' min and max with each
- * node's translation and scale applied. Throws on rotations or matrices, which the kit's
- * models do not use.
+ * node's translation, rotation and scale applied. A rotation is taken only on a node
+ * without children (the kit's plants are turned a quarter turn), where the bounds are
+ * those of its box's eight corners turned: exact for quarter turns about an axis. Throws
+ * on a rotated node with children, and on matrices, which the kit's models do not use.
  */
 export function bounds(json: Gltf): { min: Vec3; max: Vec3 } {
   const min = [Infinity, Infinity, Infinity];
@@ -96,8 +113,9 @@ export function bounds(json: Gltf): { min: Vec3; max: Vec3 } {
     if (!node) throw new Error(`Missing node ${index}`);
     if (node.matrix) throw new Error(`Node ${index} has a matrix`);
     const r = node.rotation ?? [0, 0, 0, 1];
-    if (r[0] !== 0 || r[1] !== 0 || r[2] !== 0)
-      throw new Error(`Node ${index} is rotated`);
+    const rotated = r[0] !== 0 || r[1] !== 0 || r[2] !== 0;
+    if (rotated && (node.children?.length ?? 0) > 0)
+      throw new Error(`Node ${index} is rotated and has children`);
     const s = node.scale ?? [1, 1, 1];
     const t = node.translation ?? [0, 0, 0];
     const f: Vec3 = [0, 1, 2].map(
@@ -115,11 +133,22 @@ export function bounds(json: Gltf): { min: Vec3; max: Vec3 } {
           position === undefined ? undefined : json.accessors?.[position];
         if (!accessor?.min || !accessor.max)
           throw new Error("A primitive has no POSITION bounds");
-        for (let k = 0; k < 3; k++) {
-          const a = (o[k] ?? 0) + (f[k] ?? 1) * (accessor.min[k] ?? 0);
-          const b = (o[k] ?? 0) + (f[k] ?? 1) * (accessor.max[k] ?? 0);
-          min[k] = Math.min(min[k] ?? Infinity, a, b);
-          max[k] = Math.max(max[k] ?? -Infinity, a, b);
+        const lo = accessor.min;
+        const hi = accessor.max;
+        for (let corner = 0; corner < 8; corner++) {
+          // The corner in the node's own space, scaled, turned and moved (T R S), then
+          // placed by the parents' offset and scale.
+          const p = [0, 1, 2].map(
+            (k) =>
+              (s[k] ?? 1) * ((corner >> k) & 1 ? (hi[k] ?? 0) : (lo[k] ?? 0)),
+          );
+          const q = rotated ? rotate(r, p) : p;
+          for (let k = 0; k < 3; k++) {
+            const v =
+              (offset[k] ?? 0) + (factor[k] ?? 1) * ((t[k] ?? 0) + (q[k] ?? 0));
+            min[k] = Math.min(min[k] ?? Infinity, v);
+            max[k] = Math.max(max[k] ?? -Infinity, v);
+          }
         }
       }
     }

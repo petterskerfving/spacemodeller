@@ -22,6 +22,7 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@space-model/accessories": "workspace:*",
     "@space-model/dining": "workspace:*",
     "@space-model/kitchen": "workspace:*",
     "@space-model/living": "workspace:*",

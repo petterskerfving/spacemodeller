@@ -25,6 +25,7 @@ import {
   moveFree,
   moveHeld,
   moveMember,
+  moveOnTop,
   movesAlone,
   type NewId,
   needsALine,
@@ -34,6 +35,7 @@ import {
   placeInRun,
   placeInRunNear,
   placement,
+  placeOnTop,
   placeTemplate,
   runMoveTarget,
   runPartAlongAfter,
@@ -45,11 +47,14 @@ import {
   slotOf,
   slotTypeMembers,
   slotTypeOf,
+  standsOnTops,
   startSession,
   supportedAttachments,
   surfaceAimedAt,
   templateGroupOf,
   templateOf,
+  topAimedAt,
+  topOf,
   turn as turnAction,
 } from "@space-model/authoring";
 import {
@@ -104,6 +109,8 @@ export {
   runRootOf,
   type Session,
   type Step,
+  standsOnTops,
+  topOf,
   turnFree,
   turnSlotType,
   undo,
@@ -688,6 +695,8 @@ export function placeOnFloorAt(
   if (isOpeningItem(session.editor.model, id)) {
     return placeInWall(session, id, aim);
   }
+  if (standsOnTops(session.editor.model, id))
+    return placeOnATop(session, id, yaw, aim);
   const snap = (v: number) =>
     Math.round(v / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP + 0;
   const transform = {
@@ -754,6 +763,41 @@ export function placeOnFloorAt(
 }
 
 /**
+ * Places an accessory, a part that stands on tops, on the top of a table or a counter
+ * where the pointer's ray meets it, at whole centimetres along and up the top, facing
+ * `yaw` in the world (see "Accessories on tops" in the spec). Off every top it is refused:
+ * accessories never stand on the floor.
+ */
+function placeOnATop(
+  session: Session,
+  id: string,
+  yaw: number,
+  aim: Ray | undefined,
+): ActionResult {
+  const model = session.editor.model;
+  const place = aim && topAimedAt(model, id, aim.origin, aim.direction);
+  if (!place) {
+    return {
+      ok: false,
+      violations: [
+        {
+          code: "off-the-tops",
+          message: `${model.types.get(id)?.label ?? id}: point at a table or a kitchen counter`,
+        },
+      ],
+    };
+  }
+  const step = (v: number) =>
+    Math.round(v / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP + 0;
+  const snapped = { ...place, along: step(place.along), up: step(place.up) };
+  // Snapping may take it just past an edge of the top: then where it was aimed.
+  const placed = placeOnTop(session, id, snapped, yaw);
+  return placed.ok || placed.violations[0]?.code !== "off-the-surface"
+    ? placed
+    : placeOnTop(session, id, place, yaw);
+}
+
+/**
  * How far from a wall (metres) the pointer may be for a part that lines up along walls,
  * such as a kitchen section, to be placed against it.
  */
@@ -797,7 +841,8 @@ export function movesOnFloor(model: Model, entity: EntityId): boolean {
     e !== undefined &&
     (e.components.members !== undefined ||
       movesAlone(model, entity) ||
-      isRunPart(model, entity))
+      isRunPart(model, entity) ||
+      topOf(model, entity) !== undefined)
   );
 }
 
@@ -838,6 +883,11 @@ export function shift(
   wholeRun = false,
 ): ActionResult {
   const model = session.editor.model;
+  if (topOf(model, entity)) {
+    // On a top, such as a vase on a table: across it, or onto another top under where
+    // it goes; never off the tops.
+    return moveOnTop(session, entity, [by[0], 0, by[2]]);
+  }
   if (hostOf(model, entity)) {
     // Held over another part, such as a hood over a stove: up and down over it, or off it
     // once taken more than 30 cm aside.
@@ -995,6 +1045,8 @@ export type DragAxis =
 export function dragAxis(model: Model, entity: EntityId): DragAxis | undefined {
   const e = model.entities.get(entity);
   if (e === undefined) return undefined;
+  // On a top: dragged across it, on the level of the point pressed.
+  if (topOf(model, entity)) return { along: "floor", step: DRAG_FLOOR_STEP };
   if (isRunPart(model, entity)) {
     // Hung on a wall: dragged on the wall's plane, along it and up and down.
     const at =

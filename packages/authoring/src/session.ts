@@ -37,6 +37,7 @@ import {
   supportedAttachments,
   supportsFor,
 } from "./connectors.js";
+import { standingOn } from "./tops.js";
 
 /** One action, such as "attach a shelf", and the commands it became. */
 export interface Step {
@@ -587,6 +588,11 @@ function parentParts(attempt: Attempt, group: EntityId | undefined): Tried {
   return { ok: true, attempt };
 }
 
+function withStanding(count: number): string {
+  if (count === 0) return "";
+  return ` and ${count === 1 ? "what stands" : `the ${count} things standing`} on it`;
+}
+
 function withSupports(count: number): string {
   if (count === 0) return "";
   return ` with ${count} supporting part${count === 1 ? "" : "s"}`;
@@ -674,7 +680,13 @@ export function remove(session: Session, entity: EntityId): RemoveResult {
   // and pins with it. Any other group leaves its parts standing.
   const whole = holdsMembers(model, entity);
   const supports = whole ? [] : supportingParts(editor.model, entity);
-  const targets = whole ? wholeOf(model, entity) : [entity, ...supports];
+  const parts = whole ? wholeOf(model, entity) : [entity, ...supports];
+  // What stands on a part, such as a vase on a table, goes with it (decided with the
+  // owner); deleted first, so nothing is left unplaced along the way.
+  const standing = parts
+    .flatMap((p) => standingOn(editor.model, p))
+    .filter((p) => !parts.includes(p));
+  const targets = [...standing, ...parts];
   const commands: Command[] = targets.map((e) => ({
     type: "DeleteEntity",
     entity: e,
@@ -688,7 +700,7 @@ export function remove(session: Session, entity: EntityId): RemoveResult {
     seq: session.steps.length + 1,
     label: whole
       ? `Delete ${name ?? `${what} ${entity}`} with its ${targets.length - 1} parts`
-      : `Delete ${name ?? `${what} ${entity}`}${withSupports(supports.length)}`,
+      : `Delete ${name ?? `${what} ${entity}`}${withSupports(supports.length)}${withStanding(standing.length)}`,
     entity,
     created: [],
     commands,

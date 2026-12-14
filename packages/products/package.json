@@ -14,6 +14,7 @@
     "publish-files": "tsx scripts/publish-files.ts"
   },
   "dependencies": {
+    "@space-model/accessories": "workspace:*",
     "@space-model/architecture": "workspace:*",
     "@space-model/core": "workspace:*",
     "@space-model/dining": "workspace:*",

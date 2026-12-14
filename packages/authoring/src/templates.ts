@@ -24,6 +24,7 @@ import {
   move,
   type Session,
 } from "./session.js";
+import { topOf, turnOnTop } from "./tops.js";
 
 function refuse(code: string, message: string, entity?: EntityId) {
   const violation: Violation =
@@ -765,6 +766,8 @@ export function turn(
   const model = session.editor.model;
   if (!model.entities.has(entity))
     return refuse("unknown-entity", `Entity ${entity} does not exist`, entity);
+  // A part standing on a top, such as a vase on a table, turns on it.
+  if (topOf(model, entity)) return turnOnTop(session, entity, by);
   const target = dragTarget(model, entity);
   const e = model.entities.get(target);
   let moved: ActionResult;

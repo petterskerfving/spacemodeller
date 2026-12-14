@@ -1,0 +1,104 @@
+import { accessoriesCatalog } from "@space-model/accessories";
+import {
+  type ActionResult,
+  placeArticle,
+  type Session,
+  startSession,
+} from "@space-model/authoring";
+import { type Catalog, worldTransform } from "@space-model/core";
+import { diningCatalog } from "@space-model/dining";
+import { describe, expect, it } from "vitest";
+import {
+  dragAxis,
+  movesOnFloor,
+  placeOnFloorAt,
+  rotate,
+  shift,
+  topOf,
+} from "./session.js";
+
+const PLANT = "plant-small-1@1";
+
+const catalog: Catalog = {
+  name: "tops",
+  connectorKinds: {
+    ...diningCatalog.connectorKinds,
+    ...accessoriesCatalog.connectorKinds,
+  },
+  types: [...diningCatalog.types, ...accessoriesCatalog.types],
+};
+
+function done(result: ActionResult): Session {
+  if (!result.ok)
+    throw new Error(result.violations.map((v) => v.message).join("; "));
+  return result.session;
+}
+
+/** A dining table at the origin, its top 0.735 m up, and one at x = 3. */
+function tables(): Session {
+  let n = 0;
+  let s = startSession(catalog, [], {
+    actor: "test",
+    newId: (type) => `${type.split("@")[0]}-${++n}`,
+  });
+  s = done(placeArticle(s, "table@2", { position: [0, 0, 0], yaw: 0 }));
+  return done(placeArticle(s, "table@2", { position: [3, 0, 0], yaw: 0 }));
+}
+
+/** Looking straight down at a point. */
+const down = (x: number, z: number) => ({
+  origin: [x, 5, z] as const,
+  direction: [0, -1, 0] as const,
+});
+
+describe("accessories in the web view", () => {
+  it("places an accessory on the top the pointer is on, at whole centimetres", () => {
+    const s = done(
+      placeOnFloorAt(tables(), PLANT, undefined, 0, down(0.304, 0.117)),
+    );
+    const at = worldTransform(s.editor.model, "plant-small-1-3");
+    expect(at.position).toEqual([
+      expect.closeTo(0.3, 9),
+      expect.closeTo(0.735, 9),
+      expect.closeTo(0.12, 9),
+    ]);
+    expect(topOf(s.editor.model, "plant-small-1-3")?.host).toBe("table-1");
+  });
+
+  it("refuses an accessory pointed at the floor", () => {
+    const result = placeOnFloorAt(
+      tables(),
+      PLANT,
+      [1.5, 0, 0],
+      0,
+      down(1.5, 0),
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.violations[0]?.code).toBe("off-the-tops");
+    expect(result.violations[0]?.message).toContain(
+      "table or a kitchen counter",
+    );
+  });
+
+  it("drags it across the floor's plane, moves it onto another table and turns it", () => {
+    let s = done(placeOnFloorAt(tables(), PLANT, undefined, 0, down(0.5, 0)));
+    const id = "plant-small-1-3";
+    expect(movesOnFloor(s.editor.model, id)).toBe(true);
+    expect(dragAxis(s.editor.model, id)).toEqual({
+      along: "floor",
+      step: 0.01,
+    });
+    s = done(shift(s, id, [0.2, 0.5, 0]));
+    // Only across the floor counts: it stays on the top.
+    expect(worldTransform(s.editor.model, id).position[1]).toBeCloseTo(
+      0.735,
+      9,
+    );
+    s = done(shift(s, id, [2.3, 0, 0]));
+    expect(topOf(s.editor.model, id)?.host).toBe("table-2");
+    expect(shift(s, id, [-1.5, 0, 0]).ok).toBe(false);
+    s = done(rotate(s, id, Math.PI / 2));
+    expect(worldTransform(s.editor.model, id).yaw).toBeCloseTo(Math.PI / 2, 9);
+  });
+});

@@ -1,0 +1,240 @@
+{
+  "name": "accessories",
+  "label": "Accessories",
+  "connectorKinds": { "top-surface-bottom": { "matesWith": ["top-surface"] } },
+  "types": [
+    {
+      "id": "toaster@1",
+      "label": "Toaster",
+      "categories": ["accessory", "small-appliance"],
+      "connectors": [
+        {
+          "name": "bottom",
+          "kind": "top-surface-bottom",
+          "frame": { "position": [0, 0, 0] }
+        }
+      ],
+      "envelope": {
+        "size": [0.423, 0.292, 0.225],
+        "min": [-0.211, 0, -0.113]
+      },
+      "behaviours": [{ "type": "no-overlap" }]
+    },
+    {
+      "id": "blender@1",
+      "label": "Blender",
+      "categories": ["accessory", "small-appliance"],
+      "connectors": [
+        {
+          "name": "bottom",
+          "kind": "top-surface-bottom",
+          "frame": { "position": [0, 0, 0] }
+        }
+      ],
+      "envelope": {
+        "size": [0.306, 0.512, 0.245],
+        "min": [-0.153, 0, -0.123]
+      },
+      "behaviours": [{ "type": "no-overlap" }]
+    },
+    {
+      "id": "coffee-machine@1",
+      "label": "Coffee machine",
+      "categories": ["accessory", "small-appliance"],
+      "connectors": [
+        {
+          "name": "bottom",
+          "kind": "top-surface-bottom",
+          "frame": { "position": [0, 0, 0] }
+        }
+      ],
+      "envelope": {
+        "size": [0.426, 0.399, 0.54],
+        "min": [-0.213, 0, -0.27]
+      },
+      "behaviours": [{ "type": "no-overlap" }]
+    },
+    {
+      "id": "microwave@1",
+      "label": "Microwave",
+      "categories": ["accessory", "small-appliance"],
+      "connectors": [
+        {
+          "name": "bottom",
+          "kind": "top-surface-bottom",
+          "frame": { "position": [0, 0, 0] }
+        }
+      ],
+      "envelope": {
+        "size": [0.652, 0.405, 0.517],
+        "min": [-0.326, 0, -0.259]
+      },
+      "behaviours": [{ "type": "no-overlap" }]
+    },
+    {
+      "id": "table-lamp-round@1",
+      "label": "Round table lamp",
+      "categories": ["accessory", "lamp"],
+      "connectors": [
+        {
+          "name": "bottom",
+          "kind": "top-surface-bottom",
+          "frame": { "position": [0, 0, 0] }
+        }
+      ],
+      "envelope": {
+        "size": [0.342, 0.707, 0.395],
+        "min": [-0.171, 0, -0.198]
+      },
+      "behaviours": [{ "type": "no-overlap" }]
+    },
+    {
+      "id": "table-lamp-square@1",
+      "label": "Square table lamp",
+      "categories": ["accessory", "lamp"],
+      "connectors": [
+        {
+          "name": "bottom",
+          "kind": "top-surface-bottom",
+          "frame": { "position": [0, 0, 0] }
+        }
+      ],
+      "envelope": {
+        "size": [0.27, 0.652, 0.27],
+        "min": [-0.135, 0, -0.135]
+      },
+      "behaviours": [{ "type": "no-overlap" }]
+    },
+    {
+      "id": "plant-small-1@1",
+      "label": "Small plant A",
+      "categories": ["accessory", "plant"],
+      "connectors": [
+        {
+          "name": "bottom",
+          "kind": "top-surface-bottom",
+          "frame": { "position": [0, 0, 0] }
+        }
+      ],
+      "envelope": {
+        "size": [0.213, 0.315, 0.213],
+        "min": [-0.106, 0, -0.106]
+      },
+      "behaviours": [{ "type": "no-overlap" }]
+    },
+    {
+      "id": "plant-small-2@1",
+      "label": "Small plant B",
+      "categories": ["accessory", "plant"],
+      "connectors": [
+        {
+          "name": "bottom",
+          "kind": "top-surface-bottom",
+          "frame": { "position": [0, 0, 0] }
+        }
+      ],
+      "envelope": {
+        "size": [0.213, 0.315, 0.213],
+        "min": [-0.106, 0, -0.106]
+      },
+      "behaviours": [{ "type": "no-overlap" }]
+    },
+    {
+      "id": "plant-small-3@1",
+      "label": "Small plant C",
+      "categories": ["accessory", "plant"],
+      "connectors": [
+        {
+          "name": "bottom",
+          "kind": "top-surface-bottom",
+          "frame": { "position": [0, 0, 0] }
+        }
+      ],
+      "envelope": {
+        "size": [0.221, 0.326, 0.191],
+        "min": [-0.11, 0, -0.096]
+      },
+      "behaviours": [{ "type": "no-overlap" }]
+    },
+    {
+      "id": "books@1",
+      "label": "Books",
+      "categories": ["accessory", "books"],
+      "connectors": [
+        {
+          "name": "bottom",
+          "kind": "top-surface-bottom",
+          "frame": { "position": [0, 0, 0] }
+        }
+      ],
+      "envelope": {
+        "size": [0.339, 0.234, 0.213],
+        "min": [-0.169, 0, -0.106]
+      },
+      "behaviours": [{ "type": "no-overlap" }]
+    },
+    {
+      "id": "laptop@1",
+      "label": "Laptop",
+      "categories": ["accessory", "electronics"],
+      "connectors": [
+        {
+          "name": "bottom",
+          "kind": "top-surface-bottom",
+          "frame": { "position": [0, 0, 0] }
+        }
+      ],
+      "envelope": {
+        "size": [0.594, 0.364, 0.54],
+        "min": [-0.297, 0, -0.27]
+      },
+      "behaviours": [{ "type": "no-overlap" }]
+    },
+    {
+      "id": "radio@1",
+      "label": "Radio",
+      "categories": ["accessory", "electronics"],
+      "connectors": [
+        {
+          "name": "bottom",
+          "kind": "top-surface-bottom",
+          "frame": { "position": [0, 0, 0] }
+        }
+      ],
+      "envelope": {
+        "size": [0.709, 0.513, 0.219],
+        "min": [-0.354, 0, -0.11]
+      },
+      "behaviours": [{ "type": "no-overlap" }]
+    },
+    {
+      "id": "speaker-small@1",
+      "label": "Small speaker",
+      "categories": ["accessory", "electronics"],
+      "connectors": [
+        {
+          "name": "bottom",
+          "kind": "top-surface-bottom",
+          "frame": { "position": [0, 0, 0] }
+        }
+      ],
+      "envelope": {
+        "size": [0.333, 0.67, 0.3],
+        "min": [-0.167, 0, -0.15]
+      },
+      "behaviours": [{ "type": "no-overlap" }]
+    }
+  ],
+  "exchangeGroups": [
+    {
+      "id": "table-lamps@1",
+      "label": "Table lamps",
+      "types": ["table-lamp-round@1", "table-lamp-square@1"]
+    },
+    {
+      "id": "small-plants@1",
+      "label": "Small plants",
+      "types": ["plant-small-1@1", "plant-small-2@1", "plant-small-3@1"]
+    }
+  ]
+}

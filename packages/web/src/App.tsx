@@ -132,9 +132,11 @@ import {
   snapDrag,
   snugSpots,
   splitOpenings,
+  standsOnTops,
   subtree,
   TURN_STEP,
   TURN_STEP_LARGE,
+  topOf,
   turnFree,
   turnSlotType,
   undo,
@@ -1035,25 +1037,27 @@ function Builder({
           }
           setStatus({
             tone: "ok",
-            text: hostOf(result.session.editor.model, result.step.entity)
-              ? `${result.step.label}, over ${nameIn(result.session.editor.model, hostOf(result.session.editor.model, result.step.entity)?.host)}, which it follows wherever it goes. Drag it, or use ↑/↓, to raise or lower it; drag it more than 30 cm aside to take it off.${redone ? REDONE : ""}`
-              : isFreeRun(result.session.editor.model, result.step.entity)
-                ? `${result.step.label}, on the floor${runOf(result.session.editor.model, result.step.entity).length > 1 ? `, in a row of ${runOf(result.session.editor.model, result.step.entity).length}` : ""}. Drag it to move it; click it twice to select its whole row, which turns with Option/Alt + ←/→.${redone ? REDONE : ""}`
-                : isRunPart(result.session.editor.model, result.step.entity)
-                  ? `${result.step.label}, against the wall${runOf(result.session.editor.model, result.step.entity).length > 1 ? `, in a row of ${runOf(result.session.editor.model, result.step.entity).length}` : ""}${heldOn(
-                      result.session.editor.model,
-                      result.step.entity,
-                    )
-                      .map(
-                        (h) =>
-                          `, with ${nameIn(result.session.editor.model, h)} over it`,
+            text: topOf(result.session.editor.model, result.step.entity)
+              ? `${result.step.label}, which it moves and turns with. Drag it, or use the arrow keys, to move it across the top or onto another; Option/Alt + ←/→ turns it on the top.${redone ? REDONE : ""}`
+              : hostOf(result.session.editor.model, result.step.entity)
+                ? `${result.step.label}, over ${nameIn(result.session.editor.model, hostOf(result.session.editor.model, result.step.entity)?.host)}, which it follows wherever it goes. Drag it, or use ↑/↓, to raise or lower it; drag it more than 30 cm aside to take it off.${redone ? REDONE : ""}`
+                : isFreeRun(result.session.editor.model, result.step.entity)
+                  ? `${result.step.label}, on the floor${runOf(result.session.editor.model, result.step.entity).length > 1 ? `, in a row of ${runOf(result.session.editor.model, result.step.entity).length}` : ""}. Drag it to move it; click it twice to select its whole row, which turns with Option/Alt + ←/→.${redone ? REDONE : ""}`
+                  : isRunPart(result.session.editor.model, result.step.entity)
+                    ? `${result.step.label}, against the wall${runOf(result.session.editor.model, result.step.entity).length > 1 ? `, in a row of ${runOf(result.session.editor.model, result.step.entity).length}` : ""}${heldOn(
+                        result.session.editor.model,
+                        result.step.entity,
                       )
-                      .join(
-                        "",
-                      )}. ${needsALine(result.session.editor.model, result.session.editor.model.entities.get(result.step.entity)?.components.instanceOf ?? "") ? "Drag it on the wall to move it along and up or down; ↑/↓ raise or lower its row" : "Drag it along the wall to move it"}; click it twice to select its whole row.${redone ? REDONE : ""}`
-                  : isSet
-                    ? `${result.step.label}, with ${result.step.created.length - 1} parts (${result.step.commands.length} commands). ${howToMove(result.session.editor.model, result.step.created)}${redone ? REDONE : ""}`
-                    : `${result.step.label}. Drag it to move it; dropped near a set with a place for it, it joins that set.${redone ? REDONE : ""}`,
+                        .map(
+                          (h) =>
+                            `, with ${nameIn(result.session.editor.model, h)} over it`,
+                        )
+                        .join(
+                          "",
+                        )}. ${needsALine(result.session.editor.model, result.session.editor.model.entities.get(result.step.entity)?.components.instanceOf ?? "") ? "Drag it on the wall to move it along and up or down; ↑/↓ raise or lower its row" : "Drag it along the wall to move it"}; click it twice to select its whole row.${redone ? REDONE : ""}`
+                    : isSet
+                      ? `${result.step.label}, with ${result.step.created.length - 1} parts (${result.step.commands.length} commands). ${howToMove(result.session.editor.model, result.step.created)}${redone ? REDONE : ""}`
+                      : `${result.step.label}. Drag it to move it; dropped near a set with a place for it, it joins that set.${redone ? REDONE : ""}`,
           });
         },
       );
@@ -2577,16 +2581,18 @@ function Builder({
             setStatus({
               tone: "info",
               text: picking
-                ? needsALine(model, item.id)
-                  ? linesNear(model, item.id, [0, 0, 0]).length === 0
-                    ? `${item.label} hangs on a wall: draw a room first. Esc puts it down.`
-                    : `${item.label}: point at the floor near a wall; it hangs on the nearest wall within ${WALL_REACH} m, its top ${(model.types.get(item.id)?.run?.up ?? 0).toFixed(2)} m up, and snaps to the end of a row within ${RUN_SNAP * 100} cm. Click to place it; Esc puts it down.`
-                  : model.types.get(item.id)?.run &&
-                      linesNear(model, item.id, [0, 0, 0]).length === 0
-                    ? `${item.label}: no room is drawn, so it stands on the floor where you click and snaps to the end of a row within ${RUN_SNAP * 100} cm, turning to match; Option/Alt + ←/→ turns it (with Shift, 15°). Esc puts it down.`
-                    : model.types.get(item.id)?.run
-                      ? `${item.label}: point at the floor near a wall; it stands with its back to the nearest wall within ${WALL_REACH} m, and snaps to the end of a row within ${RUN_SNAP * 100} cm. Click to place it; Esc puts it down.`
-                      : `${item.label}: point at the floor to see where it goes, click to place it; Option/Alt + ←/→ turns it (with Shift, 15°). Esc puts it down.`
+                ? standsOnTops(model, item.id)
+                  ? `${item.label}: point at a table or a kitchen counter to see where it stands on it, click to place it; Option/Alt + ←/→ turns it (with Shift, 15°). Esc puts it down.`
+                  : needsALine(model, item.id)
+                    ? linesNear(model, item.id, [0, 0, 0]).length === 0
+                      ? `${item.label} hangs on a wall: draw a room first. Esc puts it down.`
+                      : `${item.label}: point at the floor near a wall; it hangs on the nearest wall within ${WALL_REACH} m, its top ${(model.types.get(item.id)?.run?.up ?? 0).toFixed(2)} m up, and snaps to the end of a row within ${RUN_SNAP * 100} cm. Click to place it; Esc puts it down.`
+                    : model.types.get(item.id)?.run &&
+                        linesNear(model, item.id, [0, 0, 0]).length === 0
+                      ? `${item.label}: no room is drawn, so it stands on the floor where you click and snaps to the end of a row within ${RUN_SNAP * 100} cm, turning to match; Option/Alt + ←/→ turns it (with Shift, 15°). Esc puts it down.`
+                      : model.types.get(item.id)?.run
+                        ? `${item.label}: point at the floor near a wall; it stands with its back to the nearest wall within ${WALL_REACH} m, and snaps to the end of a row within ${RUN_SNAP * 100} cm. Click to place it; Esc puts it down.`
+                        : `${item.label}: point at the floor to see where it goes, click to place it; Option/Alt + ←/→ turns it (with Shift, 15°). Esc puts it down.`
                 : "Put down.",
             });
           }}
@@ -2595,9 +2601,11 @@ function Builder({
           <span className="name">{item.label}</span>
           <span className="muted small">
             {exchanging === undefined
-              ? needsALine(model, item.id)
-                ? "on a wall"
-                : "on the floor"
+              ? standsOnTops(model, item.id)
+                ? "on a top"
+                : needsALine(model, item.id)
+                  ? "on a wall"
+                  : "on the floor"
               : current
                 ? exchanging.length === 1 && !slotLevel
                   ? "this one"

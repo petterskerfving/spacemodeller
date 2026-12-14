@@ -1,0 +1,95 @@
+{
+  "assets": [
+    {
+      "type": "toaster@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "toaster.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/toaster.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "blender@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "blender.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenBlender.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "coffee-machine@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "coffee-machine.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenCoffeeMachine.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "microwave@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "microwave.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenMicrowave.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "table-lamp-round@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "table-lamp-round.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/lampRoundTable.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "table-lamp-square@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "table-lamp-square.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/lampSquareTable.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "plant-small-1@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "plant-small-1.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/plantSmall1.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "plant-small-2@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "plant-small-2.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/plantSmall2.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "plant-small-3@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "plant-small-3.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/plantSmall3.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "books@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "books.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/books.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "laptop@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "laptop.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/laptop.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "radio@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "radio.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/radio.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "speaker-small@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "speaker-small.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/speakerSmall.glb",
+      "licence": "CC0-1.0"
+    }
+  ]
+}
