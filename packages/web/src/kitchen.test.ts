@@ -558,6 +558,31 @@ describe("wall cabinets lined up over base sections in the web view", () => {
     direction: [0, 0, -1] as Vec3,
   });
 
+  it("hangs a wall cabinet aimed at a wall whose ray misses the floor, as from a low camera", () => {
+    // Aimed slightly upwards at the wall: the ray never meets the floor.
+    const up = {
+      origin: [1, 1.5, 2] as Vec3,
+      direction: [0, 0.2, -1] as Vec3,
+    };
+    const s = done(
+      placeOnFloorAt(kitchen(), "wall-cabinet@1", undefined, 0, up),
+    );
+    expect(x(s, "k1")).toBe(1);
+    // Aimed at no wall, nothing goes; nor does a part that stands on the floor.
+    const away = {
+      origin: [1, 1.5, 2] as Vec3,
+      direction: [0, 0.2, 1] as Vec3,
+    };
+    const codes = (r: ActionResult) =>
+      r.ok ? [] : r.violations.map((v) => v.code);
+    expect(
+      codes(placeOnFloorAt(kitchen(), "wall-cabinet@1", undefined, 0, away)),
+    ).toEqual(["off-the-floor"]);
+    expect(
+      codes(placeOnFloorAt(kitchen(), "base-cabinet@1", undefined, 0, up)),
+    ).toEqual(["off-the-floor"]);
+  });
+
   it("hangs a wall cabinet aimed beside a base section over it, and steps it off with ←/→", () => {
     let s = done(placeOnFloorAt(kitchen(), "base-cabinet@1", [1, 0, -1]));
     s = done(placeOnFloorAt(s, "base-cabinet@1", [1.86, 0, -1]));
