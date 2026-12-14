@@ -121,10 +121,10 @@ export function templateGroupOf(
 /**
  * A `held-by-template` refusal for the first of `entities` a template holds (see
  * `heldBy`), or undefined if it holds none. `what` says what is refused, such as
- * "replaced": a held article is moved, turned, replaced or deleted only with its group,
+ * "exchanged": a held article is moved, turned, exchanged or deleted only with its group,
  * so the parts mated to it, such as a bookcase's shelves, are not left hanging.
  */
-function refuseHeld(
+export function refuseHeld(
   model: Model,
   entities: readonly EntityId[],
   what: string,
@@ -599,68 +599,59 @@ function swapAll(
 }
 
 /**
- * Replaces the article `entity` with one of `type`, as one step: where it stood, facing
- * the same way, in its group and slot. In a slot, the slot's follows flag turns off,
- * unless `type` is its slot type's own article, which turns it on; in a slot alone in its
- * slot type, `type` becomes the slot type's article. The core refuses a type the slot
- * does not allow, or one that would overlap.
+ * Sends the commands that exchange the article `entity` for one of `type` to `editor`:
+ * where it stood, facing the same way, in its group and slot. In a slot, the slot's
+ * follows flag turns off, unless `type` is its slot type's own article, which turns it
+ * on; in a slot alone in its slot type, `type` becomes the slot type's article. The core
+ * refuses a type the slot does not allow, or one that would overlap. Used by `exchange`.
  */
-export function replaceArticle(
-  session: Session,
+export function exchangeArticleOn(
+  editor: Editor,
+  make: Maker,
   entity: EntityId,
   type: TypeRef,
-): ActionResult {
-  const model = session.editor.model;
-  if (!model.entities.has(entity))
-    return refuse("unknown-entity", `Entity ${entity} does not exist`, entity);
-  if (!model.types.has(type))
-    return refuse("unknown-type", `Type ${type} is not installed`);
-  const held = refuseHeld(model, [entity], "replaced");
-  if (held) return held;
+):
+  | { ok: true; commands: Command[]; id: EntityId }
+  | { ok: false; violations: readonly Violation[] } {
+  const model = editor.model;
   const group = templateGroupOf(model, entity);
   const slot = group ? slotOf(model, group, entity) : undefined;
   const template = group ? templateOf(model, group) : undefined;
   const slotType = template && slot ? slotTypeOf(template, slot) : undefined;
-  // A slot alone in its slot type, such as the table: replacing its article replaces the
-  // slot type's, so it keeps following.
+  // A slot alone in its slot type, such as the table: exchanging its article exchanges
+  // the slot type's, so it keeps following.
   const alone =
     template !== undefined &&
     slotType !== undefined &&
     template.slots.filter((s) => (s.slotType ?? s.id) === slotType).length ===
       1;
-  return act(session, (editor, make) => {
-    const commands: Command[] = [];
-    if (alone && group && slotType) {
-      const set: Command = {
-        type: "SetSlotTypeArticle",
-        group,
-        slotType,
-        article: type,
-      };
-      const result = editor.dispatch(set);
-      if (!result.ok) return result;
-      commands.push(set);
-    }
-    // The core turns the slot's flag off for an article other than its slot type's.
-    const swapped = swap(editor, make, entity, type);
-    if (!swapped.ok) return swapped;
-    commands.push(...swapped.commands);
-    return {
-      ok: true,
-      commands,
-      label: `Replace ${label(model, entity)} with ${typeLabel(model, type)}`,
-      entity: swapped.id,
-      created: [swapped.id],
+  const commands: Command[] = [];
+  if (alone && group && slotType) {
+    const set: Command = {
+      type: "SetSlotTypeArticle",
+      group,
+      slotType,
+      article: type,
     };
-  });
+    const result = editor.dispatch(set);
+    if (!result.ok) return result;
+    commands.push(set);
+  }
+  // The core turns the slot's flag off for an article other than its slot type's.
+  const swapped = swap(editor, make, entity, type);
+  if (!swapped.ok) return swapped;
+  commands.push(...swapped.commands);
+  return { ok: true, commands, id: swapped.id };
 }
 
 /**
- * Replaces the article of `slotType` in `group` with `type`, as one step: the slot type's
+ * Exchanges the article of `slotType` in `group` for `type`, as one step: the slot type's
  * article becomes `type`, and every filled slot of the type whose flag is on gets one,
  * where the old one stood. Empty slots stay empty; slots whose flag is off keep theirs.
+ * Whether the slot type's article may be exchanged for `type` at all is for
+ * `exchangeSlotType` to say, which calls this.
  */
-export function replaceSlotType(
+export function exchangeSlotTypeWith(
   session: Session,
   group: EntityId,
   slotType: string,
@@ -671,7 +662,7 @@ export function replaceSlotType(
   const members = slotTypeMembers(model, group, slotType).filter(
     (m) => model.entities.get(m)?.components.instanceOf !== type,
   );
-  const held = refuseHeld(model, members, "replaced");
+  const held = refuseHeld(model, members, "exchanged");
   if (held) return held;
   return act(session, (editor, make) => {
     const set: Command = {
@@ -693,7 +684,7 @@ export function replaceSlotType(
     return {
       ok: true,
       commands,
-      label: `Replace ${members.length === 1 ? "1 article" : `${members.length} articles`} in ${label(model, group)} with ${typeLabel(model, type)}`,
+      label: `Exchange ${members.length === 1 ? "1 article" : `${members.length} articles`} in ${label(model, group)} for ${typeLabel(model, type)}`,
       entity: group,
       created,
     };
@@ -727,7 +718,7 @@ export function followSlotType(
   const article = slotTypeArticle(model, group, slotTypeOf(template, slot));
   const type = model.entities.get(entity)?.components.instanceOf;
   if (article !== undefined && article !== type) {
-    const held = refuseHeld(model, [entity], "replaced");
+    const held = refuseHeld(model, [entity], "exchanged");
     if (held) return held;
   }
   return act(session, (editor, make) => {

@@ -13,12 +13,13 @@ import {
   type ActionResult,
   bookcaseSeed,
   breakTemplate,
-  canReplace,
+  canExchangeWith,
   DRAG_FLOOR_STEP,
   deleteSlotType,
   demoCatalog,
   demoSeed,
   dragAxis,
+  exchangeWith,
   facingOf,
   furnitureIn,
   holdsMembers,
@@ -33,7 +34,6 @@ import {
   partsIn,
   placeOnFloorAt,
   pushSlotType,
-  replaceWith,
   rotate,
   type Session,
   shift,
@@ -385,10 +385,14 @@ describe("the bookcase template", () => {
     if (!result.ok) expect(result.violations[0]?.code).toBe("held-by-template");
   });
 
-  it("does not offer to replace a panel of a bookcase", () => {
+  it("does not offer to exchange a panel of a bookcase", () => {
     const model = startDemoSession({ seed: bookcaseSeed }).editor.model;
-    expect(canReplace(model, "panel-left", "side-panel@2", false)).toBe(false);
-    expect(canReplace(model, "panel-left", "side-panel@2", true)).toBe(false);
+    expect(canExchangeWith(model, ["panel-left"], "side-panel@2", false)).toBe(
+      false,
+    );
+    expect(canExchangeWith(model, ["panel-left"], "side-panel@2", true)).toBe(
+      false,
+    );
   });
 
   it("lets a side panel placed on its own move along the floor", () => {
@@ -506,7 +510,7 @@ describe("moving the articles of a template", () => {
   });
 });
 
-describe("replacing in the web view", () => {
+describe("exchanging in the web view", () => {
   it("knows a chair's slot type and the chairs following it", () => {
     const { session, set, chair } = withSet();
     const info = slotInfo(session.editor.model, chair);
@@ -519,14 +523,45 @@ describe("replacing in the web view", () => {
   it("offers any chair for a chair, and no table or bench", () => {
     const { session, chair } = withSet();
     const model = session.editor.model;
-    expect(canReplace(model, chair, "chair-modern@1", true)).toBe(true);
-    expect(canReplace(model, chair, "table-round@1", false)).toBe(false);
-    expect(canReplace(model, chair, "bench@1", true)).toBe(false);
+    expect(canExchangeWith(model, [chair], "chair-modern@1", true)).toBe(true);
+    expect(canExchangeWith(model, [chair], "table-round@1", false)).toBe(false);
+    expect(canExchangeWith(model, [chair], "bench@1", true)).toBe(false);
   });
 
-  it("replaces all chairs of the set, or one, turning its flag off", () => {
+  it("offers for several articles only what every one of them can become", () => {
+    const { session, table, chair } = withSet();
+    const model = session.editor.model;
+    const other = slotInfo(model, chair)?.members.find((id) => id !== chair);
+    if (!other) throw new Error("one chair only");
+    expect(
+      canExchangeWith(model, [chair, other], "chair-rounded@1", false),
+    ).toBe(true);
+    // A table and a chair have nothing they can both become.
+    expect(
+      canExchangeWith(model, [chair, table], "chair-rounded@1", false),
+    ).toBe(false);
+    expect(canExchangeWith(model, [chair, table], "table-glass@1", false)).toBe(
+      false,
+    );
+    const both = exchangeWith(
+      session,
+      [chair, other],
+      "chair-rounded@1",
+      false,
+    );
+    const after = ok(both);
+    expect(both.ok && both.step.label).toBe(
+      "Exchange 2 articles for Rounded chair",
+    );
+    const made = both.ok ? both.step.created : [];
+    expect(made).toHaveLength(2);
+    for (const id of made)
+      expect(slotInfo(after.editor.model, id)?.follows).toBe(false);
+  });
+
+  it("exchanges all chairs of the set, or one, turning its flag off", () => {
     const { session, chair } = withSet();
-    const all = ok(replaceWith(session, chair, "chair-cushion@1", true));
+    const all = ok(exchangeWith(session, [chair], "chair-cushion@1", true));
     const model = all.editor.model;
     const chairs =
       slotInfo(
@@ -537,7 +572,9 @@ describe("replacing in the web view", () => {
         ) ?? "",
       )?.members ?? [];
     expect(chairs).toHaveLength(6);
-    const one = ok(replaceWith(all, chairs[0] ?? "", "chair-rounded@1", false));
+    const one = ok(
+      exchangeWith(all, [chairs[0] ?? ""], "chair-rounded@1", false),
+    );
     const swapped = [...one.editor.model.entities.keys()].find(
       (id) =>
         one.editor.model.entities.get(id)?.components.instanceOf ===

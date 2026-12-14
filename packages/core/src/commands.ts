@@ -558,6 +558,31 @@ export function resolve(model: Model, command: Command): DispatchResult {
         seenChecks.add(check.id);
         changes.push({ kind: "check-added", check });
       }
+      const seenGroups = new Set<string>();
+      const ownTypes = new Set(catalog.types.map((t) => t.id));
+      for (const group of catalog.exchangeGroups ?? []) {
+        if (model.exchangeGroups?.has(group.id) || seenGroups.has(group.id)) {
+          violations.push(
+            violation(
+              "exchange-group-exists",
+              `Exchange group ${group.id} is already defined`,
+            ),
+          );
+        }
+        seenGroups.add(group.id);
+        const unknown = group.types.filter(
+          (t) => !model.types.has(t) && !ownTypes.has(t),
+        );
+        if (unknown.length > 0) {
+          violations.push(
+            violation(
+              "invalid-exchange-group",
+              `Exchange group ${group.id} names types not installed: ${unknown.join(", ")}`,
+            ),
+          );
+        }
+        changes.push({ kind: "exchange-group-added", group });
+      }
       if (violations.length > 0) return { ok: false, violations };
       return { ok: true, changes };
     }

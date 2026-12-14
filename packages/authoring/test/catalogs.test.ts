@@ -58,6 +58,25 @@ describe("adding catalogs to a model that exists", () => {
     expect(missingFrom(added.session.editor.model, withCheck)).toBeUndefined();
   });
 
+  it("adds the exchange groups a model made before them lacks, and no group twice", () => {
+    const s = startSession(base, [], { actor: "test" });
+    const group = { id: "boxes@1", types: ["box@1"] };
+    const withGroup: Catalog = { ...base, exchangeGroups: [group] };
+    expect(missingFrom(s.editor.model, withGroup)).toEqual({
+      name: "base",
+      connectorKinds: {},
+      types: [],
+      exchangeGroups: [group],
+    });
+    const added = addCatalogs(s, [withGroup, { ...withGroup, name: "again" }]);
+    expect(added.ok).toBe(true);
+    if (!added.ok) return;
+    expect(added.session.editor.model.exchangeGroups?.get("boxes@1")).toEqual(
+      group,
+    );
+    expect(missingFrom(added.session.editor.model, withGroup)).toBeUndefined();
+  });
+
   it("keeps the catalog's label on what is missing", () => {
     const s = startSession(base, [], { actor: "test" });
     expect(

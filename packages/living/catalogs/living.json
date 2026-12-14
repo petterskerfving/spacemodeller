@@ -102,5 +102,12 @@
         }
       ]
     }
+  ],
+  "exchangeGroups": [
+    {
+      "id": "lounge-seating@1",
+      "label": "Sofas and armchairs",
+      "types": ["sofa@1", "armchair@1"]
+    }
   ]
 }

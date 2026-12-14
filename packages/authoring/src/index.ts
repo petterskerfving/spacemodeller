@@ -25,6 +25,14 @@ export {
   supportsFor,
 } from "./connectors.js";
 export {
+  canExchange,
+  canExchangeSlotType,
+  exchange,
+  exchangeable,
+  exchangeSlotType,
+  exchangesFor,
+} from "./exchange.js";
+export {
   GUIDE_OFF,
   type GuidePoint,
   guideShift,
@@ -124,8 +132,6 @@ export {
   placeTemplate,
   pushSlotType,
   relativeTo,
-  replaceArticle,
-  replaceSlotType,
   slotOf,
   slotTypeArticle,
   slotTypeMembers,

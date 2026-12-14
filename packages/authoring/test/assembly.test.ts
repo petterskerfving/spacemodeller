@@ -14,6 +14,8 @@ import {
   addToAssembly,
   attach,
   deleteSlotType,
+  exchange,
+  exchangeSlotType,
   move,
   moveMember,
   placeArticle,
@@ -21,8 +23,6 @@ import {
   pushSlotType,
   type RemoveResult,
   remove,
-  replaceArticle,
-  replaceSlotType,
   type Session,
   startSession,
   supportingParts,
@@ -300,13 +300,13 @@ describe("a frame that holds its panels", () => {
     );
   });
 
-  it("refuses to delete or replace a panel, or to push, turn, delete or replace its slot type", () => {
+  it("refuses to delete or exchange a panel, or to push, turn, delete or exchange its slot type", () => {
     const { session, panel } = framedShelf();
     const tries: [string, ActionResult][] = [
-      ["replace", replaceArticle(session, panel, "oak-panel@1")],
+      ["exchange", exchange(session, [panel], "oak-panel@1")],
       [
-        "replace all",
-        replaceSlotType(session, "frame-1", "left", "oak-panel@1"),
+        "exchange all",
+        exchangeSlotType(session, "frame-1", "left", "oak-panel@1"),
       ],
       ["push", pushSlotType(session, "frame-1", "left", 0.1)],
       ["turn", turnSlotType(session, "frame-1", "left", Math.PI / 2)],

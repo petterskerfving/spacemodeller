@@ -69,12 +69,13 @@ import {
   assemblyOf,
   attach,
   breakTemplate,
-  canReplace,
+  canExchangeWith,
   type DragAxis,
   deleteSlotType,
   demoCatalogs,
   describeFinding,
   dragAxis,
+  exchangeWith,
   type FurnitureItem,
   facingOf,
   followSlotType,
@@ -106,7 +107,6 @@ import {
   removeFreeRunPart,
   removeRun,
   removeRunPart,
-  replaceWith,
   rotate,
   rowPitch,
   runOf,
@@ -126,6 +126,10 @@ import {
   WALL_REACH,
 } from "./session.js";
 import { type FrameRequest, Viewport } from "./Viewport.js";
+
+/** How to exchange the selected articles, told when one is selected. */
+const EXCHANGE_HINT =
+  "Pick an article under Furniture to exchange it; Shift- or ⌘-click adds another.";
 
 const COLOURS = ["#d8b48a", "#8e9aa6", "#a8744a", "#7fa37f", "#b07fb0"];
 
@@ -520,6 +524,10 @@ function Builder({
   // wall, such as a kitchen section), if any: see "Runs along a line" in the spec.
   const [runLevelFor, setRunLevelFor] = useState<string | undefined>();
   const runLevel = chosen !== undefined && runLevelFor === chosen;
+  // Articles added to the selection with Shift- or ⌘-click, beside the chosen one: an
+  // article picked under Furniture then exchanges them all (see "Exchanging articles" in
+  // the spec). Moving and deleting several together is not built yet.
+  const [alsoChosen, setAlsoChosen] = useState<readonly string[]>([]);
   const camera = useRef<Camera | undefined>(undefined);
 
   const model = session.editor.model;
@@ -567,18 +575,36 @@ function Builder({
       return next;
     });
   }, []);
-  // The article an article picked under Furniture replaces: the chosen one, if any. One
-  // its template holds, such as a bookcase's side panel, is not replaced on its own.
-  const replacing =
-    chosen !== undefined &&
-    !placing &&
-    !selected &&
-    model.entities.has(chosen) &&
-    isArticle(model, chosen) &&
-    !isRunPart(model, chosen) &&
-    heldBy(model, chosen) === undefined
-      ? chosen
-      : undefined;
+  // The articles an article picked under Furniture exchanges: the chosen one and those
+  // added to it, or its whole row. One its template holds, such as a bookcase's side
+  // panel, is not exchanged on its own: picking an article then places it.
+  const others = useMemo(
+    () =>
+      chosen === undefined
+        ? []
+        : alsoChosen.filter((id) => id !== chosen && model.entities.has(id)),
+    [alsoChosen, chosen, model],
+  );
+  const multi = others.length > 0;
+  // Letting go of the chosen one lets go of the rest.
+  useEffect(() => {
+    if (chosen === undefined) setAlsoChosen([]);
+  }, [chosen]);
+  const exchanging = useMemo(
+    () =>
+      chosen !== undefined &&
+      !placing &&
+      !selected &&
+      model.entities.has(chosen) &&
+      isArticle(model, chosen) &&
+      heldBy(model, chosen) === undefined
+        ? runLevel
+          ? runOf(model, chosen)
+          : [chosen, ...others]
+        : undefined,
+    [chosen, placing, selected, model, runLevel, others],
+  );
+  const replacing = exchanging?.[0];
   const replacingSlot = replacing ? slotInfo(model, replacing) : undefined;
   const colourOf = useCallback(
     (type: TypeRef) =>
@@ -739,9 +765,11 @@ function Builder({
           ? new Set(slotInfo(model, chosen)?.members ?? [chosen])
           : runLevel
             ? new Set(runOf(model, chosen))
-            : subtree(model, chosen)
+            : new Set(
+                [chosen, ...others].flatMap((id) => [...subtree(model, id)]),
+              )
         : new Set<string>(),
-    [model, chosen, slotLevel, runLevel],
+    [model, chosen, slotLevel, runLevel, others],
   );
   // F and the fit button frame the selection while there is one in the scene.
   const fitsSelection = outlined.size > 0 && !selected && !placing;
@@ -1032,6 +1060,7 @@ function Builder({
   const choose = useCallback(
     (entity: string | undefined) => {
       setChosen(entity);
+      setAlsoChosen([]);
       setSlotLevelFor(undefined);
       setRunLevelFor(undefined);
       hold.current = undefined;
@@ -1057,7 +1086,7 @@ function Builder({
             : `Drag it along its row of ${row.length} to change its place in it, or further away to take it out; the row closes up behind it. Click again to select the whole row.`;
         setStatus({
           tone: "info",
-          text: `Selected ${name}. ${how} Delete removes it; Esc lets go.`,
+          text: `Selected ${name}. ${how} Delete removes it. ${EXCHANGE_HINT} Esc lets go.`,
         });
         return;
       }
@@ -1071,14 +1100,14 @@ function Builder({
       if (moveTarget(model, entity) !== entity) {
         setStatus({
           tone: "info",
-          text: `Selected ${e?.components.label ?? entity}. Dragging it, or the arrow keys, move its whole group; Option/Alt + ←/→ turns it 90°, with Shift 15°. Esc lets go.`,
+          text: `Selected ${e?.components.label ?? entity}. Dragging it, or the arrow keys, move its whole group; Option/Alt + ←/→ turns it 90°, with Shift 15°. ${EXCHANGE_HINT} Esc lets go.`,
         });
         return;
       }
       if (movesOnFloor(model, entity)) {
         setStatus({
           tone: "info",
-          text: `Selected ${e?.components.label ?? entity}. Drag it along the floor, or use the arrow keys; dropped too far from its group it stands on its own, and near a group with a place for it, it joins that group. Option/Alt + ←/→ turns it 90°, with Shift 15°. Double-click selects its group; Esc lets go.`,
+          text: `Selected ${e?.components.label ?? entity}. Drag it along the floor, or use the arrow keys; dropped too far from its group it stands on its own, and near a group with a place for it, it joins that group. Option/Alt + ←/→ turns it 90°, with Shift 15°. ${EXCHANGE_HINT} Double-click selects its group; Esc lets go.`,
         });
         return;
       }
@@ -1119,9 +1148,43 @@ function Builder({
   // Clicking an article in a template group again steps up a level: to all the articles
   // of its slot type, then to the whole group (see "Replacing articles" in the spec).
   const clickPart = useCallback(
-    (entity: string | undefined, clicks = 1) => {
+    (entity: string | undefined, clicks = 1, adding = false) => {
       if (clicks > 1) return;
       beforeClicks.current = chosen;
+      // Shift- or ⌘-click adds an article to the chosen articles, or takes it out.
+      if (
+        adding &&
+        entity !== undefined &&
+        chosen !== undefined &&
+        model.entities.has(chosen) &&
+        !slotLevel &&
+        !runLevel &&
+        isArticle(model, chosen) &&
+        isArticle(model, entity)
+      ) {
+        const now = [chosen, ...others];
+        const next = now.includes(entity)
+          ? now.filter((id) => id !== entity)
+          : [...now, entity];
+        const [first, ...rest] = next;
+        if (first === undefined) {
+          choose(undefined);
+          setStatus({ tone: "info", text: "Nothing selected." });
+          return;
+        }
+        if (rest.length === 0) {
+          choose(first);
+          return;
+        }
+        setChosen(first);
+        setAlsoChosen(rest);
+        hold.current = undefined;
+        setStatus({
+          tone: "info",
+          text: `Selected ${next.length} articles. Pick an article under Furniture to exchange them all; only those every one of them can become are offered. Shift- or ⌘-click adds or takes out one; Esc lets go.`,
+        });
+        return;
+      }
       // A part that lines up along a wall: a second click selects its whole row, a third
       // the part clicked again.
       if (
@@ -1159,7 +1222,7 @@ function Builder({
         setSlotLevelFor(chosen);
         setStatus({
           tone: "info",
-          text: `Selected all ${info.members.length} articles of the slot type ${info.slotType} in ${nameOf(info.group)}. Drag them or press ↑/↓ to push them in or pull them back, ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; Option/Alt + ←/→ turns each 90°, with Shift 15°; Delete removes them all. Pick an article under Furniture to replace them all; click again to select the whole set; Esc lets go.`,
+          text: `Selected all ${info.members.length} articles of the slot type ${info.slotType} in ${nameOf(info.group)}. Drag them or press ↑/↓ to push them in or pull them back, ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; Option/Alt + ←/→ turns each 90°, with Shift 15°; Delete removes them all. Pick an article under Furniture to exchange them all; click again to select the whole set; Esc lets go.`,
         });
         return;
       }
@@ -1173,7 +1236,7 @@ function Builder({
       }
       choose(entity);
     },
-    [chosen, choose, model, slotLevel, runLevel, nameOf],
+    [chosen, choose, model, slotLevel, runLevel, nameOf, others],
   );
 
   // The status line told for the picked plane, so it can be told again when the model
@@ -1225,9 +1288,9 @@ function Builder({
     setStatus((s) => (s.text === before ? { tone: "info", text } : s));
   }, [chosenPlane, chosen, selected, placing, model, planeText]);
   const selectPart = useCallback(
-    (entity: string | undefined, clicks?: number) => {
+    (entity: string | undefined, clicks?: number, adding?: boolean) => {
       setChosenPlane(undefined);
-      clickPart(entity, clicks);
+      clickPart(entity, clicks, adding);
     },
     [clickPart],
   );
@@ -1635,10 +1698,11 @@ function Builder({
       !selected &&
       !placing &&
       !slotLevel &&
+      !multi &&
       model.entities.has(chosen)
         ? moveTarget(model, chosen)
         : undefined,
-    [model, chosen, selected, placing, slotLevel],
+    [model, chosen, selected, placing, slotLevel, multi],
   );
   const chosenAxis = useMemo(
     () => (chosenTarget ? dragAxis(model, chosenTarget) : undefined),
@@ -1972,6 +2036,17 @@ function Builder({
         if (e.shiftKey) redoLast();
         else undoLast();
       } else if (
+        multi &&
+        (e.key.startsWith("Arrow") ||
+          e.key === "Backspace" ||
+          e.key === "Delete")
+      ) {
+        e.preventDefault();
+        setStatus({
+          tone: "info",
+          text: "Several articles are selected: pick an article under Furniture to exchange them all. To move or delete one, click it without Shift or ⌘.",
+        });
+      } else if (
         slotLevel &&
         (e.key.startsWith("Arrow") ||
           e.key === "Backspace" ||
@@ -2058,6 +2133,7 @@ function Builder({
     placing,
     setDrag,
     slotLevel,
+    multi,
     drawing,
     stopDrawing,
     chosenWall,
@@ -2076,6 +2152,7 @@ function Builder({
         <button
           type="button"
           className={t.id === selected ? "part selected" : "part"}
+          disabled={exchanging !== undefined}
           onClick={() => {
             const picking = t.id !== selected;
             setSelected(picking ? t.id : undefined);
@@ -2109,6 +2186,7 @@ function Builder({
       <button
         type="button"
         className={set.id === placing ? "part selected" : "part"}
+        disabled={exchanging !== undefined}
         onClick={() => {
           const picking = set.id !== placing;
           setPlacing(picking ? set.id : undefined);
@@ -2131,27 +2209,40 @@ function Builder({
     </li>
   );
   const articleButton = (item: FurnitureItem) => {
+    // With articles selected, only what every one of them can become is enabled.
+    const current =
+      exchanging?.every(
+        (id) => model.entities.get(id)?.components.instanceOf === item.id,
+      ) ?? false;
     const fits =
-      replacing !== undefined &&
-      canReplace(model, replacing, item.id, slotLevel);
+      exchanging !== undefined &&
+      canExchangeWith(model, exchanging, item.id, slotLevel);
     return (
       <li key={item.id}>
         <button
           type="button"
           className={item.id === placing ? "part selected" : "part"}
-          disabled={replacing !== undefined && !fits}
+          disabled={exchanging !== undefined && !fits}
           onClick={() => {
-            if (replacing !== undefined) {
-              const entity = replacing;
+            if (exchanging !== undefined) {
+              const entities = exchanging;
               const all = slotLevel;
+              const row = runLevel;
               void act(
-                (s) => replaceWith(s, entity, item.id, all),
+                (s) => exchangeWith(s, entities, item.id, all),
                 undefined,
-                "Can't replace it",
+                "Can't exchange it",
                 (result, redone) => {
-                  const first = result.step.created[0];
+                  // The selection stays on what now stands in its place.
+                  const made = [...result.step.created];
+                  const kept = entities.filter((id) =>
+                    result.session.editor.model.entities.has(id),
+                  );
+                  const [first, ...rest] = all ? made : [...made, ...kept];
                   choose(first);
                   if (all && first !== undefined) setSlotLevelFor(first);
+                  else if (row && first !== undefined) setRunLevelFor(first);
+                  else if (rest.length > 0) setAlsoChosen(rest);
                   setStatus({
                     tone: "ok",
                     text: `${result.step.label}.${redone ? REDONE : ""}`,
@@ -2186,47 +2277,54 @@ function Builder({
           <span className="swatch" style={{ background: colourOf(item.id) }} />
           <span className="name">{item.label}</span>
           <span className="muted small">
-            {replacing === undefined
+            {exchanging === undefined
               ? needsALine(model, item.id)
                 ? "on a wall"
                 : "on the floor"
-              : fits
-                ? slotLevel
-                  ? "replace them all"
-                  : "replace it"
-                : "doesn't fit"}
+              : current
+                ? exchanging.length === 1 && !slotLevel
+                  ? "this one"
+                  : "these"
+                : fits
+                  ? slotLevel || exchanging.length > 1
+                    ? "exchange them all"
+                    : "exchange it"
+                  : "not for this"}
           </span>
         </button>
       </li>
     );
   };
-  const followButton = replacing && replacingSlot && !replacingSlot.follows && (
-    <button
-      type="button"
-      className="part"
-      onClick={() => {
-        const entity = replacing;
-        void act(
-          (s) => followSlotType(s, entity),
-          undefined,
-          "Can't follow the set",
-          (result, redone) => {
-            choose(result.step.entity);
-            setStatus({
-              tone: "ok",
-              text: `${result.step.label}.${redone ? REDONE : ""}`,
-            });
-          },
-        );
-      }}
-    >
-      <span className="swatch" style={{ background: "transparent" }} />
-      <span className="name">Follow the set again</span>
-      <span className="muted small">
-        take the {replacingSlot.slotType} of {nameOf(replacingSlot.group)}
-      </span>
-    </button>
-  );
+  const followButton = replacing &&
+    !multi &&
+    replacingSlot &&
+    !replacingSlot.follows && (
+      <button
+        type="button"
+        className="part"
+        onClick={() => {
+          const entity = replacing;
+          void act(
+            (s) => followSlotType(s, entity),
+            undefined,
+            "Can't follow the set",
+            (result, redone) => {
+              choose(result.step.entity);
+              setStatus({
+                tone: "ok",
+                text: `${result.step.label}.${redone ? REDONE : ""}`,
+              });
+            },
+          );
+        }}
+      >
+        <span className="swatch" style={{ background: "transparent" }} />
+        <span className="name">Follow the set again</span>
+        <span className="muted small">
+          take the {replacingSlot.slotType} of {nameOf(replacingSlot.group)}
+        </span>
+      </button>
+    );
   // "Follow the set again" goes with the furniture of the chosen article's own section.
   const replacingType =
     replacing === undefined

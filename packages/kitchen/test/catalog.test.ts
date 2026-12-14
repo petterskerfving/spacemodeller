@@ -10,6 +10,9 @@ import {
 } from "@space-model/architecture";
 import {
   type ActionResult,
+  canExchange,
+  exchange,
+  exchangesFor,
   placeInRun,
   runOf,
   type Session,
@@ -224,6 +227,9 @@ describe("kitchen sections in a room", () => {
       ...kitchenCatalog.connectorKinds,
     },
     types: kitchenCatalog.types,
+    ...(kitchenCatalog.exchangeGroups
+      ? { exchangeGroups: kitchenCatalog.exchangeGroups }
+      : {}),
   };
 
   function ok(result: ActionResult): Session {
@@ -254,6 +260,32 @@ describe("kitchen sections in a room", () => {
   }
   const junction = { entity: "w1~kitchen-floor", connector: JUNCTION };
   const wall = { entity: "w1~kitchen-floor", connector: WALL };
+
+  it("exchanges base sections for base sections only, in their place in the row", () => {
+    let session = ok(placeInRun(room(), "base-cabinet@1", junction, 1));
+    session = ok(placeInRun(session, "stove@2", junction, 1.86));
+    session = ok(placeInRun(session, "hood-modern@1", wall, 1.86));
+    const model = session.editor.model;
+    expect(exchangesFor(model, "base-cabinet@1")).toContain("sink-cabinet@1");
+    expect(exchangesFor(model, "base-cabinet@1")).not.toContain(
+      "wall-cabinet@1",
+    );
+    expect(canExchange(model, ["k1"], "hood-large@1")).toBe(false);
+    const sink = exchange(session, ["k1"], "sink-cabinet@1");
+    const after = ok(sink);
+    const made = sink.ok ? (sink.step.created[0] ?? "") : "";
+    expect(runOf(after.editor.model, made)).toEqual([made, "k2"]);
+    expect(worldTransform(after.editor.model, made).position[0]).toBeCloseTo(
+      1,
+      9,
+    );
+    // The hood stays over the stove exchanged for an electric one.
+    const stove = exchange(after, ["k2"], "stove-electric@2");
+    const done = ok(stove);
+    const electric = stove.ok ? (stove.step.created[0] ?? "") : "";
+    expect(parentOf(done.editor.model, "k3")).toBe(electric);
+    expect(incomplete(done.editor.model)).toEqual([]);
+  });
 
   it("hangs wall cabinets with their bottom 1.45 m up, over the base sections", () => {
     let session = ok(placeInRun(room(), "sink-cabinet@1", junction, 1));

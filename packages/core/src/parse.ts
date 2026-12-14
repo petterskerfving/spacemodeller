@@ -2,6 +2,7 @@ import type {
   BehaviourSpec,
   Catalog,
   CatalogCheck,
+  CatalogExchangeGroup,
   CatalogTemplate,
   CatalogType,
   Command,
@@ -385,6 +386,7 @@ export function parseCatalog(value: unknown, path = "catalog"): Catalog {
     "types",
     "templates",
     "checks",
+    "exchangeGroups",
   ]);
   const kinds = record(rec.connectorKinds, `${path}.connectorKinds`);
   const connectorKinds: Record<string, ConnectorKind> = {};
@@ -415,6 +417,23 @@ export function parseCatalog(value: unknown, path = "catalog"): Catalog {
       optional(rec, "checks", path, (v, p) =>
         array(v, p).map((t, i) => catalogCheck(t, `${p}[${i}]`)),
       ),
+    ),
+    ...maybe(
+      "exchangeGroups",
+      optional(rec, "exchangeGroups", path, (v, p) =>
+        array(v, p).map((g, i) => exchangeGroup(g, `${p}[${i}]`)),
+      ),
+    ),
+  };
+}
+
+function exchangeGroup(value: unknown, path: string): CatalogExchangeGroup {
+  const rec = record(value, path, ["id", "label", "types"]);
+  return {
+    id: versionedId(rec.id, `${path}.id`),
+    ...maybe("label", optional(rec, "label", path, string)),
+    types: array(rec.types, `${path}.types`).map((t, i) =>
+      string(t, `${path}.types[${i}]`),
     ),
   };
 }

@@ -44,6 +44,13 @@ import type { Ray } from "./session.js";
  * frames the parts in `only`, or all of them, from the opening angle or, with `keep`,
  * from the angle the camera has now.
  */
+/** True for a click that adds to the selection: with Shift, ⌘, or Ctrl off the Mac. */
+function adds(e: MouseEvent): boolean {
+  return (
+    e.shiftKey || e.metaKey || (e.ctrlKey && !/Mac/.test(navigator.platform))
+  );
+}
+
 export interface FrameRequest {
   readonly seq: number;
   readonly only?: ReadonlySet<EntityId>;
@@ -83,9 +90,13 @@ interface Props {
   selected: ReadonlySet<string>;
   /**
    * When given, clicking a part selects it, and clicking empty space clears it. `clicks`
-   * counts the clicks in a row, so the second click of a double-click can be told apart.
+   * counts the clicks in a row, so the second click of a double-click can be told apart;
+   * `adding` is true for a click with Shift or ⌘ (Ctrl elsewhere), which adds to the
+   * selection or takes out of it.
    */
-  onSelect: ((entity: string | undefined, clicks?: number) => void) | undefined;
+  onSelect:
+    | ((entity: string | undefined, clicks?: number, adding?: boolean) => void)
+    | undefined;
   /** When given, double-clicking a part selects the assembly it belongs to. */
   onSelectAssembly: ((entity: string) => void) | undefined;
   /** Set to the scene's camera, so arrow keys can move things the way the view faces. */
@@ -357,7 +368,9 @@ function Part({
   selected?: boolean;
   /** A part that offers spots itself hides other parts' spots behind it from the pointer. */
   blocking?: boolean;
-  onSelect?: ((entity: string, clicks?: number) => void) | undefined;
+  onSelect?:
+    | ((entity: string, clicks?: number, adding?: boolean) => void)
+    | undefined;
   onSelectAssembly?: ((entity: string) => void) | undefined;
   /** Pressing the part may begin a drag; given only for a part that is selected. */
   onPress?: StartDrag | undefined;
@@ -371,7 +384,8 @@ function Part({
         userData: blocking ? { surface: part.id } : {},
         onClick: (e: ThreeEvent<MouseEvent>) => {
           e.stopPropagation();
-          if (e.delta <= CLICK_SLOP) onSelect(part.id, e.nativeEvent.detail);
+          if (e.delta <= CLICK_SLOP)
+            onSelect(part.id, e.nativeEvent.detail, adds(e.nativeEvent));
         },
         onDoubleClick: (e: ThreeEvent<MouseEvent>) => {
           e.stopPropagation();
@@ -380,7 +394,8 @@ function Part({
         ...(onPress
           ? {
               onPointerDown: (e: ThreeEvent<PointerEvent>) => {
-                if (e.button !== 0) return;
+                // A click with Shift or ⌘ adds to the selection rather than dragging it.
+                if (e.button !== 0 || adds(e.nativeEvent)) return;
                 e.stopPropagation();
                 onPress(e.point.clone(), [e.clientX, e.clientY], part.id);
               },
@@ -830,10 +845,11 @@ export function Viewport(props: Props) {
         pressed.current = [e.clientX, e.clientY];
       }}
       onPointerMissed={(e) => {
-        // A click on empty space clears the selection; a drag that orbits does not.
+        // A click on empty space clears the selection; a drag that orbits does not, nor
+        // a click that would add to it, which may just have missed a part.
         const [x, y] = pressed.current;
         const moved = Math.hypot(e.clientX - x, e.clientY - y);
-        if (e.type === "click" && moved <= CLICK_SLOP)
+        if (e.type === "click" && moved <= CLICK_SLOP && !adds(e))
           props.onSelect?.(undefined);
       }}
     >
