@@ -154,6 +154,24 @@ describe("what to draw for a space", () => {
     expect(area(floor?.points ?? [])).toBeCloseTo(2 * 12, 9);
   });
 
+  it("outlines a closed room's floor once, even with another wall on it", () => {
+    // A lone partition across the room, joined to the floor but to no wall.
+    const s = done(
+      addWall(room(), {
+        space: "living",
+        id: "w5",
+        through: [2, 0],
+        facing: [1, 0],
+      }),
+    );
+    const view = spaceView(s.editor.model, "living", reach);
+    expect(view.walls.some((w) => w.wall === "w5")).toBe(true);
+    expect(view.floors).toHaveLength(1);
+    const [floor] = view.floors;
+    expect(floor?.open).toBe(false);
+    expect(area(floor?.points ?? [])).toBeCloseTo(2 * 12, 9);
+  });
+
   it("outlines an L-shaped room, with its inside corner", () => {
     // A 4 by 4 square without its 2 by 2 quarter at x > 2, z > 2.
     let s = space();

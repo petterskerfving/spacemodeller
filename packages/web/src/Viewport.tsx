@@ -14,6 +14,7 @@ import {
   BufferGeometry,
   type Camera,
   FrontSide,
+  type Mesh as Mesh3,
   Plane,
   Raycaster,
   Vector2,
@@ -635,7 +636,9 @@ function Room({
             vertexColors
             color={tint(f.id)}
             side={FrontSide}
-            transparent={f.open}
+            // In the see-through pass even when solid, so it is drawn after the grid,
+            // over it: the grid writes no depth, so the two never fight.
+            transparent
             opacity={f.open ? 0.6 : 1}
             depthWrite={!f.open}
             polygonOffset
@@ -727,6 +730,16 @@ function Floor({
   );
 }
 
+/**
+ * Makes the ground grid write no depth: it lies a hair under the rooms' floors, too close
+ * for the depth buffer to tell apart from afar, so the floors, drawn after it, cover it
+ * rather than flicker with it.
+ */
+function writesNoDepth(grid: Mesh3 | null) {
+  const material = grid?.material;
+  if (material && !Array.isArray(material)) material.depthWrite = false;
+}
+
 /** The 3D view: parts as boxes from their envelopes or their assets, and spots to click. */
 export function Viewport(props: Props) {
   const surfaces = new Set(props.spots.map((s) => s.ref.entity));
@@ -766,6 +779,7 @@ export function Viewport(props: Props) {
       {/* First of the see-through things, so the walls, which write no depth, are
           drawn over it rather than under it. */}
       <Grid
+        ref={writesNoDepth}
         renderOrder={-2}
         position={[0, -0.0005, 0]}
         args={[4, 4]}

@@ -370,6 +370,14 @@ export function unionBounds(
   };
 }
 
+/** A plane's role (wall, floor or ceiling), or undefined when it is not a plane (any more). */
+export function planeRole(
+  model: Model,
+  plane: EntityId,
+): "wall" | "floor" | "ceiling" | undefined {
+  return planeOf(model, plane)?.role;
+}
+
 /** A plane picked in the view, in words: a wall with its length, a floor with its room. */
 export function planeSummary(
   model: Model,
