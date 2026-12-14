@@ -15,6 +15,8 @@ import {
   type WallHole,
   type WallSpan,
   wallLine,
+  windowGroupOf,
+  windowsIn,
 } from "@space-model/products/modules";
 import { ShapeUtils, Vector2 } from "three";
 
@@ -585,8 +587,64 @@ export function openingDragTo(
   const along =
     value.along + step(dot3(offset, rotateY(line.direction, at.yaw)));
   if (isDoor(model, opening)) return { along };
-  const rise = rotateY(line.up, at.yaw);
-  return { along, sill: Math.max(0, size.sill + step(dot3(offset, rise))) };
+  const rise = dot3(offset, rotateY(line.up, at.yaw));
+  // A window in its room's group leaves it when moved up or down, so a drag along the
+  // wall that strays a little up or down keeps it in.
+  const grouped =
+    model.entities.get(opening)?.components.parent !== value.plane;
+  if (grouped && Math.abs(rise) < UNGROUP_RISE) return { along };
+  return { along, sill: Math.max(0, size.sill + step(rise)) };
+}
+
+/** How far a drag must go up or down to take a window out of its room's group. */
+export const UNGROUP_RISE = 0.05;
+
+/** Where a drag takes a window group: up or down only, to 1 cm, not below the floor. */
+export function windowGroupDragTo(
+  model: Model,
+  group: EntityId,
+  offset: Vec3,
+): { sill: number } | undefined {
+  const value = windowGroupOf(model, group);
+  if (!value) return undefined;
+  return {
+    sill: Math.max(0, Math.round((value.sill + offset[1]) * 100) / 100 + 0),
+  };
+}
+
+/**
+ * Which window a click selects: the first click on a window in its room's group selects
+ * the whole group; a click on one of its windows while the group, or a window of it, is
+ * selected selects just that window (decided with the owner 14 Dec 2026). Anything else
+ * selects what was clicked.
+ */
+export function windowClicked(
+  model: Model,
+  clicked: EntityId,
+  chosen: EntityId | undefined,
+): EntityId {
+  const group = model.entities.get(clicked)?.components.parent;
+  if (group === undefined || !windowGroupOf(model, group)) return clicked;
+  const chosenGroup =
+    chosen === undefined
+      ? undefined
+      : windowGroupOf(model, chosen)
+        ? chosen
+        : model.entities.get(chosen)?.components.parent;
+  return chosenGroup === group ? clicked : group;
+}
+
+/** A window group in words, for the status line when it is selected. */
+export function windowGroupSummary(
+  model: Model,
+  group: EntityId,
+): string | undefined {
+  const value = windowGroupOf(model, group);
+  if (!value) return undefined;
+  const n = windowsIn(model, group).length;
+  const room = model.entities.get(group)?.components.parent;
+  const name = (id: EntityId) => model.entities.get(id)?.components.label ?? id;
+  return `${n === 1 ? "the window" : `all ${n} windows`} of ${room === undefined ? "the room" : name(room)}, ${metres(value.width)} wide and ${metres(value.height)} high, ${metres(value.sill)} above the floor.`;
 }
 
 /** An opening in words, for the status line when it is selected. */

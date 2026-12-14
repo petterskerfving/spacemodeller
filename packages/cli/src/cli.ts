@@ -31,13 +31,16 @@ import {
   joinPlanes,
   leaveWindowGroup,
   moveOpening,
+  moveWindowGroup,
   openingOf,
   planeOf,
   removeOpening,
   removePlane,
   removeSpace,
+  removeWindowGroup,
   spaceOf,
   spacesIn,
+  windowGroupOf,
 } from "@space-model/products/modules";
 import { describeCommand } from "./describe.js";
 import {
@@ -94,7 +97,9 @@ Commands:
                                       --alone (door types need --catalog architecture)
   opening move <model> <id> [--along x] [--sill y]
                                       Move a door or window along its wall, or a window
-                                      up or down (a grouped window moves its group)
+                                      up or down (a grouped window then leaves its
+                                      group); with a window group's id (<space>-windows),
+                                      move all its windows up or down with --sill
   opening leave <model> <id>          Take a window out of its room's window group
   undo <model>                        Take back the last action on the model (server only)
   redo <model>                        Do again the last action taken back (server only)
@@ -533,13 +538,24 @@ async function moveAnOpening(args: Args, env: Env, io: Io): Promise<void> {
   const [modelName, name] = rest as [string, string];
   const target = targetOf({ ...args, positional: ["opening", modelName] }, env);
   kept(
-    await target.perform((s) =>
-      moveOpening(s, {
-        opening: resolveEntity(s.editor.model, name),
+    await target.perform((s) => {
+      const id = resolveEntity(s.editor.model, name);
+      if (windowGroupOf(s.editor.model, id)) {
+        // A window group has no place along a wall, only a sill.
+        if (along !== undefined || sill === undefined) {
+          throw new CliError(
+            `${name} is a window group: move it up or down with --sill only`,
+            2,
+          );
+        }
+        return moveWindowGroup(s, { group: id, sill });
+      }
+      return moveOpening(s, {
+        opening: id,
         ...(along === undefined ? {} : { along }),
         ...(sill === undefined ? {} : { sill }),
-      }),
-    ),
+      });
+    }),
     target,
     io,
     `opening move ${name}`,
@@ -680,7 +696,9 @@ async function remove(args: Args, env: Env, io: Io): Promise<void> {
           ? removeSpace(s, entity)
           : openingOf(model, entity)
             ? removeOpening(s, entity)
-            : removeEntity(s, entity);
+            : windowGroupOf(model, entity)
+              ? removeWindowGroup(s, entity)
+              : removeEntity(s, entity);
       if (result.ok) deleted = result.step.commands.map(deletedEntity);
       return result;
     }),

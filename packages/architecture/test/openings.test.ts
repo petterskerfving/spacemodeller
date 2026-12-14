@@ -15,6 +15,7 @@ import {
   DEFAULT_WINDOW,
   leaveWindowGroup,
   moveOpening,
+  moveWindowGroup,
   OPENING,
   openingRect,
   openingSize,
@@ -22,6 +23,7 @@ import {
   removeOpening,
   removePlane,
   removeSpace,
+  removeWindowGroup,
   windowGroupOf,
   windowsIn,
 } from "../src/index.js";
@@ -210,15 +212,20 @@ describe("windows", () => {
       addOpening(room(), { wall: "w2", id: "win1", along: 1, kind: window }),
     );
     s = done(addOpening(s, { wall: "w2", id: "win2", along: 3, kind: window }));
-    s = done(moveOpening(s, { opening: "win1", sill: 0.9 }));
+    s = done(moveWindowGroup(s, { group: "living-windows", sill: 0.9 }));
     const m = s.editor.model;
     expect(windowGroupOf(m, "living-windows")?.sill).toBe(0.9);
+    expect(worldTransform(m, "win1")?.position[1]).toBeCloseTo(0.9);
     expect(worldTransform(m, "win2")?.position[1]).toBeCloseTo(0.9);
+    // Along its wall, one stays in the group.
     s = done(moveOpening(s, { opening: "win2", along: 2.5 }));
     expect(worldTransform(s.editor.model, "win2")?.position[0]).toBeCloseTo(
       2.5,
     );
     expect(worldTransform(s.editor.model, "win1")?.position[0]).toBeCloseTo(1);
+    expect(s.editor.model.entities.get("win2")?.components.parent).toBe(
+      "living-windows",
+    );
   });
 
   it("refuse a group move that would put one over a door", () => {
@@ -234,11 +241,11 @@ describe("windows", () => {
         kind: window,
       }),
     );
-    s = done(moveOpening(s, { opening: "win1", sill: 2.05 }));
+    s = done(moveWindowGroup(s, { group: "living-windows", sill: 2.05 }));
     s = done(addOpening(s, { wall: "w2", id: "win2", along: 1, kind: window }));
-    expect(codes(moveOpening(s, { opening: "win1", sill: 1.5 }))).toEqual([
-      "openings-overlap",
-    ]);
+    expect(
+      codes(moveWindowGroup(s, { group: "living-windows", sill: 1.5 })),
+    ).toEqual(["openings-overlap"]);
   });
 
   it("can leave the group, keeping their size, and then move on their own", () => {
@@ -279,7 +286,46 @@ describe("windows", () => {
   });
 });
 
+describe("one window moved up or down", () => {
+  it("leaves its group, keeping the group's size, and moves alone", () => {
+    let s = done(
+      addOpening(room(), { wall: "w2", id: "win1", along: 1, kind: window }),
+    );
+    s = done(addOpening(s, { wall: "w2", id: "win2", along: 3, kind: window }));
+    s = done(moveOpening(s, { opening: "win1", sill: 1, along: 1.2 }));
+    const m = s.editor.model;
+    expect(m.entities.get("win1")?.components.parent).toBe("w2");
+    expect(openingSize(m, "win1")).toEqual({ ...DEFAULT_WINDOW, sill: 1 });
+    expect(worldTransform(m, "win1")?.position).toEqual([1.2, 1, 0]);
+    expect(windowGroupOf(m, "living-windows")?.sill).toBe(0.7);
+    expect(worldTransform(m, "win2")?.position[1]).toBeCloseTo(0.7);
+    expect(windowsIn(m, "living-windows")).toEqual(["win2"]);
+    // Undone as one step.
+    s = undo(s);
+    expect(s.editor.model.entities.get("win1")?.components.parent).toBe(
+      "living-windows",
+    );
+  });
+});
+
 describe("removing", () => {
+  it("a window group deletes all its windows, in one step", () => {
+    let s = done(
+      addOpening(room(), { wall: "w2", id: "win1", along: 1, kind: window }),
+    );
+    s = done(
+      addOpening(s, { wall: "w4", id: "win2", along: -2, kind: window }),
+    );
+    s = done(removeWindowGroup(s, "living-windows"));
+    const m = s.editor.model;
+    expect(
+      ["win1", "win2", "living-windows"].some((id) => m.entities.has(id)),
+    ).toBe(false);
+    expect(codes(removeWindowGroup(s, "living-windows"))).toEqual([
+      "no-window-group",
+    ]);
+  });
+
   it("an opening deletes it, its group staying", () => {
     let s = done(
       addOpening(room(), { wall: "w2", id: "win1", along: 1, kind: window }),

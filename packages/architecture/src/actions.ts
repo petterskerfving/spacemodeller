@@ -39,6 +39,7 @@ import {
   openingsNaming,
   wallLine,
   windowGroupIdOf,
+  windowsIn,
 } from "./openings.js";
 
 /** The floor `addSpace` makes, `<space>-floor`. */
@@ -421,8 +422,10 @@ export function addOpening(
 }
 
 /**
- * Moves an opening along its wall to `along`, and a window up or down to `sill`: a
- * window in a group takes the whole group with it, since they share their sill.
+ * Moves an opening along its wall to `along`, and a window up or down to `sill`. A window
+ * in a group stays in it when moved along its wall; moved up or down it leaves the group
+ * first, keeping the group's size as its own (decided with the owner 14 Dec 2026).
+ * `moveWindowGroup` moves the whole group.
  */
 export function moveOpening(
   session: Session,
@@ -458,17 +461,14 @@ export function moveOpening(
           entity: id,
         };
       }
+      // A window in a group leaves it, keeping the group's size as its own.
       const parent = model.entities.get(id)?.components.parent;
       const group =
         parent === undefined ? undefined : windowGroupOf(model, parent);
-      if (parent !== undefined && group && opening.sill === undefined) {
-        commands.push({
-          type: "SetDomainComponent",
-          entity: parent,
-          component: WINDOW_GROUP,
-          value: { ...group, sill },
-        });
-      } else own = { ...own, sill };
+      own =
+        group && opening.sill === undefined
+          ? { ...own, ...group, sill }
+          : { ...own, sill };
     }
     if (along !== undefined) own = { ...own, along };
     if (own.along !== opening.along || own.sill !== opening.sill) {
@@ -478,6 +478,12 @@ export function moveOpening(
         component: OPENING,
         value: { ...own },
       });
+    }
+    if (
+      own.sill !== undefined &&
+      model.entities.get(id)?.components.parent !== opening.plane
+    ) {
+      commands.push({ type: "SetParent", entity: id, parent: opening.plane });
     }
     if (commands.length === 0) {
       return {
@@ -521,6 +527,68 @@ export function leaveWindowGroup(
       },
       { type: "SetParent", entity: window, parent: opening.plane },
     ];
+  });
+}
+
+/** Moves a window group, and so all its windows, up or down to `sill`. */
+export function moveWindowGroup(
+  session: Session,
+  options: { group: EntityId; sill: number },
+): ActionResult {
+  const { group: id, sill } = options;
+  return step(session, `Move ${id}`, id, (editor) => {
+    const group = windowGroupOf(editor.model, id);
+    if (!group) {
+      return {
+        code: "no-window-group",
+        message: `${id} is not a window group`,
+        entity: id,
+      };
+    }
+    if (!Number.isFinite(sill)) {
+      return {
+        code: "invalid-distance",
+        message: `Window group ${id} must move a finite distance`,
+        entity: id,
+      };
+    }
+    if (sill === group.sill) {
+      return {
+        code: "in-place",
+        message: `${id} is already there`,
+        entity: id,
+      };
+    }
+    return [
+      {
+        type: "SetDomainComponent",
+        entity: id,
+        component: WINDOW_GROUP,
+        value: { ...group, sill },
+      },
+    ];
+  });
+}
+
+/** Deletes a window group with all its windows, in one step. */
+export function removeWindowGroup(
+  session: Session,
+  group: EntityId,
+): ActionResult {
+  return step(session, `Remove ${group}`, group, (editor) => {
+    const model = editor.model;
+    if (!windowGroupOf(model, group)) {
+      return {
+        code: "no-window-group",
+        message: `${group} is not a window group`,
+        entity: group,
+      };
+    }
+    const remove = (id: EntityId): Command => ({
+      type: "DeleteEntity",
+      entity: id,
+    });
+    return [...windowsIn(model, group).map(remove), remove(group)];
   });
 }
 

@@ -12,7 +12,7 @@ import {
   DEFAULT_WINDOW,
   domainModules,
   joinPlanes,
-  moveOpening,
+  moveWindowGroup,
   windowGroupOf,
 } from "@space-model/products/modules";
 import { describe, expect, it } from "vitest";
@@ -34,6 +34,9 @@ import {
   wallFacing,
   wallMesh,
   wallMoveSummary,
+  windowClicked,
+  windowGroupDragTo,
+  windowGroupSummary,
 } from "./scene.js";
 import { placeInWall, WINDOW_ITEM } from "./session.js";
 
@@ -380,9 +383,52 @@ describe("doors and windows in the 3D view", () => {
     );
   });
 
-  it("moves the window group with a window, and tells an opening in words", () => {
+  it("selects a room's windows together first, then one of them", () => {
+    const s = done(
+      addOpening(withOpenings(), {
+        wall: "w4",
+        id: "win2",
+        along: -2,
+        kind: { window: true },
+      }),
+    );
+    const m = s.editor.model;
+    expect(windowClicked(m, "win1", undefined)).toBe("living-windows");
+    expect(windowClicked(m, "win1", "d1")).toBe("living-windows");
+    expect(windowClicked(m, "win1", "living-windows")).toBe("win1");
+    expect(windowClicked(m, "win2", "win1")).toBe("win2");
+    // A door, or a window on its own, is selected as it is.
+    expect(windowClicked(m, "d1", "living-windows")).toBe("d1");
+    expect(windowGroupSummary(m, "living-windows")).toBe(
+      "all 2 windows of living, 0.88 m wide and 1.32 m high, 0.7 m above the floor.",
+    );
+  });
+
+  it("drags a window group up or down, not below the floor", () => {
+    const model = withOpenings().editor.model;
+    expect(windowGroupDragTo(model, "living-windows", [0.4, 0.236, 0])).toEqual(
+      { sill: 0.94 },
+    );
+    expect(windowGroupDragTo(model, "living-windows", [0, -1, 0])).toEqual({
+      sill: 0,
+    });
+    expect(windowGroupDragTo(model, "win1", [0, 1, 0])).toBeUndefined();
+  });
+
+  it("keeps a window dragged a little up or down in its group", () => {
+    const model = withOpenings().editor.model;
+    expect(openingDragTo(model, "win1", [0.3, 0.04, 0])).toEqual({
+      along: 3.3,
+    });
+    expect(openingDragTo(model, "win1", [0.3, 0.2, 0])?.sill).toBeCloseTo(
+      0.9,
+      9,
+    );
+  });
+
+  it("moves the window group, and tells an opening in words", () => {
     let s = withOpenings();
-    s = done(moveOpening(s, { opening: "win1", sill: 0.9 }));
+    s = done(moveWindowGroup(s, { group: "living-windows", sill: 0.9 }));
     expect(windowGroupOf(s.editor.model, "living-windows")?.sill).toBe(0.9);
     expect(openingSummary(s.editor.model, "d1")).toBe(
       "Door d1 in wall w2, 0.97 m wide and 2.02 m high.",

@@ -17,10 +17,15 @@ import {
   joinPlanes,
   moveOpening,
   moveWall,
+  moveWindowGroup,
   openingOf,
+  openingSize,
   planeOf,
   removeOpening,
   removePlane,
+  removeWindowGroup,
+  windowGroupOf,
+  windowsIn,
 } from "@space-model/products/modules";
 import {
   type ReactNode,
@@ -58,6 +63,9 @@ import {
   spots,
   wallFacing,
   wallMoveSummary,
+  windowClicked,
+  windowGroupDragTo,
+  windowGroupSummary,
 } from "./scene.js";
 import {
   browserStorage,
@@ -301,10 +309,27 @@ interface RoomDrawing {
  * A door or window being dragged on its wall: the session it began from, where it would
  * be (along the wall, and a window's sill), and what the core made of moving it there.
  */
+/** Moves a door or window, or a window group up or down. */
+function moveOpeningOrGroup(
+  session: Session,
+  id: string,
+  to: { readonly along?: number; readonly sill?: number },
+): ActionResult {
+  return windowGroupOf(session.editor.model, id)
+    ? moveWindowGroup(session, { group: id, sill: to.sill ?? Number.NaN })
+    : moveOpening(session, { opening: id, ...to });
+}
+
+/** A moved opening or window group in words. */
+function movedSummary(model: Model, id: string): string {
+  return windowGroupSummary(model, id) ?? openingSummary(model, id) ?? id;
+}
+
 interface OpeningDrag {
+  /** The door or window dragged, or a window group dragged up or down. */
   readonly opening: string;
   readonly base: Session;
-  readonly to: { readonly along: number; readonly sill?: number } | undefined;
+  readonly to: { readonly along?: number; readonly sill?: number } | undefined;
   readonly result: ActionResult | undefined;
 }
 
@@ -971,7 +996,10 @@ function Builder({
     ? openingDrag.result.ok
       ? {
           tone: "info",
-          text: `Drop to put ${nameOf(openingDrag.opening)} ${metres(openingDrag.to?.along ?? 0)} along its wall${openingDrag.to?.sill === undefined ? "" : `, ${metres(openingDrag.to.sill)} above the floor`}. Esc cancels.`,
+          text:
+            openingDrag.to?.along === undefined
+              ? `Drop to put the windows ${metres(openingDrag.to?.sill ?? 0)} above the floor. Esc cancels.`
+              : `Drop to put ${nameOf(openingDrag.opening)} ${metres(openingDrag.to.along)} along its wall${openingDrag.to.sill === undefined ? "" : `, ${metres(openingDrag.to.sill)} above the floor${windowGroupOf(model, model.entities.get(openingDrag.opening)?.components.parent ?? "") ? ", out of its room's group" : ""}`}. Esc cancels.`,
         }
       : refusal("Won't move here", openingDrag.result.violations)
     : undefined;
@@ -1117,11 +1145,21 @@ function Builder({
       if (entity === undefined) return;
       const e = model.entities.get(entity);
       const type = e?.components.instanceOf;
-      const opening = openingSummary(model, entity);
-      if (opening !== undefined) {
+      const windows = windowGroupSummary(model, entity);
+      if (windows !== undefined) {
+        const n = windowsIn(model, entity).length;
         setStatus({
           tone: "info",
-          text: `Selected ${opening} ${type ? "Drag it along the wall, or use ←/→" : "Drag it along the wall and up or down, or use the arrow keys; up and down moves every window of its room"}: ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm. Backspace deletes it; Esc lets go.`,
+          text: `Selected ${windows} Drag them, or use ↑/↓, to move them all up or down: ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm. Click one again to select just it. Backspace deletes ${n === 1 ? "it" : `all ${n}`}; Esc lets go.`,
+        });
+        return;
+      }
+      const opening = openingSummary(model, entity);
+      if (opening !== undefined) {
+        const grouped = windowGroupOf(model, e?.components.parent ?? "");
+        setStatus({
+          tone: "info",
+          text: `Selected ${opening} ${type ? "Drag it along the wall, or use ←/→" : grouped ? "Drag it along the wall, or use ←/→; moved up or down (drag or ↑/↓) it leaves its room's group" : "Drag it along the wall and up or down, or use the arrow keys"}: ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm. Backspace deletes it; Esc lets go.`,
         });
         return;
       }
@@ -1209,6 +1247,19 @@ function Builder({
     (entity: string | undefined, clicks = 1, adding = false) => {
       if (clicks > 1) return;
       beforeClicks.current = chosen;
+      // A window in its room's group: the first click selects the group, the next one
+      // just the window clicked.
+      if (
+        entity !== undefined &&
+        !adding &&
+        windowGroupOf(
+          model,
+          model.entities.get(entity)?.components.parent ?? "",
+        )
+      ) {
+        choose(windowClicked(model, entity, chosen));
+        return;
+      }
       // Shift- or ⌘-click adds an article to the chosen articles, or takes it out.
       if (
         adding &&
@@ -1623,6 +1674,14 @@ function Builder({
     chosen !== undefined && !selected && !placing && openingOf(model, chosen)
       ? chosen
       : undefined;
+  // A chosen window group moves up and down, all its windows with it.
+  const chosenWindowGroup =
+    chosen !== undefined &&
+    !selected &&
+    !placing &&
+    windowGroupOf(model, chosen)
+      ? chosen
+      : undefined;
   const chosenOpeningFacing = useMemo(() => {
     const plane =
       chosenOpening === undefined
@@ -1633,24 +1692,27 @@ function Builder({
   const openingDragStart = useCallback(
     (part: string) => {
       setOpeningDrag({
-        opening: part,
+        opening: chosenWindowGroup ?? part,
         base: latest.current,
         to: undefined,
         result: undefined,
       });
     },
-    [setOpeningDrag],
+    [setOpeningDrag, chosenWindowGroup],
   );
   const openingDragMove = useCallback(
     (raw: Vec3) => {
       const d = openingDragRef.current;
       if (!d) return;
-      const to = openingDragTo(d.base.editor.model, d.opening, raw);
+      const base = d.base.editor.model;
+      const to: OpeningDrag["to"] = windowGroupOf(base, d.opening)
+        ? windowGroupDragTo(base, d.opening, raw)
+        : openingDragTo(base, d.opening, raw);
       if (!to || (to.along === d.to?.along && to.sill === d.to?.sill)) return;
       setOpeningDrag({
         ...d,
         to,
-        result: moveOpening(d.base, { opening: d.opening, ...to }),
+        result: moveOpeningOrGroup(d.base, d.opening, to),
       });
     },
     [setOpeningDrag],
@@ -1665,18 +1727,46 @@ function Builder({
     }
     const { opening, to } = d;
     void act(
-      (s) => moveOpening(s, { opening, ...to }),
+      (s) => moveOpeningOrGroup(s, opening, to),
       remote ? undefined : d.result,
       "Not moved",
-      (result) =>
+      (result) => {
+        // A window that left its group stays selected on its own.
         setStatus({
           tone: "ok",
-          text: `Moved: ${openingSummary(result.session.editor.model, opening) ?? opening}`,
-        }),
+          text: `Moved: ${movedSummary(result.session.editor.model, opening)}`,
+        });
+      },
     );
   }, [setOpeningDrag, act, remote]);
   const nudgeOpening = useCallback(
     (key: string, fine: boolean) => {
+      if (chosenWindowGroup) {
+        const group = chosenWindowGroup;
+        const value = windowGroupOf(model, group);
+        if (!value) return;
+        if (key !== "ArrowUp" && key !== "ArrowDown") {
+          setStatus({
+            tone: "info",
+            text: "The windows of a room move up and down together, with ↑/↓. Click one again to select just it, and move it along its wall.",
+          });
+          return;
+        }
+        const by =
+          (key === "ArrowUp" ? 1 : -1) * (fine ? FINE_STEP : FLOOR_STEP);
+        const sill = Math.max(0, Math.round((value.sill + by) * 100) / 100);
+        void act(
+          (s) => moveWindowGroup(s, { group, sill }),
+          undefined,
+          "Not moved",
+          (result, redone) =>
+            setStatus({
+              tone: "ok",
+              text: `Moved: ${movedSummary(result.session.editor.model, group)}${redone ? REDONE : ""}`,
+            }),
+        );
+        return;
+      }
       if (!chosenOpening) return;
       const opening = chosenOpening;
       const value = openingOf(model, opening);
@@ -1695,11 +1785,12 @@ function Builder({
       const to = sideways
         ? { along: Math.round((value.along + by) * 100) / 100 }
         : {
-            sill:
+            sill: Math.max(
+              0,
               Math.round(
-                ((openingDragTo(model, opening, [0, 0, 0])?.sill ?? 0) + by) *
-                  100,
+                ((openingSize(model, opening)?.sill ?? 0) + by) * 100,
               ) / 100,
+            ),
           };
       void act(
         (s) => moveOpening(s, { opening, ...to }),
@@ -1708,11 +1799,11 @@ function Builder({
         (result, redone) =>
           setStatus({
             tone: "ok",
-            text: `Moved: ${openingSummary(result.session.editor.model, opening) ?? opening}${redone ? REDONE : ""}`,
+            text: `Moved: ${movedSummary(result.session.editor.model, opening)}${redone ? REDONE : ""}`,
           }),
       );
     },
-    [chosenOpening, model, act],
+    [chosenOpening, chosenWindowGroup, model, act],
   );
 
   // Arrow keys move the chosen part one hole row up or down, or the chosen assembly along
@@ -2047,47 +2138,55 @@ function Builder({
 
   const dragProps = useMemo(
     () =>
-      chosenOpening && chosenOpeningFacing
+      chosenWindowGroup
         ? {
-            along: "wall" as const,
-            facing: chosenOpeningFacing,
+            along: "vertical" as const,
             onStart: openingDragStart,
             onMove: openingDragMove,
             onDrop: openingDragDrop,
           }
-        : chosenWall && !drawing
+        : chosenOpening && chosenOpeningFacing
           ? {
-              along: "floor" as const,
-              onStart: wallDragStart,
-              onMove: wallDragMove,
-              onDrop: wallDragDrop,
+              along: "wall" as const,
+              facing: chosenOpeningFacing,
+              onStart: openingDragStart,
+              onMove: openingDragMove,
+              onDrop: openingDragDrop,
             }
-          : slotChosen
+          : chosenWall && !drawing
             ? {
                 along: "floor" as const,
-                onStart: slotDragStart,
-                onMove: slotDragMove,
-                onDrop: slotDragDrop,
+                onStart: wallDragStart,
+                onMove: wallDragMove,
+                onDrop: wallDragDrop,
               }
-            : chosenAxis
+            : slotChosen
               ? {
-                  along:
-                    chosenAxis.along === "rows"
-                      ? ("vertical" as const)
-                      : chosenAxis.along === "wall"
-                        ? ("wall" as const)
-                        : ("floor" as const),
-                  ...(chosenAxis.along === "wall"
-                    ? { facing: chosenAxis.facing }
-                    : {}),
-                  onStart: dragStart,
-                  onMove: dragMove,
-                  onDrop: dragDrop,
+                  along: "floor" as const,
+                  onStart: slotDragStart,
+                  onMove: slotDragMove,
+                  onDrop: slotDragDrop,
                 }
-              : undefined,
+              : chosenAxis
+                ? {
+                    along:
+                      chosenAxis.along === "rows"
+                        ? ("vertical" as const)
+                        : chosenAxis.along === "wall"
+                          ? ("wall" as const)
+                          : ("floor" as const),
+                    ...(chosenAxis.along === "wall"
+                      ? { facing: chosenAxis.facing }
+                      : {}),
+                    onStart: dragStart,
+                    onMove: dragMove,
+                    onDrop: dragDrop,
+                  }
+                : undefined,
     [
       chosenOpening,
       chosenOpeningFacing,
+      chosenWindowGroup,
       openingDragStart,
       openingDragMove,
       openingDragDrop,
@@ -2109,6 +2208,22 @@ function Builder({
 
   const deleteChosen = useCallback(() => {
     if (!chosen) return;
+    if (windowGroupOf(model, chosen)) {
+      const group = chosen;
+      void act(
+        (s) => removeWindowGroup(s, group),
+        undefined,
+        "Not deleted",
+        (result, redone) => {
+          setChosen(undefined);
+          setStatus({
+            tone: "ok",
+            text: `Deleted ${result.step.commands.length - 1 === 1 ? "the window" : `${result.step.commands.length - 1} windows`}; the walls are whole there again.${redone ? REDONE : ""}`,
+          });
+        },
+      );
+      return;
+    }
     if (openingOf(model, chosen)) {
       const opening = chosen;
       void act(
@@ -2264,7 +2379,10 @@ function Builder({
             tone: "info",
             text: "All the articles of a slot type move along their own facing: ↑ pushes them in, ↓ pulls them back. Option/Alt + ←/→ turns each where it stands.",
           });
-      } else if (e.key.startsWith("Arrow") && chosenOpening) {
+      } else if (
+        e.key.startsWith("Arrow") &&
+        (chosenOpening || chosenWindowGroup)
+      ) {
         e.preventDefault();
         nudgeOpening(e.key, e.shiftKey);
       } else if (
@@ -2319,6 +2437,7 @@ function Builder({
     redoLast,
     deleteChosen,
     chosenOpening,
+    chosenWindowGroup,
     nudgeOpening,
     setOpeningDrag,
     moveChosen,

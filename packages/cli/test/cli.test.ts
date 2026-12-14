@@ -851,21 +851,36 @@ describe("doors and windows from the CLI", () => {
     expect(text).not.toContain("door@1 d1\n");
   });
 
-  it("moves a grouped window's sill with its group, and takes one out", async () => {
+  it("moves a window group up or down, and a window out of it", async () => {
     const model = await room();
-    for (const id of ["win1", "win2"]) {
-      const along = id === "win1" ? "1" : "3";
+    for (const id of ["win1", "win2", "win3"]) {
+      const along = { win1: "1", win2: "3", win3: "2" }[id] as string;
       expect(
         (await cli("opening", "window", model, "w2", id, "--along", along))
           .code,
       ).toBe(0);
     }
-    const moved = await cli("opening", "move", model, "win1", "--sill", "0.9");
+    const group = "living-windows";
+    const moved = await cli("opening", "move", model, group, "--sill", "0.9");
     expect(moved.err).toBe("");
     expect(
       worldTransform(loadModel(model).model, "win2").position[1],
     ).toBeCloseTo(0.9);
-    expect((await cli("opening", "leave", model, "win2")).code).toBe(0);
+    expect(
+      (await cli("opening", "move", model, group, "--along", "1")).err,
+    ).toContain("window group");
+    // One window moved up or down leaves the group; the others stay.
+    expect(
+      (await cli("opening", "move", model, "win3", "--sill", "1.2")).code,
+    ).toBe(0);
+    expect(
+      worldTransform(loadModel(model).model, "win1").position[1],
+    ).toBeCloseTo(0.9);
+    expect((await cli("get", model)).out).toContain(
+      "    window on its own win3 at 2 m",
+    );
+    const left2 = await cli("opening", "leave", model, "win2");
+    expect(left2.err).toBe("");
     expect(
       (
         await cli(
@@ -876,16 +891,21 @@ describe("doors and windows from the CLI", () => {
           "--sill",
           "1",
           "--along",
-          "2.5",
+          "3.2",
         )
       ).code,
     ).toBe(0);
     const m = loadModel(model).model;
     expect(worldTransform(m, "win1").position[1]).toBeCloseTo(0.9);
-    expect(worldTransform(m, "win2").position).toEqual([2.5, 1, 0]);
+    expect(worldTransform(m, "win2").position).toEqual([3.2, 1, 0]);
     expect((await cli("get", model)).out).toContain(
-      "    window on its own win2 at 2.5 m",
+      "    window on its own win2 at 3.2 m",
     );
+    // Deleting the group deletes the windows still in it.
+    expect((await cli("delete", model, group)).code).toBe(0);
+    const left = loadModel(model).model;
+    expect(left.entities.has("win1")).toBe(false);
+    expect(left.entities.has("win2")).toBe(true);
   });
 
   it("refuses what the rules refuse, and deletes an opening", async () => {
