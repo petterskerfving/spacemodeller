@@ -64,8 +64,18 @@ import {
   type Vec3,
 } from "@space-model/core";
 import { mergeCatalogs } from "@space-model/products";
-import { domainModules } from "@space-model/products/modules";
-import { type PartView, parts, type Spot } from "./scene.js";
+import {
+  addOpening,
+  domainModules,
+  wallAimedAt,
+} from "@space-model/products/modules";
+import {
+  nextOpeningId,
+  type PartView,
+  parts,
+  type Spot,
+  WALL_HEIGHT,
+} from "./scene.js";
 
 export {
   type ActionResult,
@@ -276,6 +286,26 @@ export function paletteSections<P extends { readonly id: string }>(
       ),
     }))
     .filter((s) => s.parts.length + s.sets.length + s.articles.length > 0);
+}
+
+/** The catalog whose door types the palette lists under Rooms. */
+export const ARCHITECTURE = "architecture";
+
+/**
+ * The palette's sections without the architecture catalog's, and what goes into a wall
+ * from the Rooms section instead: its door types, then the window (see "Doors and
+ * windows" in the spec).
+ */
+export function splitOpenings<P extends { readonly id: string }>(
+  sections: readonly PaletteSection<P>[],
+): { sections: PaletteSection<P>[]; openings: FurnitureItem[] } {
+  return {
+    sections: sections.filter((s) => s.key !== ARCHITECTURE),
+    openings: [
+      ...(sections.find((s) => s.key === ARCHITECTURE)?.articles ?? []),
+      { id: WINDOW_ITEM, label: "Window", kind: "article" },
+    ],
+  };
 }
 
 /**
@@ -598,6 +628,56 @@ export function nudge(
  * misses the floor, such as high on a wall seen from a low camera: then only a part that
  * hangs where `aim` meets a wall can go.
  */
+/** The palette's window, which no catalog brings: a hole in a wall, with no model. */
+export const WINDOW_ITEM = "window";
+
+/** Whether a palette item goes into a wall: a door type, or the window. */
+export function isOpeningItem(model: Model, id: string): boolean {
+  return (
+    id === WINDOW_ITEM ||
+    (model.types.get(id)?.categories ?? []).includes("door")
+  );
+}
+
+/**
+ * A door of type `id`, or a window, in the wall the pointer's ray meets from inside its
+ * room, its middle where the ray meets the wall (to 1 cm): a window joins its room's
+ * window group (see "Doors and windows" in the spec).
+ */
+export function placeInWall(
+  session: Session,
+  id: string,
+  aim: Ray | undefined,
+): ActionResult {
+  const model = session.editor.model;
+  const what =
+    id === WINDOW_ITEM ? "Window" : (model.types.get(id)?.label ?? id);
+  const hit = aim && wallAimedAt(model, aim.origin, aim.direction, WALL_HEIGHT);
+  const space =
+    hit === undefined
+      ? undefined
+      : model.entities.get(hit.wall)?.components.parent;
+  if (!hit || space === undefined) {
+    return {
+      ok: false,
+      violations: [
+        {
+          code: "off-the-wall",
+          message: `${what}: point at a wall from inside its room`,
+        },
+      ],
+    };
+  }
+  const along = Math.round(hit.along / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP + 0;
+  const window = id === WINDOW_ITEM;
+  return addOpening(session, {
+    wall: hit.wall,
+    id: nextOpeningId(model, space, window ? "window" : "door"),
+    along,
+    kind: window ? { window: true } : { door: id },
+  });
+}
+
 export function placeOnFloorAt(
   session: Session,
   id: string,
@@ -605,6 +685,9 @@ export function placeOnFloorAt(
   yaw = 0,
   aim?: Ray,
 ): ActionResult {
+  if (isOpeningItem(session.editor.model, id)) {
+    return placeInWall(session, id, aim);
+  }
   const snap = (v: number) =>
     Math.round(v / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP + 0;
   const transform = {

@@ -252,3 +252,31 @@ export function reportSpace(model: Model, space: EntityId): SpaceReport {
     mismatches,
   };
 }
+
+/**
+ * Where a junction ends at the corners of its space, in metres along `line` from its
+ * point: undefined until corners end it both ways (decided with the owner 14 Dec 2026, so
+ * that rows along a wall stop at its ends). The line's start stays where it is, so what is
+ * mated with it does not move when a corner is added.
+ */
+export function junctionEnds(
+  model: Model,
+  id: EntityId,
+  line: Line,
+): readonly [number, number] | undefined {
+  const space = model.entities.get(id)?.components.parent;
+  if (space === undefined) return undefined;
+  const geo = edgeGeometry(model, space, id);
+  if (!geo || geo.ends.length < 2) return undefined;
+  const along = geo.ends.map((t) => {
+    let s = 0;
+    for (let i = 0; i < 3; i++) {
+      const corner =
+        (geo.line.point[i] as number) + (geo.line.direction[i] as number) * t;
+      s += (corner - (line.point[i] as number)) * (line.direction[i] as number);
+    }
+    return s;
+  });
+  const [a, b] = along as [number, number];
+  return a < b ? [a, b] : [b, a];
+}

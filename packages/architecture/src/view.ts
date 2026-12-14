@@ -15,6 +15,7 @@ import {
   meet,
   planesOf,
 } from "./geometry.js";
+import { isDoor, openingRect, openingsOn, wallLine } from "./openings.js";
 
 /** How far drawings reach where the model runs on without end, in metres. */
 export interface Reach {
@@ -22,6 +23,20 @@ export interface Reach {
   readonly past: number;
   /** Each way along a wall with no corner at all, and around a floor with no walls. */
   readonly lone: number;
+}
+
+/**
+ * A hole in a wall's stretch, for a door or a window: across from `from` to `to`, in
+ * metres along the stretch from its `from` end, and up from `bottom` to `top`.
+ */
+export interface WallHole {
+  readonly opening: EntityId;
+  readonly from: number;
+  readonly to: number;
+  readonly bottom: number;
+  readonly top: number;
+  /** A window, which has no model: drawn with a pane to pick it by. */
+  readonly window: boolean;
 }
 
 /** A wall's stretch along a floor: from left to right as you face it from inside. */
@@ -37,6 +52,8 @@ export interface WallSpan {
   readonly normal: Vec3;
   /** Up the wall, a unit vector in its plane, across the stretch. */
   readonly up: Vec3;
+  /** Its doors and windows, in order along it. */
+  readonly holes: readonly WallHole[];
 }
 
 /** A floor's outline, in order, counter-clockwise seen from its side that faces up. */
@@ -124,7 +141,29 @@ function spanOf(
     openTo,
     normal: wall.normal,
     up,
+    holes: [],
   };
+}
+
+/** A wall's doors and windows, measured along its stretch from the stretch's start. */
+function holesIn(model: Model, span: WallSpan): WallHole[] {
+  const line = wallLine(model, span.wall);
+  if (!line) return [];
+  const start = dot(add(span.from, scale(line.point, -1)), line.direction);
+  const holes: WallHole[] = [];
+  for (const id of openingsOn(model, span.wall)) {
+    const rect = openingRect(model, id);
+    if (!rect) continue;
+    holes.push({
+      opening: id,
+      from: rect.from - start,
+      to: rect.to - start,
+      bottom: rect.bottom,
+      top: rect.top,
+      window: !isDoor(model, id),
+    });
+  }
+  return holes;
 }
 
 /** Chains spans end to start: closed loops first found, then open runs. */
@@ -233,7 +272,7 @@ export function spaceView(
       if (wall.role !== "wall" || !edgeBetween(edges, wallId, floorId))
         continue;
       const span = spanOf(wallId, wall, floorId, floor, planes, edges, reach);
-      if (span) spans.push(span);
+      if (span) spans.push({ ...span, holes: holesIn(model, span) });
     }
     walls.push(...spans);
     const origin = scale(floor.normal, floor.offset);

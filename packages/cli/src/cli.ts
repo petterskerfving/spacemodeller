@@ -24,15 +24,23 @@ import {
   worldTransform,
 } from "@space-model/core";
 import {
+  addOpening,
   addSpace,
   addWall,
   describeSpace,
   joinPlanes,
+  leaveWindowGroup,
+  moveOpening,
+  moveWindowGroup,
+  openingOf,
   planeOf,
+  removeOpening,
   removePlane,
   removeSpace,
+  removeWindowGroup,
   spaceOf,
   spacesIn,
+  windowGroupOf,
 } from "@space-model/products/modules";
 import { describeCommand } from "./describe.js";
 import {
@@ -82,6 +90,17 @@ Commands:
                                       at a corner (convex unless --concave)
   join <model> <a> <b> [--concave]    Join two planes of a space where they meet, at a
                                       convex corner unless --concave
+  opening <type> <model> <wall> <id> --along x [--alone]
+                                      Add a door (type door, door-glass or doorway) or a
+                                      window (type window) to a wall, its middle x along
+                                      it; a window joins its room's window group unless
+                                      --alone (door types need --catalog architecture)
+  opening move <model> <id> [--along x] [--sill y]
+                                      Move a door or window along its wall, or a window
+                                      up or down (a grouped window then leaves its
+                                      group); with a window group's id (<space>-windows),
+                                      move all its windows up or down with --sill
+  opening leave <model> <id>          Take a window out of its room's window group
   undo <model>                        Take back the last action on the model (server only)
   redo <model>                        Do again the last action taken back (server only)
   models                              List the models on the server (server only)
@@ -106,6 +125,9 @@ interface Args {
   facing: string | undefined;
   meets: string | undefined;
   concave: boolean;
+  along: string | undefined;
+  sill: string | undefined;
+  alone: boolean;
   server: string | undefined;
   help: boolean;
 }
@@ -122,6 +144,9 @@ function parseArgs(args: string[]): Args {
     facing: undefined,
     meets: undefined,
     concave: false,
+    along: undefined,
+    sill: undefined,
+    alone: false,
     server: undefined,
     help: false,
   };
@@ -142,6 +167,9 @@ function parseArgs(args: string[]): Args {
     else if (arg === "--facing") parsed.facing = value();
     else if (arg === "--meets") parsed.meets = value();
     else if (arg === "--concave") parsed.concave = true;
+    else if (arg === "--along") parsed.along = value();
+    else if (arg === "--sill") parsed.sill = value();
+    else if (arg === "--alone") parsed.alone = true;
     else if (arg === "--server") parsed.server = value();
     else if (arg.startsWith("-"))
       throw new CliError(`unknown option ${arg}`, 2);
@@ -434,6 +462,127 @@ async function wall(args: Args, env: Env, io: Io): Promise<void> {
   );
 }
 
+/** The door types `sm opening` adds, by the name given on the command line. */
+const DOOR_TYPES: Readonly<Record<string, string>> = {
+  door: "door@1",
+  "door-glass": "door-glass@1",
+  doorway: "doorway@1",
+};
+
+async function opening(args: Args, env: Env, io: Io): Promise<void> {
+  const sub = args.positional[1];
+  if (sub === "move") return moveAnOpening(args, env, io);
+  if (sub === "leave") return leaveGroup(args, env, io);
+  const usage =
+    "opening <door|door-glass|doorway|window> <model> <wall> <id> --along x [--alone]";
+  // The model comes after the type here: the target reads it from the second place.
+  const [, type, ...rest] = args.positional;
+  expectArgs(rest, 3, 3, usage);
+  if (type === undefined || (type !== "window" && !DOOR_TYPES[type])) {
+    throw new CliError(
+      `unknown opening type ${type} (use door, door-glass, doorway or window)\nusage: space-model ${usage}`,
+      2,
+    );
+  }
+  if (args.sill !== undefined) {
+    throw new CliError("--sill is an option of opening move only", 2);
+  }
+  if (args.along === undefined) {
+    throw new CliError(`usage: space-model ${usage}`, 2);
+  }
+  if (args.alone && type !== "window") {
+    throw new CliError("--alone is for windows only", 2);
+  }
+  const along = number(args.along, "--along");
+  const [modelName, wallName, id] = rest as [string, string, string];
+  const at = { ...args, positional: ["opening", modelName] };
+  const target = targetOf(at, env);
+  const doorType = DOOR_TYPES[type];
+  kept(
+    await target.perform((s) => {
+      const model = s.editor.model;
+      if (doorType !== undefined && !model.types.has(doorType)) {
+        throw new CliError(
+          `${target.where} has no ${doorType}; door types come with the architecture catalog`,
+        );
+      }
+      return addOpening(s, {
+        wall: resolveEntity(model, wallName),
+        id,
+        along,
+        kind: doorType === undefined ? { window: true } : { door: doorType },
+        alone: args.alone,
+      });
+    }),
+    target,
+    io,
+    `opening ${id}`,
+  );
+  io.out(
+    `Added ${type === "window" ? `window${args.alone ? " on its own" : ""}` : type} ${id} to ${wallName} at ${along} m in ${target.where}.`,
+  );
+}
+
+async function moveAnOpening(args: Args, env: Env, io: Io): Promise<void> {
+  const usage = "opening move <model> <id> [--along x] [--sill y]";
+  const [, , ...rest] = args.positional;
+  expectArgs(rest, 2, 2, usage);
+  if (args.alone) throw new CliError("--alone is an option of adding", 2);
+  if (args.along === undefined && args.sill === undefined) {
+    throw new CliError(`usage: space-model ${usage}`, 2);
+  }
+  const along =
+    args.along === undefined ? undefined : number(args.along, "--along");
+  const sill =
+    args.sill === undefined ? undefined : number(args.sill, "--sill");
+  const [modelName, name] = rest as [string, string];
+  const target = targetOf({ ...args, positional: ["opening", modelName] }, env);
+  kept(
+    await target.perform((s) => {
+      const id = resolveEntity(s.editor.model, name);
+      if (windowGroupOf(s.editor.model, id)) {
+        // A window group has no place along a wall, only a sill.
+        if (along !== undefined || sill === undefined) {
+          throw new CliError(
+            `${name} is a window group: move it up or down with --sill only`,
+            2,
+          );
+        }
+        return moveWindowGroup(s, { group: id, sill });
+      }
+      return moveOpening(s, {
+        opening: id,
+        ...(along === undefined ? {} : { along }),
+        ...(sill === undefined ? {} : { sill }),
+      });
+    }),
+    target,
+    io,
+    `opening move ${name}`,
+  );
+  io.out(`Moved ${name} in ${target.where}.`);
+}
+
+async function leaveGroup(args: Args, env: Env, io: Io): Promise<void> {
+  const usage = "opening leave <model> <id>";
+  const [, , ...rest] = args.positional;
+  expectArgs(rest, 2, 2, usage);
+  if (args.along !== undefined || args.sill !== undefined || args.alone) {
+    throw new CliError(`usage: space-model ${usage}`, 2);
+  }
+  const [modelName, name] = rest as [string, string];
+  const target = targetOf({ ...args, positional: ["opening", modelName] }, env);
+  kept(
+    await target.perform((s) =>
+      leaveWindowGroup(s, resolveEntity(s.editor.model, name)),
+    ),
+    target,
+    io,
+    `opening leave ${name}`,
+  );
+  io.out(`Took ${name} out of its window group in ${target.where}.`);
+}
+
 async function join(args: Args, env: Env, io: Io): Promise<void> {
   expectArgs(
     args.positional.slice(1),
@@ -545,7 +694,11 @@ async function remove(args: Args, env: Env, io: Io): Promise<void> {
         ? removePlane(s, entity)
         : spaceOf(model, entity)
           ? removeSpace(s, entity)
-          : removeEntity(s, entity);
+          : openingOf(model, entity)
+            ? removeOpening(s, entity)
+            : windowGroupOf(model, entity)
+              ? removeWindowGroup(s, entity)
+              : removeEntity(s, entity);
       if (result.ok) deleted = result.step.commands.map(deletedEntity);
       return result;
     }),
@@ -611,7 +764,9 @@ async function get(args: Args, env: Env, io: Io): Promise<void> {
       ? [...model.entities.keys()].filter((id) => {
           const parent = model.entities.get(id)?.components.parent;
           return (
-            !inGroup.has(id) && !(parent !== undefined && allSpaces.has(parent))
+            !inGroup.has(id) &&
+            !(parent !== undefined && allSpaces.has(parent)) &&
+            !openingOf(model, id)
           );
         })
       : [entity];
@@ -785,6 +940,15 @@ export async function run(
     if (command !== "wall" && command !== "join" && args.concave) {
       throw new CliError("--concave is an option of wall and join only", 2);
     }
+    if (
+      command !== "opening" &&
+      (args.along !== undefined || args.sill !== undefined || args.alone)
+    ) {
+      throw new CliError(
+        "--along, --sill and --alone are options of opening only",
+        2,
+      );
+    }
     switch (command) {
       case "new":
         await newModel(args, env, io);
@@ -818,6 +982,9 @@ export async function run(
         break;
       case "join":
         await join(args, env, io);
+        break;
+      case "opening":
+        await opening(args, env, io);
         break;
       case "undo":
       case "redo":

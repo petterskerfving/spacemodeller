@@ -5,6 +5,11 @@
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import {
+  assetManifest as architectureAssets,
+  architectureCatalog,
+  assetsFolder as architectureFolder,
+} from "@space-model/architecture";
 import type { Catalog, TypeRef } from "@space-model/core";
 import {
   assetManifest as diningAssets,
@@ -52,6 +57,11 @@ export const registered: readonly Registered[] = [
   { catalog: diningCatalog, assets: diningAssets, folder: diningFolder },
   { catalog: livingCatalog, assets: livingAssets, folder: livingFolder },
   { catalog: kitchenCatalog, assets: kitchenAssets, folder: kitchenFolder },
+  {
+    catalog: architectureCatalog,
+    assets: architectureAssets,
+    folder: architectureFolder,
+  },
 ];
 
 const hash = (bytes: Uint8Array | string) =>

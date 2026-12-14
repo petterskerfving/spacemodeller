@@ -139,7 +139,7 @@ describe("new", () => {
     const result = await cli("new", model, "--catalog", "ikea");
     expect(result.code).toBe(1);
     expect(result.err).toMatch(
-      /unknown catalog ikea \(known: demo-shelf, dining, living, kitchen\)/,
+      /unknown catalog ikea \(known: demo-shelf, dining, living, kitchen, architecture\)/,
     );
     expect((await cli("get", model)).code).toBe(1); // no file
   });
@@ -777,5 +777,200 @@ describe("rooms from the CLI", () => {
     expect(
       (await cli("move", model, "w1", "--to", "0,0,0", "--facing", "1,0")).err,
     ).toContain("options of wall only");
+  });
+});
+
+describe("doors and windows from the CLI", () => {
+  /** A corner room with the door types: w2 is z = 0, its junction running along +x. */
+  async function room(): Promise<string> {
+    const model = join(dir, "openings.json");
+    const steps = [
+      ["new", model, "--catalog", "architecture"],
+      ["space", model, "living"],
+      ["wall", model, "living", "w1", "--through", "0,0", "--facing", "1,0"],
+      [
+        "wall",
+        model,
+        "living",
+        "w2",
+        "--through",
+        "0,0",
+        "--facing",
+        "0,1",
+        "--meets",
+        "w1",
+      ],
+    ];
+    for (const args of steps) {
+      const result = await cli(...args);
+      expect(result.err).toBe("");
+      expect(result.code).toBe(0);
+    }
+    return model;
+  }
+
+  it("adds a door and windows, listed with their wall", async () => {
+    const model = await room();
+    const door = await cli(
+      "opening",
+      "door",
+      model,
+      "w2",
+      "d1",
+      "--along",
+      "1",
+    );
+    expect(door.err).toBe("");
+    expect(door.out).toContain("Added door d1 to w2 at 1 m");
+    expect(
+      (await cli("opening", "window", model, "w2", "win1", "--along", "3"))
+        .code,
+    ).toBe(0);
+    const alone = await cli(
+      "opening",
+      "window",
+      model,
+      "w1",
+      "win2",
+      "--along",
+      "-2",
+      "--alone",
+    );
+    expect(alone.out).toContain("Added window on its own win2");
+    const text = (await cli("get", model)).out;
+    expect(text).toContain(
+      [
+        "  wall w1: open",
+        "    window on its own win2 at -2 m: 0.879 m by 1.319 m, 0.7 m up",
+        "  wall w2: open",
+        "    door door@1 d1 at 1 m: 0.972 m by 2.019 m, 0 m up",
+        "    window win1 at 3 m: 0.879 m by 1.319 m, 0.7 m up",
+      ].join("\n"),
+    );
+    // Openings are told with their space, not as entities of their own.
+    expect(text).not.toContain("door@1 d1\n");
+  });
+
+  it("moves a window group up or down, and a window out of it", async () => {
+    const model = await room();
+    for (const id of ["win1", "win2", "win3"]) {
+      const along = { win1: "1", win2: "3", win3: "2" }[id] as string;
+      expect(
+        (await cli("opening", "window", model, "w2", id, "--along", along))
+          .code,
+      ).toBe(0);
+    }
+    const group = "living-windows";
+    const moved = await cli("opening", "move", model, group, "--sill", "0.9");
+    expect(moved.err).toBe("");
+    expect(
+      worldTransform(loadModel(model).model, "win2").position[1],
+    ).toBeCloseTo(0.9);
+    expect(
+      (await cli("opening", "move", model, group, "--along", "1")).err,
+    ).toContain("window group");
+    // One window moved up or down leaves the group; the others stay.
+    expect(
+      (await cli("opening", "move", model, "win3", "--sill", "1.2")).code,
+    ).toBe(0);
+    expect(
+      worldTransform(loadModel(model).model, "win1").position[1],
+    ).toBeCloseTo(0.9);
+    expect((await cli("get", model)).out).toContain(
+      "    window on its own win3 at 2 m",
+    );
+    const left2 = await cli("opening", "leave", model, "win2");
+    expect(left2.err).toBe("");
+    expect(
+      (
+        await cli(
+          "opening",
+          "move",
+          model,
+          "win2",
+          "--sill",
+          "1",
+          "--along",
+          "3.2",
+        )
+      ).code,
+    ).toBe(0);
+    const m = loadModel(model).model;
+    expect(worldTransform(m, "win1").position[1]).toBeCloseTo(0.9);
+    expect(worldTransform(m, "win2").position).toEqual([3.2, 1, 0]);
+    expect((await cli("get", model)).out).toContain(
+      "    window on its own win2 at 3.2 m",
+    );
+    // Deleting the group deletes the windows still in it.
+    expect((await cli("delete", model, group)).code).toBe(0);
+    const left = loadModel(model).model;
+    expect(left.entities.has("win1")).toBe(false);
+    expect(left.entities.has("win2")).toBe(true);
+  });
+
+  it("refuses what the rules refuse, and deletes an opening", async () => {
+    const model = await room();
+    expect(
+      (await cli("opening", "door", model, "w2", "d1", "--along", "1")).code,
+    ).toBe(0);
+    const over = await cli(
+      "opening",
+      "window",
+      model,
+      "w2",
+      "win1",
+      "--along",
+      "1.2",
+    );
+    expect(over.code).toBe(1);
+    expect(over.err).toContain("openings-overlap");
+    expect(
+      (await cli("opening", "move", model, "d1", "--sill", "0.5")).err,
+    ).toContain("door-on-floor");
+    expect((await cli("delete", model, "d1")).out).toContain("Deleted d1");
+    expect((await cli("get", model)).out).not.toContain("door@1");
+  });
+
+  it("checks its arguments", async () => {
+    const model = await room();
+    expect(
+      (await cli("opening", "hatch", model, "w2", "x", "--along", "1")).err,
+    ).toContain("unknown opening type hatch");
+    expect((await cli("opening", "door", model, "w2", "x")).err).toContain(
+      "usage: space-model opening",
+    );
+    expect(
+      (
+        await cli(
+          "opening",
+          "door",
+          model,
+          "w2",
+          "x",
+          "--along",
+          "1",
+          "--alone",
+        )
+      ).err,
+    ).toContain("--alone is for windows only");
+    expect((await cli("move", model, "w1", "--along", "1")).err).toContain(
+      "options of opening only",
+    );
+    const bare = join(dir, "bare.json");
+    await cli("new", bare);
+    await cli("space", bare, "living");
+    await cli(
+      "wall",
+      bare,
+      "living",
+      "w1",
+      "--through",
+      "0,0",
+      "--facing",
+      "1,0",
+    );
+    expect(
+      (await cli("opening", "door", bare, "w1", "d1", "--along", "1")).err,
+    ).toContain("door types come with the architecture catalog");
   });
 });

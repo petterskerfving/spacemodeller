@@ -17,7 +17,7 @@ Packages: `core`, `authoring` (actions turned into commands, shared by clients),
 
 - `pnpm test` runs unit tests in all packages.
 - `pnpm test:story` runs the end-to-end story tests (the phase 1 exit criterion).
-- `pnpm sm <command>` runs the CLI (`new`, `apply`, `get`, `history`, `attach`, `move`, `disconnect`, `delete`, `undo`, `redo`, `models`, `delete-model`, and for rooms `space`, `wall`, `join`) on a local model file, or with `--server <url>` (or `SM_SERVER`) on a model on the server; see the spec.
+- `pnpm sm <command>` runs the CLI (`new`, `apply`, `get`, `history`, `attach`, `move`, `disconnect`, `delete`, `undo`, `redo`, `models`, `delete-model`, and for rooms `space`, `wall`, `join`, `opening`) on a local model file, or with `--server <url>` (or `SM_SERVER`) on a model on the server; see the spec.
 - `pnpm typecheck`, `pnpm lint`, `pnpm format`.
 
 ## Working with Claude
