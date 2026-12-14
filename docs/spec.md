@@ -733,7 +733,7 @@ Decided with the owner on the "Add and move walls in the view" work, 14 Dec 2026
 - **Moving a wall.** A picked wall moves only along the way it faces, keeping its edges, so its corners move and the walls it meets stretch; what is mated to its junction moves with it. Drag it on the floor, or press ↑/↓, 10 cm a press, Shift 1 cm. Each drag or press is one undo step. Delete removes the wall with its edges.
 - **Measurements in the status line:** while drawing, how long the wall to the pointer would be; while moving, how far the wall has moved and the room's width across it, where a wall faces it. No labels in the 3D view yet.
 
-Chosen while building, for the owner to confirm:
+Chosen while building, confirmed by the owner on 14 Dec 2026:
 
 - New rooms are named `room-1`, `room-2`, … and their walls `<room>-w1`, `<room>-w2`, …, each the first number not taken. A label can be added later.
 - A click within 20 cm of the first corner, once two walls exist, closes the room.
