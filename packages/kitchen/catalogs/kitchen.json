@@ -19,6 +19,12 @@
     },
     "hood-on-stove": {
       "matesWith": ["stove-hood-line"]
+    },
+    "wall-section-guide": {
+      "matesWith": ["wall-section-guided"]
+    },
+    "wall-section-guided": {
+      "matesWith": ["wall-section-guide"]
     }
   },
   "types": [
@@ -48,6 +54,17 @@
           "frame": {
             "position": [0.43, 0, 0]
           }
+        },
+        {
+          "name": "above",
+          "kind": "wall-section-guide",
+          "frame": {
+            "position": [0, 0, -0.45]
+          },
+          "line": {
+            "direction": [0, 1, 0]
+          },
+          "snap": true
         }
       ],
       "envelope": {
@@ -91,6 +108,17 @@
           "frame": {
             "position": [0.43, 0, 0]
           }
+        },
+        {
+          "name": "above",
+          "kind": "wall-section-guide",
+          "frame": {
+            "position": [0, 0, -0.45]
+          },
+          "line": {
+            "direction": [0, 1, 0]
+          },
+          "snap": true
         }
       ],
       "envelope": {
@@ -134,6 +162,17 @@
           "frame": {
             "position": [0.43, 0, 0]
           }
+        },
+        {
+          "name": "above",
+          "kind": "wall-section-guide",
+          "frame": {
+            "position": [0, 0, -0.45]
+          },
+          "line": {
+            "direction": [0, 1, 0]
+          },
+          "snap": true
         }
       ],
       "envelope": {
@@ -188,6 +227,17 @@
           "frame": {
             "position": [0.43, 0, 0]
           }
+        },
+        {
+          "name": "above",
+          "kind": "wall-section-guide",
+          "frame": {
+            "position": [0, 0, -0.45]
+          },
+          "line": {
+            "direction": [0, 1, 0]
+          },
+          "snap": true
         }
       ],
       "envelope": {
@@ -242,6 +292,17 @@
           "frame": {
             "position": [0.43, 0, 0]
           }
+        },
+        {
+          "name": "above",
+          "kind": "wall-section-guide",
+          "frame": {
+            "position": [0, 0, -0.45]
+          },
+          "line": {
+            "direction": [0, 1, 0]
+          },
+          "snap": true
         }
       ],
       "envelope": {
@@ -285,6 +346,17 @@
           "frame": {
             "position": [0.43, 0, 0]
           }
+        },
+        {
+          "name": "above",
+          "kind": "wall-section-guide",
+          "frame": {
+            "position": [0, 0, -0.45]
+          },
+          "line": {
+            "direction": [0, 1, 0]
+          },
+          "snap": true
         }
       ],
       "envelope": {
@@ -328,6 +400,14 @@
           "frame": {
             "position": [0.43, 0.78, -0.22]
           }
+        },
+        {
+          "name": "below",
+          "kind": "wall-section-guided",
+          "frame": {
+            "position": [0, 0, -0.22]
+          },
+          "snap": true
         }
       ],
       "envelope": {
@@ -372,6 +452,14 @@
           "frame": {
             "position": [0.43, 0.78, -0.22]
           }
+        },
+        {
+          "name": "below",
+          "kind": "wall-section-guided",
+          "frame": {
+            "position": [0, 0, -0.22]
+          },
+          "snap": true
         }
       ],
       "envelope": {
@@ -416,6 +504,14 @@
           "frame": {
             "position": [0.43, 0.39, -0.22]
           }
+        },
+        {
+          "name": "below",
+          "kind": "wall-section-guided",
+          "frame": {
+            "position": [0, 0, -0.22]
+          },
+          "snap": true
         }
       ],
       "envelope": {

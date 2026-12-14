@@ -422,7 +422,7 @@ function Builder({
   const hoverFloor = useCallback(
     (point: Vec3 | undefined, _free?: boolean, ray?: Ray) => {
       setFloorAt(point);
-      setAim(point ? ray : undefined);
+      setAim(ray);
     },
     [],
   );
@@ -654,7 +654,7 @@ function Builder({
   // Placing a template: what the core makes of putting it where the pointer is.
   const placement: ActionResult | undefined = useMemo(
     () =>
-      placing && floorAt
+      placing && (floorAt || aim)
         ? placeOnFloorAt(session, placing, floorAt, placingYaw, aim)
         : undefined,
     [session, placing, floorAt, placingYaw, aim],
@@ -873,7 +873,7 @@ function Builder({
     status;
 
   const placeSet = useCallback(
-    (point: Vec3, _free?: boolean, ray?: Ray) => {
+    (point: Vec3 | undefined, _free?: boolean, ray?: Ray) => {
       if (!placing) return;
       const set = placing;
       const isSet = furniture.find((f) => f.id === set)?.kind === "set";
@@ -2309,7 +2309,13 @@ function Builder({
             placing
               ? { onHover: hoverFloor, onPick: placeSet }
               : drawing
-                ? { onHover: sketchOn, onPick: drawAt }
+                ? {
+                    onHover: sketchOn,
+                    // A room is drawn on the floor: a click off it draws nothing.
+                    onPick: (point: Vec3 | undefined, free?: boolean) => {
+                      if (point) drawAt(point, free);
+                    },
+                  }
                 : undefined
           }
         />

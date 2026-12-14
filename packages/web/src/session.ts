@@ -571,21 +571,35 @@ export function nudge(
  *
  * A part that hangs on a wall, such as a wall cabinet, goes where `aim`, the pointer's
  * ray, meets a wall, with its middle on the pointer, when it meets one; otherwise on the
- * wall nearest `point`, at its own height.
+ * wall nearest `point`, at its own height. `point` is undefined where the pointer's ray
+ * misses the floor, such as high on a wall seen from a low camera: then only a part that
+ * hangs where `aim` meets a wall can go.
  */
 export function placeOnFloorAt(
   session: Session,
   id: string,
-  point: Vec3,
+  point: Vec3 | undefined,
   yaw = 0,
   aim?: Ray,
 ): ActionResult {
   const snap = (v: number) =>
     Math.round(v / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP + 0;
   const transform = {
-    position: [snap(point[0]), 0, snap(point[2])] as Vec3,
+    position: (point ? [snap(point[0]), 0, snap(point[2])] : [0, 0, 0]) as Vec3,
     yaw,
   };
+  const label = session.editor.model.types.get(id)?.label ?? id;
+  const offTheFloor = (): ActionResult => ({
+    ok: false,
+    violations: [
+      {
+        code: "off-the-floor",
+        message: needsALine(session.editor.model, id)
+          ? `${label}: point at a wall, or at the floor near one`
+          : `${label}: point at the floor`,
+      },
+    ],
+  });
   if (session.editor.model.types.get(id)?.run) {
     // With no wall to stand against it stands on the floor where it is put, joining a row
     // it is put by; with one, against the nearest wall, where the pointer is along it. A
@@ -608,9 +622,9 @@ export function placeOnFloorAt(
         ),
       );
     }
+    if (!point) return offTheFloor();
     if (linesNear(session.editor.model, id, transform.position).length === 0) {
       if (needsALine(session.editor.model, id)) {
-        const label = session.editor.model.types.get(id)?.label ?? id;
         return {
           ok: false,
           violations: [
@@ -627,6 +641,7 @@ export function placeOnFloorAt(
       placeInRunNear(session, id, transform.position, WALL_REACH),
     );
   }
+  if (!point) return offTheFloor();
   return session.editor.model.templates.has(id)
     ? placeTemplate(session, id, transform)
     : placeArticle(session, id, transform);

@@ -308,6 +308,79 @@ describe("Slide", () => {
     expect(codes(slide("b", 0.8))).toContain("parts-overlap");
   });
 
+  it("slides several parts in one command, judged where they all end up", () => {
+    // Three hooks touching, 0.4 m wide: one at a time, the first runs into the next.
+    const { editor, hook, slide } = setup({ position: [0, 0, 0] });
+    hook("a", 0.4);
+    hook("b", 0.8);
+    hook("c", 1.2);
+    expect(codes(slide("a", 0.5))).toContain("parts-overlap");
+    const move = (id: string, along: number) => ({
+      from: { entity: id, connector: "back" },
+      to: { entity: "rail", connector: "track" },
+      along,
+    });
+    const result = editor.dispatch({
+      type: "Slide",
+      ...move("a", 0.5),
+      with: [move("b", 0.9), move("c", 1.3)],
+    });
+    expect(result.ok).toBe(true);
+    expectAt(worldTransform(editor.model, "a").position, [0.5, 1, 0.1]);
+    expectAt(worldTransform(editor.model, "c").position, [1.3, 1, 0.1]);
+    // One step: undone, all three are back.
+    expect(editor.undo().ok).toBe(true);
+    expectAt(worldTransform(editor.model, "b").position, [0.8, 1, 0.1]);
+    // Still refused where they end up in each other's way, or off the line.
+    expect(
+      codes(
+        editor.dispatch({
+          type: "Slide",
+          ...move("a", 0.6),
+          with: [move("b", 0.9)],
+        }),
+      ),
+    ).toContain("parts-overlap");
+    expect(
+      codes(
+        editor.dispatch({
+          type: "Slide",
+          ...move("a", 0.5),
+          with: [move("c", 3)],
+        }),
+      ),
+    ).toContain("off-the-line");
+  });
+
+  it("reads the further slides of a command", () => {
+    const ref = { entity: "h", connector: "back" };
+    const rail = { entity: "rail", connector: "track" };
+    expect(
+      parseCommand({
+        type: "Slide",
+        from: ref,
+        to: rail,
+        along: 1,
+        with: [{ from: ref, to: rail, along: 2, up: 0.5 }],
+      }),
+    ).toEqual({
+      type: "Slide",
+      from: ref,
+      to: rail,
+      along: 1,
+      with: [{ from: ref, to: rail, along: 2, up: 0.5 }],
+    });
+    expect(() =>
+      parseCommand({
+        type: "Slide",
+        from: ref,
+        to: rail,
+        along: 1,
+        with: [{ from: ref, to: rail, along: 2, type: "Slide" }],
+      }),
+    ).toThrow(/unknown field type/);
+  });
+
   it("refuses connectors that are not mated", () => {
     const { editor, slide } = setup({ position: [0, 0, 0] });
     editor.dispatch({ type: "CreateEntity", id: "h", instanceOf: "hook@1" });

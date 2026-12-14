@@ -310,6 +310,23 @@ describe("history lines", () => {
     ).toBe("SetContainer chair -> kitchen");
   });
 
+  it("describes a slide of several mates in one command", () => {
+    const line = { entity: "w1", connector: "junction" };
+    expect(
+      describeCommand({
+        type: "Slide",
+        from: { entity: "k1", connector: "back" },
+        to: line,
+        along: 1,
+        with: [
+          { from: { entity: "k3", connector: "back" }, to: line, along: 2 },
+        ],
+      }),
+    ).toBe(
+      "Slide k1/back along w1/junction to 1 m and k3/back along w1/junction to 2 m",
+    );
+  });
+
   it("describes taking away an entity's own transform", () => {
     expect(describeCommand({ type: "ClearTransform", entity: "k2" })).toBe(
       "ClearTransform k2",

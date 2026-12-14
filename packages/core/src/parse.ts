@@ -164,6 +164,7 @@ function connectorDef(value: unknown, path: string): ConnectorDef {
     "frame",
     "required",
     "instead",
+    "snap",
     "grid",
     "line",
     "surface",
@@ -199,6 +200,12 @@ function connectorDef(value: unknown, path: string): ConnectorDef {
     ...maybe(
       "instead",
       optional(rec, "instead", path, (v, p) => string(v, p)),
+    ),
+    ...maybe(
+      "snap",
+      optional(rec, "snap", path, (v, p) =>
+        typeof v === "boolean" ? v : fail(p, "true or false"),
+      ),
     ),
     ...maybe(
       "grid",
@@ -503,18 +510,31 @@ export function parseCommand(value: unknown, path = "command"): Command {
           optional(rec, "up", path, (v, p) => number(v, p)),
         ),
       };
-    case "Slide":
-      only("from", "to", "along", "up");
-      return {
-        type: "Slide",
-        from: connectorRef(rec.from, `${path}.from`),
-        to: connectorRef(rec.to, `${path}.to`),
-        along: number(rec.along, `${path}.along`),
+    case "Slide": {
+      only("from", "to", "along", "up", "with");
+      const move = (r: Rec, at: string) => ({
+        from: connectorRef(r.from, `${at}.from`),
+        to: connectorRef(r.to, `${at}.to`),
+        along: number(r.along, `${at}.along`),
         ...maybe(
           "up",
-          optional(rec, "up", path, (v, p) => number(v, p)),
+          optional(r, "up", at, (v, p) => number(v, p)),
         ),
+      });
+      const others = optional(rec, "with", path, (v, p) =>
+        array(v, p).map((item, i) =>
+          move(
+            record(item, `${p}[${i}]`, ["from", "to", "along", "up"]),
+            `${p}[${i}]`,
+          ),
+        ),
+      );
+      return {
+        type: "Slide",
+        ...move(rec, path),
+        ...maybe("with", others),
       };
+    }
     case "Disconnect":
       only("from", "to");
       return {

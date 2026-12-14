@@ -5,7 +5,7 @@
 import {
   type ActionResult,
   act,
-  keepRunsWithinLines,
+  changeKeepingRuns,
   type Session,
 } from "@space-model/authoring";
 import type {
@@ -32,19 +32,6 @@ export const floorIdOf = (space: EntityId): EntityId => `${space}-floor`;
 /** The edge between two planes an action makes, `<a>~<b>`. */
 export const edgeIdOf = (a: EntityId, b: EntityId): EntityId => `${a}~${b}`;
 
-type Run =
-  | { ok: true; commands: Command[] }
-  | { ok: false; violations: readonly Violation[] };
-
-/** Dispatches the commands in order on a forked editor, stopping at the first refusal. */
-function send(editor: Editor, commands: readonly Command[]): Run {
-  for (const command of commands) {
-    const result = editor.dispatch(command);
-    if (!result.ok) return result;
-  }
-  return { ok: true, commands: [...commands] };
-}
-
 function step(
   session: Session,
   label: string,
@@ -54,18 +41,17 @@ function step(
   return act(session, (editor) => {
     const commands = build(editor);
     if (!Array.isArray(commands)) return { ok: false, violations: [commands] };
-    const sent = send(editor, commands);
+    // A wall that got shorter takes the rows along it with its end, and a part brought
+    // out by its wall pushes the rows in its way along theirs (see "Runs along a line" in
+    // the spec), in the same step.
+    const sent = changeKeepingRuns(editor, commands);
     if (!sent.ok) return sent;
-    // A wall that got shorter takes the rows along it with its end (see "Runs along a
-    // line" in the spec), in the same step.
-    const kept = keepRunsWithinLines(editor);
-    if (!kept.ok) return kept;
     const created = commands.flatMap((c) =>
       c.type === "CreateEntity" ? [c.id] : [],
     );
     return {
       ok: true,
-      commands: [...sent.commands, ...kept.commands],
+      commands: [...sent.commands],
       label,
       entity,
       created,

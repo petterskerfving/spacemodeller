@@ -182,6 +182,12 @@ export interface ConnectorDef {
    */
   readonly instead?: string;
   /**
+   * Marks a guide that is never mated: it only lines parts up while they are placed or
+   * moved, such as a wall cabinet over the base section below it (see "Guides" in the
+   * spec). Never required, and never standing in for another.
+   */
+  readonly snap?: boolean;
+  /**
    * Makes this a lattice of connectors addressed by integer `at: [column, row]`
    * (0 <= column < columns, 0 <= row < rows). The connector at [column, row] sits at
    * `frame.position + (0, row * pitch, column * pitch)` in the connector's own frame
@@ -218,6 +224,15 @@ export interface ConnectorSurface {
   readonly up: Vec3;
   readonly ends?: readonly [number, number];
   readonly upEnds?: readonly [number, number];
+}
+
+/** One mate slid along a line: see the `Slide` command. */
+export interface SlideMove {
+  from: ConnectorRef;
+  to: ConnectorRef;
+  along: number;
+  /** On a surface, the new place up it; left out, the part keeps its height. */
+  up?: number;
 }
 
 /**
@@ -295,15 +310,15 @@ export type Command =
   /**
    * Moves an existing mate with a linear connector to `along` metres from the line's
    * start: the part slides along the line. The two connectors are given in either order.
+   * `with` slides other mates in the same command, so that behaviours such as no-overlap
+   * judge only where they all end up: parts that touch on both sides, such as a row of
+   * wall cabinets between a fridge and a hood, can move along together.
    */
-  | {
+  | ({
       type: "Slide";
-      from: ConnectorRef;
-      to: ConnectorRef;
-      along: number;
-      /** On a surface, the new place up it; left out, the part keeps its height. */
-      up?: number;
-    }
+      /** Further mates slid in the same command, each as a Slide of its own. */
+      with?: readonly SlideMove[];
+    } & SlideMove)
   /**
    * Gives an entity a new transform: relative to its parent if it has one, otherwise in the
    * world. Everything placed from it follows.

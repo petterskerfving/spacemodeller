@@ -5,6 +5,7 @@ import type {
   DispatchResult,
   Mate,
   Model,
+  SlideMove,
   Violation,
 } from "./api.js";
 import { alongProblem, lookupConnector, refLabel } from "./connectors.js";
@@ -49,6 +50,18 @@ export function resolveConnect(
   const toFound = lookupConnector(model, to);
   for (const found of [fromFound, toFound]) {
     if (!found.ok) violations.push(found.violation);
+  }
+  for (const [ref, found] of [
+    [from, fromFound],
+    [to, toFound],
+  ] as const) {
+    if (found.ok && found.def.snap) {
+      violations.push({
+        code: "snap-only",
+        message: `${refLabel(ref)} is a guide and is never mated`,
+        entity: ref.entity,
+      });
+    }
   }
   if (fromFound.ok && toFound.ok) {
     const problem = alongProblem(
@@ -177,9 +190,23 @@ export function resolveDisconnect(
  * Validates a Slide and resolves it to the mate, on both entities, at its new place along
  * the line. The part on the point side moves; everything placed from it follows.
  */
-export function resolveSlide(
+export function resolveSlide(model: Model, slide: Slide): DispatchResult {
+  if (!slide.with?.length) return resolveSlideMove(model, slide);
+  // Each slide on the model the ones before it leave; checked for loops at the end.
+  let working = model;
+  const changes: Change[] = [];
+  for (const move of [slide, ...slide.with]) {
+    const resolved = resolveSlideMove(working, move);
+    if (!resolved.ok) return resolved;
+    changes.push(...resolved.changes);
+    working = applyChanges(working, resolved.changes);
+  }
+  return closesLoops(model, changes, slide.from.entity);
+}
+
+function resolveSlideMove(
   model: Model,
-  { from, to, along, up }: Slide,
+  { from, to, along, up }: SlideMove,
 ): DispatchResult {
   const fromFound = lookupConnector(model, from);
   const toFound = lookupConnector(model, to);

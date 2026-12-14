@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import {
+  BackSide,
   BufferAttribute,
   BufferGeometry,
   type Camera,
@@ -120,7 +121,11 @@ interface Props {
     | {
         /** `ray` is the pointer's, for what goes where it meets a wall. */
         onHover: (point: Vec3 | undefined, free?: boolean, ray?: Ray) => void;
-        onPick: (point: Vec3, free?: boolean, ray?: Ray) => void;
+        /**
+         * Where the pointer is on the floor, undefined where its ray misses the floor
+         * (pointed high on a wall from a low camera, say), the ray given either way.
+         */
+        onPick: (point: Vec3 | undefined, free?: boolean, ray?: Ray) => void;
       }
     | undefined;
 }
@@ -713,7 +718,7 @@ function Floor({
   onPick,
 }: {
   onHover: (point: Vec3 | undefined, free?: boolean, ray?: Ray) => void;
-  onPick: (point: Vec3, free?: boolean, ray?: Ray) => void;
+  onPick: (point: Vec3 | undefined, free?: boolean, ray?: Ray) => void;
 }) {
   // Option or Shift, as the pointer event tells it.
   const free = (e: ThreeEvent<PointerEvent | MouseEvent>) =>
@@ -740,6 +745,55 @@ function Floor({
     >
       <planeGeometry args={[FLOOR_REACH * 2, FLOOR_REACH * 2]} />
       <meshBasicMaterial
+        transparent
+        opacity={0}
+        depthWrite={false}
+        colorWrite={false}
+      />
+    </mesh>
+  );
+}
+
+/** The radius of the sphere round the scene that takes the pointer where the floor does not. */
+const BEYOND = 1000;
+
+/**
+ * An invisible sphere round the whole scene, behind everything, that takes the pointer
+ * where the floor does not, such as high on a wall seen from a low camera: it reports no
+ * point on the floor, only the pointer's ray, so a part that hangs on a wall can still be
+ * placed where the ray meets one. The floor stops the pointer where it is hit, so this
+ * hears only what misses it.
+ */
+function Beyond({
+  onHover,
+  onPick,
+}: {
+  onHover: (point: Vec3 | undefined, free?: boolean, ray?: Ray) => void;
+  onPick: (point: Vec3 | undefined, free?: boolean, ray?: Ray) => void;
+}) {
+  const free = (e: ThreeEvent<PointerEvent | MouseEvent>) =>
+    e.nativeEvent.altKey || e.nativeEvent.shiftKey;
+  const ray = (e: ThreeEvent<PointerEvent | MouseEvent>): Ray => ({
+    origin: [e.ray.origin.x, e.ray.origin.y, e.ray.origin.z],
+    direction: [e.ray.direction.x, e.ray.direction.y, e.ray.direction.z],
+  });
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: a three.js object, not a DOM element; pointer events come from raycasting
+    <mesh
+      onPointerMove={(e) => {
+        e.stopPropagation();
+        onHover(undefined, free(e), ray(e));
+      }}
+      onPointerOut={() => onHover(undefined)}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (e.delta > CLICK_SLOP) return;
+        onPick(undefined, free(e), ray(e));
+      }}
+    >
+      <sphereGeometry args={[BEYOND, 16, 8]} />
+      <meshBasicMaterial
+        side={BackSide}
         transparent
         opacity={0}
         depthWrite={false}
@@ -842,6 +896,7 @@ export function Viewport(props: Props) {
         />
       ))}
       {props.floor && <Floor {...props.floor} />}
+      {props.floor && <Beyond {...props.floor} />}
       {props.sketch && <Sketch points={props.sketch} />}
       {props.spots.map((s) => (
         <SpotMarker
