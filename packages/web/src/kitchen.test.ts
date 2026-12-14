@@ -355,6 +355,22 @@ describe("kitchen sections with no room", () => {
     expect(runOf(apart.editor.model, "k1")).toEqual(["k1"]);
   });
 
+  it("join a row they are dropped overlapping, however far off its line", () => {
+    let row = done(placeOnFloorAt(empty(), CABINET, [0, 0, 0]));
+    row = done(placeOnFloorAt(row, CABINET, [0.86, 0, 0]));
+    // 60 cm in front of the line, overlapping the right end by 20 cm: it joins there.
+    const onEnd = done(placeOnFloorAt(row, CABINET, [1.52, 0, 0.6]));
+    expect(runOf(onEnd.editor.model, "k1")).toEqual(["k1", "k2", "k3"]);
+    expect(at(onEnd, "k3").position[0]).toBeCloseTo(1.72, 6);
+    expect(at(onEnd, "k3").position[2]).toBeCloseTo(0, 6);
+    // 60 cm behind it, over the seam between the two: it goes in there.
+    const between = done(placeOnFloorAt(row, CABINET, [0.4, 0, -0.6]));
+    expect(runOf(between.editor.model, "k1")).toEqual(["k1", "k4", "k2"]);
+    // Clear of the row, 60 cm off, it still stands on its own.
+    const clear = done(placeOnFloorAt(row, CABINET, [2.2, 0, 0.6]));
+    expect(runOf(clear.editor.model, "k1")).toEqual(["k1", "k2"]);
+  });
+
   it("close up behind a middle section dragged out of the row", () => {
     let s = done(placeOnFloorAt(empty(), CABINET, [0, 0, 0]));
     s = done(placeOnFloorAt(s, CABINET, [0.86, 0, 0]));

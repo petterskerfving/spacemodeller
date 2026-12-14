@@ -1652,10 +1652,36 @@ function settleFree(
   const reach = Number.isFinite(far - near)
     ? Math.max(RUN_SNAP, (far - near) / 2)
     : RUN_SNAP;
-  /** Whether `middle` is within `reach` of the line through `row`'s parts' middles. */
+  // Where each moving part would stand, put down as it is: its footprint on the floor.
+  const footprints: Vec2[][] = [];
+  {
+    let at = left;
+    for (const id of order) {
+      const type = model.entities.get(id)?.components.instanceOf;
+      const own = type ? runShape(model, type) : undefined;
+      if (!type || !own) continue;
+      const position = sub(at, rotateY(own.left, yaw));
+      const f = footprint(model, type, { position, yaw });
+      if (f) footprints.push(f);
+      at = add(at, scale(axis, own.width));
+    }
+  }
+  /**
+   * Whether the moving parts would join `row`: their middle within `reach` of the line
+   * through its parts' middles, or put down where they would overlap one of its parts
+   * (decided with the owner 14 Dec 2026), however far off its line that is.
+   */
   const inLine = (row: FreeRow) =>
     across(sub(middle, add(row.backAt, rotateY(ahead, row.yaw))), row.axis) <=
-    reach + 1e-9;
+      reach + 1e-9 ||
+    row.parts.some((p) => {
+      const at = placement(model, p.id);
+      const type = model.entities.get(p.id)?.components.instanceOf;
+      const theirs = at && type ? footprint(model, type, at) : undefined;
+      return (
+        theirs !== undefined && footprints.some((f) => overlaps(f, theirs))
+      );
+    });
   const rows = freeRows(model, moving);
   // Into a row, at the seam nearest its middle.
   if (order.length === 1) {
@@ -2065,4 +2091,52 @@ export function removeFreeRunPart(
       entity,
     };
   });
+}
+
+type Vec2 = readonly [number, number];
+
+/** The corners of a part's envelope on the floor, standing at `at`, anticlockwise. */
+function footprint(
+  model: Model,
+  type: TypeRef,
+  at: { readonly position: Vec3; readonly yaw: number },
+): Vec2[] | undefined {
+  const envelope = model.types.get(type)?.envelope;
+  if (!envelope) return undefined;
+  const min = envelope.min ?? [0, 0, 0];
+  const [x0, z0] = [min[0], min[2]];
+  const [x1, z1] = [min[0] + envelope.size[0], min[2] + envelope.size[2]];
+  return [
+    [x0, z0],
+    [x1, z0],
+    [x1, z1],
+    [x0, z1],
+  ].map(([x, z]) => {
+    const p = rotateY([x as number, 0, z as number], at.yaw);
+    return [p[0] + at.position[0], p[2] + at.position[2]] as Vec2;
+  });
+}
+
+/**
+ * Whether two convex footprints overlap by more than a millimetre (separating axes):
+ * parts that only touch, side by side in a row, do not.
+ */
+function overlaps(a: readonly Vec2[], b: readonly Vec2[]): boolean {
+  for (const poly of [a, b]) {
+    for (let i = 0; i < poly.length; i++) {
+      const p = poly[i] as Vec2;
+      const q = poly[(i + 1) % poly.length] as Vec2;
+      const length = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      if (length === 0) continue;
+      const n: Vec2 = [-(q[1] - p[1]) / length, (q[0] - p[0]) / length];
+      const span = (poly2: readonly Vec2[]) => {
+        const d = poly2.map((v) => v[0] * n[0] + v[1] * n[1]);
+        return [Math.min(...d), Math.max(...d)] as const;
+      };
+      const [a0, a1] = span(a);
+      const [b0, b1] = span(b);
+      if (a1 - b0 <= 1e-3 || b1 - a0 <= 1e-3) return false;
+    }
+  }
+  return true;
 }
