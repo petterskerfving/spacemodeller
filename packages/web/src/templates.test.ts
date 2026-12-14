@@ -26,7 +26,9 @@ import {
   isTemplateGroup,
   movesOnFloor,
   moveTarget,
+  newestVersions,
   onEmptyFloor,
+  partsIn,
   placeOnFloorAt,
   pushSlotType,
   replaceWith,
@@ -148,6 +150,84 @@ describe("a model made before the bookcase template", () => {
     const added = ok(addCatalogs(old, [demoShelfCatalog]));
     expect(added.editor.model.templates.has("bookcase@2")).toBe(true);
     ok(placeOnFloorAt(added, "bookcase@2", [2, 0, 0]));
+  });
+});
+
+describe("the palette lists newest versions only", () => {
+  it("keeps the newest version of each name, and ids without one", () => {
+    expect([
+      ...newestVersions([
+        "side-panel@1",
+        "shelf@1",
+        "side-panel@2",
+        "side-panel@10",
+        "lamp",
+      ]),
+    ]).toEqual(["shelf@1", "side-panel@10", "lamp"]);
+  });
+
+  it("reads only whole digits after the last @ as a version", () => {
+    expect([
+      ...newestVersions(["lamp@2", "lamp@1e3", "lamp@1.0", "lamp@", "lamp@ 3"]),
+    ]).toEqual(["lamp@2", "lamp@1e3", "lamp@1.0", "lamp@", "lamp@ 3"]);
+  });
+
+  it("drops side-panel@1 from Parts, since side-panel@2 is installed", () => {
+    const session = startDemoSession();
+    const parts = partsIn(
+      session.catalog.types,
+      session.editor.model.types.keys(),
+    ).map((t) => t.id);
+    expect(parts).not.toContain("side-panel@1");
+    expect(parts).toContain("shelf@1");
+  });
+
+  it("keeps a part whose newer version is offered but not installed", () => {
+    // A model whose newer catalog could not be added: shelf@2 on offer, shelf@1 installed.
+    const shelf = demoShelfCatalog.types.find((t) => t.id === "shelf@1");
+    if (!shelf) throw new Error("no shelf@1");
+    const offered = [shelf, { ...shelf, id: "shelf@2" }];
+    expect(partsIn(offered, ["shelf@1"]).map((t) => t.id)).toEqual([
+      "shelf@1",
+      "shelf@2",
+    ]);
+    expect(partsIn(offered, ["shelf@1", "shelf@2"]).map((t) => t.id)).toEqual([
+      "shelf@2",
+    ]);
+  });
+
+  it("lists one Bookcase in a model made while bookcase@1 was offered", () => {
+    // The demo shelf as #48 published it: side-panel@1 with a category, bookcase@1.
+    const bookcase = demoShelfCatalog.templates?.find(
+      (t) => t.id === "bookcase@2",
+    );
+    if (!bookcase) throw new Error("no bookcase@2");
+    const during = {
+      ...demoShelfCatalog,
+      types: demoShelfCatalog.types
+        .filter((t) => t.id !== "side-panel@2")
+        .map((t) =>
+          t.id === "side-panel@1" ? { ...t, categories: ["side-panel"] } : t,
+        ),
+      templates: [
+        {
+          ...bookcase,
+          id: "bookcase@1",
+          slots: bookcase.slots.map((slot) => ({
+            ...slot,
+            fill: "side-panel@1",
+          })),
+        },
+      ],
+    };
+    const old = startSession(during, [], { actor: "web" });
+    const added = ok(addCatalogs(old, [demoShelfCatalog]));
+    const model = added.editor.model;
+    expect(model.templates.has("bookcase@1")).toBe(true);
+    expect(furnitureIn(model).map((f) => f.id)).toEqual([
+      "bookcase@2",
+      "side-panel@2",
+    ]);
   });
 });
 

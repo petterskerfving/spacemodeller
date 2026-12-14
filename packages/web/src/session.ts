@@ -96,6 +96,59 @@ export function isAttachable(type: {
   return (type.categories ?? []).length === 0;
 }
 
+/** `name@N`, N whole digits, as its name and version; any other id gives undefined. */
+function versionOf(id: string): { name: string; version: number } | undefined {
+  const match = /^(.+)@(\d+)$/.exec(id);
+  return match
+    ? { name: match[1] ?? "", version: Number(match[2]) }
+    : undefined;
+}
+
+/**
+ * The ids among `ids` that no newer installed version supersedes: `name@N` is left out
+ * when `installed` (by default `ids` itself) has `name@M` with a larger M. The palette
+ * lists only these, so a type or template republished as a new version, such as
+ * `side-panel@2`, does not appear twice; the older version stays installed, and parts of
+ * it keep working. Only what is installed hides an id, so a model whose newer catalog
+ * could not be added keeps listing what it can place. An id not of the form `name@N`,
+ * N whole digits, is kept.
+ */
+export function newestVersions(
+  ids: Iterable<string>,
+  installed?: Iterable<string>,
+): Set<string> {
+  const all = [...ids];
+  const newest = new Map<string, number>();
+  for (const id of installed ?? all) {
+    const v = versionOf(id);
+    if (v && v.version > (newest.get(v.name) ?? Number.NEGATIVE_INFINITY))
+      newest.set(v.name, v.version);
+  }
+  return new Set(
+    all.filter((id) => {
+      const v = versionOf(id);
+      return !v || v.version >= (newest.get(v.name) ?? v.version);
+    }),
+  );
+}
+
+/**
+ * The palette's parts: every type among `types` (the catalogs on offer) that is attached
+ * rather than placed on the floor (see `isAttachable`), less those a newer version in
+ * `installed` (the model's types) supersedes (see `newestVersions`). All installed types
+ * count, so `side-panel@1` goes once `side-panel@2` is installed, though only the first is
+ * a part.
+ */
+export function partsIn<
+  T extends { readonly id: string; readonly categories?: readonly string[] },
+>(types: readonly T[], installed: Iterable<string>): T[] {
+  const newest = newestVersions(
+    types.map((t) => t.id),
+    installed,
+  );
+  return types.filter((t) => newest.has(t.id) && isAttachable(t));
+}
+
 /** Something the palette places on the floor: a template's set, or a single article. */
 export interface FurnitureItem {
   readonly id: string;
@@ -105,14 +158,18 @@ export interface FurnitureItem {
 
 /**
  * What the model can place on the floor: its templates, then every article (a type with
- * categories), in catalog order.
+ * categories), in catalog order, newest versions only (see `newestVersions`).
  */
 export function furnitureIn(model: Model): FurnitureItem[] {
-  const sets = [...model.templates.values()].map(
-    (t): FurnitureItem => ({ id: t.id, label: t.label ?? t.id, kind: "set" }),
-  );
+  const newestSets = newestVersions(model.templates.keys());
+  const newestTypes = newestVersions(model.types.keys());
+  const sets = [...model.templates.values()]
+    .filter((t) => newestSets.has(t.id))
+    .map(
+      (t): FurnitureItem => ({ id: t.id, label: t.label ?? t.id, kind: "set" }),
+    );
   const articles = [...model.types.values()]
-    .filter((t) => (t.categories ?? []).length > 0)
+    .filter((t) => newestTypes.has(t.id) && (t.categories ?? []).length > 0)
     .map(
       (t): FurnitureItem => ({
         id: t.id,
