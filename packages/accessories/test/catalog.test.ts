@@ -74,9 +74,9 @@ describe("accessories on tables and counters", () => {
       newId: (type) => `${type.split("@")[0]}-${++n}`,
     });
     session = ok(
-      placeArticle(session, "table@1", { position: [0, 0, 0], yaw: 0 }),
+      placeArticle(session, "table@2", { position: [0, 0, 0], yaw: 0 }),
     );
-    session = ok(placeFree(session, "base-cabinet@1", [3, 0, 0]));
+    session = ok(placeFree(session, "base-cabinet@2", [3, 0, 0]));
     return ok(placeFree(session, "stove@1", [3.86, 0, 0]));
   }
 

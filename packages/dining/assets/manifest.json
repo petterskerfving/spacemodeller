@@ -8,6 +8,13 @@
       "licence": "CC0-1.0"
     },
     {
+      "type": "table@2",
+      "purposes": ["proxy", "real-time"],
+      "file": "table.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/table.glb",
+      "licence": "CC0-1.0"
+    },
+    {
       "type": "chair@1",
       "purposes": ["proxy", "real-time"],
       "file": "chair.glb",
@@ -85,7 +92,21 @@
       "licence": "CC0-1.0"
     },
     {
+      "type": "table-cloth@2",
+      "purposes": ["proxy", "real-time"],
+      "file": "table-cloth.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/tableCloth.glb",
+      "licence": "CC0-1.0"
+    },
+    {
       "type": "table-cross@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "table-cross.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/tableCross.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "table-cross@2",
       "purposes": ["proxy", "real-time"],
       "file": "table-cross.glb",
       "source": "Kenney Furniture Kit 2.0, Models/GLTF format/tableCross.glb",
@@ -99,6 +120,13 @@
       "licence": "CC0-1.0"
     },
     {
+      "type": "table-cross-cloth@2",
+      "purposes": ["proxy", "real-time"],
+      "file": "table-cross-cloth.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/tableCrossCloth.glb",
+      "licence": "CC0-1.0"
+    },
+    {
       "type": "table-glass@1",
       "purposes": ["proxy", "real-time"],
       "file": "table-glass.glb",
@@ -106,7 +134,21 @@
       "licence": "CC0-1.0"
     },
     {
+      "type": "table-glass@2",
+      "purposes": ["proxy", "real-time"],
+      "file": "table-glass.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/tableGlass.glb",
+      "licence": "CC0-1.0"
+    },
+    {
       "type": "table-round@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "table-round.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/tableRound.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "table-round@2",
       "purposes": ["proxy", "real-time"],
       "file": "table-round.glb",
       "source": "Kenney Furniture Kit 2.0, Models/GLTF format/tableRound.glb",

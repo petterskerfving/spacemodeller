@@ -41,8 +41,8 @@ function tables(): Session {
     actor: "test",
     newId: (type) => `${type.split("@")[0]}-${++n}`,
   });
-  s = done(placeArticle(s, "table@1", { position: [0, 0, 0], yaw: 0 }));
-  return done(placeArticle(s, "table@1", { position: [3, 0, 0], yaw: 0 }));
+  s = done(placeArticle(s, "table@2", { position: [0, 0, 0], yaw: 0 }));
+  return done(placeArticle(s, "table@2", { position: [3, 0, 0], yaw: 0 }));
 }
 
 /** Looking straight down at a point. */

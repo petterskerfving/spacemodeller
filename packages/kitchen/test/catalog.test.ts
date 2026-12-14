@@ -40,7 +40,9 @@ const assetPath = (file: string) =>
 
 const BASE = [
   "base-cabinet@1",
+  "base-cabinet@2",
   "drawer-cabinet@1",
+  "drawer-cabinet@2",
   "sink-cabinet@1",
   "stove@1",
   "stove@2",
@@ -218,7 +220,7 @@ describe("the tops of the base sections", () => {
     ],
   };
 
-  function counter(section = "base-cabinet@1") {
+  function counter(section = "base-cabinet@2") {
     const editor = createEditor({ actor: "test" });
     expect(editor.install(kitchenCatalog).ok).toBe(true);
     expect(editor.install(cupCatalog).ok).toBe(true);
@@ -245,7 +247,7 @@ describe("the tops of the base sections", () => {
   }
 
   it("has a level top on the cabinets, the counter in front of the upstand", () => {
-    for (const id of ["base-cabinet@1", "drawer-cabinet@1"]) {
+    for (const id of ["base-cabinet@2", "drawer-cabinet@2"]) {
       const top = kitchenCatalog.types
         .find((t) => t.id === id)
         ?.connectors?.find((c) => c.name === "top");
@@ -262,9 +264,9 @@ describe("the tops of the base sections", () => {
     }
   });
 
-  it("has no top on the sink, the stoves or the fridge", () => {
+  it("has no top on the sink, the stoves, the fridge or the cabinets' first versions", () => {
     for (const type of baseTypes) {
-      if (["base-cabinet@1", "drawer-cabinet@1"].includes(type.id)) continue;
+      if (["base-cabinet@2", "drawer-cabinet@2"].includes(type.id)) continue;
       expect(
         type.connectors?.some((c) => c.surface),
         type.id,
@@ -284,7 +286,7 @@ describe("the tops of the base sections", () => {
   });
 
   it("keeps parts on the counter apart, and on it", () => {
-    const { cup } = counter("drawer-cabinet@1");
+    const { cup } = counter("drawer-cabinet@2");
     expect(cup("a", 0, 0).ok).toBe(true);
     expect(cup("b", 0.1, 0).ok).toBe(false);
     expect(cup("c", 0.2, 0).ok).toBe(true);

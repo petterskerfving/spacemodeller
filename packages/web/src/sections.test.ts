@@ -120,10 +120,10 @@ describe("the palette's sections", () => {
     const [storage, diningSection, living, kitchen] = sections;
     expect(storage?.parts.map((p) => p.id)).toEqual(["shelf-pin@1", "shelf@1"]);
     expect(storage?.sets.map((f) => f.id)).toEqual(["bookcase@2"]);
-    expect(diningSection?.sets.map((f) => f.id)).toContain("dining-set@1");
+    expect(diningSection?.sets.map((f) => f.id)).toContain("dining-set@2");
     expect(diningSection?.articles.map((f) => f.id)).toContain("chair@1");
     expect(living?.sets.map((f) => f.id)).toEqual(["lounge@1"]);
-    expect(kitchen?.articles.map((f) => f.id)).toContain("base-cabinet@1");
+    expect(kitchen?.articles.map((f) => f.id)).toContain("base-cabinet@2");
   });
 });
 

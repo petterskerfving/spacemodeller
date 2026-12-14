@@ -8,7 +8,21 @@
       "licence": "CC0-1.0"
     },
     {
+      "type": "base-cabinet@2",
+      "purposes": ["proxy", "real-time"],
+      "file": "base-cabinet.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenCabinet.glb",
+      "licence": "CC0-1.0"
+    },
+    {
       "type": "drawer-cabinet@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "drawer-cabinet.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenCabinetDrawer.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "drawer-cabinet@2",
       "purposes": ["proxy", "real-time"],
       "file": "drawer-cabinet.glb",
       "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenCabinetDrawer.glb",
