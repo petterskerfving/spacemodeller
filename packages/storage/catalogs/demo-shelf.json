@@ -133,6 +133,7 @@
     {
       "id": "bookcase@1",
       "label": "Bookcase",
+      "membersMoveAlone": false,
       "slots": [
         {
           "id": "left",

@@ -64,6 +64,12 @@ export interface CatalogTemplate {
    * group or joins it. Leaving and joining by distance need both this and `anchor`.
    */
   readonly joinDistance?: number;
+  /**
+   * Whether an article in the group moves and turns on its own, as a chair in a dining
+   * set does. False holds the members where they are, so the group moves only as a whole,
+   * as a bookcase's side panels do. True when left out.
+   */
+  readonly membersMoveAlone?: boolean;
 }
 
 export interface TemplateSlot {

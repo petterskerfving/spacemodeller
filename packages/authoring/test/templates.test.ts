@@ -13,6 +13,7 @@ import {
   follows,
   footprintDistance,
   moveMember,
+  movesAlone,
   placeArticle,
   placeTemplate,
   pushSlotType,
@@ -514,6 +515,43 @@ describe("replacing, after review", () => {
     expect(slotTypeMembers(model(joined), "nook-1", "seats")).toEqual([
       slotted(joined, "back"),
     ]);
+  });
+});
+
+describe("membersMoveAlone", () => {
+  /** The nook's data with `membersMoveAlone` set, or left out without an anchor. */
+  const variant = (change: Record<string, unknown>) =>
+    startSession(
+      {
+        ...catalog,
+        templates: (catalog.templates ?? []).map((t) => ({ ...t, ...change })),
+      },
+      [],
+      { actor: "test" },
+    );
+
+  it("lets articles move alone when left out, with or without an anchor", () => {
+    expect(movesAlone(withNook().editor.model, "seat-1")).toBe(true);
+    const anchorless = ok(
+      placeTemplate(
+        variant({ anchor: undefined, joinDistance: undefined }),
+        "nook@1",
+        { position: [0, 0, 0] },
+      ),
+    );
+    expect(movesAlone(anchorless.editor.model, "seat-1")).toBe(true);
+  });
+
+  it("holds the members when false: only the group turns", () => {
+    const s = ok(
+      placeTemplate(variant({ membersMoveAlone: false }), "nook@1", {
+        position: [0, 0, 0],
+      }),
+    );
+    expect(movesAlone(s.editor.model, "seat-1")).toBe(false);
+    expect(codes(turn(s, "seat-1", Math.PI / 2))).toEqual(["not-turnable"]);
+    // The table is the anchor, so turning it turns the whole nook.
+    expect(turn(s, "table-1", Math.PI / 2).ok).toBe(true);
   });
 });
 

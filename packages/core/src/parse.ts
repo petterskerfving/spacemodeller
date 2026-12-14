@@ -270,6 +270,7 @@ function catalogTemplate(value: unknown, path: string): CatalogTemplate {
     "slots",
     "anchor",
     "joinDistance",
+    "membersMoveAlone",
   ]);
   return {
     id: versionedId(rec.id, `${path}.id`),
@@ -293,6 +294,12 @@ function catalogTemplate(value: unknown, path: string): CatalogTemplate {
     }),
     ...maybe("anchor", optional(rec, "anchor", path, string)),
     ...maybe("joinDistance", optional(rec, "joinDistance", path, positive)),
+    ...maybe(
+      "membersMoveAlone",
+      optional(rec, "membersMoveAlone", path, (v, p) =>
+        typeof v === "boolean" ? v : fail(p, "true or false"),
+      ),
+    ),
   };
 }
 

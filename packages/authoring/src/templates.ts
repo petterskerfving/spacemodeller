@@ -112,17 +112,16 @@ export function templateGroupOf(
 
 /**
  * True for an article that moves and turns on its own: a part whose type has categories,
- * unless it is in a template group whose template has no anchor or no join distance,
- * which holds its members where they are. A bookcase's side panels are such articles:
- * the bookcase moves and turns as a whole, and a panel never alone. A side panel
- * standing free moves on its own, as a chair does.
+ * unless it is in a template group whose template says `membersMoveAlone: false`, which
+ * holds its members where they are. A bookcase's side panels are such articles: the
+ * bookcase moves and turns as a whole, and a panel never alone. A side panel standing
+ * free moves on its own, as a chair does.
  */
 export function movesAlone(model: Model, entity: EntityId): boolean {
   if (categoriesOf(model, entity).length === 0) return false;
   const group = templateGroupOf(model, entity);
   if (group === undefined) return true;
-  const template = templateOf(model, group);
-  return template?.anchor !== undefined && template.joinDistance !== undefined;
+  return templateOf(model, group)?.membersMoveAlone !== false;
 }
 
 /** The slot `entity` fills in `group`, if any. */

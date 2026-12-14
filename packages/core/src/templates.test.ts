@@ -297,6 +297,21 @@ describe("parsing", () => {
       /templates\[0\]\.slots\[0\]\.categories/,
     );
   });
+
+  it("reads whether members move alone, which must be true or false", () => {
+    const held = {
+      ...catalog,
+      templates: [{ id: "pair@1", slots: [], membersMoveAlone: false }],
+    };
+    expect(parseCatalog(held).templates?.[0]?.membersMoveAlone).toBe(false);
+    const wrong = {
+      ...catalog,
+      templates: [{ id: "pair@1", slots: [], membersMoveAlone: "no" }],
+    };
+    expect(() => parseCatalog(wrong)).toThrow(
+      /templates\[0\]\.membersMoveAlone/,
+    );
+  });
 });
 
 describe("adding an unknown member to a slot", () => {

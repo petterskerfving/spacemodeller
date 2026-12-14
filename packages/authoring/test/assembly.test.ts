@@ -128,6 +128,7 @@ const framed: Catalog = {
     {
       id: "frame@1",
       label: "Frame",
+      membersMoveAlone: false,
       slots: [
         {
           id: "left",
