@@ -604,3 +604,63 @@ describe("wall cabinets lined up over base sections in the web view", () => {
     expect(x(s, "k3")).toBe(1);
   });
 });
+
+describe("a wall moved into a kitchen with wall cabinets", () => {
+  const aim = (along: number, height: number) => ({
+    origin: [along, height, 2] as Vec3,
+    direction: [0, 0, -1] as Vec3,
+  });
+
+  it("pushes a wall cabinet along with the tall part that would run into it", () => {
+    // Along w1 (x from -2 to 1): a base cabinet, then the fridge flush with w3.
+    let s = done(
+      placeOnFloorAt(closed(), "fridge-built-in@1", [0.57, 0, -1.9]),
+    );
+    s = done(placeOnFloorAt(s, "base-cabinet@1", [-0.29, 0, -1.9]));
+    // A wall cabinet over the base cabinet, beside the fridge.
+    s = done(
+      placeOnFloorAt(s, "wall-cabinet@1", [0, 0, 0], 0, aim(-0.29, 1.8)),
+    );
+    // w3 comes 0.4 m in: the base row moves along by 0.4 m, and the fridge pushes the
+    // wall cabinet beside it along too.
+    const moved = done(moveWall(s, { wall: "w3", by: 0.4 }));
+    expect(x(moved, "k1")).toBeCloseTo(0.17, 6);
+    expect(x(moved, "k3")).toBeCloseTo(-0.69, 6);
+  });
+
+  it("pushes a wall cabinet round the corner out of the way of a fridge its wall brings out", () => {
+    // The fridge flush with w3 on w1; a wall cabinet on w3 just clear of its front.
+    let s = done(
+      placeOnFloorAt(closed(), "fridge-built-in@1", [0.57, 0, -1.9]),
+    );
+    s = done(
+      placeOnFloorAt(s, "wall-cabinet@1", [0, 0, 0], 0, {
+        origin: [-2, 1.8, -0.6],
+        direction: [1, 0, 0],
+      }),
+    );
+    const z = (t: Session, id: string) =>
+      worldTransform(t.editor.model, id).position[2];
+    expect(z(s, "k2")).toBeCloseTo(-0.6, 6);
+    // w1 comes 0.3 m in: the fridge comes with it, and pushes the cabinet along w3.
+    const moved = done(moveWall(s, { wall: "w1", by: 0.3 }));
+    expect(z(moved, "k1")).toBeCloseTo(-1.25, 6);
+    expect(x(moved, "k1")).toBeCloseTo(0.57, 6);
+    expect(z(moved, "k2")).toBeCloseTo(-0.37, 6);
+    // w1 goes back out: nothing in the way, the cabinet stays.
+    const out = done(moveWall(s, { wall: "w1", by: -0.3 }));
+    expect(z(out, "k2")).toBeCloseTo(-0.6, 6);
+  });
+
+  it("leaves a wall cabinet where it is when only low parts pass under it", () => {
+    let s = done(placeOnFloorAt(closed(), "base-cabinet@1", [0.57, 0, -1.9]));
+    s = done(placeOnFloorAt(s, "base-cabinet@1", [-0.29, 0, -1.9]));
+    s = done(
+      placeOnFloorAt(s, "wall-cabinet@1", [0, 0, 0], 0, aim(-0.29, 1.8)),
+    );
+    const moved = done(moveWall(s, { wall: "w3", by: 0.4 }));
+    // The base row moves along by 0.4 m, under the wall cabinet, which stays.
+    expect(x(moved, "k1")).toBeCloseTo(0.17, 6);
+    expect(x(moved, "k3")).toBeCloseTo(-0.29, 6);
+  });
+});

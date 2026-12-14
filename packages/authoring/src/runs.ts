@@ -15,6 +15,7 @@ import {
   type EntityId,
   lineSpan,
   type Model,
+  previewCommand,
   type RunConnectors,
   type TypeRef,
   type Vec3,
@@ -1988,21 +1989,124 @@ function rawAlong(
 /**
  * Slides every run that stands past an end of its line back within it, as after a wall
  * was shortened (decided with the owner 14 Dec 2026): a run past an end comes back to
- * stand flush with it, pushing the runs beside it on the same line along as far as they
- * must go. Where the runs on a line no longer fit between its ends, it is refused as
- * `past-line-end`. Runs within their line do not move. For domain actions that change
- * lines, such as moving a wall: they send these commands after their own, in one step.
+ * stand flush with it, pushing the runs beside it along as far as they must go. Runs on
+ * the lines of one part, such as a wall's junction with the floor and the wall above it,
+ * share where they are along it, and push each other where they overlap in height, such
+ * as a built-in fridge and a wall cabinet beside it (asked for by the owner 14 Dec 2026);
+ * a low base cabinet passes under a wall cabinet. Where the runs no longer fit between
+ * the ends, it is refused as `past-line-end`. Runs within their line do not move. For
+ * domain actions that change lines, such as moving a wall: they send these commands
+ * after their own, in one step.
  */
 export function keepRunsWithinLines(editor: Editor): Commands {
-  const model = editor.model;
+  const planned = runsWithinLines(editor.model);
+  if (!planned.ok) return planned;
+  const commands: Command[] = [];
+  for (const slide of planned.slides) {
+    const failed = apply(editor, commands, slide);
+    if (failed) return failed;
+  }
+  return { ok: true, commands };
+}
+
+/**
+ * Sends `change`, such as moving a wall, together with the slides that keep the runs
+ * within their lines and clear of each other afterwards. Where the change would carry a
+ * part into a run on another line, such as a built-in fridge brought out by its wall into
+ * a wall cabinet on the wall round the corner (asked for by the owner 14 Dec 2026), that
+ * run is slid out of its way first: the slides are worked out on the model as the change
+ * leaves it, and sent before it. Refused as the change or a slide is refused.
+ */
+export function changeKeepingRuns(
+  editor: Editor,
+  change: readonly Command[],
+): Commands {
+  const commands: Command[] = [];
+  // Most changes go through as they are, with the runs set right after.
+  const fork = editor.fork();
+  let plain: Commands | undefined;
+  {
+    const sent: Command[] = [];
+    let failed: Failure | undefined;
+    for (const command of change) {
+      failed = apply(fork, sent, command);
+      if (failed) break;
+    }
+    if (!failed) {
+      const kept = keepRunsWithinLines(fork);
+      plain = kept.ok
+        ? { ok: true, commands: [...sent, ...kept.commands] }
+        : kept;
+    } else plain = failed;
+  }
+  if (plain.ok) {
+    for (const command of plain.commands) {
+      const failed = apply(editor, commands, command);
+      if (failed) return failed;
+    }
+    return { ok: true, commands };
+  }
+  // Otherwise: what the change leaves, the runs set right there, slid first.
+  let after: Model | undefined = editor.model;
+  for (const command of change) after = after && previewCommand(after, command);
+  // What the change carries, such as the parts on a moved wall, pushes the rest.
+  const carried = new Set<EntityId>();
+  if (after) {
+    for (const id of after.entities.keys()) {
+      const was = placement(editor.model, id);
+      const now = placement(after, id);
+      if (
+        was &&
+        now &&
+        (Math.hypot(...now.position.map((c, i) => c - (was.position[i] ?? 0))) >
+          1e-9 ||
+          Math.abs(now.yaw - was.yaw) > 1e-9)
+      )
+        carried.add(id);
+    }
+  }
+  const planned = after ? runsWithinLines(after, carried) : undefined;
+  if (!planned?.ok) return plain;
+  const tried = editor.fork();
+  const sent: Command[] = [];
+  for (const command of [...planned.slides, ...change]) {
+    if (apply(tried, sent, command)) return plain;
+  }
+  const kept = keepRunsWithinLines(tried);
+  if (!kept.ok) return plain;
+  for (const command of [...sent, ...kept.commands]) {
+    const failed = apply(editor, commands, command);
+    if (failed) return failed;
+  }
+  return { ok: true, commands };
+}
+
+/**
+ * The slides that bring every run on `model` within its line and clear of the others on
+ * its wall, and of the `pushers` from other walls, such as a part its wall carried out.
+ */
+function runsWithinLines(
+  model: Model,
+  pushers: ReadonlySet<EntityId> = new Set(),
+): { ok: true; slides: Command[] } | Failure {
+  /** A part of a run: where its sides are along the line, and how high it reaches. */
+  type Piece = {
+    left: number;
+    right: number;
+    height?: readonly [number, number];
+  };
   type Placed = {
     root: EntityId;
     back: ConnectorRef;
+    line: ConnectorRef;
+    span: readonly [number, number];
     at: number;
     left: number;
     right: number;
+    pieces: Piece[];
+    parts: readonly EntityId[];
   };
-  const byLine = new Map<string, { line: ConnectorRef; runs: Placed[] }>();
+  const byPart = new Map<EntityId, Placed[]>();
   const seen = new Set<EntityId>();
   for (const id of model.entities.keys()) {
     if (seen.has(id) || !isRunPart(model, id)) continue;
@@ -2010,86 +2114,247 @@ export function keepRunsWithinLines(editor: Editor): Commands {
     for (const p of parts) seen.add(p);
     const root = runRootOf(model, id);
     const rootRun = root ? runConnectorsOf(model, root.root) : undefined;
-    if (!root || !rootRun || !spanOf(model, root.line)) continue;
+    const span = root ? spanOf(model, root.line) : undefined;
+    if (!root || !rootRun || !span) continue;
     const back = { entity: root.root, connector: rootRun.back };
     const backAt = connectorPosition(model, back);
     const at = backAt ? rawAlong(model, root.line, backAt) : undefined;
-    let left = Number.POSITIVE_INFINITY;
-    let right = Number.NEGATIVE_INFINITY;
+    const pieces: Piece[] = [];
     for (const p of parts) {
       const run = runConnectorsOf(model, p);
       if (!run) continue;
+      const sides: number[] = [];
       for (const connector of [run.left, run.right]) {
         const pos = connectorPosition(model, { entity: p, connector });
         const a = pos ? rawAlong(model, root.line, pos) : undefined;
-        if (a === undefined) continue;
-        left = Math.min(left, a);
-        right = Math.max(right, a);
+        if (a !== undefined) sides.push(a);
+      }
+      if (sides.length === 0) continue;
+      const height = heightInWorld(model, p);
+      pieces.push({
+        left: Math.min(...sides),
+        right: Math.max(...sides),
+        ...(height ? { height } : {}),
+      });
+    }
+    if (at === undefined || pieces.length === 0) continue;
+    const runs = byPart.get(root.line.entity) ?? [];
+    runs.push({
+      root: root.root,
+      back,
+      line: root.line,
+      span,
+      at,
+      left: Math.min(...pieces.map((p) => p.left)),
+      right: Math.max(...pieces.map((p) => p.right)),
+      pieces,
+      parts,
+    });
+    byPart.set(root.line.entity, runs);
+  }
+  // Two parts get in each other's way where they overlap in height; one whose height is
+  // not known gets in every part's way.
+  const meet = (a: Piece, b: Piece) =>
+    !a.height ||
+    !b.height ||
+    (a.height[0] < b.height[1] - 1e-6 && b.height[0] < a.height[1] - 1e-6);
+  const slides: Command[] = [];
+  for (const runs of byPart.values()) {
+    // Which run must stay before which along the line, and with how much room: run `a`
+    // has a part before a part of run `b` in its way, `room` metres apart at the least.
+    const before: { a: number; b: number; room: number }[] = [];
+    for (let i = 0; i < runs.length; i++) {
+      for (let j = 0; j < runs.length; j++) {
+        if (i === j) continue;
+        let room = Number.POSITIVE_INFINITY;
+        for (const p of (runs[i] as Placed).pieces) {
+          for (const q of (runs[j] as Placed).pieces) {
+            if (meet(p, q) && p.right <= q.left + 1e-6)
+              room = Math.min(room, q.left - p.right);
+          }
+        }
+        if (Number.isFinite(room)) before.push({ a: i, b: j, room });
       }
     }
-    if (at === undefined || !Number.isFinite(left)) continue;
-    // On a surface, rows at different heights do not push each other along.
-    const up = connectorUp(model, root.line, back);
-    const key = `${root.line.entity}/${root.line.connector}${up === undefined ? "" : `@${up.toFixed(3)}`}`;
-    const entry = byLine.get(key) ?? { line: root.line, runs: [] };
-    entry.runs.push({ root: root.root, back, at, left, right });
-    byLine.set(key, entry);
-  }
-  const commands: Command[] = [];
-  for (const { line, runs } of byLine.values()) {
-    const span = spanOf(model, line);
-    if (!span) continue;
-    runs.sort((a, b) => a.left - b.left);
+    // What stands in a run's way from another wall, such as a fridge on the wall round the
+    // corner brought out by its own wall: how far back (`low`) and on (`high`) the run may
+    // go so that none of its parts runs into it.
+    const ours = new Set(runs.flatMap((r) => r.parts));
+    const low = runs.map(() => Number.NEGATIVE_INFINITY);
+    const high = runs.map(() => Number.POSITIVE_INFINITY);
+    runs.forEach((r, i) => {
+      for (const part of r.parts) {
+        const mine = boxAlong(model, r.line, part);
+        if (!mine) continue;
+        for (const other of pushers) {
+          if (ours.has(other)) continue;
+          const o = boxAlong(model, r.line, other);
+          if (!o || Math.abs(o.facing) < 0.7) continue;
+          if (
+            o.y0 >= mine.y1 - TOUCH ||
+            o.y1 <= mine.y0 + TOUCH ||
+            o.v0 >= mine.v1 - TOUCH ||
+            o.v1 <= mine.v0 + TOUCH
+          )
+            continue;
+          // Before it or after it along the line, by where their middles are.
+          if (o.u0 + o.u1 < mine.u0 + mine.u1)
+            low[i] = Math.max(low[i] as number, o.u1 - mine.u0);
+          else high[i] = Math.min(high[i] as number, o.u0 - mine.u1);
+        }
+      }
+    });
     const shift = runs.map(() => 0);
-    // From the far end back: each run no further than the end or the run after it.
-    let limit = span[1];
-    for (let i = runs.length - 1; i >= 0; i--) {
-      const r = runs[i] as Placed;
-      const over = r.right + (shift[i] as number) - limit;
-      if (over > 1e-9) shift[i] = (shift[i] as number) - over;
-      limit = r.left + (shift[i] as number);
+    const by = (i: number) => shift[i] as number;
+    // From the far end back: each run no further than its end, nor than a run after it in
+    // its way; until nothing more moves.
+    for (let round = 0; round <= runs.length; round++) {
+      let moved = false;
+      runs.forEach((r, i) => {
+        const over = Math.max(
+          r.right + by(i) - r.span[1],
+          by(i) - (high[i] as number),
+        );
+        if (over > 1e-9) {
+          shift[i] = by(i) - over;
+          moved = true;
+        }
+      });
+      for (const { a, b, room } of before) {
+        const over = by(a) - by(b) - room;
+        if (over > 1e-9) {
+          shift[a] = by(a) - over;
+          moved = true;
+        }
+      }
+      if (!moved) break;
     }
-    // From the near end on: each run no nearer than the start or the run before it.
-    limit = span[0];
-    for (let i = 0; i < runs.length; i++) {
-      const r = runs[i] as Placed;
-      const under = limit - (r.left + (shift[i] as number));
-      if (under > 1e-9) shift[i] = (shift[i] as number) + under;
-      limit = r.right + (shift[i] as number);
+    // From the near end on, likewise.
+    for (let round = 0; round <= runs.length; round++) {
+      let moved = false;
+      runs.forEach((r, i) => {
+        const under = Math.max(
+          r.span[0] - (r.left + by(i)),
+          (low[i] as number) - by(i),
+        );
+        if (under > 1e-9) {
+          shift[i] = by(i) + under;
+          moved = true;
+        }
+      });
+      for (const { a, b, room } of before) {
+        const over = by(a) - by(b) - room;
+        if (over > 1e-9) {
+          shift[b] = by(b) + over;
+          moved = true;
+        }
+      }
+      if (!moved) break;
     }
-    const last = runs.at(-1);
-    if (
-      last &&
-      last.right + (shift[runs.length - 1] as number) > span[1] + 1e-6
-    ) {
+    // Still past an end, or in another's way: they no longer fit.
+    const stuck = runs.findIndex(
+      (r, i) =>
+        r.right + by(i) > r.span[1] + 1e-6 ||
+        r.left + by(i) < r.span[0] - 1e-6 ||
+        by(i) > (high[i] as number) + 1e-6 ||
+        by(i) < (low[i] as number) - 1e-6,
+    );
+    const crossed = before.find(
+      ({ a, b, room }) => by(a) - by(b) > room + 1e-6,
+    );
+    if (stuck >= 0 || crossed) {
+      const r = runs[stuck >= 0 ? stuck : (crossed?.a ?? 0)] as Placed;
       return refuse(
         "past-line-end",
-        `The runs along ${nameOf(model, line.entity)} no longer fit between its ends`,
-        last.root,
+        `The runs along ${nameOf(model, r.line.entity)} no longer fit between its ends`,
+        r.root,
       );
     }
-    // Moving towards the start, the nearest first; towards the end, the furthest first.
+    // Moving towards the start, the one whose far side is nearest the start first;
+    // towards the end, the one whose far side is furthest first: so no run is ever moved
+    // into one not yet moved out of its way.
     const order = runs
-      .map((r, i) => ({ r, by: shift[i] as number }))
+      .map((r, i) => ({ r, by: by(i) }))
       .filter((m) => Math.abs(m.by) > 1e-9);
     order.sort((a, b) =>
       a.by < 0 && b.by < 0
-        ? a.r.left - b.r.left
+        ? a.r.right - b.r.right
         : a.by > 0 && b.by > 0
-          ? b.r.left - a.r.left
+          ? b.r.right - a.r.right
           : a.by - b.by,
     );
-    for (const { r, by } of order) {
-      const failed = apply(editor, commands, {
+    for (const { r, by: along } of order) {
+      slides.push({
         type: "Slide",
         from: r.back,
-        to: line,
-        along: r.at + by,
+        to: r.line,
+        along: r.at + along,
       });
-      if (failed) return failed;
     }
   }
-  return { ok: true, commands };
+  return { ok: true, slides };
+}
+
+/**
+ * Where `entity`'s envelope is in the frame of `line`: from where to where along it (`u`),
+ * out from it into the room (`v`) and up in the world (`y`), and how much it faces along
+ * the line (`facing`, from -1 to 1).
+ */
+function boxAlong(model: Model, line: ConnectorRef, entity: EntityId) {
+  const type = model.entities.get(entity)?.components.instanceOf;
+  const envelope = type ? model.types.get(type)?.envelope : undefined;
+  const at = envelope ? placement(model, entity) : undefined;
+  const def = connectorDefinition(model, line);
+  const axis = def && alongLine(def);
+  const lineAt = placement(model, line.entity);
+  const start = pointAlong(model, line, 0);
+  if (!envelope || !at || !def || !axis || !lineAt || !start) return undefined;
+  const d = rotateY(axis.direction, lineAt.yaw);
+  const flat = Math.hypot(d[0], d[2]);
+  if (!(flat > 0)) return undefined;
+  const ux = d[0] / flat;
+  const uz = d[2] / flat;
+  const faces = lineAt.yaw + (def.frame.yaw ?? 0);
+  const nx = Math.sin(faces);
+  const nz = Math.cos(faces);
+  const [x0, y0, z0] = envelope.min ?? [0, 0, 0];
+  const [sx, sy, sz] = envelope.size;
+  let u0 = Number.POSITIVE_INFINITY;
+  let u1 = Number.NEGATIVE_INFINITY;
+  let v0 = Number.POSITIVE_INFINITY;
+  let v1 = Number.NEGATIVE_INFINITY;
+  for (const [x, z] of [
+    [x0, z0],
+    [x0 + sx, z0],
+    [x0, z0 + sz],
+    [x0 + sx, z0 + sz],
+  ] as const) {
+    const p = rotateY([x, 0, z], at.yaw);
+    const wx = at.position[0] + p[0] - start[0];
+    const wz = at.position[2] + p[2] - start[2];
+    const u = wx * ux + wz * uz;
+    const v = wx * nx + wz * nz;
+    u0 = Math.min(u0, u);
+    u1 = Math.max(u1, u);
+    v0 = Math.min(v0, v);
+    v1 = Math.max(v1, v);
+  }
+  const y = at.position[1] + y0;
+  const facing = Math.sin(at.yaw) * ux + Math.cos(at.yaw) * uz;
+  return { u0, u1, v0, v1, y0: y, y1: y + sy, facing };
+}
+
+/** How high `entity` reaches in the world, bottom and top, from its envelope. */
+function heightInWorld(
+  model: Model,
+  entity: EntityId,
+): readonly [number, number] | undefined {
+  const type = model.entities.get(entity)?.components.instanceOf;
+  const envelope = type ? model.types.get(type)?.envelope : undefined;
+  const at = placement(model, entity);
+  if (!envelope || !at) return undefined;
+  const bottom = at.position[1] + (envelope.min?.[1] ?? 0);
+  return [bottom, bottom + envelope.size[1]];
 }
 
 // Runs standing free on the floor (decided with the owner 14 Dec 2026). With no line to

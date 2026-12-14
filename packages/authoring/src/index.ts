@@ -50,6 +50,7 @@ export {
   surfaceHit,
 } from "./lines.js";
 export {
+  changeKeepingRuns,
   isFreeRun,
   isRunPart,
   keepRunsWithinLines,
