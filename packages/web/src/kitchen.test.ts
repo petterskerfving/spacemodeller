@@ -515,9 +515,10 @@ describe("a hood over a stove in the web view", () => {
 
   it("hangs a hood aimed near a stove over it, and drags it up and down over it", () => {
     let s = done(placeOnFloorAt(kitchen(), "stove@1", [1, 0, -1]));
-    // Aimed 20 cm beside the stove's middle, with the hood's middle at 2 m.
+    // Aimed 20 cm beside the stove's middle, with the hood's middle at 2 m: its bottom
+    // would be 1.60 m up, so it goes up to 1.65 m, 75 cm over the gas hob.
     s = done(placeOnFloorAt(s, "hood-modern@1", [0, 0, 0], 0, aim(1.2, 2)));
-    expect([x(s, "k2"), y(s, "k2")]).toEqual([1, 1.6]);
+    expect([x(s, "k2"), y(s, "k2")]).toEqual([1, 1.65]);
     expect(isRunPart(s.editor.model, "k2")).toBe(true);
     expect(isFreeRun(s.editor.model, "k2")).toBe(false);
     expect(dragAxis(s.editor.model, "k2")).toEqual({
@@ -527,14 +528,18 @@ describe("a hood over a stove in the web view", () => {
     });
     // ↑ raises it 10 cm; ← 10 cm keeps it over the stove.
     s = done(shift(s, "k2", [0, 0.1, 0]));
-    expect(y(s, "k2")).toBe(1.7);
+    expect(y(s, "k2")).toBe(1.75);
+    // ↓ twice: no lower than the stove allows.
+    s = done(shift(s, "k2", [0, -0.2, 0]));
+    expect(y(s, "k2")).toBe(1.65);
+    s = done(shift(s, "k2", [0, 0.1, 0]));
     const aside = shift(s, "k2", [-0.1, 0, 0]);
     expect(aside.ok ? [] : aside.violations.map((v) => v.code)).toEqual([
       "in-place",
     ]);
     // The stove moved along the wall takes the hood with it.
     s = done(shift(s, "k1", [2, 0, 0]));
-    expect([x(s, "k2"), y(s, "k2")]).toEqual([3, 1.7]);
+    expect([x(s, "k2"), y(s, "k2")]).toEqual([3, 1.75]);
     expect(incomplete(s.editor.model)).toEqual([]);
   });
 
@@ -542,7 +547,7 @@ describe("a hood over a stove in the web view", () => {
     let s = done(placeOnFloorAt(kitchen(), "stove@1", [1, 0, -1]));
     s = done(placeOnFloorAt(s, "hood-modern@1", [0, 0, 0], 0, aim(1, 2)));
     s = done(shift(s, "k2", [-1, 0, 0]));
-    expect([x(s, "k2"), y(s, "k2")]).toEqual([0, 1.6]);
+    expect([x(s, "k2"), y(s, "k2")]).toEqual([0, 1.65]);
     expect(dragAxis(s.editor.model, "k2")?.along).toBe("wall");
     expect(incomplete(s.editor.model)).toEqual([]);
   });
