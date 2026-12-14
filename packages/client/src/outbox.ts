@@ -61,6 +61,12 @@ export interface Outbox {
   receive(entries: readonly LogEntry[]): void;
   /** Resolves once nothing is waiting for the server. */
   idle(): Promise<void>;
+  /**
+   * Stops for good, such as when the model was deleted: what is pending is dropped
+   * (unsent; one already on its way is not called back), the view is the followed
+   * session, and anything submitted afterwards is refused with `why`.
+   */
+  close(why: string): void;
 }
 
 /**
@@ -110,6 +116,8 @@ export function createOutbox(
   // Entries that arrive while a write is under way wait for its answer, so an action of
   // ours that the stream brings first is never shown twice.
   let held: LogEntry[] | undefined;
+  // Why the outbox was closed; once set, nothing is queued or sent.
+  let closed: string | undefined;
 
   const changed = () => listener.changed?.();
 
@@ -196,7 +204,7 @@ export function createOutbox(
   }
 
   async function drain(): Promise<void> {
-    while (queue.length > 0) {
+    while (queue.length > 0 && closed === undefined) {
       const head = queue[0] as Pending;
       held = [];
       try {
@@ -204,8 +212,9 @@ export function createOutbox(
       } finally {
         const waiting = held;
         held = undefined;
-        if (waiting.length > 0) follow(waiting);
+        if (waiting.length > 0 && closed === undefined) follow(waiting);
       }
+      if (closed !== undefined) return;
       rebuild();
       changed();
     }
@@ -231,6 +240,8 @@ export function createOutbox(
             },
       ),
     submit(intent) {
+      if (closed !== undefined)
+        return { ok: false, violations: failure(closed) };
       const { result, used } = workOut(intent, view, []);
       if (!result.ok) return result;
       queue.push({
@@ -247,11 +258,16 @@ export function createOutbox(
       return result;
     },
     travel(which) {
+      if (closed !== undefined) {
+        listener.dropped?.(which === "undo" ? "Undo" : "Redo", failure(closed));
+        return;
+      }
       queue.push({ kind: "history", which });
       changed();
       kick();
     },
     receive(entries) {
+      if (closed !== undefined) return;
       if (held) {
         held.push(...entries);
         return;
@@ -262,6 +278,13 @@ export function createOutbox(
     },
     async idle() {
       while (sending) await sending;
+    },
+    close(why) {
+      if (closed !== undefined) return;
+      closed = why;
+      queue = [];
+      view = base;
+      changed();
     },
   };
 }

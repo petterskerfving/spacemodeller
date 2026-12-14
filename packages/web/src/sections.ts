@@ -4,6 +4,9 @@
 /** The key under which the closed sections are stored. */
 export const CLOSED_KEY = "space-modeller.palette.closed";
 
+/** The palette's section listing the models on the server. */
+export const MODELS = "models";
+
 /** The palette's section for drawing rooms, which no catalog brings. */
 export const ROOMS = "rooms";
 

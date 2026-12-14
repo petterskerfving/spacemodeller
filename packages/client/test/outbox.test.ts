@@ -260,3 +260,37 @@ describe("the outbox", () => {
     ]);
   });
 });
+
+describe("closing the outbox", () => {
+  it("drops what is pending, sends nothing more and refuses what comes after", async () => {
+    const dropped: string[] = [];
+    const outbox = await setUp({
+      dropped: (label, violations) =>
+        dropped.push(`${label}: ${violations[0]?.message ?? ""}`),
+    });
+    shut();
+    outbox.submit(place(0));
+    outbox.submit(place(2));
+    expect(outbox.pending()).toHaveLength(2);
+    outbox.close("The model was deleted");
+    expect(outbox.pending()).toEqual([]);
+    expect(entities(outbox)).toEqual([]);
+    open();
+    await outbox.idle();
+    // The first was already on its way; the second was never sent.
+    expect(labels((await fetchLog(me)) ?? [])).toEqual([
+      "Set the scene",
+      "Add Box 1",
+    ]);
+    expect(outbox.pending()).toEqual([]);
+
+    const refused = outbox.submit(place(4));
+    expect(refused).toMatchObject({
+      ok: false,
+      violations: [{ message: "The model was deleted" }],
+    });
+    outbox.travel("undo");
+    expect(dropped).toEqual(["Undo: The model was deleted"]);
+    expect(outbox.pending()).toEqual([]);
+  });
+});

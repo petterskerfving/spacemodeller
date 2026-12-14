@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -332,6 +332,7 @@ describe("loading and storing", () => {
     });
     let reads = 0;
     const store: LogStore = {
+      ...inner,
       async read(model) {
         const snapshot = await inner.read(model);
         if (reads++ === 0) await gate;
@@ -360,7 +361,7 @@ describe("loading and storing", () => {
     const inner = memoryStore();
     let failing = false;
     const store: LogStore = {
-      read: inner.read,
+      ...inner,
       async append(model, entries) {
         if (failing) throw new Error("disk full");
         await inner.append(model, entries);
@@ -420,6 +421,126 @@ describe("listening for changes", () => {
   });
 });
 
+describe("listing and deleting models", () => {
+  async function remove(app: App, model = "demo") {
+    return app.request(`/api/models/${model}`, { method: "DELETE" });
+  }
+
+  it("lists every model by name, with its number of actions and last change", async () => {
+    let clock = 0;
+    const times = [
+      "2026-12-14T10:00:00.000Z",
+      "2026-12-14T10:30:00.000Z",
+      "2026-12-14T11:00:00.000Z",
+    ];
+    const app = createApp(
+      createHub(memoryStore(), { now: () => new Date(times[clock++] ?? "") }),
+    );
+    expect(await (await app.request("/api/models")).json()).toEqual({
+      models: [],
+    });
+    await post(
+      app,
+      { after: 0, application: "web", actor: "a", ...scene },
+      "zeta",
+    );
+    await post(
+      app,
+      { after: 0, application: "cli", actor: "b", ...scene },
+      "alpha",
+    );
+    await post(
+      app,
+      {
+        after: 1,
+        application: "cli",
+        actor: "b",
+        label: "Add two",
+        commands: [box("a"), box("b", 2)],
+      },
+      "alpha",
+    );
+    const res = await app.request("/api/models");
+    expect(res.status).toBe(200);
+    // Actions, not entries: "Add two" is one action of two commands.
+    expect(await res.json()).toEqual({
+      models: [
+        { name: "alpha", actions: 2, changed: "2026-12-14T11:00:00.000Z" },
+        { name: "zeta", actions: 1, changed: "2026-12-14T10:00:00.000Z" },
+      ],
+    });
+  });
+
+  it("deletes a model, frees its name, and answers 404 for one that is not there", async () => {
+    const app = await started();
+    expect((await remove(app)).status).toBe(204);
+    expect((await app.request("/api/models/demo")).status).toBe(404);
+    expect(await (await app.request("/api/models")).json()).toEqual({
+      models: [],
+    });
+    expect((await remove(app)).status).toBe(404);
+    expect((await remove(app, "Bad_Name")).status).toBe(400);
+    // A write built on the deleted log finds no model; a new start takes the name.
+    const late = await post(app, {
+      after: 1,
+      application: "web",
+      actor: "web-b",
+      label: "Add a",
+      commands: [box("a")],
+    });
+    expect(late.status).toBe(404);
+    const again = await post(app, {
+      after: 0,
+      application: "web",
+      actor: "web-b",
+      ...scene,
+    });
+    expect(again.status).toBe(200);
+    expect((await log(app)).map((e) => e.actor)).toEqual(["web-b"]);
+  });
+
+  it("deletes only after the writes already queued for the model", async () => {
+    const hub = createHub(memoryStore());
+    await hub.submit("demo", {
+      ...scene,
+      after: 0,
+      actor: "a",
+      application: "web",
+    });
+    const writing = hub.submit("demo", {
+      after: 1,
+      actor: "a",
+      application: "web",
+      label: "Add a",
+      commands: [box("a")],
+    });
+    const removing = hub.remove("demo");
+    expect((await writing).kind).toBe("accepted");
+    expect(await removing).toBe(true);
+    expect(await hub.log("demo")).toBeUndefined();
+  });
+
+  it("tells open event streams the model was deleted, and ends them", async () => {
+    const app = await started();
+    const res = await app.request("/api/models/demo/events?after=0");
+    const reader = res.body?.getReader();
+    if (!reader) throw new Error("no stream");
+    const decoder = new TextDecoder();
+    expect(decoder.decode((await reader.read()).value)).toContain(
+      "event: entries",
+    );
+    await remove(app);
+    let rest = "";
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      rest += decoder.decode(chunk.value);
+    }
+    expect(rest).toContain("event: deleted");
+    expect(rest).toContain('"model":"demo"');
+  });
+});
+
 describe("storing logs in files", () => {
   let dir: string | undefined;
   afterEach(async () => {
@@ -456,6 +577,48 @@ describe("storing logs in files", () => {
       history: "undo",
     });
     expect(res.status).toBe(200);
+  });
+
+  it("lists the models stored, and moves a deleted one aside rather than destroying it", async () => {
+    dir = await mkdtemp(join(tmpdir(), "sm-server-"));
+    const app = createApp(
+      createHub(fileStore(dir), {
+        now: () => new Date("2026-12-14T15:30:00.000Z"),
+      }),
+    );
+    expect(await (await app.request("/api/models")).json()).toEqual({
+      models: [],
+    });
+    await post(app, { after: 0, application: "web", actor: "a", ...scene });
+    await post(
+      app,
+      { after: 0, application: "web", actor: "a", ...scene },
+      "other",
+    );
+    expect(
+      (
+        (await (await app.request("/api/models")).json()) as {
+          models: { name: string }[];
+        }
+      ).models.map((m) => m.name),
+    ).toEqual(["demo", "other"]);
+
+    expect(
+      (await app.request("/api/models/demo", { method: "DELETE" })).status,
+    ).toBe(204);
+    expect(await readdir(join(dir, "deleted"))).toEqual([
+      "demo-20261214T153000Z.jsonl",
+    ]);
+    // A server started afresh no longer has it.
+    const second = createApp(createHub(fileStore(dir)));
+    expect((await second.request("/api/models/demo")).status).toBe(404);
+    expect(
+      (
+        (await (await second.request("/api/models")).json()) as {
+          models: { name: string }[];
+        }
+      ).models.map((m) => m.name),
+    ).toEqual(["other"]);
   });
 
   it("loads a log stored before entries were stamped, and stamps what follows", async () => {

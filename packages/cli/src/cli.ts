@@ -7,6 +7,12 @@ import {
   type Session,
 } from "@space-model/authoring";
 import {
+  createModels,
+  MODEL_NAME,
+  type ModelSummary,
+  ModelsError,
+} from "@space-model/client";
+import {
   billOfMaterials,
   type Command,
   type Editor,
@@ -78,6 +84,9 @@ Commands:
                                       convex corner unless --concave
   undo <model>                        Take back the last action on the model (server only)
   redo <model>                        Do again the last action taken back (server only)
+  models                              List the models on the server (server only)
+  delete-model <model>                Delete a model from the server; its log is kept
+                                      aside there and can be put back (server only)
 
 Options:
   --server <url>   Work on a model on this server, by name; SM_SERVER sets a default.
@@ -669,6 +678,74 @@ async function travel(
   io.out(`${done.step.label} in ${target.where}.`);
 }
 
+/** The server named by --server or SM_SERVER, for the commands that need one. */
+function serverOf(args: Args, env: Env, command: string): string {
+  const server = args.server ?? env.SM_SERVER;
+  if (server === undefined || server === "") {
+    throw new CliError(
+      `${command} works on a server only: give --server <url> or set SM_SERVER`,
+      2,
+    );
+  }
+  return server;
+}
+
+/** What went wrong reaching the server for the models, as a CLI error. */
+function modelsFailure(server: string, error: unknown): CliError {
+  return error instanceof ModelsError
+    ? new CliError(
+        `${server}: the server answered ${error.status}: ${error.message}`,
+      )
+    : new CliError(
+        `cannot reach the server at ${server}: ${(error as Error).message}`,
+      );
+}
+
+async function listModels(args: Args, env: Env, io: Io): Promise<void> {
+  expectArgs(args.positional.slice(1), 0, 0, "models");
+  const server = serverOf(args, env, "models");
+  let models: ModelSummary[];
+  try {
+    models = await createModels({ server }).list();
+  } catch (error) {
+    throw modelsFailure(server, error);
+  }
+  if (models.length === 0) {
+    io.out(`No models on ${server}.`);
+    return;
+  }
+  for (const m of models) {
+    const minute = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d)/.exec(m.changed ?? "");
+    const actions = `${m.actions} action${m.actions === 1 ? "" : "s"}`;
+    io.out(
+      minute
+        ? `${m.name}  ${actions}, changed ${minute[1]} ${minute[2]} UTC`
+        : `${m.name}  ${actions}`,
+    );
+  }
+}
+
+async function deleteModel(args: Args, env: Env, io: Io): Promise<void> {
+  expectArgs(args.positional.slice(1), 1, 1, "delete-model <model>");
+  const server = serverOf(args, env, "delete-model");
+  const name = args.positional[1] as string;
+  if (!MODEL_NAME.test(name)) {
+    throw new CliError(
+      `${name}: a model on the server is named with a-z, 0-9 and - (up to 64)`,
+      2,
+    );
+  }
+  let removed: boolean;
+  try {
+    removed = await createModels({ server }).remove(name);
+  } catch (error) {
+    throw modelsFailure(server, error);
+  }
+  if (!removed)
+    throw new CliError(`${server}: there is no model called ${name}`);
+  io.out(`Deleted ${name} from ${server}.`);
+}
+
 /**
  * Runs the CLI. Resolves to the exit code: 0 on success, 1 on a failed operation, 2 on
  * misuse.
@@ -745,6 +822,12 @@ export async function run(
       case "undo":
       case "redo":
         await travel(args, env, io, command);
+        break;
+      case "models":
+        await listModels(args, env, io);
+        break;
+      case "delete-model":
+        await deleteModel(args, env, io);
         break;
       default:
         throw new CliError(`unknown command ${command}\n\n${USAGE}`, 2);

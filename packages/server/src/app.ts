@@ -82,6 +82,19 @@ export function createApp(hub: Hub, options: AppOptions = {}): Hono {
     await next();
   });
 
+  /** Every model on the server: its name, number of actions and last change. */
+  app.get("/api/models", async (c) => c.json({ models: await hub.list() }));
+
+  /**
+   * Deletes the model: its log is put aside, not destroyed, and viewers are told. 204,
+   * or 404 when there is no such model.
+   */
+  app.delete("/api/models/:name", async (c) => {
+    if (!(await hub.remove(c.req.param("name"))))
+      return c.json({ error: "no such model" }, 404);
+    return c.body(null, 204);
+  });
+
   /** The whole log of a model, which a client follows to get the model. */
   app.get("/api/models/:name", async (c) => {
     const log = await hub.log(c.req.param("name"));
@@ -118,7 +131,8 @@ export function createApp(hub: Hub, options: AppOptions = {}): Hono {
 
   /**
    * Server-sent events: an `entries` event for every accepted write, starting with the
-   * entries after `after`, so a client that has seen that many misses nothing.
+   * entries after `after`, so a client that has seen that many misses nothing; and a
+   * `deleted` event, which ends the stream, when the model is deleted.
    */
   app.get("/api/models/:name/events", (c) => {
     const name = c.req.param("name");
@@ -136,13 +150,23 @@ export function createApp(hub: Hub, options: AppOptions = {}): Hono {
           data: JSON.stringify(fresh),
         });
       };
+      // Ends when the viewer goes, or with a `deleted` event when the model is deleted.
+      let end = () => {};
+      const ended = new Promise<void>((resolve) => {
+        end = resolve;
+      });
+      stream.onAbort(end);
       // Listen first, then send what came before, so nothing falls between the two.
-      const stop = hub.listen(name, send);
+      const stop = hub.listen(name, send, () => {
+        void stream
+          .writeSSE({ event: "deleted", data: JSON.stringify({ model: name }) })
+          .finally(end);
+      });
       send((await hub.log(name)) ?? []);
       const keepAlive = setInterval(() => {
         void stream.write(": keep-alive\n\n");
       }, KEEP_ALIVE_MS);
-      await new Promise<void>((resolve) => stream.onAbort(resolve));
+      await ended;
       clearInterval(keepAlive);
       stop();
     });
