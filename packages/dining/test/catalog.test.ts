@@ -1,7 +1,9 @@
 import {
+  canExchange,
+  exchange,
+  exchangeSlotType,
   moveMember,
   placeTemplate,
-  replaceSlotType,
   startSession,
 } from "@space-model/authoring";
 import { createEditor } from "@space-model/core";
@@ -172,22 +174,22 @@ describe("the dining set template", () => {
   });
 });
 
-describe("replacing in a dining set", () => {
-  it("replaces all six chairs with modern ones as one step", () => {
+describe("exchanging in a dining set", () => {
+  it("exchanges all six chairs for modern ones as one step", () => {
     const placed = placeTemplate(
       startSession(diningCatalog, [], { actor: "test" }),
       "dining-set@1",
       { position: [0, 0, 0] },
     );
     if (!placed.ok) throw new Error("not placed");
-    const result = replaceSlotType(
+    const result = exchangeSlotType(
       placed.session,
       "dining-set-1",
       "chair",
       "chair-modern@1",
     );
     expect(result.ok && result.step.label).toBe(
-      "Replace 6 articles in Dining set 1 with Modern chair",
+      "Exchange 6 articles in Dining set 1 for Modern chair",
     );
     if (!result.ok) return;
     const model = result.session.editor.model;
@@ -198,6 +200,24 @@ describe("replacing in a dining set", () => {
     expect(types.filter((t) => t === "chair-modern@1")).toHaveLength(6);
   });
 
+  it("exchanges one chair of a set for another chair, never for a table or a bench", () => {
+    const placed = placeTemplate(
+      startSession(diningCatalog, [], { actor: "test" }),
+      "dining-set@1",
+      { position: [0, 0, 0] },
+    );
+    if (!placed.ok) throw new Error("not placed");
+    const model = placed.session.editor.model;
+    expect(canExchange(model, ["chair-1"], "chair-rounded@1")).toBe(true);
+    expect(canExchange(model, ["chair-1"], "bench@1")).toBe(false);
+    expect(canExchange(model, ["chair-1"], "table-glass@1")).toBe(false);
+    expect(canExchange(model, ["table-1"], "table-glass@1")).toBe(true);
+    const result = exchange(placed.session, ["chair-1"], "chair-rounded@1");
+    expect(result.ok && result.step.label).toBe(
+      "Exchange chair-1 for Rounded chair",
+    );
+  });
+
   it("refuses benches in the chair slots", () => {
     const placed = placeTemplate(
       startSession(diningCatalog, [], { actor: "test" }),
@@ -205,7 +225,7 @@ describe("replacing in a dining set", () => {
       { position: [0, 0, 0] },
     );
     if (!placed.ok) throw new Error("not placed");
-    const result = replaceSlotType(
+    const result = exchangeSlotType(
       placed.session,
       "dining-set-1",
       "chair",

@@ -17,6 +17,7 @@ export function applyChanges(model: Model, changes: readonly Change[]): Model {
   const types = new Map(model.types);
   const templates = new Map(model.templates);
   const checks = new Map(model.checks ?? []);
+  const exchangeGroups = new Map(model.exchangeGroups ?? []);
   const connectorKinds = new Map(model.connectorKinds);
   for (const change of changes) {
     switch (change.kind) {
@@ -48,6 +49,9 @@ export function applyChanges(model: Model, changes: readonly Change[]): Model {
       case "check-added":
         checks.set(change.check.id, change.check);
         break;
+      case "exchange-group-added":
+        exchangeGroups.set(change.group.id, change.group);
+        break;
       case "connector-kind-added":
         connectorKinds.set(change.name, change.definition);
         break;
@@ -58,6 +62,7 @@ export function applyChanges(model: Model, changes: readonly Change[]): Model {
     types,
     templates,
     ...(checks.size > 0 ? { checks } : {}),
+    ...(exchangeGroups.size > 0 ? { exchangeGroups } : {}),
     connectorKinds,
     ...(model.modules ? { modules: model.modules } : {}),
   };

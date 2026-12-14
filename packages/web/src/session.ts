@@ -6,14 +6,16 @@ import {
   type AttachResult,
   attach,
   type CheckFinding,
+  canExchange,
+  canExchangeSlotType,
   categoriesOf,
   checkFindings,
   distance,
   dragTarget,
-  fits,
+  exchange,
+  exchangeSlotType,
   followSlotType,
   follows,
-  heldBy,
   hostOf,
   isFreeRun,
   isRunPart,
@@ -33,8 +35,6 @@ import {
   placeInRunNear,
   placement,
   placeTemplate,
-  replaceArticle,
-  replaceSlotType,
   runMoveTarget,
   runPartAlongAfter,
   runPartUp,
@@ -987,42 +987,43 @@ export function slotInfo(model: Model, entity: EntityId): SlotInfo | undefined {
 }
 
 /**
- * True if an article of `type` may replace `entity`: any article, for one in no slot;
- * else one with a category of every slot it would fill (its own, or with `all`, every
- * slot of its slot type).
+ * True if the articles `entities` may all be exchanged for an article of `type` (see
+ * "Exchanging articles" in the spec), at least one of them being of another type: what
+ * the palette enables for a selection. With `all`, the first of them stands for its
+ * whole slot type, as when a set's chairs are selected together.
  */
-export function canReplace(
+export function canExchangeWith(
   model: Model,
-  entity: EntityId,
+  entities: readonly EntityId[],
   type: TypeRef,
   all: boolean,
 ): boolean {
-  if (heldBy(model, entity) !== undefined) return false;
-  const info = slotInfo(model, entity);
-  const categories = model.types.get(type)?.categories ?? [];
-  if (!info) return categories.length > 0;
-  const template = templateOf(model, info.group);
-  return (template?.slots ?? [])
-    .filter((s) =>
-      all ? (s.slotType ?? s.id) === info.slotType : s.id === info.slot,
-    )
-    .every((s) => fits(categories, s));
+  const first = entities[0];
+  const info = all && first !== undefined ? slotInfo(model, first) : undefined;
+  return info
+    ? canExchangeSlotType(model, info.group, info.slotType, type)
+    : canExchange(model, entities, type);
 }
 
 /**
- * Replaces `entity` with an article of `type`, as one step: with `all`, every article
- * of its slot type whose flag is on; otherwise it alone, turning its flag off.
+ * Exchanges the articles `entities` for articles of `type`, as one step: with `all`,
+ * every article of the first one's slot type whose flag is on; otherwise each of them,
+ * turning a slot's flag off.
  */
-export function replaceWith(
+export function exchangeWith(
   session: Session,
-  entity: EntityId,
+  entities: readonly EntityId[],
   type: TypeRef,
   all: boolean,
 ): ActionResult {
-  const info = all ? slotInfo(session.editor.model, entity) : undefined;
+  const first = entities[0];
+  const info =
+    all && first !== undefined
+      ? slotInfo(session.editor.model, first)
+      : undefined;
   return info
-    ? replaceSlotType(session, info.group, info.slotType, type)
-    : replaceArticle(session, entity, type);
+    ? exchangeSlotType(session, info.group, info.slotType, type)
+    : exchange(session, entities, type);
 }
 
 export { followSlotType };

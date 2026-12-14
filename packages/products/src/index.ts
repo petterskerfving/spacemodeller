@@ -124,7 +124,7 @@ export function productsFrom(source: ProductsSource): Products {
 
 /**
  * Several catalogs as one, for a model that uses them all: their connector kinds, types,
- * templates and checks together, under `name`.
+ * templates, checks and exchange groups together, under `name`.
  */
 export function mergeCatalogs(
   name: string,
@@ -146,12 +146,14 @@ export function mergeCatalogs(
     }
   }
   const checks = catalogs.flatMap((c) => c.checks ?? []);
+  const exchangeGroups = catalogs.flatMap((c) => c.exchangeGroups ?? []);
   return {
     name,
     connectorKinds,
     types: catalogs.flatMap((c) => c.types),
     templates: catalogs.flatMap((c) => c.templates ?? []),
     ...(checks.length > 0 ? { checks } : {}),
+    ...(exchangeGroups.length > 0 ? { exchangeGroups } : {}),
   };
 }
 

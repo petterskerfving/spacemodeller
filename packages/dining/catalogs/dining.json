@@ -493,5 +493,40 @@
         }
       ]
     }
+  ],
+  "exchangeGroups": [
+    {
+      "id": "dining-chairs@1",
+      "label": "Dining chairs",
+      "types": [
+        "chair@1",
+        "chair-cushion@1",
+        "chair-modern@1",
+        "chair-modern-frame@1",
+        "chair-rounded@1"
+      ]
+    },
+    {
+      "id": "dining-tables@1",
+      "label": "Dining tables",
+      "types": [
+        "table@1",
+        "table-cloth@1",
+        "table-cross@1",
+        "table-cross-cloth@1",
+        "table-glass@1",
+        "table-round@1"
+      ]
+    },
+    {
+      "id": "benches@1",
+      "label": "Benches",
+      "types": ["bench@1", "bench-cushion@1", "bench-cushion-low@1"]
+    },
+    {
+      "id": "bar-stools@1",
+      "label": "Bar stools",
+      "types": ["stool-bar@1", "stool-bar-square@1"]
+    }
   ]
 }

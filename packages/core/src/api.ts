@@ -50,6 +50,22 @@ export interface Catalog {
   readonly templates?: readonly CatalogTemplate[];
   /** Advice on how parts stand to each other (see "Checks" in the spec). */
   readonly checks?: readonly CatalogCheck[];
+  /** Articles that may be exchanged for each other (see "Exchanging articles" in the spec). */
+  readonly exchangeGroups?: readonly CatalogExchangeGroup[];
+}
+
+/**
+ * Types that may be exchanged for each other, such as the dining chairs: an article of any
+ * of them may become an article of any other where it stands. Plain data; nothing in the
+ * code names a group. A type may be in several groups.
+ */
+export interface CatalogExchangeGroup {
+  /** Versioned id, such as "dining-chairs@1". */
+  readonly id: TypeRef;
+  /** A name for people, such as "Dining chairs". */
+  readonly label?: string;
+  /** The types in the group, installed or in the same catalog. */
+  readonly types: readonly TypeRef[];
 }
 
 /**
@@ -487,6 +503,8 @@ export interface Model {
   readonly templates: ReadonlyMap<TypeRef, CatalogTemplate>;
   /** Advice from the catalogs installed; absent in a model that has none. */
   readonly checks?: ReadonlyMap<TypeRef, CatalogCheck>;
+  /** Which articles may be exchanged for which; absent in a model that has none. */
+  readonly exchangeGroups?: ReadonlyMap<TypeRef, CatalogExchangeGroup>;
   readonly connectorKinds: ReadonlyMap<string, ConnectorKind>;
   /**
    * The domain modules of the editor that keeps this model: code, never logged or
@@ -513,6 +531,7 @@ export type Change =
   | { kind: "type-added"; type: CatalogType }
   | { kind: "template-added"; template: CatalogTemplate }
   | { kind: "check-added"; check: CatalogCheck }
+  | { kind: "exchange-group-added"; group: CatalogExchangeGroup }
   | { kind: "connector-kind-added"; name: string; definition: ConnectorKind };
 
 /**

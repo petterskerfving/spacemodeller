@@ -6,9 +6,9 @@ import type { Catalog, Command, Model } from "@space-model/core";
 import { type ActionResult, act, type Session } from "./session.js";
 
 /**
- * The part of `catalog` that `model` lacks: its types, templates and checks the model does
- * not have (a newer version of a type is a type of its own), with the connector kinds; or
- * undefined if the model has it all.
+ * The part of `catalog` that `model` lacks: its types, templates, checks and exchange
+ * groups the model does not have (a newer version of a type is a type of its own), with
+ * the connector kinds; or undefined if the model has it all.
  */
 export function missingFrom(
   model: Model,
@@ -19,7 +19,15 @@ export function missingFrom(
     (t) => !model.templates.has(t.id),
   );
   const checks = (catalog.checks ?? []).filter((c) => !model.checks?.has(c.id));
-  if (types.length === 0 && templates.length === 0 && checks.length === 0) {
+  const exchangeGroups = (catalog.exchangeGroups ?? []).filter(
+    (g) => !model.exchangeGroups?.has(g.id),
+  );
+  if (
+    types.length === 0 &&
+    templates.length === 0 &&
+    checks.length === 0 &&
+    exchangeGroups.length === 0
+  ) {
     return undefined;
   }
   return {
@@ -29,6 +37,7 @@ export function missingFrom(
     types,
     ...(templates.length === 0 ? {} : { templates }),
     ...(checks.length === 0 ? {} : { checks }),
+    ...(exchangeGroups.length === 0 ? {} : { exchangeGroups }),
   };
 }
 
@@ -48,17 +57,27 @@ export function addCatalogs(
     const types = part.types.filter((t) => !taken.has(t.id));
     const templates = (part.templates ?? []).filter((t) => !taken.has(t.id));
     const checks = (part.checks ?? []).filter((c) => !taken.has(c.id));
-    for (const item of [...types, ...templates, ...checks]) taken.add(item.id);
-    if (types.length === 0 && templates.length === 0 && checks.length === 0) {
+    const exchangeGroups = (part.exchangeGroups ?? []).filter(
+      (g) => !taken.has(g.id),
+    );
+    for (const item of [...types, ...templates, ...checks, ...exchangeGroups])
+      taken.add(item.id);
+    if (
+      types.length === 0 &&
+      templates.length === 0 &&
+      checks.length === 0 &&
+      exchangeGroups.length === 0
+    ) {
       return [];
     }
-    const { checks: _, ...rest } = part;
+    const { checks: _, exchangeGroups: __, templates: ___, ...rest } = part;
     return [
       {
         ...rest,
         types,
         ...(templates.length === 0 ? {} : { templates }),
         ...(checks.length === 0 ? {} : { checks }),
+        ...(exchangeGroups.length === 0 ? {} : { exchangeGroups }),
       },
     ];
   });

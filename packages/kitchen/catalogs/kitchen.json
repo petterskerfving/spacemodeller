@@ -781,5 +781,31 @@
       "advice": "Keep a stove at least 30 cm from a wall at its side.",
       "spacing": { "from": "stove", "toLineEnd": true, "atLeast": 0.3 }
     }
+  ],
+  "exchangeGroups": [
+    {
+      "id": "base-sections@1",
+      "label": "Base sections",
+      "types": [
+        "base-cabinet@1",
+        "drawer-cabinet@1",
+        "sink-cabinet@1",
+        "stove@1",
+        "stove@2",
+        "stove-electric@1",
+        "stove-electric@2",
+        "fridge-built-in@1"
+      ]
+    },
+    {
+      "id": "wall-sections@1",
+      "label": "Wall cabinets",
+      "types": ["wall-cabinet@1", "wall-cabinet-double@1", "wall-cabinet-low@1"]
+    },
+    {
+      "id": "hoods@1",
+      "label": "Hoods",
+      "types": ["hood-modern@1", "hood-large@1"]
+    }
   ]
 }

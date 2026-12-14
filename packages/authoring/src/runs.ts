@@ -35,7 +35,7 @@ import {
   isHost,
 } from "./hosts.js";
 import { lineMatesOf, nearestAlong, nearestUp, surfaceHit } from "./lines.js";
-import type { ActionResult, Session } from "./session.js";
+import type { ActionResult, Maker, Session } from "./session.js";
 import { act } from "./session.js";
 
 /**
@@ -3274,4 +3274,123 @@ export function surfaceAimedAt(
     };
   }
   return best;
+}
+
+/**
+ * Exchanges `entity`, a part that lines up in runs, for a new part of `type` where it
+ * stands, sending the commands to `editor` (see "Exchanging articles" in the spec). In a
+ * row, on a line, a surface or the floor, the new part takes its place between the same
+ * neighbours: the row keeps its first part where it is and the parts after it close up or
+ * yield by the difference in width; where they have no room (they would run into
+ * something or past the line's end), the row keeps its last part where it is instead.
+ * Refused where neither has room. A part held over another, such as a hood over a stove,
+ * is exchanged for one held at the same place. What it held, such as a hood, is let go
+ * and taken onto the new part if that can hold it.
+ */
+export function exchangeRunPart(
+  editor: Editor,
+  make: Maker,
+  entity: EntityId,
+  type: TypeRef,
+): { ok: true; commands: Command[]; id: EntityId } | Failure {
+  const before = editor.model;
+  const commands: Command[] = [];
+  const run = before.types.get(type)?.run;
+  if (!run) {
+    return refuse(
+      "not-a-run-part",
+      `${before.types.get(type)?.label ?? type} does not line up in runs`,
+      entity,
+    );
+  }
+  const part = make.part(type);
+  const done = (): { ok: true; commands: Command[]; id: EntityId } => {
+    holdUnder(editor, commands, movedHosts(before, editor.model));
+    return { ok: true, commands, id: part.id };
+  };
+  const hosting = hostOf(before, entity);
+  if (hosting) {
+    const failed =
+      apply(editor, commands, {
+        type: "Disconnect",
+        from: hosting.connector,
+        to: hosting.line,
+      }) ??
+      apply(editor, commands, { type: "DeleteEntity", entity }) ??
+      apply(editor, commands, part) ??
+      hang(editor, commands, part.id, hosting.line, hosting.along);
+    return failed ?? done();
+  }
+  const released = releaseHeld(editor, commands, entity);
+  if (released) return released;
+  const root = runRootOf(editor.model, entity);
+  if (root) {
+    const m = editor.model;
+    const parts = laidOut(m, entity, root.line);
+    const offsets = sideOffsets(m, type, root.line);
+    if (!parts || !offsets) {
+      return refuse("not-in-a-run", "The run is not placed", entity);
+    }
+    const rowUp = runPartUp(m, root.root);
+    const fresh: Laid = {
+      id: part.id,
+      run,
+      back: 0,
+      left: offsets.left,
+      right: offsets.right,
+    };
+    const order = parts.map((p) => (p.id === entity ? fresh : p));
+    const width = (ps: readonly Laid[]) =>
+      ps.reduce((sum, p) => sum + (p.right - p.left), 0);
+    const rowFrom = parts[0]?.left ?? 0;
+    const rowTo = rowFrom + width(parts);
+    const lay = (from: number) => (trial: Editor, out: Command[]) =>
+      [
+        ...unchain(parts, root),
+        { type: "DeleteEntity", entity } as Command,
+        part,
+        ...chain(order, root.line, from, rowUp),
+      ].reduce<Refusal | undefined>(
+        (failed, command) => failed ?? apply(trial, out, command),
+        undefined,
+      ) ?? pastLineEnd(trial.model, part.id);
+    const keptStart = tryOn(editor, commands, lay(rowFrom));
+    if (keptStart) {
+      const keptEnd = tryOn(editor, commands, lay(rowTo - width(order)));
+      if (keptEnd) return keptStart;
+    }
+    return done();
+  }
+  const row = freeRowOf(editor.model, entity);
+  if (row) {
+    const ids = row.parts.map((p) => (p.id === entity ? part.id : p.id));
+    const shape = runShape(editor.model, type);
+    if (!shape) return refuse("not-a-run-part", "Not a run part", entity);
+    const oldWidth = row.parts.reduce((sum, p) => sum + (p.right - p.left), 0);
+    const newWidth =
+      oldWidth -
+      row.parts
+        .filter((p) => p.id === entity)
+        .reduce((sum, p) => sum + (p.right - p.left), 0) +
+      shape.width;
+    const lay = (left: Vec3) => (trial: Editor, out: Command[]) =>
+      apply(trial, out, { type: "DeleteEntity", entity }) ??
+      apply(trial, out, part) ??
+      rebuildFree(trial, out, ids, new Set(ids), left, row.yaw);
+    const keptStart = tryOn(editor, commands, lay(row.origin));
+    if (keptStart) {
+      const keptEnd = tryOn(
+        editor,
+        commands,
+        lay(add(row.origin, scale(row.axis, oldWidth - newWidth))),
+      );
+      if (keptEnd) return keptStart;
+    }
+    return done();
+  }
+  return refuse(
+    "not-placed",
+    `${nameOf(before, entity)} is not placed in a run`,
+    entity,
+  );
 }

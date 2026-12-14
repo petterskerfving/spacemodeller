@@ -9,6 +9,8 @@ import {
   breakTemplate,
   deleteSlotType,
   dragTarget,
+  exchange,
+  exchangeSlotType,
   followSlotType,
   follows,
   footprintDistance,
@@ -17,8 +19,6 @@ import {
   placeArticle,
   placeTemplate,
   pushSlotType,
-  replaceArticle,
-  replaceSlotType,
   type Session,
   slotOf,
   slotTypeArticle,
@@ -81,6 +81,11 @@ const catalog: Catalog = {
       envelope: centred(0.4, 0.4, 0.4),
       behaviours: [{ type: "no-overlap" }],
     },
+  ],
+  exchangeGroups: [
+    // The crate is among the seats only so that the slot, not the group, refuses it.
+    { id: "seats@1", types: ["seat@1", "stool@1", "lounger@1", "crate@1"] },
+    { id: "tables@1", types: ["table@1", "round-table@1"] },
   ],
   templates: [
     {
@@ -363,20 +368,20 @@ describe("a group whose anchor is gone", () => {
   });
 });
 
-describe("replacing", () => {
+describe("exchanging", () => {
   const model = (s: Session) => s.editor.model;
   const typeOf = (s: Session, id: string | undefined) =>
     id ? model(s).entities.get(id)?.components.instanceOf : undefined;
   const slotted = (s: Session, slot: string) =>
     model(s).entities.get("nook-1")?.components.slots?.[slot];
 
-  it("replaces every following article of a slot type, where each stood", () => {
+  it("exchanges every following article of a slot type, where each stood", () => {
     const s = withNook({ position: [2, 0, 2], yaw: 0.5 });
     const before = worldTransform(model(s), "seat-1");
-    const result = replaceSlotType(s, "nook-1", "seats", "stool@1");
+    const result = exchangeSlotType(s, "nook-1", "seats", "stool@1");
     const after = ok(result);
     expect(result.ok && result.step.label).toBe(
-      "Replace 2 articles in Nook 1 with Stool",
+      "Exchange 2 articles in Nook 1 for Stool",
     );
     expect(typeOf(after, slotted(after, "front"))).toBe("stool@1");
     expect(typeOf(after, slotted(after, "back"))).toBe("stool@1");
@@ -386,26 +391,26 @@ describe("replacing", () => {
     expect(undo(after).editor.model).toEqual(s.editor.model);
   });
 
-  it("replaces one article, turning its slot's flag off", () => {
+  it("exchanges one article, turning its slot's flag off", () => {
     const s = withNook();
-    const result = replaceArticle(s, "seat-1", "stool@1");
+    const result = exchange(s, ["seat-1"], "stool@1");
     const after = ok(result);
-    expect(result.ok && result.step.label).toBe("Replace seat-1 with Stool");
+    expect(result.ok && result.step.label).toBe("Exchange seat-1 for Stool");
     expect(typeOf(after, slotted(after, "front"))).toBe("stool@1");
     expect(follows(model(after), "nook-1", "front")).toBe(false);
     // A later slot type replacement passes it by.
-    const all = ok(replaceSlotType(after, "nook-1", "seats", "seat@1"));
+    const all = ok(exchangeSlotType(after, "nook-1", "seats", "seat@1"));
     expect(typeOf(all, slotted(all, "front"))).toBe("stool@1");
   });
 
   it("turns the flag on when one is replaced with its slot type's own article", () => {
-    const s = ok(replaceArticle(withNook(), "seat-1", "stool@1"));
-    const back = ok(replaceArticle(s, slotted(s, "front") ?? "", "seat@1"));
+    const s = ok(exchange(withNook(), ["seat-1"], "stool@1"));
+    const back = ok(exchange(s, [slotted(s, "front") ?? ""], "seat@1"));
     expect(follows(model(back), "nook-1", "front")).toBe(true);
   });
 
   it("makes a slot follow again, taking its slot type's article", () => {
-    const s = ok(replaceArticle(withNook(), "seat-1", "stool@1"));
+    const s = ok(exchange(withNook(), ["seat-1"], "stool@1"));
     const result = followSlotType(s, slotted(s, "front") ?? "");
     const after = ok(result);
     expect(result.ok && result.step.label).toMatch(
@@ -423,29 +428,29 @@ describe("replacing", () => {
 
   it("refuses the whole step if any new article would overlap", () => {
     const s = withNook();
-    expect(codes(replaceSlotType(s, "nook-1", "seats", "lounger@1"))).toContain(
-      "parts-overlap",
-    );
-    expect(codes(replaceArticle(s, "seat-1", "lounger@1"))).toContain(
+    expect(
+      codes(exchangeSlotType(s, "nook-1", "seats", "lounger@1")),
+    ).toContain("parts-overlap");
+    expect(codes(exchange(s, ["seat-1"], "lounger@1"))).toContain(
       "parts-overlap",
     );
   });
 
   it("refuses an article the slot does not allow", () => {
     const s = withNook();
-    expect(codes(replaceSlotType(s, "nook-1", "seats", "crate@1"))).toEqual([
+    expect(codes(exchangeSlotType(s, "nook-1", "seats", "crate@1"))).toEqual([
       "slot-category",
     ]);
-    expect(codes(replaceArticle(s, "seat-1", "crate@1"))).toEqual([
+    expect(codes(exchange(s, ["seat-1"], "crate@1"))).toEqual([
       "slot-category",
     ]);
   });
 
-  it("replaces a free article in place", () => {
+  it("exchanges a free article in place", () => {
     const s = ok(
       moveMember(withNook(), "seat-1", { position: [5, 0, 5], yaw: 1 }),
     );
-    const after = ok(replaceArticle(s, "seat-1", "stool@1"));
+    const after = ok(exchange(s, ["seat-1"], "stool@1"));
     const stool = [...model(after).entities.keys()].find(
       (id) => typeOf(after, id) === "stool@1",
     );
@@ -471,15 +476,15 @@ describe("the anchor slot", () => {
   });
 });
 
-describe("replacing, after review", () => {
+describe("exchanging, after review", () => {
   const model = (s: Session) => s.editor.model;
   const slotted = (s: Session, slot: string) =>
     model(s).entities.get("nook-1")?.components.slots?.[slot];
   const typeOf = (s: Session, id: string | undefined) =>
     id ? model(s).entities.get(id)?.components.instanceOf : undefined;
 
-  it("replaces the article of a slot alone in its slot type, which keeps following", () => {
-    const after = ok(replaceArticle(withNook(), "table-1", "round-table@1"));
+  it("exchanges the article of a slot alone in its slot type, which keeps following", () => {
+    const after = ok(exchange(withNook(), ["table-1"], "round-table@1"));
     expect(typeOf(after, slotted(after, "table"))).toBe("round-table@1");
     expect(follows(model(after), "nook-1", "table")).toBe(true);
     expect(slotTypeArticle(model(after), "nook-1", "table")).toBe(
@@ -490,15 +495,15 @@ describe("replacing, after review", () => {
   it("leaves members already of the new type alone", () => {
     const s = withNook();
     const before = slotted(s, "front");
-    const result = replaceSlotType(s, "nook-1", "seats", "seat@1");
+    const result = exchangeSlotType(s, "nook-1", "seats", "seat@1");
     expect(result.ok && result.step.label).toBe(
-      "Replace 0 articles in Nook 1 with Seat",
+      "Exchange 0 articles in Nook 1 for Seat",
     );
     expect(slotted(ok(result), "front")).toBe(before);
   });
 
   it("deletes every old article before placing the new ones", () => {
-    const result = replaceSlotType(withNook(), "nook-1", "seats", "stool@1");
+    const result = exchangeSlotType(withNook(), "nook-1", "seats", "stool@1");
     const kinds = result.ok ? result.step.commands.map((c) => c.type) : [];
     const lastDelete = kinds.lastIndexOf("DeleteEntity");
     expect(lastDelete).toBeGreaterThan(0);
@@ -640,7 +645,7 @@ describe("moving a whole slot type", () => {
   });
 
   it("moves only the articles following the slot type", () => {
-    let s = ok(replaceArticle(withNook(), "seat-1", "stool@1"));
+    let s = ok(exchange(withNook(), ["seat-1"], "stool@1"));
     const stool = slotTypeMembers(s.editor.model, "nook-1", "seats");
     expect(stool).toEqual(["seat-2"]);
     const front = [...s.editor.model.entities.keys()].find((id) =>
