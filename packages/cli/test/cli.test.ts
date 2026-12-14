@@ -491,6 +491,56 @@ describe("edit actions", () => {
     );
   });
 
+  it("refuses to move a panel of a bookcase placed from its template, but moves its shelf", async () => {
+    const model = join(dir, "bookcase.json");
+    await cli("new", model, "--catalog", "demo-shelf");
+    // The example's unit, placed from bookcase@1: its panels fill the template's slots.
+    const commands = (
+      JSON.parse(readFileSync(example, "utf8")) as Record<string, unknown>[]
+    ).map((c) => {
+      if (c.type === "CreateEntity" && c.id === "unit")
+        return { ...c, template: "bookcase@1" };
+      if (c.type === "AddToGroup" && c.member === "panel-left")
+        return { ...c, slot: "left" };
+      if (c.type === "AddToGroup" && c.member === "panel-right")
+        return { ...c, slot: "right" };
+      return c;
+    });
+    const applied = await cli(
+      "apply",
+      model,
+      write("bookcase.commands.json", commands),
+    );
+    expect(applied.err).toBe("");
+    const before = readFileSync(model, "utf8");
+
+    const refused = await cli(
+      "move",
+      model,
+      "panel-right",
+      "--to",
+      "1,0,0.288",
+    );
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain("held-by-template");
+    expect(refused.err).toContain("Nothing was written");
+    expect(readFileSync(model, "utf8")).toBe(before);
+
+    const at = worldTransform(loadModel(model).model, "shelf-1");
+    const up = await cli(
+      "move",
+      model,
+      "shelf-1",
+      "--to",
+      `${at.position[0]},${at.position[1] + 0.096},${at.position[2]}`,
+    );
+    expect(up.err).toBe("");
+    const text = (await cli("get", model)).out;
+    expect(text).toContain("shelf-1: 0.290 m above the floor");
+    expect(text).toContain("Incomplete: nothing");
+    expect((await cli("move", model, "unit", "--to", "1,0,0")).code).toBe(0);
+  });
+
   it("keeps the way a part held by mates faces when moving it", async () => {
     const model = join(dir, "flat.json");
     await cli("new", model, "--catalog", "demo-shelf");

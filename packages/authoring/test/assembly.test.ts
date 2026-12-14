@@ -222,6 +222,23 @@ describe("a frame that holds its panels", () => {
     ]);
   });
 
+  it("refuses the assembly move of a panel too, but moves the frame", () => {
+    const { session, panel, shelf } = framedShelf();
+    const result = move(session, panel, { position: [0, 0, 1] });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.violations[0]?.code).toBe("held-by-template");
+    expect(result.ok || result.violations[0]?.message).toBe(
+      `${panel} moves only with Frame 1`,
+    );
+    const moved = ok(move(session, "frame-1", { position: [1, 0, 0] }));
+    expect(worldTransform(moved.editor.model, panel).position[0]).toBeCloseTo(
+      1,
+      9,
+    );
+    expect(incomplete(moved.editor.model)).toEqual([]);
+    expect(parentOf(moved.editor.model, shelf)).toBe("frame-1");
+  });
+
   it("still moves a shelf along the holes, its pins plugged in at the new row", () => {
     const { session, shelf } = framedShelf();
     const model = session.editor.model;

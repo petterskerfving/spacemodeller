@@ -15,6 +15,7 @@ import type {
   Vec3,
   Violation,
 } from "@space-model/core";
+import { heldBy } from "./assembly.js";
 import { placement } from "./connectors.js";
 import {
   type ActionResult,
@@ -118,10 +119,10 @@ export function templateGroupOf(
  * free moves on its own, as a chair does.
  */
 export function movesAlone(model: Model, entity: EntityId): boolean {
-  if (categoriesOf(model, entity).length === 0) return false;
-  const group = templateGroupOf(model, entity);
-  if (group === undefined) return true;
-  return templateOf(model, group)?.membersMoveAlone !== false;
+  return (
+    categoriesOf(model, entity).length > 0 &&
+    heldBy(model, entity) === undefined
+  );
 }
 
 /** The slot `entity` fills in `group`, if any. */
@@ -326,14 +327,11 @@ export function moveMember(
   // An article its template holds (`membersMoveAlone: false`) moves only with its group,
   // as a bookcase's side panel does. Parts without categories, such as the bookcase's
   // shelves, are not held: they move by the assembly move along their holes.
-  if (
-    from !== undefined &&
-    !movesAlone(model, entity) &&
-    categoriesOf(model, entity).length > 0
-  )
+  const holder = heldBy(model, entity);
+  if (holder !== undefined)
     return refuse(
       "held-by-template",
-      `${label(model, entity)} moves only with ${label(model, from)}`,
+      `${label(model, entity)} moves only with ${label(model, holder)}`,
       entity,
     );
   const to = templateGroupAt(model, entity, transform.position);

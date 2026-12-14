@@ -5,6 +5,7 @@
 export {
   addToAssemblyOn,
   type Commands,
+  heldBy,
   moveOn,
 } from "./assembly.js";
 export { addCatalogs, missingFrom } from "./catalogs.js";
