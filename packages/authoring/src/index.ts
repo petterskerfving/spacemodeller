@@ -53,7 +53,6 @@ export {
   runPartAlongAfter,
   runRootOf,
   type Side,
-  seamOffset,
   slideRun,
   slideRunPart,
   turnFree,

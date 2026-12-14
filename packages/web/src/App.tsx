@@ -101,7 +101,6 @@ import {
   runOf,
   runRootOf,
   type Session,
-  seamOffset,
   shift,
   slotInfo,
   snapAlong,
@@ -625,6 +624,14 @@ function Builder({
         : new Set<string>(),
     [drag],
   );
+  // Placing a template: what the core makes of putting it where the pointer is.
+  const placement: ActionResult | undefined = useMemo(
+    () =>
+      placing && floorAt
+        ? placeOnFloorAt(session, placing, floorAt, placingYaw)
+        : undefined,
+    [session, placing, floorAt, placingYaw],
+  );
   // While a section in a row is dragged, the model as the core would leave it, so the
   // row closes up behind it, or makes room for it, live; the dragged parts are drawn only
   // as ghosts where they would go, not where they were.
@@ -634,16 +641,27 @@ function Builder({
     isRunPart(drag.base.editor.model, drag.entity)
       ? drag.result.session.editor.model
       : undefined;
+  // Placing a section that lines up in rows: the model as the core would leave it, so a
+  // row opens for it live, the section itself drawn only as a ghost where it lands.
+  const runPlacement =
+    placement?.ok === true &&
+    placing !== undefined &&
+    model.types.get(placing)?.run !== undefined
+      ? placement
+      : undefined;
   // While a wall is dragged, the model as it would be, so rooms and what is mated to the
   // wall move live.
   const shownModel =
     wallDrag?.result?.ok === true
       ? wallDrag.result.session.editor.model
-      : (runDrag ?? model);
+      : (runDrag ?? runPlacement?.session.editor.model ?? model);
   const drawn = useMemo(() => {
     const all = parts(shownModel);
-    return runDrag ? all.filter((p) => !faded.has(p.id)) : all;
-  }, [shownModel, runDrag, faded]);
+    const ghosted = runDrag
+      ? faded
+      : new Set<string>(runPlacement?.step.created ?? []);
+    return all.filter((p) => !ghosted.has(p.id));
+  }, [shownModel, runDrag, runPlacement, faded]);
   const roomsDrawn = useMemo(() => rooms(shownModel), [shownModel]);
   // The chosen part or assembly with everything that moves with it, drawn outlined.
   const outlined = useMemo(
@@ -705,14 +723,6 @@ function Builder({
   }, [session, outbox]);
   const history = session.editor.history;
   const gaps = useMemo(() => gapsIn(model), [model]);
-  // Placing a template: what the core makes of putting it where the pointer is.
-  const placement: ActionResult | undefined = useMemo(
-    () =>
-      placing && floorAt
-        ? placeOnFloorAt(session, placing, floorAt, placingYaw)
-        : undefined,
-    [session, placing, floorAt, placingYaw],
-  );
 
   // Hovering a spot asks the core what attaching there would do. Nothing is committed.
   const preview: AttachResult | undefined = useMemo(
@@ -734,14 +744,11 @@ function Builder({
         );
       }
       if (drag.result?.ok && isRunPart(drag.base.editor.model, drag.entity)) {
-        // Along its wall, where the core put it, snapped to a row if it joins one; going
-        // in between two parts, on the seam between them, so the order is plain.
-        const after = drag.result.session.editor.model;
-        const seam = drag.whole
-          ? undefined
-          : seamOffset(drag.base.editor.model, after, drag.entity);
-        const moved = parts(after).filter((p) => faded.has(p.id));
-        return seam ? shifted(moved, seam) : moved;
+        // Where the core puts it: snapped to a row if it joins one, in the gap the row
+        // opens for it if it goes in between two parts.
+        return parts(drag.result.session.editor.model).filter((p) =>
+          faded.has(p.id),
+        );
       }
       return shifted(
         drawn.filter((p) => faded.has(p.id)),
@@ -752,14 +759,9 @@ function Builder({
       // The group where it would go, red if the core refuses it there.
       if (placement.ok) {
         const created = new Set(placement.step.created);
-        const after = placement.session.editor.model;
-        const only = placement.step.created[0];
-        const seam =
-          placement.step.created.length === 1 && only !== undefined
-            ? seamOffset(model, after, only)
-            : undefined;
-        const placed = parts(after).filter((p) => created.has(p.id));
-        return seam ? shifted(placed, seam) : placed;
+        return parts(placement.session.editor.model).filter((p) =>
+          created.has(p.id),
+        );
       }
       return placing && floorAt
         ? onEmptyFloor(placing, floorAt, placingYaw)
@@ -769,17 +771,7 @@ function Builder({
     // The part and the supporting parts it brings.
     const created = new Set(preview.step.created);
     return parts(preview.session.editor.model).filter((p) => created.has(p.id));
-  }, [
-    preview,
-    drag,
-    drawn,
-    faded,
-    placement,
-    placing,
-    floorAt,
-    placingYaw,
-    model,
-  ]);
+  }, [preview, drag, drawn, faded, placement, placing, floorAt, placingYaw]);
 
   // While a spot is hovered, the status says what the core would make of it.
   const hoverStatus: Status | undefined =

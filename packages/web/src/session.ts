@@ -83,7 +83,6 @@ export {
   runRootOf,
   type Session,
   type Step,
-  seamOffset,
   turnFree,
   turnSlotType,
   undo,
