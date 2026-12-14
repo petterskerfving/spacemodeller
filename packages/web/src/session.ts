@@ -11,6 +11,7 @@ import {
   fits,
   followSlotType,
   follows,
+  heldBy,
   kindsMatingWith,
   move,
   moveMember,
@@ -53,6 +54,8 @@ export {
   attach,
   breakTemplate,
   deleteSlotType,
+  heldBy,
+  holdsMembers,
   movesAlone,
   pushSlotType,
   type RemoveResult,
@@ -133,7 +136,7 @@ export function gapsIn(model: Model): Gap[] {
 }
 
 /**
- * The unit, a bookcase placed from the demo shelf's `bookcase@1` template at the origin:
+ * The unit, a bookcase placed from the demo shelf's `bookcase@2` template at the origin:
  * an assembly whose two side panels fill the template's slots, 0.6 m apart, as in the
  * CLI's shelving-unit example. Shelves attached to its panels join it.
  */
@@ -142,20 +145,20 @@ export const demoSeed: readonly Command[] = [
     type: "CreateEntity",
     id: UNIT,
     label: "Bookcase 1",
-    template: "bookcase@1",
+    template: "bookcase@2",
     transform: { position: [0, 0, 0] },
   },
   {
     type: "CreateEntity",
     id: "panel-left",
-    instanceOf: "side-panel@1",
+    instanceOf: "side-panel@2",
     parent: UNIT,
     transform: { position: [0, 0, 0] },
   },
   {
     type: "CreateEntity",
     id: "panel-right",
-    instanceOf: "side-panel@1",
+    instanceOf: "side-panel@2",
     parent: UNIT,
     transform: { position: [0.636, 0, 0.288], yaw: Math.PI },
   },
@@ -479,6 +482,17 @@ export const rotate = turnAction;
 /** How far a dragged assembly moves along the floor in one step (metres). */
 export const DRAG_FLOOR_STEP = 0.01;
 
+/**
+ * How to move a set just placed, for the status line: `created` is the group, then its
+ * articles. A set whose articles move alone, such as a dining set, is moved by dragging
+ * a part (its anchor moves it all); a bookcase, whose panels are held, only as a whole.
+ */
+export function howToMove(model: Model, created: readonly EntityId[]): string {
+  return created.slice(1).some((id) => movesAlone(model, id))
+    ? "Double-click it to select the whole group; drag a part to move it."
+    : "Double-click it to select the whole group, and drag it to move it.";
+}
+
 /** Whether `entity` is a group placed from a template, such as a dining set. */
 export function isTemplateGroup(model: Model, entity: EntityId): boolean {
   return templateOf(model, entity) !== undefined;
@@ -593,6 +607,7 @@ export function canReplace(
   type: TypeRef,
   all: boolean,
 ): boolean {
+  if (heldBy(model, entity) !== undefined) return false;
   const info = slotInfo(model, entity);
   const categories = model.types.get(type)?.categories ?? [];
   if (!info) return categories.length > 0;

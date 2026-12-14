@@ -494,12 +494,15 @@ describe("edit actions", () => {
   it("refuses to move a panel of a bookcase placed from its template, but moves its shelf", async () => {
     const model = join(dir, "bookcase.json");
     await cli("new", model, "--catalog", "demo-shelf");
-    // The example's unit, placed from bookcase@1: its panels fill the template's slots.
+    // The example's unit, placed from bookcase@2: its panels, of the type the template
+    // fills its slots with, fill the template's slots.
     const commands = (
       JSON.parse(readFileSync(example, "utf8")) as Record<string, unknown>[]
     ).map((c) => {
       if (c.type === "CreateEntity" && c.id === "unit")
-        return { ...c, template: "bookcase@1" };
+        return { ...c, template: "bookcase@2" };
+      if (c.type === "CreateEntity" && c.instanceOf === "side-panel@1")
+        return { ...c, instanceOf: "side-panel@2" };
       if (c.type === "AddToGroup" && c.member === "panel-left")
         return { ...c, slot: "left" };
       if (c.type === "AddToGroup" && c.member === "panel-right")
@@ -525,6 +528,10 @@ describe("edit actions", () => {
     expect(refused.err).toContain("held-by-template");
     expect(refused.err).toContain("Nothing was written");
     expect(readFileSync(model, "utf8")).toBe(before);
+    const deleted = await cli("delete", model, "panel-left");
+    expect(deleted.code).toBe(1);
+    expect(deleted.err).toContain("held-by-template");
+    expect(readFileSync(model, "utf8")).toBe(before);
 
     const at = worldTransform(loadModel(model).model, "shelf-1");
     const up = await cli(
@@ -539,6 +546,10 @@ describe("edit actions", () => {
     expect(text).toContain("shelf-1: 0.290 m above the floor");
     expect(text).toContain("Incomplete: nothing");
     expect((await cli("move", model, "unit", "--to", "1,0,0")).code).toBe(0);
+    // Deleting the bookcase takes its panels, shelf and pins with it.
+    const gone = await cli("delete", model, "unit");
+    expect(gone.err).toBe("");
+    expect((await cli("get", model)).out).not.toContain("panel-left");
   });
 
   it("keeps the way a part held by mates faces when moving it", async () => {

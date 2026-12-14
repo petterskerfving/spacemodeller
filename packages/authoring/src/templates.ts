@@ -118,6 +118,29 @@ export function templateGroupOf(
  * bookcase moves and turns as a whole, and a panel never alone. A side panel standing
  * free moves on its own, as a chair does.
  */
+/**
+ * A `held-by-template` refusal for the first of `entities` a template holds (see
+ * `heldBy`), or undefined if it holds none. `what` says what is refused, such as
+ * "replaced": a held article is moved, turned, replaced or deleted only with its group,
+ * so the parts mated to it, such as a bookcase's shelves, are not left hanging.
+ */
+function refuseHeld(
+  model: Model,
+  entities: readonly EntityId[],
+  what: string,
+): ActionResult | undefined {
+  for (const entity of entities) {
+    const holder = heldBy(model, entity);
+    if (holder !== undefined)
+      return refuse(
+        "held-by-template",
+        `${label(model, entity)} is not ${what} on its own: it is part of ${label(model, holder)}`,
+        entity,
+      );
+  }
+  return undefined;
+}
+
 export function movesAlone(model: Model, entity: EntityId): boolean {
   return (
     categoriesOf(model, entity).length > 0 &&
@@ -592,6 +615,8 @@ export function replaceArticle(
     return refuse("unknown-entity", `Entity ${entity} does not exist`, entity);
   if (!model.types.has(type))
     return refuse("unknown-type", `Type ${type} is not installed`);
+  const held = refuseHeld(model, [entity], "replaced");
+  if (held) return held;
   const group = templateGroupOf(model, entity);
   const slot = group ? slotOf(model, group, entity) : undefined;
   const template = group ? templateOf(model, group) : undefined;
@@ -646,6 +671,8 @@ export function replaceSlotType(
   const members = slotTypeMembers(model, group, slotType).filter(
     (m) => model.entities.get(m)?.components.instanceOf !== type,
   );
+  const held = refuseHeld(model, members, "replaced");
+  if (held) return held;
   return act(session, (editor, make) => {
     const set: Command = {
       type: "SetSlotTypeArticle",
@@ -699,6 +726,10 @@ export function followSlotType(
     );
   const article = slotTypeArticle(model, group, slotTypeOf(template, slot));
   const type = model.entities.get(entity)?.components.instanceOf;
+  if (article !== undefined && article !== type) {
+    const held = refuseHeld(model, [entity], "replaced");
+    if (held) return held;
+  }
   return act(session, (editor, make) => {
     const flag: Command = {
       type: "SetSlotFollows",
@@ -825,6 +856,8 @@ function reposition(
   const model = session.editor.model;
   const found = slotTypeArticles(model, group, slotType);
   if (!found.ok) return found;
+  const held = refuseHeld(model, found.members, "moved");
+  if (held) return held;
   const commands: Command[] = [];
   for (const member of found.members) {
     const at = placement(model, member);
@@ -927,6 +960,8 @@ export function deleteSlotType(
   const model = session.editor.model;
   const found = slotTypeArticles(model, group, slotType);
   if (!found.ok) return found;
+  const held = refuseHeld(model, found.members, "deleted");
+  if (held) return held;
   const commands: Command[] = found.members.map((entity) => ({
     type: "DeleteEntity",
     entity,

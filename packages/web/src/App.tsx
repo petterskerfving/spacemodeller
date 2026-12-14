@@ -57,10 +57,12 @@ import {
   followSlotType,
   furnitureIn,
   gapsIn,
+  heldBy,
+  holdsMembers,
+  howToMove,
   isArticle,
   isAttachable,
   isTemplateGroup,
-  movesAlone,
   movesOnFloor,
   moveTarget,
   onEmptyFloor,
@@ -438,13 +440,15 @@ function Builder({
   const types = session.catalog.types;
   const attachable = useMemo(() => types.filter(isAttachable), [types]);
   const furniture = useMemo(() => furnitureIn(model), [model]);
-  // The article an article picked under Furniture replaces: the chosen one, if any.
+  // The article an article picked under Furniture replaces: the chosen one, if any. One
+  // its template holds, such as a bookcase's side panel, is not replaced on its own.
   const replacing =
     chosen !== undefined &&
     !placing &&
     !selected &&
     model.entities.has(chosen) &&
-    isArticle(model, chosen)
+    isArticle(model, chosen) &&
+    heldBy(model, chosen) === undefined
       ? chosen
       : undefined;
   const replacingSlot = replacing ? slotInfo(model, replacing) : undefined;
@@ -751,7 +755,7 @@ function Builder({
           setStatus({
             tone: "ok",
             text: isSet
-              ? `${result.step.label}, with ${result.step.created.length - 1} parts (${result.step.commands.length} commands). Double-click it to select the whole group${result.step.created.slice(1).some((id) => movesAlone(result.session.editor.model, id)) ? "; drag a part to move it" : ", and drag it to move it"}.${redone ? REDONE : ""}`
+              ? `${result.step.label}, with ${result.step.created.length - 1} parts (${result.step.commands.length} commands). ${howToMove(result.session.editor.model, result.step.created)}${redone ? REDONE : ""}`
               : `${result.step.label}. Drag it to move it; dropped near a set with a place for it, it joins that set.${redone ? REDONE : ""}`,
           });
         },
@@ -845,7 +849,7 @@ function Builder({
       if (e?.components.members !== undefined) {
         setStatus({
           tone: "info",
-          text: `Selected ${e.components.label ?? entity} and all its parts. Drag it along the floor, or use the arrow keys: ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; Option/Alt + ←/→ turns it 90°, with Shift 15°. Esc lets go.`,
+          text: `Selected ${e.components.label ?? entity} and all its parts. Drag it along the floor, or use the arrow keys: ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; Option/Alt + ←/→ turns it 90°, with Shift 15°.${holdsMembers(model, entity) ? " Backspace deletes it with all its parts." : ""} Esc lets go.`,
         });
         return;
       }
@@ -870,7 +874,7 @@ function Builder({
           : ` Drag it, or press ↑/↓, to move it along the hole rows (${Math.round(pitch * 1000)} mm each).`;
       setStatus({
         tone: "info",
-        text: `Selected ${e?.components.label ?? entity}${type ? ` (${labelOf(type)})` : ""}.${moves} Backspace deletes it; double-click selects its unit; Esc lets go.`,
+        text: `Selected ${e?.components.label ?? entity}${type ? ` (${labelOf(type)})` : ""}.${moves} ${heldBy(model, entity) === undefined ? "Backspace deletes it" : "It moves and is deleted only with its unit"}; double-click selects its unit; Esc lets go.`,
       });
     },
     [model, labelOf],
@@ -1592,7 +1596,13 @@ function Builder({
 
   const deleteChosen = useCallback(() => {
     if (!chosen) return;
-    if (model.entities.get(chosen)?.components.members !== undefined) {
+    // A group is deleted only whole, and only one that holds its members, such as a
+    // bookcase: its panels, shelves and pins go with it.
+    const whole = holdsMembers(model, chosen);
+    if (
+      model.entities.get(chosen)?.components.members !== undefined &&
+      !whole
+    ) {
       setStatus({
         tone: "info",
         text: "Deleting a whole unit is not offered here; select a part to delete it.",
@@ -1610,7 +1620,9 @@ function Builder({
         setHighlight(undefined);
         setStatus({
           tone: "ok",
-          text: `${result.step.label}. Anything else that rested on it stays; see Incomplete.${redone ? REDONE : ""}`,
+          text: whole
+            ? `${result.step.label}.${redone ? REDONE : ""}`
+            : `${result.step.label}. Anything else that rested on it stays; see Incomplete.${redone ? REDONE : ""}`,
         });
       },
     );
