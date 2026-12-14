@@ -43,19 +43,19 @@ export interface HostNear {
   readonly distance: number;
 }
 
-function rotateY(v: Vec3, yaw: number): Vec3 {
+export function rotateY(v: Vec3, yaw: number): Vec3 {
   const c = Math.cos(yaw);
   const s = Math.sin(yaw);
   return [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c];
 }
 
-function normalizeYaw(yaw: number): number {
+export function normalizeYaw(yaw: number): number {
   const turn = 2 * Math.PI;
   const r = ((yaw % turn) + turn) % turn;
   return r > Math.PI ? r - turn : r;
 }
 
-function unit(v: Vec3): Vec3 {
+export function unit(v: Vec3): Vec3 {
   const size = Math.hypot(v[0], v[1], v[2]);
   return [v[0] / size, v[1] / size, v[2] / size];
 }
@@ -87,7 +87,7 @@ export function partFor(world: Frame, local: Frame): Frame {
   };
 }
 
-function frameOf(def: ConnectorDef): Frame {
+export function frameOf(def: ConnectorDef): Frame {
   return { position: def.frame.position, yaw: def.frame.yaw ?? 0 };
 }
 

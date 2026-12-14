@@ -127,6 +127,34 @@ describe("the kitchen catalog", () => {
     }
   });
 
+  it("has guides that line wall cabinets up over the base sections, never mated", () => {
+    for (const type of baseTypes) {
+      expect(type.connectors?.find((c) => c.name === "above")).toEqual({
+        name: "above",
+        kind: "wall-section-guide",
+        frame: { position: [0, 0, -0.45] },
+        line: { direction: [0, 1, 0] },
+        snap: true,
+      });
+    }
+    for (const id of [
+      "wall-cabinet@1",
+      "wall-cabinet-double@1",
+      "wall-cabinet-low@1",
+    ]) {
+      expect(
+        kitchenCatalog.types
+          .find((t) => t.id === id)
+          ?.connectors?.find((c) => c.name === "below"),
+      ).toEqual({
+        name: "below",
+        kind: "wall-section-guided",
+        frame: { position: [0, 0, -0.22] },
+        snap: true,
+      });
+    }
+  });
+
   it("has every section 0.86 m wide and 0.9 m deep, its back and sides on its box", () => {
     for (const type of baseTypes) {
       expect(type.envelope?.size[0]).toBe(0.86);
@@ -235,6 +263,25 @@ describe("kitchen sections in a room", () => {
     expect(incomplete(session.editor.model)).toEqual([]);
     session = ok(slideRun(session, "k1", 5));
     expect(at("k2")).toEqual([5, 1.43, -1.715]);
+  });
+
+  it("lines a wall cabinet up over the base section below, at the wall row's height", () => {
+    let session = ok(placeInRun(room(), "base-cabinet@1", junction, 1));
+    session = ok(placeInRun(session, "drawer-cabinet@1", junction, 1.86));
+    session = ok(placeInRun(session, "wall-cabinet@1", wall, 1.1));
+    // 25 cm off the drawers' middle and 10 cm high: over them, at the row's height.
+    session = ok(
+      placeInRun(session, "wall-cabinet-double@1", wall, 2.11, 2.33),
+    );
+    const at = (id: string) =>
+      worldTransform(session.editor.model, id).position.map(
+        (v) => Math.round(v * 1e6) / 1e6 + 0,
+      );
+    expect(at("k3")).toEqual([1, 1.45, -1.78]);
+    expect(at("k4")[0]).toBe(1.86);
+    expect(runOf(session.editor.model, "k4")).toEqual(["k3", "k4"]);
+    expect(parentOf(session.editor.model, "k4")).toBeUndefined();
+    expect(incomplete(session.editor.model)).toEqual([]);
   });
 
   it("refuses a wall cabinet over the fridge unless it is hung higher", () => {

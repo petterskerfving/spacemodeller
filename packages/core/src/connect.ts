@@ -50,6 +50,18 @@ export function resolveConnect(
   for (const found of [fromFound, toFound]) {
     if (!found.ok) violations.push(found.violation);
   }
+  for (const [ref, found] of [
+    [from, fromFound],
+    [to, toFound],
+  ] as const) {
+    if (found.ok && found.def.snap) {
+      violations.push({
+        code: "snap-only",
+        message: `${refLabel(ref)} is a guide and is never mated`,
+        entity: ref.entity,
+      });
+    }
+  }
   if (fromFound.ok && toFound.ok) {
     const problem = alongProblem(
       { ref: from, def: fromFound.def },

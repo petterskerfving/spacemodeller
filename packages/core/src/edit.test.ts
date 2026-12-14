@@ -829,3 +829,89 @@ describe("a connector that stands in for another (instead)", () => {
     ]);
   });
 });
+
+describe("a guide connector (snap)", () => {
+  // A base section guides a wall cabinet along the wall, but the two are never mated.
+  const guideCatalog = (extra: Record<string, unknown> = {}): Catalog => ({
+    name: "guides",
+    connectorKinds: {
+      above: { matesWith: ["below"] },
+      below: { matesWith: ["above"] },
+    },
+    types: [
+      {
+        id: "base@1",
+        connectors: [
+          {
+            name: "above",
+            kind: "above",
+            frame: { position: [0, 0, 0] },
+            line: { direction: [0, 1, 0] },
+            snap: true,
+          },
+        ],
+      },
+      {
+        id: "wall@1",
+        connectors: [
+          {
+            name: "below",
+            kind: "below",
+            frame: { position: [0, 0, 0] },
+            snap: true,
+            ...extra,
+          },
+        ],
+      },
+    ],
+  });
+  const codesOf = (catalog: Catalog) => {
+    const editor = createEditor({ actor: "test" });
+    const result = editor.install(catalog);
+    return result.ok ? [] : result.violations.map((v) => v.code);
+  };
+
+  it("parses, and is refused required or standing in for another", () => {
+    expect(editorWithCatalog(guideCatalog())).toBe(true);
+    const bad = guideCatalog() as unknown as {
+      types: { connectors: { snap?: unknown }[] }[];
+    };
+    const connector = bad.types[1]?.connectors[0];
+    if (connector) connector.snap = "yes";
+    expect(() =>
+      parseCommand({ type: "InstallCatalog", catalog: bad }),
+    ).toThrow(/snap/);
+    expect(codesOf(guideCatalog({ required: true }))).toEqual([
+      "invalid-connector",
+    ]);
+    expect(codesOf(guideCatalog({ instead: "above" }))).toContain(
+      "invalid-connector",
+    );
+  });
+
+  it("is never mated", () => {
+    const editor = createEditor({ actor: "test" });
+    expect(editor.install(guideCatalog()).ok).toBe(true);
+    for (const command of [
+      {
+        type: "CreateEntity",
+        id: "base",
+        instanceOf: "base@1",
+        transform: { position: [0, 0, 0] },
+      },
+      { type: "CreateEntity", id: "wall", instanceOf: "wall@1" },
+    ] as Command[]) {
+      expect(editor.dispatch(command).ok).toBe(true);
+    }
+    const result = editor.dispatch({
+      type: "Connect",
+      from: { entity: "wall", connector: "below" },
+      to: { entity: "base", connector: "above" },
+      along: 1.5,
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.violations.map((v) => v.code)).toContain("snap-only");
+    }
+  });
+});

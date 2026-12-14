@@ -551,3 +551,31 @@ describe("a hood over a stove in the web view", () => {
     expect(incomplete(s.editor.model)).toEqual([]);
   });
 });
+
+describe("wall cabinets lined up over base sections in the web view", () => {
+  const aim = (along: number, height: number) => ({
+    origin: [along, height, 2] as Vec3,
+    direction: [0, 0, -1] as Vec3,
+  });
+
+  it("hangs a wall cabinet aimed beside a base section over it, and steps it off with ←/→", () => {
+    let s = done(placeOnFloorAt(kitchen(), "base-cabinet@1", [1, 0, -1]));
+    s = done(placeOnFloorAt(s, "base-cabinet@1", [1.86, 0, -1]));
+    // Aimed 20 cm beside the first section's middle.
+    s = done(placeOnFloorAt(s, "wall-cabinet@1", [0, 0, 0], 0, aim(1.2, 1.8)));
+    expect(x(s, "k3")).toBe(1);
+    // ← and → 10 cm at a time, as the arrow keys do, step it off its section…
+    s = done(shift(s, "k3", [0.1, 0, 0]));
+    expect(x(s, "k3")).toBe(1.1);
+    s = done(shift(s, "k3", [0.1, 0, 0]));
+    expect(x(s, "k3")).toBe(1.2);
+    s = done(shift(s, "k3", [0.1, 0, 0]));
+    expect(x(s, "k3")).toBe(1.3);
+    // …until it comes within 30 cm of the next one's middle, and hangs over that.
+    s = done(shift(s, "k3", [0.3, 0, 0]));
+    expect(x(s, "k3")).toBe(1.86);
+    // Back towards the first, it is drawn onto it once within 30 cm.
+    s = done(shift(s, "k3", [-0.6, 0, 0]));
+    expect(x(s, "k3")).toBe(1);
+  });
+});

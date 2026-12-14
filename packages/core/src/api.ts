@@ -182,6 +182,12 @@ export interface ConnectorDef {
    */
   readonly instead?: string;
   /**
+   * Marks a guide that is never mated: it only lines parts up while they are placed or
+   * moved, such as a wall cabinet over the base section below it (see "Guides" in the
+   * spec). Never required, and never standing in for another.
+   */
+  readonly snap?: boolean;
+  /**
    * Makes this a lattice of connectors addressed by integer `at: [column, row]`
    * (0 <= column < columns, 0 <= row < rows). The connector at [column, row] sits at
    * `frame.position + (0, row * pitch, column * pitch)` in the connector's own frame

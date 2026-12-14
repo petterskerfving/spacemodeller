@@ -481,6 +481,14 @@ export function resolve(model: Model, command: Command): DispatchResult {
               ),
             );
           }
+          if (def.snap && (def.required || def.instead !== undefined)) {
+            violations.push(
+              violation(
+                "invalid-connector",
+                `${type.id}: connector ${def.name} is a guide (snap) and cannot be required or stand in for another`,
+              ),
+            );
+          }
           if (def.instead !== undefined) {
             const named = type.connectors?.find((c) => c.name === def.instead);
             const problem =

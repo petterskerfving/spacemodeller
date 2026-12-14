@@ -22,6 +22,7 @@ import {
 } from "@space-model/core";
 import type { Commands } from "./assembly.js";
 import { connectorPosition, placement } from "./connectors.js";
+import { type GuidePoint, guideShift, pointGuidesOf } from "./guides.js";
 import {
   frameOnLine,
   heldAt,
@@ -245,17 +246,33 @@ function sideOffsets(
   type: TypeRef,
   line: ConnectorRef,
 ): { left: number; right: number } | undefined {
+  const run = model.types.get(type)?.run;
+  const left = run && alongOffset(model, type, line, run.left);
+  const right = run && alongOffset(model, type, line, run.right);
+  if (left === undefined || right === undefined) return undefined;
+  return { left, right };
+}
+
+/**
+ * How far along the line a part of `type` would have its connector `name`, relative to
+ * its back connector, standing on `line` (its back on the line, upright).
+ */
+function alongOffset(
+  model: Model,
+  type: TypeRef,
+  line: ConnectorRef,
+  name: string,
+): number | undefined {
   const t = model.types.get(type);
   const run = t?.run;
   const lineDef = connectorDefinition(model, line);
   const along = lineDef && alongLine(lineDef);
   const lineAt = placement(model, line.entity);
   if (!t || !run || !lineDef || !along || !lineAt) return undefined;
-  const find = (name: string) => t.connectors?.find((c) => c.name === name);
+  const find = (n: string) => t.connectors?.find((c) => c.name === n);
   const back = find(run.back);
-  const left = find(run.left);
-  const right = find(run.right);
-  if (!back || !left || !right) return undefined;
+  const target = find(name);
+  if (!back || !target) return undefined;
   // The part takes the line frame's yaw at its back connector (see "Linear connectors").
   const yaw = lineAt.yaw + (lineDef.frame.yaw ?? 0) - (back.frame.yaw ?? 0);
   const d = rotateY(along.direction, lineAt.yaw);
@@ -271,7 +288,65 @@ function sideOffsets(
     );
     return (p[0] * d[0] + p[1] * d[1] + p[2] * d[2]) / size;
   };
-  return { left: offset(left), right: offset(right) };
+  return offset(target);
+}
+
+/**
+ * The point guides of the parts of `moving` (see "Guides" in the spec), each with how far
+ * along `line` it is from the root's back: from the type for the root, and for the other
+ * parts from where they stand now in their run.
+ */
+function guidePointsOf(
+  model: Model,
+  moving: Moving,
+  line: ConnectorRef,
+): GuidePoint[] {
+  const out: GuidePoint[] = [];
+  const rootAt = runPartAlong(model, moving.root);
+  for (const part of moving.parts) {
+    const type = model.entities.get(part)?.components.instanceOf;
+    const guides = pointGuidesOf(model, type);
+    if (!type || guides.length === 0) continue;
+    let back = 0;
+    if (part !== moving.root) {
+      const at = runPartAlong(model, part);
+      if (at === undefined || rootAt === undefined) continue;
+      back = at - rootAt;
+    }
+    for (const guide of guides) {
+      const offset = alongOffset(model, type, line, guide.name);
+      if (offset !== undefined)
+        out.push({ kind: guide.kind, offset: back + offset });
+    }
+  }
+  return out;
+}
+
+/**
+ * The height of the row on surface `line`, other than `moving`'s own, nearest to `up`
+ * within `RUN_SNAP`: where a part lined up by a guide hangs (decided with the owner 14
+ * Dec 2026).
+ */
+function rowUpNear(
+  model: Model,
+  line: ConnectorRef,
+  moving: Moving,
+  up: number,
+): number | undefined {
+  let best: number | undefined;
+  for (const id of model.entities.keys()) {
+    if (moving.parts.has(id) || !isRunPart(model, id)) continue;
+    const root = runRootOf(model, id);
+    if (!root || root.root !== id || !sameRef(root.line, line)) continue;
+    const rowUp = runPartUp(model, id);
+    if (
+      rowUp !== undefined &&
+      Math.abs(rowUp - up) <= RUN_SNAP &&
+      (best === undefined || Math.abs(rowUp - up) < Math.abs(best - up))
+    )
+      best = rowUp;
+  }
+  return best;
 }
 
 /** A free end of a run on a line: the end part, its free side and where it is along. */
@@ -792,6 +867,15 @@ function holding(run: Acting): Acting {
 }
 
 /**
+ * How a run being settled is lined up by guides (see "Guides that line parts up" in the
+ * spec): given, it is; `from` is where its root's back was along the same line before the
+ * move, so that no guide pulls it back to or behind there.
+ */
+interface Guiding {
+  readonly from?: number;
+}
+
+/**
  * Puts the run `moving` on `line` with its root's back `along` metres from the line's
  * start, snapping to the free end of another run within `RUN_SNAP`: then it hangs on that
  * run by its side instead of standing on the line itself. If its other end then comes
@@ -802,8 +886,9 @@ function settle(
   moving: Moving,
   line: ConnectorRef,
   along: number,
+  guide?: Guiding,
 ): Commands {
-  const settled = settleOn(editor, moving, line, along);
+  const settled = settleOn(editor, moving, line, along, guide);
   if (!settled.ok) return settled;
   return pastLineEnd(editor.model, moving.root) ?? settled;
 }
@@ -813,11 +898,34 @@ function settleOn(
   moving: Moving,
   line: ConnectorRef,
   along: number,
+  guide: Guiding | undefined,
 ): Commands {
   const model = editor.model;
   if (moving.parts.size === 1) {
     const inserted = insertInto(editor, moving, line, along);
     if (inserted) return inserted;
+  }
+  // Lined up by a guide within RUN_SNAP, such as a wall cabinet over a base section
+  // (decided with the owner 14 Dec 2026): the guide sets its place along the surface and
+  // the nearest row within RUN_SNAP its height; it then joins a row only where it
+  // touches one's end.
+  let guidedTo = false;
+  if (guide && moving.up !== undefined) {
+    const shift = guideShift(
+      model,
+      line,
+      guidePointsOf(model, moving, line),
+      along,
+      moving.parts,
+      RUN_SNAP,
+      guide.from,
+    );
+    if (shift !== undefined) {
+      along += shift;
+      guidedTo = true;
+      const rowUp = rowUpNear(model, line, moving, moving.up);
+      if (rowUp !== undefined) moving = { ...moving, up: rowUp };
+    }
   }
   along = clearOfFronts(model, line, moving, along);
   // It stops at the line's ends, as against a front.
@@ -841,8 +949,11 @@ function settleOn(
     // A gap of up to RUN_SNAP closes; so does an overlap of up to half the moving run's
     // width, which pushes it back out to the end (a part dragged into a row).
     const overlap = end.side === "right" ? shift : -shift;
-    const fits =
-      overlap <= 0 ? -overlap <= RUN_SNAP : overlap <= (rightAt - leftAt) / 2;
+    const fits = guidedTo
+      ? Math.abs(shift) <= 1e-3
+      : overlap <= 0
+        ? -overlap <= RUN_SNAP
+        : overlap <= (rightAt - leftAt) / 2;
     // On a surface, only a row about as high (decided with the owner 14 Dec 2026): the
     // part takes the row's height.
     const level =
@@ -1160,6 +1271,7 @@ export function placeInRun(
         },
         line,
         along,
+        {},
       );
       if (!settled.ok) return settled;
       return {
@@ -1219,7 +1331,20 @@ export function slideRun(
         rootUp !== undefined
           ? { ...onto, up: rootUp + (up - nowUp) }
           : onto;
-      const settled = settle(editor, moving, target, rootAt + (along - now));
+      // Lined up by guides when moved along or onto another line, not when only raised.
+      const sameLine = sameRef(target, root.line);
+      const guide: Guiding | undefined = !sameLine
+        ? {}
+        : Math.abs(along - now) > 1e-9
+          ? { from: rootAt }
+          : undefined;
+      const settled = settle(
+        editor,
+        moving,
+        target,
+        rootAt + (along - now),
+        guide,
+      );
       if (!settled.ok) return settled;
       const parts = moving.parts.size;
       return {
@@ -1360,6 +1485,12 @@ export function slideRunPart(
     return refuse("not-in-a-run", "The run is not placed", entity);
   }
   const rest = parts.filter((p) => p.id !== entity);
+  // Lined up by guides when moved along or onto another line, not when only raised.
+  const guidedPart: Guiding | undefined = !sameRef(target, root.line)
+    ? {}
+    : Math.abs(along - self.back) > 1e-9
+      ? { from: self.back }
+      : undefined;
   const width = (p: Laid) => p.right - p.left;
   const restFrom = rest[0]?.left ?? 0;
   const restTo = restFrom + rest.reduce((sum, p) => sum + width(p), 0);
@@ -1457,6 +1588,7 @@ export function slideRunPart(
           },
           target,
           along,
+          guidedPart,
         );
         if (!settled.ok) return settled;
         return {
@@ -1473,7 +1605,7 @@ export function slideRunPart(
       if ("ok" in onto) return onto;
       const moving =
         up !== undefined && onto.up !== undefined ? { ...onto, up } : onto;
-      const settled = settle(editor, moving, target, along);
+      const settled = settle(editor, moving, target, along, guidedPart);
       if (!settled.ok) return settled;
       return {
         ok: true,

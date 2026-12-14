@@ -164,6 +164,7 @@ function connectorDef(value: unknown, path: string): ConnectorDef {
     "frame",
     "required",
     "instead",
+    "snap",
     "grid",
     "line",
     "surface",
@@ -199,6 +200,12 @@ function connectorDef(value: unknown, path: string): ConnectorDef {
     ...maybe(
       "instead",
       optional(rec, "instead", path, (v, p) => string(v, p)),
+    ),
+    ...maybe(
+      "snap",
+      optional(rec, "snap", path, (v, p) =>
+        typeof v === "boolean" ? v : fail(p, "true or false"),
+      ),
     ),
     ...maybe(
       "grid",

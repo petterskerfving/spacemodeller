@@ -24,6 +24,13 @@ export {
   supportsFor,
 } from "./connectors.js";
 export {
+  GUIDE_OFF,
+  type GuidePoint,
+  guideShift,
+  guidesAlong,
+  pointGuidesOf,
+} from "./guides.js";
+export {
   type Hosting,
   type HostNear,
   heldConnectorOf,
