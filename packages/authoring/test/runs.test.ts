@@ -8,6 +8,7 @@ import {
   placeInRunNear,
   removeRun,
   removeRunPart,
+  runMoveTarget,
   runOf,
   runPartAlong,
   runPartAlongAfter,
@@ -273,5 +274,94 @@ describe("runs along a line", () => {
     expect(session.steps.at(-1)?.label).toBe(
       "Delete the run of 3 with Section 2",
     );
+  });
+});
+
+describe("runs round a corner", () => {
+  // Wall A's foot runs along +x from the origin, its parts facing +z. Wall B's runs from
+  // (0, 0, 5) along -z, its parts facing +x: they meet at the origin.
+  const wallB = { entity: "wallB", connector: "foot" };
+  function corner(): Session {
+    const seed: Command[] = [
+      {
+        type: "CreateEntity",
+        id: "wall",
+        instanceOf: "wall@1",
+        transform: { position: [0, 0, 0] },
+      },
+      {
+        type: "CreateEntity",
+        id: "wallB",
+        instanceOf: "wall@1",
+        transform: { position: [0, 0, 5], yaw: Math.PI / 2 },
+      },
+    ];
+    let n = 0;
+    return startSession(catalog, seed, {
+      actor: "test",
+      newId: () => `s${++n}`,
+    });
+  }
+  const at = (session: Session, id: string) => {
+    const t = worldTransform(session.editor.model, id);
+    return [
+      Number(t.position[0].toFixed(9)),
+      Number(t.position[2].toFixed(9)),
+      Number((t.yaw ?? 0).toFixed(9)),
+    ];
+  };
+
+  it("targets the other wall once the part's middle is nearer to it", () => {
+    const model = ok(placeInRun(corner(), "section@1", foot, 2)).editor.model;
+    // Its middle is at (2, 0.3). Moved to (1, 0.4), wall A is still nearer.
+    expect(runMoveTarget(model, "s1", [-1, 0, 0.1], 1.5)).toEqual({
+      line: foot,
+      along: expect.closeTo(1, 9),
+    });
+    // Moved to (0.25, 1.5), wall B is nearer: 1.5 m along it from z = 5 is 3.5.
+    expect(runMoveTarget(model, "s1", [-1.75, 0, 1.2], 1.5)).toEqual({
+      line: wallB,
+      along: expect.closeTo(3.5, 9),
+    });
+    // Out of reach, it stays on its own wall.
+    expect(runMoveTarget(model, "s1", [-1.75, 0, 1.2], 0.1)?.line).toEqual(
+      foot,
+    );
+  });
+
+  it("turns a part onto the other wall, facing away from it", () => {
+    let session = ok(placeInRun(corner(), "section@1", foot, 2));
+    session = ok(slideRunPart(session, "s1", 3.5, wallB));
+    expect(at(session, "s1")).toEqual([
+      0.3,
+      1.5,
+      Number((Math.PI / 2).toFixed(9)),
+    ]);
+    expect(runRootOf(session.editor.model, "s1")).toEqual({
+      root: "s1",
+      line: wallB,
+    });
+  });
+
+  it("stops against the front of a part on the other wall", () => {
+    // s1 stands in the corner on wall A, over x 0..0.6 and z 0..0.6, facing +z.
+    let session = ok(placeInRun(corner(), "section@1", foot, 0.3));
+    session = ok(placeInRun(session, "section@1", foot, 3));
+    // Asked to stand 0.2 m from the corner on wall B, s2 would be in s1: it stops at
+    // s1's front instead, its middle 0.9 m from the corner.
+    session = ok(slideRunPart(session, "s2", 4.8, wallB));
+    expect(at(session, "s2").slice(0, 2)).toEqual([0.3, 0.9]);
+  });
+
+  it("turns a whole row onto the other wall, keeping it together", () => {
+    let session = ok(placeInRun(corner(), "section@1", foot, 2));
+    session = ok(placeInRun(session, "section@1", foot, 2.6));
+    session = ok(slideRun(session, "s1", 3, wallB));
+    const model = session.editor.model;
+    expect(runOf(model, "s1")).toEqual(["s1", "s2"]);
+    expect(runRootOf(model, "s2")?.line).toEqual(wallB);
+    // Along wall B, left to right as seen facing the parts, runs towards -z.
+    expect(at(session, "s1").slice(0, 2)).toEqual([0.3, 2]);
+    expect(at(session, "s2").slice(0, 2)).toEqual([0.3, 1.4]);
   });
 });

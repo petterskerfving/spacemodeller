@@ -75,6 +75,7 @@ import {
   rotate,
   rowPitch,
   runOf,
+  runRootOf,
   type Session,
   shift,
   slotInfo,
@@ -162,11 +163,21 @@ function movedStatus(
   const model = result.session.editor.model;
   const label = model.entities.get(entity)?.components.label ?? entity;
   if (isRunPart(model, entity)) {
-    // Along its wall: say where it ended up, in a row or on its own.
+    // Along its wall, or round a corner onto another: say where it ended up, in a row
+    // or on its own. It turned if its row let go of a line like the one it stands on now.
     const row = runOf(model, entity).length;
+    const line = runRootOf(model, entity)?.line;
+    const turned =
+      line !== undefined &&
+      result.step.commands.some(
+        (c) =>
+          c.type === "Disconnect" &&
+          c.to.connector === line.connector &&
+          c.to.entity !== line.entity,
+      );
     return {
       tone: "ok",
-      text: `${result.step.label} along the wall${row > 1 ? `; it is in a row of ${row}` : "; it stands on its own"}.`,
+      text: `${result.step.label} ${turned ? "onto another wall" : "along the wall"}${row > 1 ? `; it is in a row of ${row}` : "; it stands on its own"}.`,
     };
   }
   const followed = subtree(model, entity).size - 1;

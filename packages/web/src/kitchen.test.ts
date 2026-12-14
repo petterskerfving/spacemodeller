@@ -77,4 +77,50 @@ describe("kitchen sections in the web view", () => {
     expect(x(alone, "k3")).toBe(3.72);
     expect(shift(s, "k2", [2, 0, 0]).ok).toBe(false);
   });
+
+  it("turn round a corner onto the wall they are dragged nearer to", () => {
+    // w1 is z = -2 facing +z; w2 is x = -2 facing +x, meeting it at (-2, -2).
+    let s = kitchen();
+    s = done(
+      addWall(s, {
+        space: "room",
+        id: "w2",
+        through: [-2, 0],
+        facing: [1, 0],
+        meets: "w1",
+      }),
+    );
+    s = done(placeOnFloorAt(s, "stove@1", [0, 0, -1.5]));
+    // Its middle is at (0, -1.55); dragged to (-1.5, -0.5), nearer to w2.
+    const turned = done(shift(s, "k1", [-1.5, 0, 1.05]));
+    const at = worldTransform(turned.editor.model, "k1");
+    expect(at.position[0]).toBeCloseTo(-1.55, 6);
+    expect(at.position[2]).toBeCloseTo(-0.5, 6);
+    expect(at.yaw).toBeCloseTo(Math.PI / 2, 6);
+  });
+
+  it("join a row round the corner, stopping clear of the corner section's front", () => {
+    let s = kitchen();
+    s = done(
+      addWall(s, {
+        space: "room",
+        id: "w2",
+        through: [-2, 0],
+        facing: [1, 0],
+        meets: "w1",
+      }),
+    );
+    // k1 stands in the corner on w2, facing +x; k2 on w1 stops against k1's front.
+    s = done(placeOnFloorAt(s, "base-cabinet@1", [-1.7, 0, -1.5]));
+    s = done(placeOnFloorAt(s, "base-cabinet@1", [-1, 0, -1.7]));
+    expect(x(s, "k2")).toBeCloseTo(-0.67, 6);
+    // Dragged near w2, k2 turns onto it and joins k1's row there.
+    const at = worldTransform(s.editor.model, "k2").position;
+    s = done(shift(s, "k2", [-1.6 - at[0], 0, -0.4 - at[2]]));
+    expect(runOf(s.editor.model, "k1")).toEqual(["k2", "k1"]);
+    const k2 = worldTransform(s.editor.model, "k2");
+    expect(k2.position[0]).toBeCloseTo(-1.55, 6);
+    expect(k2.position[2]).toBeCloseTo(-0.64, 6);
+    expect(k2.yaw).toBeCloseTo(Math.PI / 2, 6);
+  });
 });

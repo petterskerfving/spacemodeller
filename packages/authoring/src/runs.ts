@@ -237,6 +237,105 @@ interface Moving {
   readonly offsetRight: number;
   /** Whether the root is mated with the line now. */
   readonly onLine: boolean;
+  /** How far the parts reach out from the line, nearest and furthest (metres). */
+  readonly depth: readonly [number, number];
+}
+
+/**
+ * How far parts of these types reach out from the line they stand on by their back:
+ * their envelopes' extent in depth, measured from the back connector.
+ */
+function depthOf(model: Model, types: readonly (TypeRef | undefined)[]) {
+  let near = Number.POSITIVE_INFINITY;
+  let far = Number.NEGATIVE_INFINITY;
+  for (const ref of types) {
+    const t = ref === undefined ? undefined : model.types.get(ref);
+    const back = t?.connectors?.find((c) => c.name === t.run?.back);
+    if (!t?.envelope || !back) continue;
+    const min = t.envelope.min?.[2] ?? 0;
+    near = Math.min(near, min - back.frame.position[2]);
+    far = Math.max(far, min + t.envelope.size[2] - back.frame.position[2]);
+  }
+  return Number.isFinite(near) ? ([near, far] as const) : ([0, 0] as const);
+}
+
+/** Within this much, boxes that only touch do not count as in each other's way. */
+const TOUCH = 1e-6;
+
+/**
+ * Where along `line` the run `moving` can stand nearest `along` without running into the
+ * front of something facing along the line, such as the last section of a row on the
+ * wall round the corner: it stops against that front. Things facing another way are left
+ * for no-overlap to judge.
+ */
+function clearOfFronts(
+  model: Model,
+  line: ConnectorRef,
+  moving: Moving,
+  along: number,
+): number {
+  const def = connectorDefinition(model, line);
+  const lineAt = placement(model, line.entity);
+  const start = pointAlong(model, line, 0);
+  if (!def?.line || !lineAt || !start) return along;
+  const d = rotateY(def.line.direction, lineAt.yaw);
+  const flat = Math.hypot(d[0], d[2]);
+  if (!(flat > 0)) return along;
+  const ux = d[0] / flat;
+  const uz = d[2] / flat;
+  const facing = lineAt.yaw + (def.frame.yaw ?? 0);
+  const nx = Math.sin(facing);
+  const nz = Math.cos(facing);
+  type Block = { from: number; to: number; towards: 1 | -1 };
+  const blocks: Block[] = [];
+  for (const [id, entity] of model.entities) {
+    if (moving.parts.has(id)) continue;
+    const ref = entity.components.instanceOf;
+    const envelope = ref ? model.types.get(ref)?.envelope : undefined;
+    const at = envelope ? placement(model, id) : undefined;
+    if (!envelope || !at) continue;
+    const c = Math.sin(at.yaw) * ux + Math.cos(at.yaw) * uz;
+    if (Math.abs(c) < 0.7) continue;
+    const [x0, , z0] = envelope.min ?? [0, 0, 0];
+    const [sx, , sz] = envelope.size;
+    let u0 = Number.POSITIVE_INFINITY;
+    let u1 = Number.NEGATIVE_INFINITY;
+    let v0 = Number.POSITIVE_INFINITY;
+    let v1 = Number.NEGATIVE_INFINITY;
+    for (const [x, z] of [
+      [x0, z0],
+      [x0 + sx, z0],
+      [x0, z0 + sz],
+      [x0 + sx, z0 + sz],
+    ] as const) {
+      const p = rotateY([x, 0, z], at.yaw);
+      const wx = at.position[0] + p[0] - start[0];
+      const wz = at.position[2] + p[2] - start[2];
+      const u = wx * ux + wz * uz;
+      const v = wx * nx + wz * nz;
+      u0 = Math.min(u0, u);
+      u1 = Math.max(u1, u);
+      v0 = Math.min(v0, v);
+      v1 = Math.max(v1, v);
+    }
+    if (v1 <= moving.depth[0] + TOUCH || v0 >= moving.depth[1] - TOUCH)
+      continue;
+    blocks.push({ from: u0, to: u1, towards: c > 0 ? 1 : -1 });
+  }
+  let at = along;
+  for (let tries = 0; tries < blocks.length + 1; tries++) {
+    const left = at + moving.offsetLeft;
+    const right = at + moving.offsetRight;
+    const hit = blocks.find(
+      (b) => b.to > left + TOUCH && b.from < right - TOUCH,
+    );
+    if (!hit) return at;
+    at =
+      hit.towards > 0
+        ? hit.to - moving.offsetLeft
+        : hit.from - moving.offsetRight;
+  }
+  return at;
 }
 
 function kindOf(model: Model, ref: ConnectorRef): string | undefined {
@@ -273,6 +372,7 @@ function settle(
   along: number,
 ): Commands {
   const model = editor.model;
+  along = clearOfFronts(model, line, moving, along);
   const ends = freeEnds(model, line, moving.parts);
   const leftAt = along + moving.offsetLeft;
   const rightAt = along + moving.offsetRight;
@@ -364,6 +464,42 @@ function movingRun(model: Model, entity: EntityId): Moving | undefined {
     offsetLeft: l - at,
     offsetRight: r - at,
     onLine: true,
+    depth: depthOf(
+      model,
+      parts.map((p) => model.entities.get(p)?.components.instanceOf),
+    ),
+  };
+}
+
+/**
+ * `moving`, taken off its line when it is to stand on another one: its root lets go of the
+ * line it is on, and a single part's sides are measured along the new line.
+ */
+function ontoLine(
+  editor: Editor,
+  commands: Command[],
+  moving: Moving,
+  from: ConnectorRef,
+  to: ConnectorRef,
+): Moving | { ok: false; violations: readonly Violation[] } {
+  if (sameRef(from, to)) return moving;
+  const failed = apply(editor, commands, {
+    type: "Disconnect",
+    from: moving.back,
+    to: from,
+  });
+  if (failed) return failed;
+  const type = editor.model.entities.get(moving.root)?.components.instanceOf;
+  const offsets =
+    moving.parts.size === 1 && type
+      ? sideOffsets(editor.model, type, to)
+      : undefined;
+  return {
+    ...moving,
+    onLine: false,
+    ...(offsets
+      ? { offsetLeft: offsets.left, offsetRight: offsets.right }
+      : {}),
   };
 }
 
@@ -411,6 +547,7 @@ export function placeInRun(
         offsetLeft: offsets.left,
         offsetRight: offsets.right,
         onLine: false,
+        depth: depthOf(editor.model, [type]),
       },
       line,
       along,
@@ -428,13 +565,16 @@ export function placeInRun(
 
 /**
  * Slides the whole run of `entity` along its line so that `entity`'s back is `along`
- * metres from the line's start. Near the free end of another run it snaps to it and the
- * two become one. One step labelled "Move …".
+ * metres from the line's start; given another `line`, such as the junction of the wall
+ * round a corner, the run turns to stand on that one instead. Near the free end of another
+ * run it snaps to it and the two become one; it stops against the front of something
+ * facing along the line. One step labelled "Move …".
  */
 export function slideRun(
   session: Session,
   entity: EntityId,
   along: number,
+  line?: ConnectorRef,
 ): ActionResult {
   const model = session.editor.model;
   const root = runRootOf(model, entity);
@@ -448,14 +588,18 @@ export function slideRun(
     );
   }
   return act(session, (editor) => {
-    const moving = movingRun(editor.model, entity);
-    if (!moving) return refuse("not-in-a-run", "The run is not placed", entity);
-    const settled = settle(editor, moving, root.line, rootAt + (along - now));
+    const found = movingRun(editor.model, entity);
+    if (!found) return refuse("not-in-a-run", "The run is not placed", entity);
+    const target = line ?? root.line;
+    const commands: Command[] = [];
+    const moving = ontoLine(editor, commands, found, root.line, target);
+    if ("ok" in moving) return moving;
+    const settled = settle(editor, moving, target, rootAt + (along - now));
     if (!settled.ok) return settled;
     const parts = moving.parts.size;
     return {
       ok: true,
-      commands: settled.commands,
+      commands: [...commands, ...settled.commands],
       label:
         parts === 1
           ? `Move ${nameOf(model, entity)}`
@@ -467,15 +611,17 @@ export function slideRun(
 
 /**
  * Takes `entity` out of its run and slides it alone along the line so that its back is
- * `along` metres from the line's start; it stays on the line. Only a part at an end of its
- * run can leave it (`middle-of-run` otherwise); a part alone simply slides. Dropped near
- * the free end of a run, its own included, it snaps to it and joins it. One step labelled
- * "Move …".
+ * `along` metres from the line's start; it stays on the line, or, given another `line`,
+ * turns to stand on that one. Only a part at an end of its run can leave it
+ * (`middle-of-run` otherwise); a part alone simply slides. Dropped near the free end of a
+ * run, its own included, it snaps to it and joins it; it stops against the front of
+ * something facing along the line. One step labelled "Move …".
  */
 export function slideRunPart(
   session: Session,
   entity: EntityId,
   along: number,
+  line?: ConnectorRef,
 ): ActionResult {
   const model = session.editor.model;
   const parts = runOf(model, entity);
@@ -547,10 +693,12 @@ export function slideRunPart(
         if (failed) return failed;
       }
     }
-    const moving = movingRun(editor.model, entity);
-    if (!moving)
-      return refuse("not-in-a-run", "The part is not placed", entity);
-    const settled = settle(editor, moving, root.line, along);
+    const found = movingRun(editor.model, entity);
+    if (!found) return refuse("not-in-a-run", "The part is not placed", entity);
+    const target = line ?? root.line;
+    const moving = ontoLine(editor, commands, found, root.line, target);
+    if ("ok" in moving) return moving;
+    const settled = settle(editor, moving, target, along);
     if (!settled.ok) return settled;
     return {
       ok: true,
@@ -762,4 +910,46 @@ export function removeRun(session: Session, entity: EntityId): ActionResult {
       entity,
     };
   });
+}
+
+/** Where a part of a run is to go: the line it is to stand on and where along it. */
+export interface RunTarget {
+  readonly line: ConnectorRef;
+  readonly along: number;
+}
+
+/**
+ * Where moving `entity` by `by` in the world takes it: along its own line, or onto
+ * another line it can stand on within `reach` metres, such as the junction of the wall
+ * round a corner, once the part's middle is nearer that line than its own. The back's
+ * place along the line is the part's middle, square to the line.
+ */
+export function runMoveTarget(
+  model: Model,
+  entity: EntityId,
+  by: Vec3,
+  reach: number,
+): RunTarget | undefined {
+  const root = runRootOf(model, entity);
+  const type = model.entities.get(entity)?.components.instanceOf;
+  const at = placement(model, entity);
+  if (!root || !type || !at) return undefined;
+  const middle: Vec3 = [
+    at.position[0] + by[0],
+    at.position[1] + by[1],
+    at.position[2] + by[2],
+  ];
+  const lines = linesNear(model, type, middle);
+  const own = lines.find((l) => sameRef(l.line, root.line));
+  const nearest = lines[0];
+  if (
+    nearest &&
+    !sameRef(nearest.line, root.line) &&
+    nearest.distance <= reach &&
+    (own === undefined || nearest.distance < own.distance)
+  ) {
+    return { line: nearest.line, along: nearest.along };
+  }
+  const along = runPartAlongAfter(model, entity, by);
+  return along === undefined ? undefined : { line: root.line, along };
 }
