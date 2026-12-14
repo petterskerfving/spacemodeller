@@ -10,7 +10,7 @@ import { ulid } from "./ids.js";
 import { catchUp, open, perform, type Remote, travel } from "./remote.js";
 import {
   attach,
-  demoSeed,
+  bookcaseSeed,
   nudge,
   type Session,
   startDemoSession,
@@ -37,7 +37,7 @@ async function browser(
   actor: string,
 ): Promise<{ remote: Remote; session: Session }> {
   const remote = { model: "demo", actor, application: "web" };
-  const editor = await open(remote, demoShelfCatalog, demoSeed);
+  const editor = await open(remote, demoShelfCatalog, bookcaseSeed);
   return { remote, session: startDemoSession({ actor, editor, newId }) };
 }
 

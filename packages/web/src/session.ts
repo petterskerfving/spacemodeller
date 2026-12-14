@@ -180,6 +180,16 @@ export function furnitureIn(model: Model): FurnitureItem[] {
   return [...sets, ...articles];
 }
 
+/**
+ * The status line's first words when the page opens. In an empty scene no part has
+ * anywhere to attach, so it says to place something from Sets or Furniture first.
+ */
+export function openingHint(model: Model): string {
+  return model.entities.size === 0
+    ? "Place a Bookcase from Sets, or a set or piece of furniture, by clicking it and then the floor; then add shelves and pins from Parts."
+    : "Pick a part on the left. The places it fits light up.";
+}
+
 /** The group new parts join, as in the CLI's example unit. */
 export const UNIT = "unit";
 
@@ -193,11 +203,18 @@ export function gapsIn(model: Model): Gap[] {
 }
 
 /**
- * The unit, a bookcase placed from the demo shelf's `bookcase@2` template at the origin:
- * an assembly whose two side panels fill the template's slots, 0.6 m apart, as in the
- * CLI's shelving-unit example. Shelves attached to its panels join it.
+ * The scene the page starts with: empty, the catalogs installed and nothing placed
+ * (decided with the owner 14 Dec 2026). A new shared model starts the same way.
  */
-export const demoSeed: readonly Command[] = [
+export const demoSeed: readonly Command[] = [];
+
+/**
+ * Bookcase 1, placed from the demo shelf's `bookcase@2` template at the origin, as the
+ * page started with before it started empty: an assembly whose two side panels fill the
+ * template's slots, 0.6 m apart, as in the CLI's shelving-unit example. Tests start from
+ * it with `startDemoSession({ seed: bookcaseSeed })`.
+ */
+export const bookcaseSeed: readonly Command[] = [
   {
     type: "CreateEntity",
     id: UNIT,
@@ -224,13 +241,19 @@ export const demoSeed: readonly Command[] = [
 ];
 
 /**
- * The demo shelf: its catalog and the two panels; new parts join the unit. For a shared
- * model, `editor` follows the server's log, and `newId` gives new parts their ids.
+ * The demo: its catalogs and the starting scene, `demoSeed` unless `seed` is given. Parts
+ * attached to a member of the unit, if there is one, join it. For a shared model,
+ * `editor` follows the server's log, and `newId` gives new parts their ids.
  */
 export function startDemoSession(
-  options: { actor?: string; editor?: Editor; newId?: NewId } = {},
+  options: {
+    actor?: string;
+    editor?: Editor;
+    newId?: NewId;
+    seed?: readonly Command[];
+  } = {},
 ): Session {
-  return startSession(demoCatalog(), demoSeed, {
+  return startSession(demoCatalog(), options.seed ?? demoSeed, {
     actor: options.actor ?? "web",
     group: UNIT,
     modules: domainModules,
