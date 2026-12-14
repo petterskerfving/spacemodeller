@@ -1,11 +1,15 @@
 import type { Catalog, Command, Transform } from "@space-model/core";
-import { worldTransform } from "@space-model/core";
+import { incomplete, worldTransform } from "@space-model/core";
 import { describe, expect, it } from "vitest";
 import {
   type ActionResult,
+  isFreeRun,
   linesNear,
+  moveFree,
+  placeFree,
   placeInRun,
   placeInRunNear,
+  removeFreeRunPart,
   removeRun,
   removeRunPart,
   runMoveTarget,
@@ -17,6 +21,7 @@ import {
   slideRun,
   slideRunPart,
   startSession,
+  turnFree,
   undo,
 } from "../src/index.js";
 
@@ -58,7 +63,12 @@ const catalog: Catalog = {
       label: "Section",
       categories: ["section"],
       connectors: [
-        { name: "back", kind: "back", frame: { position: [0, 0, -0.3] } },
+        {
+          name: "back",
+          kind: "back",
+          frame: { position: [0, 0, -0.3] },
+          required: "when-available",
+        },
         { name: "left", kind: "side", frame: { position: [-0.3, 0, 0] } },
         { name: "right", kind: "side", frame: { position: [0.3, 0, 0] } },
       ],
@@ -517,5 +527,161 @@ describe("runs at the ends of a line", () => {
     if (!result.ok) {
       expect(result.violations.map((v) => v.code)).toEqual(["past-line-end"]);
     }
+  });
+});
+
+describe("runs standing free on the floor", () => {
+  // No wall: sections stand on the floor and line up with each other.
+  function floor(): Session {
+    let n = 0;
+    return startSession(catalog, [], {
+      actor: "test",
+      newId: () => `s${++n}`,
+    });
+  }
+  const at = (session: Session, id: string) =>
+    worldTransform(session.editor.model, id);
+  const own = (session: Session, id: string) =>
+    session.editor.model.entities.get(id)?.components.transform !== undefined;
+  /** Sections placed at x = each value, on z = 0, facing +z. */
+  function row(...xs: number[]): Session {
+    let session = floor();
+    for (const v of xs)
+      session = ok(placeFree(session, "section@1", [v, 0, 0]));
+    return session;
+  }
+
+  it("places a part where it is put, and the next one beside it joins it", () => {
+    const session = row(1, 1.75);
+    const model = session.editor.model;
+    expect(at(session, "s1")).toEqual({ position: [1, 0, 0], yaw: 0 });
+    expect(at(session, "s2").position[0]).toBeCloseTo(1.6, 9);
+    expect(runOf(model, "s1")).toEqual(["s1", "s2"]);
+    expect(isFreeRun(model, "s1")).toBe(true);
+    // The first stands on its own; the other hangs on it.
+    expect([own(session, "s1"), own(session, "s2")]).toEqual([true, false]);
+    // With nothing to stand against, its back is not missing.
+    expect(incomplete(model)).toEqual([]);
+  });
+
+  it("joins a part placed by the left end, which then stands on its own", () => {
+    const session = row(1, 0.3);
+    expect(runOf(session.editor.model, "s1")).toEqual(["s2", "s1"]);
+    expect(at(session, "s2").position[0]).toBeCloseTo(0.4, 9);
+    expect([own(session, "s2"), own(session, "s1")]).toEqual([true, false]);
+  });
+
+  it("turns a part placed by a row's end to face the row's way", () => {
+    let session = row(1);
+    session = ok(placeFree(session, "section@1", [1.7, 0, 0.05], 0.3));
+    expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2"]);
+    expect(at(session, "s2").yaw).toBeCloseTo(0, 9);
+    expect(at(session, "s2").position[2]).toBeCloseTo(0, 9);
+  });
+
+  it("stands a part apart where it is not near a row", () => {
+    const session = row(1, 2.5);
+    expect(runOf(session.editor.model, "s2")).toEqual(["s2"]);
+    expect(own(session, "s2")).toBe(true);
+  });
+
+  it("puts a part dropped into a row in at the seam nearest its middle", () => {
+    // Sections at 1, 1.6 and 2.2; a fourth on the seam at 1.3 goes in after the first.
+    const session = ok(placeFree(row(1, 1.6, 2.2), "section@1", [1.35, 0, 0]));
+    expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s4", "s2", "s3"]);
+    expect(at(session, "s1").position[0]).toBeCloseTo(1, 9);
+    expect(at(session, "s4").position[0]).toBeCloseTo(1.6, 9);
+    expect(at(session, "s3").position[0]).toBeCloseTo(2.8, 9);
+  });
+
+  it("makes room before an inserted part where there is none after it", () => {
+    // A loose section just past the row's right end leaves no room after.
+    let session = row(1, 1.6);
+    session = ok(placeFree(session, "section@1", [2.6, 0, 0]));
+    expect(runOf(session.editor.model, "s3")).toEqual(["s3"]);
+    session = ok(placeFree(session, "section@1", [1.3, 0, 0]));
+    expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s4", "s2"]);
+    expect(at(session, "s1").position[0]).toBeCloseTo(0.4, 9);
+    expect(at(session, "s2").position[0]).toBeCloseTo(1.6, 9);
+    expect(own(session, "s1")).toBe(true);
+  });
+
+  it("moves a whole row, which keeps together", () => {
+    const session = ok(moveFree(row(1, 1.6), "s2", [0.5, 0, 1], true));
+    expect(at(session, "s1").position).toEqual([1.5, 0, 1]);
+    expect(at(session, "s2").position[0]).toBeCloseTo(2.1, 9);
+    expect(session.steps.at(-1)?.label).toBe(
+      "Move the run of 2 with Section 2",
+    );
+  });
+
+  it("takes a part out of its row, the rest closing up and keeping its first part", () => {
+    // The first of three dragged away: the second becomes the first, where it was.
+    const session = ok(moveFree(row(1, 1.6, 2.2), "s1", [0, 0, 1.5]));
+    const model = session.editor.model;
+    expect(runOf(model, "s2")).toEqual(["s2", "s3"]);
+    expect(runOf(model, "s1")).toEqual(["s1"]);
+    expect(at(session, "s2").position[0]).toBeCloseTo(1.6, 9);
+    expect(at(session, "s3").position[0]).toBeCloseTo(2.2, 9);
+    expect(at(session, "s1").position).toEqual([1, 0, 1.5]);
+    expect([
+      own(session, "s1"),
+      own(session, "s2"),
+      own(session, "s3"),
+    ]).toEqual([true, true, false]);
+  });
+
+  it("reorders a part dragged along its row, the row staying put", () => {
+    const base = row(1, 1.6, 2.2);
+    const session = ok(moveFree(base, "s1", [0.7, 0, 0]));
+    expect(runOf(session.editor.model, "s1")).toEqual(["s2", "s1", "s3"]);
+    expect(at(session, "s2").position[0]).toBeCloseTo(1, 9);
+    expect(at(session, "s3").position[0]).toBeCloseTo(2.2, 9);
+    const still = moveFree(base, "s1", [0.2, 0, 0]);
+    expect(still.ok ? "" : still.violations[0]?.code).toBe("in-place");
+  });
+
+  it("turns a whole row about its middle, and not one part of it alone", () => {
+    const base = row(1, 1.6);
+    const turned = ok(turnFree(base, "s1", Math.PI / 2, true));
+    // The row's middle, x = 1.3, stays; it now runs along -z.
+    expect(at(turned, "s1").position[0]).toBeCloseTo(1.3, 9);
+    expect(at(turned, "s1").position[2]).toBeCloseTo(0.3, 9);
+    expect(at(turned, "s2").position[2]).toBeCloseTo(-0.3, 9);
+    expect(at(turned, "s2").yaw).toBeCloseTo(Math.PI / 2, 9);
+    const alone = turnFree(base, "s1", Math.PI / 2);
+    expect(alone.ok ? "" : alone.violations[0]?.code).toBe("turn-the-row");
+  });
+
+  it("keeps the parts beside a deleted one where they are", () => {
+    const session = ok(removeFreeRunPart(row(1, 1.6, 2.2), "s2"));
+    const model = session.editor.model;
+    expect(model.entities.has("s2")).toBe(false);
+    expect(at(session, "s1").position[0]).toBeCloseTo(1, 9);
+    expect(at(session, "s3").position[0]).toBeCloseTo(2.2, 9);
+    expect(own(session, "s3")).toBe(true);
+  });
+
+  it("stands a row from the floor on a line it is taken to", () => {
+    // A wall 2 m behind, put there before the row: its backs are missing until it is on it.
+    let walled = start({ position: [0, 0, -2] });
+    walled = ok(placeFree(walled, "section@1", [1, 0, 0]));
+    walled = ok(placeFree(walled, "section@1", [1.6, 0, 0]));
+    expect(runOf(walled.editor.model, "s1")).toEqual(["s1", "s2"]);
+    expect(incomplete(walled.editor.model).map((g) => g.entity)).toEqual([
+      "s1",
+      "s2",
+    ]);
+    const onWall = ok(
+      moveFree(walled, "s1", [0, 0, -1.7], true, { line: foot, along: 1 }),
+    );
+    expect(runRootOf(onWall.editor.model, "s2")).toEqual({
+      root: "s1",
+      line: foot,
+    });
+    expect(at(onWall, "s1").position).toEqual([1, 0, -1.7]);
+    expect(at(onWall, "s2").position[0]).toBeCloseTo(1.6, 9);
+    // On the line, the whole row's backs count as met.
+    expect(incomplete(onWall.editor.model)).toEqual([]);
   });
 });

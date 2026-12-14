@@ -21,6 +21,7 @@ import {
 import {
   createLinkViolations,
   releaseLinks,
+  resolveClearTransform,
   resolveMoveEntity,
   resolveSetContainer,
   resolveSetParent,
@@ -607,6 +608,9 @@ export function resolve(model: Model, command: Command): DispatchResult {
 
     case "MoveEntity":
       return resolveMoveEntity(model, command);
+
+    case "ClearTransform":
+      return resolveClearTransform(model, command);
 
     case "SetContainer":
       return resolveSetContainer(model, command);

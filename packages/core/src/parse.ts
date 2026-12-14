@@ -173,7 +173,11 @@ function connectorDef(value: unknown, path: string): ConnectorDef {
     ...maybe(
       "required",
       optional(rec, "required", path, (v, p) =>
-        typeof v === "boolean" ? v : fail(p, "true or false"),
+        typeof v === "boolean"
+          ? v
+          : v === "when-available"
+            ? ("when-available" as const)
+            : fail(p, 'true, false or "when-available"'),
       ),
     ),
     ...maybe(
@@ -465,6 +469,12 @@ export function parseCommand(value: unknown, path = "command"): Command {
         type: "Disconnect",
         from: connectorRef(rec.from, `${path}.from`),
         to: connectorRef(rec.to, `${path}.to`),
+      };
+    case "ClearTransform":
+      only("entity");
+      return {
+        type: "ClearTransform",
+        entity: string(rec.entity, `${path}.entity`),
       };
     case "MoveEntity":
       only("entity", "transform");

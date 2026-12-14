@@ -461,3 +461,221 @@ describe("edit commands as data", () => {
     expect(replayed.entities).toEqual(editor.model.entities);
   });
 });
+
+describe("ClearTransform", () => {
+  it("leaves a part placed by its mates, which then move it", () => {
+    // A beam placed on its own exactly where the post's top would hold it.
+    const editor = editorWith(
+      {
+        type: "CreateEntity",
+        id: "post",
+        instanceOf: "post@1",
+        transform: { position: [0, 0, 0] },
+      },
+      {
+        type: "CreateEntity",
+        id: "beam",
+        instanceOf: "beam@1",
+        transform: { position: [0, 1, 0] },
+      },
+      {
+        type: "Connect",
+        from: { entity: "beam", connector: "left" },
+        to: { entity: "post", connector: "top" },
+      },
+      { type: "ClearTransform", entity: "beam" },
+    );
+    expect(editor.model.entities.get("beam")?.components.transform).toBe(
+      undefined,
+    );
+    near(worldTransform(editor.model, "beam").position, [0, 1, 0]);
+    // Before, moving the post would have pulled against the beam's own position.
+    expect(
+      editor.dispatch({
+        type: "MoveEntity",
+        entity: "post",
+        transform: { position: [2, 0, 0] },
+      }).ok,
+    ).toBe(true);
+    near(worldTransform(editor.model, "beam").position, [2, 1, 0]);
+  });
+
+  it("leaves a part with no mates unplaced", () => {
+    const editor = editorWith(
+      {
+        type: "CreateEntity",
+        id: "post",
+        instanceOf: "post@1",
+        transform: { position: [0, 0, 0] },
+      },
+      { type: "ClearTransform", entity: "post" },
+    );
+    expect(incomplete(editor.model)).toEqual([
+      { entity: "post", kind: "unplaced" },
+    ]);
+  });
+
+  it("refuses an entity without a transform of its own, or one that does not exist", () => {
+    const editor = editorWith(...beamOnPost);
+    expect(
+      codes(editor.dispatch({ type: "ClearTransform", entity: "beam" })),
+    ).toEqual(["no-transform"]);
+    expect(
+      codes(editor.dispatch({ type: "ClearTransform", entity: "nothing" })),
+    ).toEqual(["unknown-entity"]);
+  });
+
+  it("parses", () => {
+    expect(parseCommand({ type: "ClearTransform", entity: "beam" })).toEqual({
+      type: "ClearTransform",
+      entity: "beam",
+    });
+  });
+});
+
+describe("a connector required when available", () => {
+  const optionalCatalog: Catalog = {
+    name: "optional",
+    connectorKinds: {
+      back: { matesWith: ["wall"] },
+      wall: { matesWith: ["back"] },
+    },
+    types: [
+      {
+        id: "cabinet@1",
+        connectors: [
+          {
+            name: "back",
+            kind: "back",
+            frame: { position: [0, 0, 0] },
+            required: "when-available",
+          },
+        ],
+      },
+      {
+        id: "wall@1",
+        connectors: [
+          { name: "face", kind: "wall", frame: { position: [0, 0, 0] } },
+        ],
+      },
+    ],
+  };
+
+  it("is a gap only while the model has something it could mate with", () => {
+    const editor = createEditor({ actor: "test" });
+    expect(editor.install(optionalCatalog).ok).toBe(true);
+    editor.dispatch({
+      type: "CreateEntity",
+      id: "cabinet",
+      instanceOf: "cabinet@1",
+      transform: { position: [0, 0, 0] },
+    });
+    expect(incomplete(editor.model)).toEqual([]);
+    editor.dispatch({
+      type: "CreateEntity",
+      id: "wall",
+      instanceOf: "wall@1",
+      transform: { position: [0, 0, -1] },
+    });
+    expect(incomplete(editor.model)).toEqual([
+      { entity: "cabinet", kind: "unconnected", connector: "back" },
+    ]);
+  });
+
+  it("is met for every part of a run once one part of it is mated", () => {
+    const runCatalog: Catalog = {
+      name: "run",
+      connectorKinds: {
+        back: { matesWith: ["wall"] },
+        wall: { matesWith: ["back"] },
+        side: { matesWith: ["side"] },
+      },
+      types: [
+        {
+          id: "section@1",
+          connectors: [
+            {
+              name: "back",
+              kind: "back",
+              frame: { position: [0, 0, 0] },
+              required: "when-available",
+            },
+            { name: "left", kind: "side", frame: { position: [-0.3, 0, 0.3] } },
+            { name: "right", kind: "side", frame: { position: [0.3, 0, 0.3] } },
+          ],
+          run: { back: "back", left: "left", right: "right" },
+        },
+        {
+          id: "wall@1",
+          connectors: [
+            { name: "face", kind: "wall", frame: { position: [0, 0, 0] } },
+          ],
+        },
+      ],
+    };
+    const editor = createEditor({ actor: "test" });
+    expect(editor.install(runCatalog).ok).toBe(true);
+    for (const command of [
+      {
+        type: "CreateEntity",
+        id: "wall",
+        instanceOf: "wall@1",
+        transform: { position: [0, 0, 0] },
+      },
+      { type: "CreateEntity", id: "a", instanceOf: "section@1" },
+      { type: "CreateEntity", id: "b", instanceOf: "section@1" },
+      {
+        type: "Connect",
+        from: { entity: "a", connector: "back" },
+        to: { entity: "wall", connector: "face" },
+      },
+      {
+        type: "Connect",
+        from: { entity: "b", connector: "left" },
+        to: { entity: "a", connector: "right" },
+      },
+    ] as Command[]) {
+      expect(editor.dispatch(command).ok).toBe(true);
+    }
+    expect(incomplete(editor.model)).toEqual([]);
+    editor.dispatch({
+      type: "Disconnect",
+      from: { entity: "a", connector: "back" },
+      to: { entity: "wall", connector: "face" },
+    });
+    expect(
+      incomplete(editor.model).filter((g) => g.kind === "unconnected"),
+    ).toEqual([
+      { entity: "a", kind: "unconnected", connector: "back" },
+      { entity: "b", kind: "unconnected", connector: "back" },
+    ]);
+  });
+
+  it("parses, and refuses other values", () => {
+    expect(editorWithCatalog(optionalCatalog)).toBe(true);
+    const bad = {
+      ...optionalCatalog,
+      types: [
+        {
+          id: "cabinet@1",
+          connectors: [
+            {
+              name: "back",
+              kind: "back",
+              frame: { position: [0, 0, 0] },
+              required: "sometimes",
+            },
+          ],
+        },
+      ],
+    };
+    expect(() =>
+      parseCommand({ type: "InstallCatalog", catalog: bad }),
+    ).toThrow(/when-available/);
+  });
+});
+
+function editorWithCatalog(catalog: Catalog): boolean {
+  const parsed = parseCommand({ type: "InstallCatalog", catalog });
+  return createEditor({ actor: "test" }).dispatch(parsed).ok;
+}

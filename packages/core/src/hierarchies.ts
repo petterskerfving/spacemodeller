@@ -336,3 +336,40 @@ export function resolveMoveEntity(
   }
   return { ok: true, changes };
 }
+
+/**
+ * Takes away an entity's own transform; it is placed by its mates from then on, or, with
+ * none, is unplaced. Refused for an entity with no transform of its own
+ * (`no-transform`), or where its mates would then place it inconsistently.
+ */
+export function resolveClearTransform(
+  model: Model,
+  { entity }: Extract<Command, { type: "ClearTransform" }>,
+): DispatchResult {
+  const current = model.entities.get(entity);
+  if (!current) {
+    return fail("unknown-entity", `Entity ${entity} does not exist`, entity);
+  }
+  if (current.components.transform === undefined) {
+    return fail(
+      "no-transform",
+      `${entity} has no transform of its own`,
+      entity,
+    );
+  }
+  const changes: Change[] = [
+    { kind: "unset", entity, components: ["transform"] },
+  ];
+  const { inconsistencies } = solve(applyChanges(model, changes));
+  if (inconsistencies.length > 0) {
+    return {
+      ok: false,
+      violations: inconsistencies.map((i) => ({
+        code: "mate-loop-inconsistent",
+        message: i.message,
+        entity,
+      })),
+    };
+  }
+  return { ok: true, changes };
+}

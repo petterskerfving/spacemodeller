@@ -28,16 +28,20 @@ export {
   slideOn,
 } from "./lines.js";
 export {
+  isFreeRun,
   isRunPart,
   keepRunsWithinLines,
   type LineNear,
   linesNear,
+  moveFree,
   neighbourOf,
+  placeFree,
   placeInRun,
   placeInRunNear,
   RUN_SNAP,
   type RunRoot,
   type RunTarget,
+  removeFreeRunPart,
   removeRun,
   removeRunPart,
   runConnectorsOf,
@@ -50,6 +54,7 @@ export {
   seamOffset,
   slideRun,
   slideRunPart,
+  turnFree,
 } from "./runs.js";
 export {
   type ActionResult,

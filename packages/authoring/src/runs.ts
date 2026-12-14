@@ -1390,3 +1390,669 @@ export function seamOffset(
     (k) => (along * (d[k] as number)) / length,
   ) as unknown as Vec3;
 }
+
+// Runs standing free on the floor (decided with the owner 14 Dec 2026). With no line to
+// stand on, such as before a room is drawn, a run stands on the floor: its leftmost part
+// has a transform of its own and every other part hangs on its neighbour by its side, so
+// moving or turning the first part moves the row. A run part's back is required only
+// when a line it could stand on is in the model (`required: "when-available"`).
+
+/** A refusal, from a helper that adds to `commands` as it goes. */
+type Refusal = { ok: false; violations: readonly Violation[] };
+
+const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const scale = (a: Vec3, k: number): Vec3 => [a[0] * k, a[1] * k, a[2] * k];
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+/** The horizontal distance of `v` from a line along the unit vector `axis`. */
+const across = (v: Vec3, axis: Vec3) =>
+  Math.abs(v[0] * axis[2] - v[2] * axis[0]);
+
+/** True for a run part none of whose run stands on a line: it stands on the floor. */
+export function isFreeRun(model: Model, entity: EntityId): boolean {
+  return isRunPart(model, entity) && runRootOf(model, entity) === undefined;
+}
+
+/** Where a type's run connectors are in its own axes, and its width between its sides. */
+function runShape(model: Model, type: TypeRef) {
+  const t = model.types.get(type);
+  const run = t?.run;
+  const find = (name: string | undefined) =>
+    t?.connectors?.find((c) => c.name === name)?.frame.position;
+  const back = find(run?.back);
+  const left = find(run?.left);
+  const right = find(run?.right);
+  if (!back || !left || !right) return undefined;
+  const span = sub(right as Vec3, left as Vec3);
+  const width = Math.hypot(...span);
+  if (width === 0) return undefined;
+  return {
+    back: back as Vec3,
+    left: left as Vec3,
+    width,
+    /** The way from left to right, in the part's own axes. */
+    axis: scale(span, 1 / width),
+  };
+}
+
+/** A run on the floor: its parts from the left, where it starts and the way it runs. */
+interface FreeRow {
+  readonly parts: readonly Laid[];
+  readonly yaw: number;
+  /** The first part's left connector, and its back connector. */
+  readonly origin: Vec3;
+  readonly backAt: Vec3;
+  /** Unit vector from left to right along the row, in the world. */
+  readonly axis: Vec3;
+}
+
+/** `entity`'s run as it stands on the floor, or undefined unless it is a placed free run. */
+function freeRowOf(model: Model, entity: EntityId): FreeRow | undefined {
+  if (!isFreeRun(model, entity)) return undefined;
+  const ids = runOf(model, entity);
+  const first = ids[0];
+  const at = first === undefined ? undefined : placement(model, first);
+  const run = first === undefined ? undefined : runConnectorsOf(model, first);
+  const type =
+    first === undefined
+      ? undefined
+      : model.entities.get(first)?.components.instanceOf;
+  const shape = type ? runShape(model, type) : undefined;
+  if (first === undefined || !at || !run || !shape) return undefined;
+  const axis = rotateY(shape.axis, at.yaw);
+  const origin = connectorPosition(model, {
+    entity: first,
+    connector: run.left,
+  });
+  const backAt = connectorPosition(model, {
+    entity: first,
+    connector: run.back,
+  });
+  if (!origin || !backAt) return undefined;
+  const parts: Laid[] = [];
+  for (const id of ids) {
+    const r = runConnectorsOf(model, id);
+    const pos = (c: string | undefined) =>
+      c === undefined
+        ? undefined
+        : connectorPosition(model, { entity: id, connector: c });
+    const b = pos(r?.back);
+    const l = pos(r?.left);
+    const rt = pos(r?.right);
+    if (!r || !b || !l || !rt) return undefined;
+    parts.push({
+      id,
+      run: r,
+      back: dot(sub(b, origin), axis),
+      left: dot(sub(l, origin), axis),
+      right: dot(sub(rt, origin), axis),
+    });
+  }
+  return { parts, yaw: at.yaw, origin, backAt, axis };
+}
+
+/** The free rows in the model, leaving out any with a part in `except`. */
+function freeRows(model: Model, except: ReadonlySet<EntityId>): FreeRow[] {
+  const out: FreeRow[] = [];
+  const done = new Set<EntityId>();
+  for (const id of model.entities.keys()) {
+    if (done.has(id) || !isRunPart(model, id)) continue;
+    const ids = runOf(model, id);
+    for (const p of ids) done.add(p);
+    if (ids.some((p) => except.has(p))) continue;
+    const row = freeRowOf(model, id);
+    if (row) out.push(row);
+  }
+  return out;
+}
+
+/**
+ * The commands that make `order` one row on the floor, from the left, its first part's
+ * left connector at `left` and facing `yaw`: side mates that do not belong are let go
+ * (also those with parts in `involved` outside the row), the first part takes the
+ * transform and the others lose theirs and hang on their left neighbours.
+ */
+function rebuildFree(
+  editor: Editor,
+  commands: Command[],
+  order: readonly EntityId[],
+  involved: ReadonlySet<EntityId>,
+  left: Vec3,
+  yaw: number,
+): Refusal | undefined {
+  const model = editor.model;
+  const first = order[0];
+  const type =
+    first === undefined
+      ? undefined
+      : model.entities.get(first)?.components.instanceOf;
+  const shape = type ? runShape(model, type) : undefined;
+  if (first === undefined || !shape)
+    return refuse("not-a-run-part", "Not a run part");
+  const wanted = new Set<string>();
+  for (let i = 1; i < order.length; i++) {
+    wanted.add(`${order[i - 1]}>${order[i]}`);
+  }
+  const out: Command[] = [];
+  const seen = new Set<string>();
+  for (const id of new Set([...involved, ...order])) {
+    const run = runConnectorsOf(model, id);
+    for (const m of model.entities.get(id)?.components.mates ?? []) {
+      if (!run || (m.connector !== run.left && m.connector !== run.right))
+        continue;
+      const other = m.other.entity;
+      if (!isRunPart(model, other)) continue;
+      const pair =
+        m.connector === run.right ? `${id}>${other}` : `${other}>${id}`;
+      if (wanted.has(pair) || seen.has(pair)) continue;
+      seen.add(pair);
+      out.push({
+        type: "Disconnect",
+        from: { entity: id, connector: m.connector },
+        to: m.other,
+      });
+    }
+  }
+  for (const id of order.slice(1)) {
+    if (model.entities.get(id)?.components.transform !== undefined) {
+      out.push({ type: "ClearTransform", entity: id });
+    }
+  }
+  out.push({
+    type: "MoveEntity",
+    entity: first,
+    transform: { position: sub(left, rotateY(shape.left, yaw)), yaw },
+  });
+  for (let i = 1; i < order.length; i++) {
+    const a = order[i - 1] as EntityId;
+    const b = order[i] as EntityId;
+    if (seen.has(`${a}>${b}`)) continue;
+    const ra = runConnectorsOf(model, a);
+    const rb = runConnectorsOf(model, b);
+    const already = (model.entities.get(b)?.components.mates ?? []).some(
+      (m) => m.connector === rb?.left && m.other.entity === a,
+    );
+    if (!ra || !rb || already) continue;
+    out.push({
+      type: "Connect",
+      from: { entity: b, connector: rb.left },
+      to: { entity: a, connector: ra.right },
+    });
+  }
+  for (const command of out) {
+    const failed = apply(editor, commands, command);
+    if (failed) return failed;
+  }
+  return undefined;
+}
+
+/** Tries `build` on a fork of `editor`; where it works, does it on `editor` too. */
+function tryOn(
+  editor: Editor,
+  commands: Command[],
+  build: (trial: Editor, out: Command[]) => Refusal | undefined,
+): Refusal | undefined {
+  const trial = editor.fork();
+  const tried: Command[] = [];
+  const failed = build(trial, tried);
+  if (failed) return failed;
+  for (const command of tried) {
+    const again = apply(editor, commands, command);
+    if (again) return again;
+  }
+  return undefined;
+}
+
+/** Widths of the parts `ids`, and their sum. */
+function widthsOf(model: Model, ids: readonly EntityId[]) {
+  const widths = ids.map((id) => {
+    const type = model.entities.get(id)?.components.instanceOf;
+    return (type ? runShape(model, type)?.width : undefined) ?? 0;
+  });
+  return { widths, total: widths.reduce((a, b) => a + b, 0) };
+}
+
+/**
+ * Puts the parts `order` (a row, from the left; one part, or a whole row) on the floor
+ * with their first part's left connector at `left`, facing `yaw`. As on a line, a single
+ * part whose back lands on another row's back line within that row goes in at the seam
+ * nearest its middle, the parts on one side yielding; near the free end of a row, within
+ * `RUN_SNAP` (or overlapping it by up to half their width), they join it, turning to
+ * face its way; elsewhere they stand where they are put.
+ */
+function settleFree(
+  editor: Editor,
+  commands: Command[],
+  order: readonly EntityId[],
+  involved: ReadonlySet<EntityId>,
+  left: Vec3,
+  yaw: number,
+): Refusal | undefined {
+  const model = editor.model;
+  const firstType = model.entities.get(order[0] as EntityId)?.components
+    .instanceOf;
+  const shape = firstType ? runShape(model, firstType) : undefined;
+  if (!shape) return refuse("not-a-run-part", "Not a run part");
+  const { total: width } = widthsOf(model, order);
+  const axis = rotateY(shape.axis, yaw);
+  const middle = add(left, scale(axis, width / 2));
+  // How far in front of its back line a part's middle stands, whichever way it faces.
+  const ahead = sub(
+    add(shape.left, scale(shape.axis, shape.width / 2)),
+    shape.back,
+  );
+  const moving = new Set(order);
+  /** Whether `middle` is within RUN_SNAP of the line through `row`'s parts' middles. */
+  const inLine = (row: FreeRow) =>
+    across(sub(middle, add(row.backAt, rotateY(ahead, row.yaw))), row.axis) <=
+    RUN_SNAP;
+  const rows = freeRows(model, moving);
+  // Into a row, at the seam nearest its middle.
+  if (order.length === 1) {
+    for (const row of rows) {
+      const first = row.parts[0];
+      const last = row.parts.at(-1);
+      if (!first || !last) continue;
+      const along = dot(sub(middle, row.origin), row.axis);
+      if (!inLine(row)) continue;
+      if (!(along > first.left && along < last.right)) continue;
+      const seams = [...row.parts.map((p) => p.left), last.right];
+      let k = 0;
+      for (let j = 1; j < seams.length; j++) {
+        if (
+          Math.abs(along - (seams[j] as number)) <
+          Math.abs(along - (seams[k] as number))
+        )
+          k = j;
+      }
+      const ids = row.parts.map((p) => p.id);
+      const newOrder = [...ids.slice(0, k), ...order, ...ids.slice(k)];
+      const after = row.origin;
+      const before = sub(row.origin, scale(row.axis, width));
+      const ways = k === 0 ? [before, after] : [after, before];
+      let refused: Refusal | undefined;
+      for (const at of ways) {
+        const failed = tryOn(editor, commands, (trial, out) =>
+          rebuildFree(
+            trial,
+            out,
+            newOrder,
+            new Set([...involved, ...ids]),
+            at,
+            row.yaw,
+          ),
+        );
+        if (!failed) return undefined;
+        refused ??= failed;
+      }
+      return refused;
+    }
+  }
+  // Onto a row's end.
+  type Snap = { order: EntityId[]; left: Vec3; row: FreeRow; gap: number };
+  const snaps: Snap[] = [];
+  for (const row of rows) {
+    const first = row.parts[0];
+    const last = row.parts.at(-1);
+    if (!first || !last) continue;
+    if (!inLine(row)) continue;
+    // Our ends, were we to face the row's way, about our middle.
+    const along = dot(sub(middle, row.origin), row.axis);
+    const ownLeft = along - width / 2;
+    const ownRight = along + width / 2;
+    const ids = row.parts.map((p) => p.id);
+    const fits = (gap: number) =>
+      gap >= 0 ? gap <= RUN_SNAP : -gap <= width / 2;
+    const gapRight = ownLeft - last.right;
+    if (fits(gapRight)) {
+      snaps.push({
+        order: [...ids, ...order],
+        left: row.origin,
+        row,
+        gap: Math.abs(gapRight),
+      });
+    }
+    const gapLeft = first.left - ownRight;
+    if (fits(gapLeft)) {
+      snaps.push({
+        order: [...order, ...ids],
+        left: sub(row.origin, scale(row.axis, width)),
+        row,
+        gap: Math.abs(gapLeft),
+      });
+    }
+  }
+  snaps.sort((a, b) => a.gap - b.gap);
+  const snap = snaps[0];
+  if (snap) {
+    return rebuildFree(
+      editor,
+      commands,
+      snap.order,
+      new Set([...involved, ...snap.order]),
+      snap.left,
+      snap.row.yaw,
+    );
+  }
+  return rebuildFree(editor, commands, order, involved, left, yaw);
+}
+
+/**
+ * Places a new part of `type`, which lines up in runs, on the floor with its origin at
+ * `position`, facing `yaw`: it joins a row it is dropped into or next to (see
+ * `settleFree`). For a model with no line it could stand on. One step labelled "Add …".
+ */
+export function placeFree(
+  session: Session,
+  type: TypeRef,
+  position: Vec3,
+  yaw = 0,
+): ActionResult {
+  const model = session.editor.model;
+  const shape = runShape(model, type);
+  if (!shape) {
+    return refuse(
+      model.types.has(type) ? "not-a-run-part" : "unknown-type",
+      model.types.has(type)
+        ? `${type} does not line up in runs`
+        : `Type ${type} is not installed`,
+    );
+  }
+  return act(session, (editor, make) => {
+    const part = make.part(type);
+    const created = editor.dispatch(part);
+    if (!created.ok) return created;
+    const commands: Command[] = [part];
+    const left = add(position, rotateY(shape.left, yaw));
+    const failed = settleFree(
+      editor,
+      commands,
+      [part.id],
+      new Set([part.id]),
+      left,
+      yaw,
+    );
+    if (failed) return failed;
+    return {
+      ok: true,
+      commands,
+      label: `Add ${part.label ?? part.id}`,
+      entity: part.id,
+      created: [part.id],
+    };
+  });
+}
+
+/**
+ * Moves `entity`, a part of a run on the floor, by `by` in the world: with `whole`, its
+ * whole row; alone, to another place in its row when it stays within `RUN_SNAP` of the
+ * rest along the row (`in-place` where its place does not change), or out of it, the row
+ * closing up behind it and keeping its first part where it is. Where it lands it joins a
+ * row as `settleFree` says. Given `onto`, a line within reach such as a wall drawn since,
+ * it stands on that line instead, as a run placed there would. One step labelled "Move …".
+ */
+export function moveFree(
+  session: Session,
+  entity: EntityId,
+  by: Vec3,
+  whole = false,
+  onto?: { line: ConnectorRef; along: number },
+): ActionResult {
+  const model = session.editor.model;
+  const row = freeRowOf(model, entity);
+  if (!row) {
+    return refuse(
+      "not-in-a-run",
+      `${nameOf(model, entity)} does not stand free on the floor`,
+      entity,
+    );
+  }
+  const ids = row.parts.map((p) => p.id);
+  const alone = !whole && ids.length > 1;
+  const order = alone ? [entity] : ids;
+  const self = row.parts.find((p) => p.id === entity) as Laid;
+  const label =
+    alone || ids.length === 1
+      ? `Move ${nameOf(model, entity)}`
+      : `Move the run of ${ids.length} with ${nameOf(model, entity)}`;
+  return act(session, (editor) => {
+    const commands: Command[] = [];
+    const moving = new Set(order);
+    if (alone) {
+      const rest = row.parts.filter((p) => p.id !== entity);
+      const { total: width } = widthsOf(model, [entity]);
+      const restLeft = (rest[0] as Laid).left;
+      const restWidth = widthsOf(
+        model,
+        rest.map((p) => p.id),
+      ).total;
+      const middle = (self.left + self.right) / 2 + dot(by, row.axis);
+      const off = across(by, row.axis);
+      const inRow =
+        !onto &&
+        off <= RUN_SNAP &&
+        middle >= restLeft - RUN_SNAP - width / 2 &&
+        middle <= restLeft + restWidth + RUN_SNAP + width / 2;
+      if (inRow) {
+        // To the place among the rest whose middles it has passed; the row stays put.
+        let at = restLeft;
+        let k = 0;
+        for (const p of rest) {
+          const w = p.right - p.left;
+          if (at + w / 2 < middle) k++;
+          at += w;
+        }
+        const now = ids.indexOf(entity);
+        if (k === now) {
+          return refuse(
+            "in-place",
+            `${nameOf(model, entity)} is already in that place in its row`,
+            entity,
+          );
+        }
+        const restIds = rest.map((p) => p.id);
+        const newOrder = [...restIds.slice(0, k), entity, ...restIds.slice(k)];
+        const failed = rebuildFree(
+          editor,
+          commands,
+          newOrder,
+          new Set(ids),
+          row.origin,
+          row.yaw,
+        );
+        if (failed) return failed;
+        return { ok: true, commands, label, entity };
+      }
+      // Out of the row: the rest closes up, keeping its first part where it is.
+      const restIds = rest.map((p) => p.id);
+      const failed = rebuildFree(
+        editor,
+        commands,
+        restIds,
+        new Set(ids),
+        add(row.origin, scale(row.axis, restLeft)),
+        row.yaw,
+      );
+      if (failed) return failed;
+    }
+    if (onto) {
+      // `onto.along` is where the dragged part's back goes; the first part's is found from it.
+      const offset = alone ? 0 : self.back - (row.parts[0] as Laid).back;
+      const failed = ontoLineFromFloor(editor, commands, order, onto, offset);
+      if (failed) return failed;
+      return { ok: true, commands, label, entity };
+    }
+    const firstLeft = add(
+      add(row.origin, scale(row.axis, alone ? self.left : 0)),
+      by,
+    );
+    const failed = settleFree(
+      editor,
+      commands,
+      order,
+      moving,
+      firstLeft,
+      row.yaw,
+    );
+    if (failed) return failed;
+    return { ok: true, commands, label, entity };
+  });
+}
+
+/**
+ * Stands the row `order` (from the left), now on the floor, on `onto.line` with the back
+ * of the part `offset` metres along the row from its first part's back `onto.along`
+ * metres from the line's start, joining runs there as any run put on the line does.
+ */
+function ontoLineFromFloor(
+  editor: Editor,
+  commands: Command[],
+  order: readonly EntityId[],
+  onto: { line: ConnectorRef; along: number },
+  offset: number,
+): Refusal | undefined {
+  const model = editor.model;
+  const first = order[0] as EntityId;
+  const last = order.at(-1) as EntityId;
+  const type = model.entities.get(first)?.components.instanceOf;
+  const offsets = type ? sideOffsets(model, type, onto.line) : undefined;
+  const runFirst = runConnectorsOf(model, first);
+  const runLast = runConnectorsOf(model, last);
+  if (!type || !offsets || !runFirst || !runLast)
+    return refuse("no-line", "The line is not placed");
+  // It stops standing on its own; the line holds it once settled.
+  if (model.entities.get(first)?.components.transform !== undefined) {
+    const failed = apply(editor, commands, {
+      type: "ClearTransform",
+      entity: first,
+    });
+    if (failed) return failed;
+  }
+  const { total } = widthsOf(model, order);
+  // Which way the row runs along the line: left to right with it, or against it.
+  const sign = Math.sign(offsets.right - offsets.left) || 1;
+  const settled = settle(
+    editor,
+    {
+      parts: new Set(order),
+      root: first,
+      back: { entity: first, connector: runFirst.back },
+      left: { entity: first, connector: runFirst.left },
+      right: { entity: last, connector: runLast.right },
+      offsetLeft: offsets.left,
+      offsetRight: offsets.left + sign * total,
+      onLine: false,
+      depth: depthOf(
+        model,
+        order.map((p) => model.entities.get(p)?.components.instanceOf),
+      ),
+    },
+    onto.line,
+    onto.along - sign * offset,
+  );
+  if (!settled.ok) return settled;
+  commands.push(...settled.commands);
+  return undefined;
+}
+
+/**
+ * Turns `entity`'s row on the floor by `by` radians about its middle (anticlockwise seen
+ * from above): with `whole` or when it is alone in its row. A part in a row of several is
+ * turned with its whole row (`turn-the-row` otherwise). One step labelled "Turn …".
+ */
+export function turnFree(
+  session: Session,
+  entity: EntityId,
+  by: number,
+  whole = false,
+): ActionResult {
+  const model = session.editor.model;
+  const row = freeRowOf(model, entity);
+  if (!row) {
+    return refuse(
+      "not-in-a-run",
+      `${nameOf(model, entity)} does not stand free on the floor`,
+      entity,
+    );
+  }
+  const ids = row.parts.map((p) => p.id);
+  if (!whole && ids.length > 1) {
+    return refuse(
+      "turn-the-row",
+      `${nameOf(model, entity)} stands in a row of ${ids.length}: select the whole row to turn it`,
+      entity,
+    );
+  }
+  return act(session, (editor) => {
+    const { total } = widthsOf(model, ids);
+    const middle = add(row.origin, scale(row.axis, total / 2));
+    const axis = rotateY(row.axis, by);
+    const commands: Command[] = [];
+    const failed = rebuildFree(
+      editor,
+      commands,
+      ids,
+      new Set(ids),
+      sub(middle, scale(axis, total / 2)),
+      row.yaw + by,
+    );
+    if (failed) return failed;
+    return {
+      ok: true,
+      commands,
+      label:
+        ids.length === 1
+          ? `Turn ${nameOf(model, entity)}`
+          : `Turn the run of ${ids.length} with ${nameOf(model, entity)}`,
+      entity,
+    };
+  });
+}
+
+/**
+ * Deletes `entity` from its row on the floor, keeping the parts on either side where they
+ * are: those after it stand on their own as a row of their own. One step.
+ */
+export function removeFreeRunPart(
+  session: Session,
+  entity: EntityId,
+): ActionResult {
+  const model = session.editor.model;
+  const row = freeRowOf(model, entity);
+  if (!row) {
+    return refuse(
+      "not-in-a-run",
+      `${nameOf(model, entity)} does not stand free on the floor`,
+      entity,
+    );
+  }
+  const ids = row.parts.map((p) => p.id);
+  const i = ids.indexOf(entity);
+  return act(session, (editor) => {
+    const commands: Command[] = [];
+    const after = ids.slice(i + 1);
+    const next = row.parts[i + 1];
+    if (next) {
+      const failed = rebuildFree(
+        editor,
+        commands,
+        after,
+        new Set([entity, ...after]),
+        add(row.origin, scale(row.axis, next.left)),
+        row.yaw,
+      );
+      if (failed) return failed;
+    }
+    const failed = apply(editor, commands, {
+      type: "DeleteEntity",
+      entity,
+    });
+    if (failed) return failed;
+    return {
+      ok: true,
+      commands,
+      label: `Delete ${nameOf(model, entity)}`,
+      entity,
+    };
+  });
+}

@@ -59,8 +59,10 @@ import {
   gapsIn,
   isArticle,
   isAttachable,
+  isFreeRun,
   isRunPart,
   isTemplateGroup,
+  linesNear,
   movesOnFloor,
   moveTarget,
   onEmptyFloor,
@@ -69,6 +71,7 @@ import {
   RUN_SNAP,
   redo,
   remove,
+  removeFreeRunPart,
   removeRun,
   removeRunPart,
   replaceWith,
@@ -86,6 +89,7 @@ import {
   subtree,
   TURN_STEP,
   TURN_STEP_LARGE,
+  turnFree,
   turnSlotType,
   undo,
   WALL_REACH,
@@ -178,7 +182,7 @@ function movedStatus(
       );
     return {
       tone: "ok",
-      text: `${result.step.label} ${turned ? "onto another wall" : "along the wall"}${row > 1 ? `; it is in a row of ${row}` : "; it stands on its own"}.`,
+      text: `${result.step.label} ${line === undefined ? "on the floor" : turned ? "onto another wall" : "along the wall"}${row > 1 ? `; it is in a row of ${row}` : "; it stands on its own"}.`,
     };
   }
   const followed = subtree(model, entity).size - 1;
@@ -811,11 +815,13 @@ function Builder({
           setHighlight(undefined);
           setStatus({
             tone: "ok",
-            text: isRunPart(result.session.editor.model, result.step.entity)
-              ? `${result.step.label}, against the wall${runOf(result.session.editor.model, result.step.entity).length > 1 ? `, in a row of ${runOf(result.session.editor.model, result.step.entity).length}` : ""}. Drag it along the wall to move it; click it twice to select its whole row.${redone ? REDONE : ""}`
-              : isSet
-                ? `${result.step.label}, with ${result.step.created.length - 1} parts (${result.step.commands.length} commands). Double-click it to select the whole group; drag a part to move it.${redone ? REDONE : ""}`
-                : `${result.step.label}. Drag it to move it; dropped near a set with a place for it, it joins that set.${redone ? REDONE : ""}`,
+            text: isFreeRun(result.session.editor.model, result.step.entity)
+              ? `${result.step.label}, on the floor${runOf(result.session.editor.model, result.step.entity).length > 1 ? `, in a row of ${runOf(result.session.editor.model, result.step.entity).length}` : ""}. Drag it to move it; click it twice to select its whole row, which turns with Option/Alt + ←/→.${redone ? REDONE : ""}`
+              : isRunPart(result.session.editor.model, result.step.entity)
+                ? `${result.step.label}, against the wall${runOf(result.session.editor.model, result.step.entity).length > 1 ? `, in a row of ${runOf(result.session.editor.model, result.step.entity).length}` : ""}. Drag it along the wall to move it; click it twice to select its whole row.${redone ? REDONE : ""}`
+                : isSet
+                  ? `${result.step.label}, with ${result.step.created.length - 1} parts (${result.step.commands.length} commands). Double-click it to select the whole group; drag a part to move it.${redone ? REDONE : ""}`
+                  : `${result.step.label}. Drag it to move it; dropped near a set with a place for it, it joins that set.${redone ? REDONE : ""}`,
           });
         },
       );
@@ -1437,6 +1443,23 @@ function Builder({
       if (!chosen) return;
       hold.current = undefined;
       const entity = chosen;
+      if (isFreeRun(model, entity)) {
+        // On the floor a row turns as a whole, about its middle.
+        const whole = runLevel;
+        void act(
+          (s) => turnFree(s, entity, by, whole),
+          undefined,
+          "Won't turn",
+          (result, redone) => {
+            setHighlight(undefined);
+            setStatus({
+              tone: "ok",
+              text: `${result.step.label} ${Math.round((Math.abs(by) * 180) / Math.PI)}° ${by > 0 ? "anticlockwise" : "clockwise"}.${redone ? REDONE : ""}`,
+            });
+          },
+        );
+        return;
+      }
       if (isRunPart(model, entity)) {
         setStatus({
           tone: "info",
@@ -1457,7 +1480,7 @@ function Builder({
         },
       );
     },
-    [chosen, act, model, nameOf],
+    [chosen, act, model, nameOf, runLevel],
   );
 
   // Dragging the chosen part or assembly: each new snapped offset is tried through the
@@ -1717,7 +1740,12 @@ function Builder({
     if (isRunPart(model, entity)) {
       const whole = runLevel;
       void act(
-        (s) => (whole ? removeRun(s, entity) : removeRunPart(s, entity)),
+        (s) =>
+          whole
+            ? removeRun(s, entity)
+            : isFreeRun(s.editor.model, entity)
+              ? removeFreeRunPart(s, entity)
+              : removeRunPart(s, entity),
         undefined,
         "Rejected by the core",
         (result, redone) => {
@@ -2074,9 +2102,13 @@ function Builder({
                           setStatus({
                             tone: "info",
                             text: picking
-                              ? model.types.get(item.id)?.run
-                                ? `${item.label}: point at the floor near a wall; it stands with its back to the nearest wall within ${WALL_REACH} m, and snaps to the end of a row within ${RUN_SNAP * 100} cm. Click to place it; Esc puts it down.`
-                                : `${item.label}: point at the floor to see where it goes, click to place it; Option/Alt + ←/→ turns it (with Shift, 15°). Esc puts it down.`
+                              ? model.types.get(item.id)?.run &&
+                                linesNear(model, item.id, [0, 0, 0]).length ===
+                                  0
+                                ? `${item.label}: no room is drawn, so it stands on the floor where you click and snaps to the end of a row within ${RUN_SNAP * 100} cm, turning to match; Option/Alt + ←/→ turns it (with Shift, 15°). Esc puts it down.`
+                                : model.types.get(item.id)?.run
+                                  ? `${item.label}: point at the floor near a wall; it stands with its back to the nearest wall within ${WALL_REACH} m, and snaps to the end of a row within ${RUN_SNAP * 100} cm. Click to place it; Esc puts it down.`
+                                  : `${item.label}: point at the floor to see where it goes, click to place it; Option/Alt + ←/→ turns it (with Shift, 15°). Esc puts it down.`
                               : "Put down.",
                           });
                         }}

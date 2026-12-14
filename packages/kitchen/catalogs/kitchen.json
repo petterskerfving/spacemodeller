@@ -19,7 +19,8 @@
           "kind": "wall-floor-back",
           "frame": {
             "position": [0, 0, -0.45]
-          }
+          },
+          "required": "when-available"
         },
         {
           "name": "left",
@@ -61,7 +62,8 @@
           "kind": "wall-floor-back",
           "frame": {
             "position": [0, 0, -0.45]
-          }
+          },
+          "required": "when-available"
         },
         {
           "name": "left",
@@ -103,7 +105,8 @@
           "kind": "wall-floor-back",
           "frame": {
             "position": [0, 0, -0.45]
-          }
+          },
+          "required": "when-available"
         },
         {
           "name": "left",
@@ -145,7 +148,8 @@
           "kind": "wall-floor-back",
           "frame": {
             "position": [0, 0, -0.45]
-          }
+          },
+          "required": "when-available"
         },
         {
           "name": "left",
@@ -187,7 +191,8 @@
           "kind": "wall-floor-back",
           "frame": {
             "position": [0, 0, -0.45]
-          }
+          },
+          "required": "when-available"
         },
         {
           "name": "left",
@@ -229,7 +234,8 @@
           "kind": "wall-floor-back",
           "frame": {
             "position": [0, 0, -0.45]
-          }
+          },
+          "required": "when-available"
         },
         {
           "name": "left",

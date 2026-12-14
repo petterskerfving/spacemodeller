@@ -11,13 +11,17 @@ import {
   fits,
   followSlotType,
   follows,
+  isFreeRun,
   isRunPart,
   kindsMatingWith,
+  linesNear,
   move,
+  moveFree,
   moveMember,
   type NewId,
   openConnectors,
   placeArticle,
+  placeFree,
   placeInRunNear,
   placement,
   placeTemplate,
@@ -59,12 +63,15 @@ export {
   attach,
   breakTemplate,
   deleteSlotType,
+  isFreeRun,
   isRunPart,
+  linesNear,
   pushSlotType,
   type RemoveResult,
   RUN_SNAP,
   redo,
   remove,
+  removeFreeRunPart,
   removeRun,
   removeRunPart,
   runOf,
@@ -72,6 +79,7 @@ export {
   type Session,
   type Step,
   seamOffset,
+  turnFree,
   turnSlotType,
   undo,
 } from "@space-model/authoring";
@@ -413,7 +421,11 @@ export function placeOnFloorAt(
     yaw,
   };
   if (session.editor.model.types.get(id)?.run) {
-    // Lines up along a wall: against the nearest one, where the pointer is along it.
+    // With no wall to stand against it stands on the floor where it is put, joining a row
+    // it is put by; with one, against the nearest wall, where the pointer is along it.
+    if (linesNear(session.editor.model, id, transform.position).length === 0) {
+      return placeFree(session, id, transform.position, yaw);
+    }
     return atTheWall(
       placeInRunNear(session, id, transform.position, WALL_REACH),
     );
@@ -500,6 +512,29 @@ export function shift(
   wholeRun = false,
 ): ActionResult {
   const model = session.editor.model;
+  if (isFreeRun(model, entity)) {
+    // On the floor: anywhere, joining a row it is moved by, or onto a wall within reach.
+    const at = placement(model, entity);
+    const type = model.entities.get(entity)?.components.instanceOf;
+    const middle: Vec3 | undefined = at && [
+      at.position[0] + by[0],
+      0,
+      at.position[2] + by[2],
+    ];
+    const wall =
+      middle && type
+        ? linesNear(model, type, middle).find((l) => l.distance <= WALL_REACH)
+        : undefined;
+    return atTheWall(
+      moveFree(
+        session,
+        entity,
+        [by[0], 0, by[2]],
+        wholeRun,
+        wall && { line: wall.line, along: wall.along },
+      ),
+    );
+  }
   if (isRunPart(model, entity)) {
     // Along its wall, or onto the wall it is moved nearer to, as round a corner.
     const target = runMoveTarget(model, entity, by, WALL_REACH);
