@@ -16,9 +16,12 @@ import {
   type Camera,
   DoubleSide,
   FrontSide,
+  Matrix4,
   type Mesh as Mesh3,
+  type Object3D,
   Plane,
   Raycaster,
+  Mesh as ThreeMesh,
   Vector2,
   Vector3,
 } from "three";
@@ -335,16 +338,52 @@ function hiddenBehind(e: ThreeEvent<PointerEvent | MouseEvent>, spot: Spot) {
  * A part's asset, drawn in place of its box. Each part gets its own copy of the loaded
  * scene. The pointer goes to the part's box, which stays as an invisible target.
  */
-function Asset({ url }: { url: string }) {
+function Asset({ url, stretch }: { url: string; stretch?: number }) {
   const { scene } = useGLTF(url, false);
   const copy = useMemo(() => {
     const c = scene.clone(true);
     c.traverse((o) => {
       o.raycast = () => {};
     });
+    if (stretch) stretchDoor(c, stretch);
     return c;
-  }, [scene]);
+  }, [scene, stretch]);
   return <primitive object={copy} />;
+}
+
+/**
+ * A door's model drawn across a wall `depth` thick: the frame's back face, which stands
+ * behind the wall's plane, moves back by `depth` and its lining stretches between the
+ * faces; the leaf keeps its thickness and moves to the middle (see "Connecting rooms
+ * through doors" in the spec). The frame has its vertices at only two depths, so this
+ * keeps its shape. Works on the copy's own geometry, never the loaded one.
+ */
+function stretchDoor(root: Object3D, depth: number) {
+  root.updateMatrixWorld(true);
+  const toRoot = new Matrix4().copy(root.matrixWorld).invert();
+  root.traverse((o) => {
+    if (!(o instanceof ThreeMesh)) return;
+    let leaf = false;
+    for (let p: Object3D | null = o; p && p !== root; p = p.parent) {
+      if (p.name === "door") leaf = true;
+    }
+    const geometry = (o.geometry as BufferGeometry).clone();
+    const position = geometry.getAttribute("position");
+    const local = new Matrix4().multiplyMatrices(toRoot, o.matrixWorld);
+    const back = new Matrix4().copy(local).invert();
+    const v = new Vector3();
+    for (let i = 0; i < position.count; i++) {
+      v.fromBufferAttribute(position, i).applyMatrix4(local);
+      if (leaf) v.z -= depth / 2;
+      else if (v.z < -1e-4) v.z -= depth;
+      v.applyMatrix4(back);
+      position.setXYZ(i, v.x, v.y, v.z);
+    }
+    position.needsUpdate = true;
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
+    o.geometry = geometry;
+  });
 }
 
 const SELECTED = "#2f6fdf";
@@ -483,7 +522,12 @@ function Part({
               </mesh>
             }
           >
-            <Asset url={asset} />
+            {part.drawnByOtherSide ? null : (
+              <Asset
+                url={asset}
+                {...(part.stretch ? { stretch: part.stretch } : {})}
+              />
+            )}
           </Suspense>
         </>
       )}

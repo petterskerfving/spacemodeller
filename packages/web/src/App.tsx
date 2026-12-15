@@ -9,12 +9,15 @@ import { createProducts } from "@space-model/products";
 import {
   addSpace,
   addWall,
+  connectDoors,
   cornerOf,
   domainModules,
   facingOf as drawnFacing,
   drawStep,
   type FloorPoint,
+  isDoor,
   joinPlanes,
+  matchOfDoor,
   moveOpening,
   moveWall,
   openingOf,
@@ -22,6 +25,8 @@ import {
   planeOf,
   removeOpening,
   removePlane,
+  roomOfDoor,
+  separateDoors,
   windowGroupOf,
   windowsIn,
 } from "@space-model/products/modules";
@@ -59,6 +64,7 @@ import {
   type Spot,
   shifted,
   spots,
+  storeyWarnings,
   wallFacing,
   wallMoveSummary,
   windowClicked,
@@ -559,6 +565,9 @@ function Builder({
     const end: Vec3 = [ox + step.end[0], oy, oz + step.end[1]];
     return { ...step, world: end };
   }, [drawing, sketchAt, freeAngle]);
+  // Connecting rooms: the door picked first, waiting for a door in another room (see
+  // "Connecting rooms through doors" in the spec).
+  const [connecting, setConnecting] = useState<string | undefined>();
   const openingDragRef = useRef<OpeningDrag | undefined>(undefined);
   const [openingDrag, setOpeningDragState] = useState<
     OpeningDrag | undefined
@@ -883,6 +892,7 @@ function Builder({
   const history = session.editor.history;
   const gaps = useMemo(() => gapsIn(model), [model]);
   const advice = useMemo(() => adviceIn(model), [model]);
+  const warnings = useMemo(() => storeyWarnings(model), [model]);
 
   // Hovering a spot asks the core what attaching there would do. Nothing is committed.
   const preview: AttachResult | undefined = useMemo(
@@ -1405,11 +1415,73 @@ function Builder({
   }, [chosenPlane, chosen, selected, placing, model, planeText]);
   const selectPart = useCallback(
     (entity: string | undefined, clicks?: number, adding?: boolean) => {
+      if (connecting !== undefined) {
+        const first = connecting;
+        if (entity === undefined) {
+          setConnecting(undefined);
+          setStatus({
+            tone: "info",
+            text: "Stopped connecting; nothing changed.",
+          });
+          return;
+        }
+        if (
+          !isDoor(model, entity) ||
+          roomOfDoor(model, entity) === roomOfDoor(model, first)
+        ) {
+          setStatus({
+            tone: "info",
+            text: `Pick a door in another room to connect with ${nameIn(model, first)}, or Esc to stop.`,
+          });
+          return;
+        }
+        setConnecting(undefined);
+        const moving = roomOfDoor(model, entity) ?? entity;
+        void act(
+          (s) => connectDoors(s, { doors: [first, entity] }),
+          undefined,
+          "Not connected",
+          (result, redone) => {
+            setChosen(first);
+            setStatus({
+              tone: "ok",
+              text: `Connected ${nameIn(model, first)} and ${nameIn(model, entity)} as one door: ${nameIn(model, moving)} moved to face it, and both rooms are in ${nameIn(result.session.editor.model, result.session.editor.model.entities.get(moving)?.components.parent ?? "")}. Connected rooms stay in place; move their walls to fix what is not right.${redone ? REDONE : ""}`,
+            });
+          },
+        );
+        return;
+      }
       setChosenPlane(undefined);
       clickPart(entity, clicks, adding);
     },
-    [clickPart],
+    [clickPart, connecting, model, act],
   );
+  // Placing, drawing or picking a part to attach stops connecting.
+  useEffect(() => {
+    if (placing || drawing || selected) setConnecting(undefined);
+  }, [placing, drawing, selected]);
+  const startConnecting = useCallback(() => {
+    if (chosen === undefined) return;
+    setConnecting(chosen);
+    setStatus({
+      tone: "info",
+      text: `Now click a door in another room: that room moves so its door faces ${nameIn(model, chosen)}, and the two become one door. Esc stops.`,
+    });
+  }, [chosen, model]);
+  const separateChosen = useCallback(() => {
+    if (chosen === undefined) return;
+    const door = chosen;
+    void act(
+      (s) => separateDoors(s, door),
+      undefined,
+      "Not taken apart",
+      (_result, redone) =>
+        setStatus({
+          tone: "ok",
+          text: `Took ${nameIn(model, door)} apart from its other side: each room keeps its own door, where it stands, and the rooms can move again.${redone ? REDONE : ""}`,
+        }),
+    );
+  }, [chosen, model, act]);
 
   // Drawing a room: the first click on the floor makes its space there, each further
   // click ends a wall, and a click on the first corner closes it.
@@ -2325,6 +2397,15 @@ function Builder({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (connecting !== undefined && e.key === "Escape") {
+        e.preventDefault();
+        setConnecting(undefined);
+        setStatus({
+          tone: "info",
+          text: "Stopped connecting; nothing changed.",
+        });
+        return;
+      }
       // While dragging, only Esc counts: it cancels the drag.
       if (openingDragRef.current) {
         e.preventDefault();
@@ -2482,6 +2563,7 @@ function Builder({
     deleteChosenPlane,
     setWallDrag,
     model,
+    connecting,
   ]);
 
   // The palette's buttons, one function per kind, so each domain's section lists its own.
@@ -2872,6 +2954,42 @@ function Builder({
         >
           {fitsSelection ? "Fit selection" : "Fit view"}
         </button>
+        {connecting !== undefined ? (
+          <button
+            type="button"
+            className="connect"
+            onClick={() => {
+              setConnecting(undefined);
+              setStatus({
+                tone: "info",
+                text: "Stopped connecting; nothing changed.",
+              });
+            }}
+            title="Stop connecting (Esc)"
+          >
+            Stop connecting
+          </button>
+        ) : chosenOpening !== undefined && isDoor(model, chosenOpening) ? (
+          matchOfDoor(model, chosenOpening) === undefined ? (
+            <button
+              type="button"
+              className="connect"
+              onClick={startConnecting}
+              title="Then click a door in another room: that room moves to face this door"
+            >
+              Connect to another room
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="connect"
+              onClick={separateChosen}
+              title="Each room keeps its own door, and the rooms can move again"
+            >
+              Take the door apart
+            </button>
+          )
+        ) : null}
         <button
           type="button"
           className="scene-toggle"
@@ -2967,7 +3085,7 @@ function Builder({
 
         <section>
           <h2>Checks</h2>
-          {advice.length === 0 ? (
+          {advice.length === 0 && warnings.length === 0 ? (
             <p className="done">Nothing to advise</p>
           ) : (
             <ul className="gaps">
@@ -2991,6 +3109,36 @@ function Builder({
                     >
                       {describeFinding(model, f)}
                     </button>
+                  </li>
+                );
+              })}
+              {warnings.map((w) => {
+                const [first, second] = w.entities;
+                return (
+                  <li key={w.key}>
+                    {first === undefined ? (
+                      <span className="gap">{w.text}</span>
+                    ) : (
+                      // Selects one side of the door; again, the other.
+                      <button
+                        type="button"
+                        className={
+                          chosen !== undefined && w.entities.includes(chosen)
+                            ? "gap chosen"
+                            : "gap"
+                        }
+                        onClick={() => {
+                          setSelected(undefined);
+                          choose(
+                            chosen === first && second !== undefined
+                              ? second
+                              : first,
+                          );
+                        }}
+                      >
+                        {w.text}
+                      </button>
+                    )}
                   </li>
                 );
               })}
