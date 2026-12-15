@@ -599,16 +599,31 @@ export function openingDragTo(
 /** How far a drag must go up or down to take a window out of its room's group. */
 export const UNGROUP_RISE = 0.05;
 
-/** Where a drag takes a window group: up or down only, to 1 cm, not below the floor. */
+/**
+ * Where a drag takes a window group, pressed on its `window`: `offset` is how far the
+ * pointer went on that window's wall, in the world. Every window of the group slides `by`
+ * along its own wall, as far as the pointer went along the pressed one's, and the group
+ * goes up or down to `sill`, not below the floor; each to 1 cm.
+ */
 export function windowGroupDragTo(
   model: Model,
   group: EntityId,
+  window: EntityId,
   offset: Vec3,
-): { sill: number } | undefined {
+): { by: number; sill: number } | undefined {
   const value = windowGroupOf(model, group);
-  if (!value) return undefined;
+  const plane = openingOf(model, window)?.plane;
+  const line = plane === undefined ? undefined : wallLine(model, plane);
+  const at = line && placement(model, line.space);
+  if (!value || !line || !at) return undefined;
+  if (model.entities.get(window)?.components.parent !== group) return undefined;
+  const step = (v: number) => Math.round(v * 100) / 100 + 0;
   return {
-    sill: Math.max(0, Math.round((value.sill + offset[1]) * 100) / 100 + 0),
+    by: step(dot3(offset, rotateY(line.direction, at.yaw))),
+    sill: Math.max(
+      0,
+      step(value.sill + dot3(offset, rotateY(line.up, at.yaw))),
+    ),
   };
 }
 

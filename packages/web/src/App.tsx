@@ -315,10 +315,10 @@ interface RoomDrawing {
 function moveOpeningOrGroup(
   session: Session,
   id: string,
-  to: { readonly along?: number; readonly sill?: number },
+  to: OpeningTo,
 ): ActionResult {
   return windowGroupOf(session.editor.model, id)
-    ? moveWindowGroup(session, { group: id, sill: to.sill ?? Number.NaN })
+    ? moveWindowGroup(session, { group: id, ...to })
     : moveOpening(session, { opening: id, ...to });
 }
 
@@ -327,11 +327,23 @@ function movedSummary(model: Model, id: string): string {
   return windowGroupSummary(model, id) ?? openingSummary(model, id) ?? id;
 }
 
+/**
+ * Where a drag takes an opening (`along`, `sill`), or a window group (`by` along each
+ * window's wall, `sill`).
+ */
+interface OpeningTo {
+  readonly along?: number;
+  readonly by?: number;
+  readonly sill?: number;
+}
+
 interface OpeningDrag {
-  /** The door or window dragged, or a window group dragged up or down. */
+  /** The door or window dragged, or a window group. */
   readonly opening: string;
+  /** The window pressed, whose wall a window group's drag is on. */
+  readonly pressed: string;
   readonly base: Session;
-  readonly to: { readonly along?: number; readonly sill?: number } | undefined;
+  readonly to: OpeningTo | undefined;
   readonly result: ActionResult | undefined;
 }
 
@@ -1154,7 +1166,7 @@ function Builder({
         const n = windowsIn(model, entity).length;
         setStatus({
           tone: "info",
-          text: `Selected ${windows} Drag them, or use ↑/↓, to move them all up or down: ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm. Click one again to select just it. Backspace deletes ${n === 1 ? "it" : `all ${n}`}; Esc lets go.`,
+          text: `Selected ${windows} Drag them, or use the arrow keys, to move them all: ←/→ slide each along its wall, ↑/↓ up or down, ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm. Click one again to select just it. Backspace deletes ${n === 1 ? "it" : `all ${n}`}; Esc lets go.`,
         });
         return;
       }
@@ -1697,6 +1709,7 @@ function Builder({
     (part: string) => {
       setOpeningDrag({
         opening: chosenWindowGroup ?? part,
+        pressed: part,
         base: latest.current,
         to: undefined,
         result: undefined,
@@ -1709,10 +1722,16 @@ function Builder({
       const d = openingDragRef.current;
       if (!d) return;
       const base = d.base.editor.model;
-      const to: OpeningDrag["to"] = windowGroupOf(base, d.opening)
-        ? windowGroupDragTo(base, d.opening, raw)
+      const to: OpeningTo | undefined = windowGroupOf(base, d.opening)
+        ? windowGroupDragTo(base, d.opening, d.pressed, raw)
         : openingDragTo(base, d.opening, raw);
-      if (!to || (to.along === d.to?.along && to.sill === d.to?.sill)) return;
+      if (
+        !to ||
+        (to.along === d.to?.along &&
+          to.by === d.to?.by &&
+          to.sill === d.to?.sill)
+      )
+        return;
       setOpeningDrag({
         ...d,
         to,
@@ -1749,18 +1768,18 @@ function Builder({
         const group = chosenWindowGroup;
         const value = windowGroupOf(model, group);
         if (!value) return;
-        if (key !== "ArrowUp" && key !== "ArrowDown") {
-          setStatus({
-            tone: "info",
-            text: "The windows of a room move up and down together, with ↑/↓. Click one again to select just it, and move it along its wall.",
-          });
-          return;
-        }
-        const by =
-          (key === "ArrowUp" ? 1 : -1) * (fine ? FINE_STEP : FLOOR_STEP);
-        const sill = Math.max(0, Math.round((value.sill + by) * 100) / 100);
+        const step =
+          (key === "ArrowUp" || key === "ArrowRight" ? 1 : -1) *
+          (fine ? FINE_STEP : FLOOR_STEP);
+        // ←/→ slide every window along its own wall, ↑/↓ the group up or down.
+        const to =
+          key === "ArrowLeft" || key === "ArrowRight"
+            ? { by: step }
+            : {
+                sill: Math.max(0, Math.round((value.sill + step) * 100) / 100),
+              };
         void act(
-          (s) => moveWindowGroup(s, { group, sill }),
+          (s) => moveWindowGroup(s, { group, ...to }),
           undefined,
           "Not moved",
           (result, redone) =>
@@ -2144,7 +2163,13 @@ function Builder({
     () =>
       chosenWindowGroup
         ? {
-            along: "vertical" as const,
+            // On the wall of the window pressed: along it, every window of the group
+            // slides along its own wall; up or down, the group goes with it.
+            along: "wall" as const,
+            facing: (part: string) => {
+              const plane = openingOf(model, part)?.plane;
+              return plane === undefined ? undefined : wallFacing(model, plane);
+            },
             onStart: openingDragStart,
             onMove: openingDragMove,
             onDrop: openingDragDrop,
@@ -2188,6 +2213,7 @@ function Builder({
                   }
                 : undefined,
     [
+      model,
       chosenOpening,
       chosenOpeningFacing,
       chosenWindowGroup,
