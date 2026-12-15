@@ -109,7 +109,8 @@ Commands:
   connect <model> <door-a> <door-b> [--depth d]
                                       Connect two rooms through a door in each: the
                                       second room moves so its door faces the first, d
-                                      apart (0.1 m unless said), both rooms go into a
+                                      apart (0.1 m unless said), or the first room if
+                                      the second shares a door already; both go into a
                                       storey, and the doors are matched as one; delete
                                       the match (<door-a>~<door-b>) to take it apart
   connect leave <model> <room>        Take a room out of its storey, where it stands,
@@ -623,15 +624,17 @@ async function connect(args: Args, env: Env, io: Io): Promise<void> {
   kept(
     await target.perform((s) => {
       const model = s.editor.model;
+      const a = resolveEntity(model, aName);
       const result = connectDoors(s, {
-        doors: [resolveEntity(model, aName), resolveEntity(model, bName)],
+        doors: [a, resolveEntity(model, bName)],
         ...(depth === undefined ? {} : { depth }),
       });
       if (result.ok) {
         match = result.step.entity ?? "";
-        // The second door's room moves, unless it shares a door already.
+        // The second door's room moves, unless it shares a door already: the match
+        // lists the staying door first. Named as they were typed.
         const doors = doorMatchOf(result.session.editor.model, match)?.doors;
-        if (doors) [stayed, moved] = doors;
+        if (doors?.[0] !== a) [stayed, moved] = [bName, aName];
       }
       return result;
     }),

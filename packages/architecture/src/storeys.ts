@@ -296,14 +296,28 @@ function segmentsCross(a: P2, b: P2, c: P2, d: P2): boolean {
   );
 }
 
+/** Whether a point is within a hair of the segment from `a` to `b`, not only its line. */
+function nearSegment(p: P2, a: P2, b: P2): boolean {
+  const dx = b[0] - a[0];
+  const dz = b[1] - a[1];
+  const length2 = dx * dx + dz * dz;
+  const t =
+    length2 > 0
+      ? Math.max(
+          0,
+          Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / length2),
+        )
+      : 0;
+  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dz) < 1e-6;
+}
+
 /** Whether a point is inside a polygon, by more than a hair. */
 export function insideOutline(p: P2, poly: readonly P2[]): boolean {
   let within = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
     const a = poly[i] as P2;
     const b = poly[j] as P2;
-    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (length > 0 && Math.abs(cross2(a, b, p)) / length < 1e-6) return false;
+    if (nearSegment(p, a, b)) return false;
     if (
       a[1] > p[1] !== b[1] > p[1] &&
       p[0] < ((b[0] - a[0]) * (p[1] - a[1])) / (b[1] - a[1]) + a[0]
