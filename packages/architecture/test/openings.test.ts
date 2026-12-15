@@ -23,7 +23,6 @@ import {
   removeOpening,
   removePlane,
   removeSpace,
-  removeWindowGroup,
   windowGroupOf,
   windowsIn,
 } from "../src/index.js";
@@ -421,14 +420,15 @@ describe("removing", () => {
     s = done(
       addOpening(s, { wall: "w4", id: "win2", along: -2, kind: window }),
     );
-    s = done(removeWindowGroup(s, "living-windows"));
+    const before = s;
+    // The same action as for a door or a window.
+    s = done(removeOpening(s, "living-windows"));
     const m = s.editor.model;
     expect(
       ["win1", "win2", "living-windows"].some((id) => m.entities.has(id)),
     ).toBe(false);
-    expect(codes(removeWindowGroup(s, "living-windows"))).toEqual([
-      "no-window-group",
-    ]);
+    expect(undo(s).editor.model).toEqual(before.editor.model);
+    expect(codes(removeOpening(s, "living-windows"))).toEqual(["no-opening"]);
   });
 
   it("an opening deletes it, its group staying", () => {

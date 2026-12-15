@@ -36,7 +36,6 @@ import {
   removeOpening,
   removePlane,
   removeSpace,
-  removeWindowGroup,
   spaceOf,
   spacesIn,
   windowGroupOf,
@@ -699,11 +698,10 @@ async function remove(args: Args, env: Env, io: Io): Promise<void> {
         ? removePlane(s, entity)
         : spaceOf(model, entity)
           ? removeSpace(s, entity)
-          : openingOf(model, entity)
-            ? removeOpening(s, entity)
-            : windowGroupOf(model, entity)
-              ? removeWindowGroup(s, entity)
-              : removeEntity(s, entity);
+          : openingOf(model, entity) || windowGroupOf(model, entity)
+            ? // A door or a window alone, a window group with its windows.
+              removeOpening(s, entity)
+            : removeEntity(s, entity);
       if (result.ok) deleted = result.step.commands.map(deletedEntity);
       return result;
     }),

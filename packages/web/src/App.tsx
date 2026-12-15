@@ -22,7 +22,6 @@ import {
   planeOf,
   removeOpening,
   removePlane,
-  removeWindowGroup,
   windowGroupOf,
   windowsIn,
 } from "@space-model/products/modules";
@@ -2227,33 +2226,22 @@ function Builder({
 
   const deleteChosen = useCallback(() => {
     if (!chosen) return;
-    if (windowGroupOf(model, chosen)) {
-      const group = chosen;
-      void act(
-        (s) => removeWindowGroup(s, group),
-        undefined,
-        "Not deleted",
-        (result, redone) => {
-          setChosen(undefined);
-          setStatus({
-            tone: "ok",
-            text: `Deleted ${result.step.commands.length - 1 === 1 ? "the window" : `${result.step.commands.length - 1} windows`}; the walls are whole there again.${redone ? REDONE : ""}`,
-          });
-        },
-      );
-      return;
-    }
-    if (openingOf(model, chosen)) {
+    // A door, a window, or a window group with all its windows: one action for each.
+    if (openingOf(model, chosen) || windowGroupOf(model, chosen)) {
       const opening = chosen;
+      const group = windowGroupOf(model, opening) !== undefined;
       void act(
         (s) => removeOpening(s, opening),
         undefined,
         "Not deleted",
         (result, redone) => {
           setChosen(undefined);
+          const windows = result.step.commands.length - 1;
           setStatus({
             tone: "ok",
-            text: `${result.step.label}; the wall is whole there again.${redone ? REDONE : ""}`,
+            text: group
+              ? `Deleted ${windows === 1 ? "the window" : `${windows} windows`}; the walls are whole there again.${redone ? REDONE : ""}`
+              : `${result.step.label}; the wall is whole there again.${redone ? REDONE : ""}`,
           });
         },
       );

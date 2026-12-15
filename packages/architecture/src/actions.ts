@@ -644,41 +644,32 @@ function moveWindowGroupIn(
   });
 }
 
-/** Deletes a window group with all its windows, in one step. */
-export function removeWindowGroup(
-  session: Session,
-  group: EntityId,
-): ActionResult {
-  return step(session, `Remove ${group}`, group, (editor) => {
-    const model = editor.model;
-    if (!windowGroupOf(model, group)) {
-      return {
-        code: "no-window-group",
-        message: `${group} is not a window group`,
-        entity: group,
-      };
-    }
-    const remove = (id: EntityId): Command => ({
-      type: "DeleteEntity",
-      entity: id,
-    });
-    return [...windowsIn(model, group).map(remove), remove(group)];
-  });
-}
-
-/** Deletes a door or a window. Its window group stays, empty or not. */
+/**
+ * Deletes a door, a window or a room's window group, whichever `opening` names (decided
+ * with the owner 15 Dec 2026, so clients need not tell them apart). A door or a window
+ * goes alone, and its window group stays, empty or not; a window group goes with all its
+ * windows, in one step.
+ */
 export function removeOpening(
   session: Session,
   opening: EntityId,
 ): ActionResult {
   return step(session, `Remove ${opening}`, opening, (editor) => {
-    if (!openingOf(editor.model, opening)) {
+    const model = editor.model;
+    const remove = (id: EntityId): Command => ({
+      type: "DeleteEntity",
+      entity: id,
+    });
+    if (windowGroupOf(model, opening)) {
+      return [...windowsIn(model, opening).map(remove), remove(opening)];
+    }
+    if (!openingOf(model, opening)) {
       return {
         code: "no-opening",
-        message: `${opening} is not a door or a window`,
+        message: `${opening} is not a door, a window or a window group`,
         entity: opening,
       };
     }
-    return [{ type: "DeleteEntity", entity: opening }];
+    return [remove(opening)];
   });
 }
