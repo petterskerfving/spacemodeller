@@ -492,6 +492,10 @@ export function moveMember(
           });
       }
       if (!failed) failed = lowerOn(editor, commands, to);
+      // The group it left stands on the floor by its members again (lifting the member
+      // it was placed from gave it a place of its own; see `liftOn`).
+      if (!failed && from !== undefined && from !== to)
+        failed = lowerOn(editor, commands, from);
     } else {
       if (from !== undefined)
         failed = send({ type: "RemoveFromGroup", group: from, member: entity });
