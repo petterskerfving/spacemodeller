@@ -1471,6 +1471,13 @@ function Builder({
   }, [placing, drawing, selected]);
   const startConnecting = useCallback(() => {
     if (chosen === undefined) return;
+    // Whatever was being placed, attached or drawn is put down first, or connecting
+    // would stop as soon as it began.
+    setPlacing(undefined);
+    setFloorAt(undefined);
+    setSelected(undefined);
+    setDrawing(undefined);
+    setSketchAt(undefined);
     setConnecting(chosen);
     setStatus({
       tone: "info",

@@ -863,19 +863,27 @@ export function connectDoors(
     const typeA = model.entities.get(a)?.components.instanceOf;
     const doorB = model.entities.get(b);
     if (doorB && typeA !== undefined && doorB.components.instanceOf !== typeA) {
-      const opening = openingOf(model, b);
+      // Made again with the new type, keeping all else the door had that an entity is
+      // made with, and what it held held again.
+      const own = doorB.components;
+      const held = [...model.entities.values()]
+        .filter((e) => e.components.parent === b)
+        .map((e) => e.id);
       commands.push(
         { type: "DeleteEntity", entity: b },
         {
           type: "CreateEntity",
           id: b,
-          ...(doorB.components.label !== undefined
-            ? { label: doorB.components.label }
-            : {}),
-          parent: doorB.components.parent as EntityId,
+          ...(own.label !== undefined ? { label: own.label } : {}),
+          ...(own.transform !== undefined ? { transform: own.transform } : {}),
+          ...(own.container !== undefined ? { container: own.container } : {}),
+          parent: own.parent as EntityId,
           instanceOf: typeA,
-          ext: { [OPENING]: { ...opening } },
+          ext: { ...own.ext, [OPENING]: { ...openingOf(model, b) } },
         },
+        ...held.map(
+          (entity): Command => ({ type: "SetParent", entity, parent: b }),
+        ),
       );
     }
 
