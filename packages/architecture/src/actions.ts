@@ -748,7 +748,10 @@ export const doorMatchIdOf = (a: EntityId, b: EntityId): EntityId =>
  * moves so its door faces the first `depth` away (10 cm unless said), and the two doors
  * are matched as one, B's taking A's door type. Both rooms go into A's storey, made with
  * a building where A has none (named `building` and `storey`, or the first `building-n`
- * and `storey-n` free). A room that already shares a door stays in place, so B must not.
+ * and `storey-n` free). A room that already shares a door stays in place: when the
+ * second door's room does and the first's does not, the first room moves to face the
+ * second door instead, its door taking that door's type. With both rooms sharing a door
+ * already, connecting is refused (`room-connected`).
  */
 export function connectDoors(
   session: Session,
@@ -760,11 +763,15 @@ export function connectDoors(
     building?: EntityId;
   },
 ): ActionResult {
-  const [a, b] = options.doors;
+  const [first, second] = options.doors;
   const depth = options.depth ?? DEFAULT_DOOR_DEPTH;
-  const id = options.id ?? doorMatchIdOf(a, b);
-  return step(session, `Connect ${a} and ${b}`, id, (editor) => {
+  const id = options.id ?? doorMatchIdOf(first, second);
+  return step(session, `Connect ${first} and ${second}`, id, (editor) => {
     const model = editor.model;
+    // A is the door whose room stays, B the one whose room moves to face it: the second
+    // door's room, unless it already shares a door and the first's does not.
+    let a = first;
+    let b = second;
     for (const door of [a, b]) {
       if (!isDoor(model, door)) {
         return {
@@ -781,8 +788,8 @@ export function connectDoors(
         entity: id,
       };
     }
-    const roomA = roomOfDoor(model, a);
-    const roomB = roomOfDoor(model, b);
+    let roomA = roomOfDoor(model, a);
+    let roomB = roomOfDoor(model, b);
     if (roomA === undefined || roomB === undefined) {
       return {
         code: "no-door",
@@ -808,11 +815,17 @@ export function connectDoors(
       }
     }
     if (matchesOfRoom(model, roomB).length > 0) {
-      return {
-        code: "room-connected",
-        message: `${roomB} already shares a door, so it stays in place: pick its door first, then a door of the room to move`,
-        entity: roomB,
-      };
+      if (matchesOfRoom(model, roomA).length > 0) {
+        return {
+          code: "room-connected",
+          message: `${roomA} and ${roomB} both share a door already, so neither can move to face the other`,
+          entity: roomB,
+        };
+      }
+      // The second room is locked in its storey: the first moves instead, and its door
+      // takes the type of the door it comes to (decided with the owner 15 Dec 2026).
+      [a, b] = [b, a];
+      [roomA, roomB] = [roomB, roomA];
     }
     const facing = doorFrame(model, a);
     const atA = facing && frameOf(editor, roomA);

@@ -12,6 +12,7 @@ import {
   connectDoors,
   cornerOf,
   domainModules,
+  doorMatchOf,
   facingOf as drawnFacing,
   drawStep,
   type FloorPoint,
@@ -1436,16 +1437,24 @@ function Builder({
           return;
         }
         setConnecting(undefined);
-        const moving = roomOfDoor(model, entity) ?? entity;
         void act(
           (s) => connectDoors(s, { doors: [first, entity] }),
           undefined,
           "Not connected",
           (result, redone) => {
             setChosen(first);
+            // The room that moved: the second door's, unless that one shared a door
+            // already, when the first door's room moved to it instead.
+            const after = result.session.editor.model;
+            const match = matchOfDoor(after, entity);
+            const movedDoor =
+              (match === undefined
+                ? undefined
+                : doorMatchOf(after, match)?.doors[1]) ?? entity;
+            const moving = roomOfDoor(after, movedDoor) ?? movedDoor;
             setStatus({
               tone: "ok",
-              text: `Connected ${nameIn(model, first)} and ${nameIn(model, entity)} as one door: ${nameIn(model, moving)} moved to face it, and both rooms are in ${nameIn(result.session.editor.model, result.session.editor.model.entities.get(moving)?.components.parent ?? "")}. Connected rooms stay in place; move their walls to fix what is not right.${redone ? REDONE : ""}`,
+              text: `Connected ${nameIn(model, first)} and ${nameIn(model, entity)} as one door: ${nameIn(model, moving)} moved to face it, and both rooms are in ${nameIn(after, after.entities.get(moving)?.components.parent ?? "")}. Connected rooms stay in place; move their walls to fix what is not right.${redone ? REDONE : ""}`,
             });
           },
         );
@@ -1465,7 +1474,7 @@ function Builder({
     setConnecting(chosen);
     setStatus({
       tone: "info",
-      text: `Now click a door in another room: that room moves so its door faces ${nameIn(model, chosen)}, and the two become one door. Esc stops.`,
+      text: `Now click a door in another room: that room moves so its door faces ${nameIn(model, chosen)}, and the two become one door. If that room is connected already, this one moves to it instead. Esc stops.`,
     });
   }, [chosen, model]);
   const separateChosen = useCallback(() => {
@@ -2975,7 +2984,7 @@ function Builder({
               type="button"
               className="connect"
               onClick={startConnecting}
-              title="Then click a door in another room: that room moves to face this door"
+              title="Then click a door in another room: that room moves to face this door, or this one moves if that one is connected already"
             >
               Connect to another room
             </button>
