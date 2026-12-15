@@ -33,6 +33,13 @@ export {
   exchangesFor,
 } from "./exchange.js";
 export {
+  groundOf,
+  offGround,
+  reground,
+  standFree,
+  standsFree,
+} from "./ground.js";
+export {
   GUIDE_OFF,
   type GuidePoint,
   guideShift,

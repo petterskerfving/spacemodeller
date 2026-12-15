@@ -539,7 +539,7 @@ A subassembly, such as one shelving column, is a non-physical group entity and c
 
 Decided with the owner 11 Dec 2026. Furniture domains are split by room, and `dining` is the first: a dining table and its chairs, as a package of its own (`packages/dining`) next to `storage`. It depends on `core` and `authoring` only, as every domain does. It is the first domain whose parts are drawn with real assets rather than boxes, so it tests the asset path (R15) as well as a second domain on one core.
 
-- **Free-standing on the floor.** A table has no connectors to the room yet. It is placed and moved like a storage unit, anchored and sliding along the floor; no-overlap keeps it clear of other parts. Placing it against a wall waits for the architecture domain.
+- **Free-standing on the floor.** A table has no connectors to the room yet. It is placed and moved like a storage unit, anchored and sliding along the floor; no-overlap keeps it clear of other parts. Placing it against a wall waits for the architecture domain. In a closed room it stands on the room's floor (see "Standing on a room's floor").
 - **Chairs are placed in relation to the table, not mated to it** (revised with the owner 11 Dec 2026; an earlier version of this section made chairs supporting parts on `required` connectors). A table type may offer suggested spots for chairs (position and yaw relative to the table); they are suggestions, not connectors, so a table without chairs is not incomplete. The spots, and what a dining set contains, are the dining package's own data beside its catalog, not fields of the core's catalog types (decided with the owner 12 Dec 2026): only the dining action that places a set reads them, and the core's catalog format stays as it is.
 - **A dining set is a group of siblings** (decided with the owner 12 Dec 2026). The table and its chairs are siblings in a group, built like an assembly (see "Assemblies"): the group is the transform parent of each of them, so a chair's transform is relative to the group, not to the table. Selecting the group (a double-click in the web view) and moving it moves every part in it. With only a chair selected, dragging it changes its position and yaw within the group, which is its relation to the group. The table anchors the set: dragging the table, even when it alone is selected, moves the whole group.
 - **A dining set is placed as a whole** (decided with the owner 12 Dec 2026). Adding a dining set adds the group, the table and a chair at each of the table's suggested spots in one action. Chairs not wanted are deleted afterwards.
@@ -715,7 +715,19 @@ Chosen while building, to be confirmed by the owner:
 - The door's leaf is drawn in the middle of the wall's depth. The depth is not edited in the view yet.
 - **CLI:** `sm connect <model> <door-a> <door-b> [--depth d]`; `sm connect leave <model> <room>`; `sm delete` on a match takes it apart, and on a matched door deletes both sides. `sm get -o text` ends with a section per storey: its rooms, matched doors and warnings.
 
-**Known gap:** furniture standing free in room B (not mated to its walls) stays where it was when B moves to connect; parts on B's walls move with it.
+**Known gap, closed 15 Dec 2026:** furniture standing free in room B stayed where it was when B moved to connect. It now stands on B's floor and moves with it (see "Standing on a room's floor").
+
+### Standing on a room's floor
+
+Raised by the owner 15 Dec 2026 after connecting rooms, card "Floor-standing parts stand on their room's floor"; decided with the owner the same day. Everything standing on the floor stands on its room's floor, so it moves wherever the room moves: when two rooms are connected, when a storey moves, and later when a room is a model of its own.
+
+- **A part standing free is its floor's child** (the owner's choice, over a bottom connector mated with a floor surface): it has a transform relative to the floor and no mate with it. Standing free means a part with a transform of its own whose parent is a floor or nothing: a chair, a sofa, a dining set or a bookcase as a whole (the group, its articles under it as before), and the first part of a free row of kitchen sections (the rest hang on it). No type needs a connector for it, and a group needs no type.
+- **Parts held by a wall stay on the wall** (the owner): a kitchen base section on the wall–floor junction and a wall cabinet on the wall already move with their room, and they do not also stand on the floor. A part taken onto a wall, or hung on its neighbour in a row, leaves the floor first.
+- **Which floor: the closed room under it** (the owner). A part standing free at a place stands on the floor of the closed room whose outline, seen from above, holds its origin; where floors lie over each other, the one nearest in height, the lower id on a tie. An open room's drawn floor is not its extent, so it holds nothing. Outside every closed room a part stands in the world, as before.
+- **Placing and moving decide it.** Placing an article, a set or a free row puts it on the floor under it. Moving one, by dragging, by the arrow keys, by turning, or by taking an article out of its set or breaking a set up, puts it on the floor it comes to: onto another room's floor when moved into that room, and into the world when moved out of every room. It keeps where it is in the world either way.
+- **Parts already standing loose are adopted when moved or connected** (the owner): nothing changes a model until then. Connecting two rooms first puts what stands loose in either room on its floor, so room B's furniture goes with B. Chosen while building, to be confirmed by the owner: room A's loose parts too, so they move if the storey moves later. Drawing a room around parts does not adopt them.
+- **Deleting a room** leaves what stood on its floor where it was, in the world (the core keeps a child's place when its parent goes).
+- **In the core**, a domain module says what a part standing free at a point stands on (`ground(model, point)`) and which entities are such grounds (`isGround(model, id)`); the core's `groundAt` and `isGround` ask the modules. The authoring layer knows no rooms: `standFree`, `reground` and `offGround` in its `ground.ts` turn a world place into the right parent and transform. The architecture module answers with `floorUnder` and `isFloor`, and `looseIn` and `adoptLoose` find and adopt what stands loose in a room.
 
 ### Placing things against the room: linear connectors
 
@@ -745,7 +757,7 @@ Decided with the owner 13 Dec 2026. Everything the core places stands upright; e
 
 ### Openings, floors and types
 
-Doors and windows are hosted by a plane, which they name, with a position in the plane's own coordinates (built for walls 14 Dec 2026, see "Doors and windows") (see "Gravity is special"). Two rooms are connected through a door in each, matched as one (see "Connecting rooms through doors"). Floors are planes like walls; a slab's thickness comes when storeys or rooms below are connected, and snap-to-floor uses the floor plane. Wall, door and window types carry shared properties such as thickness, layer build-up and fire rating. Construction elements store parameters only; geometry is generated from them.
+Doors and windows are hosted by a plane, which they name, with a position in the plane's own coordinates (built for walls 14 Dec 2026, see "Doors and windows") (see "Gravity is special"). Two rooms are connected through a door in each, matched as one (see "Connecting rooms through doors"). Floors are planes like walls; a slab's thickness comes when storeys or rooms below are connected, and snap-to-floor uses the floor plane. What stands free in a closed room is its floor's child (see "Standing on a room's floor"). Wall, door and window types carry shared properties such as thickness, layer build-up and fire rating. Construction elements store parameters only; geometry is generated from them.
 
 ### Domains register their own components and behaviours
 
@@ -759,6 +771,8 @@ interface DomainModule {
   connectors?(model: Model, id: EntityId): readonly DerivedConnector[]; // such as an edge's junction
   place?(model: Model, id: EntityId): Transform | undefined;            // relative to its parent
   together?(model: Model, a: EntityId, b: EntityId): boolean;           // one thing seen as two
+  ground?(model: Model, point: Vec3): EntityId | undefined;              // what a free part there stands on
+  isGround?(model: Model, id: EntityId): boolean;
 }
 
 createEditor({ actor, modules: [architecture] })

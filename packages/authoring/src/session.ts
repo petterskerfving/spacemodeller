@@ -37,6 +37,7 @@ import {
   supportedAttachments,
   supportsFor,
 } from "./connectors.js";
+import { reground } from "./ground.js";
 import { standingOn } from "./tops.js";
 
 /** One action, such as "attach a shelf", and the commands it became. */
@@ -713,6 +714,22 @@ export type ActionResult =
   | { ok: false; violations: readonly Violation[] };
 
 /** Records an action tried on a fresh editor as the session's next step. */
+/**
+ * `commands`, sent to `editor` already, and the one that puts `entity` on the floor it
+ * has come to, or off the one it left, if it stands free (see "Standing on a room's
+ * floor" in the spec).
+ */
+function regroundOn(
+  editor: Editor,
+  entity: EntityId,
+  commands: readonly Command[],
+): Commands {
+  const stand = reground(editor.model, entity);
+  if (!stand) return { ok: true, commands: [...commands] };
+  const result = editor.dispatch(stand);
+  return result.ok ? { ok: true, commands: [...commands, stand] } : result;
+}
+
 function asStep(
   session: Session,
   result: Commands,
@@ -863,9 +880,10 @@ export function move(
   transform: Transform,
 ): ActionResult {
   const editor = session.editor.fork();
+  const moved = moveOn(editor, entity, transform);
   return asStep(
     session,
-    moveOn(editor, entity, transform),
+    moved.ok ? regroundOn(editor, entity, moved.commands) : moved,
     `Move ${called(editor.model, entity)}`,
     entity,
   );

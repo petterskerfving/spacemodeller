@@ -12,6 +12,7 @@ export {
   lineSpan,
 } from "./connectors.js";
 export { createEditor } from "./editor.js";
+export { groundAt, isGround } from "./ground.js";
 export { children, containerOf, contents, parentOf } from "./hierarchies.js";
 export { ulid } from "./ids.js";
 export { applyChanges, emptyModel } from "./model.js";

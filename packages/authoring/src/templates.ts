@@ -17,6 +17,7 @@ import type {
 } from "@space-model/core";
 import { heldBy } from "./assembly.js";
 import { placement } from "./connectors.js";
+import { reground, standFree } from "./ground.js";
 import {
   type ActionResult,
   act,
@@ -387,6 +388,13 @@ export function placeTemplate(
       commands.push(join);
       created.push(part.id);
     }
+    // The set stands on the floor under it, so it moves with its room.
+    const stand = reground(editor.model, group.id);
+    if (stand) {
+      const result = editor.dispatch(stand);
+      if (!result.ok) return result;
+      commands.push(stand);
+    }
     return {
       ok: true,
       commands,
@@ -475,11 +483,14 @@ export function moveMember(
         },
       );
       text = `Move ${label(model, entity)} to ${label(model, to)}`;
-    } else if (from !== undefined) {
-      commands.push({ type: "SetParent", entity, transform: world });
-      text = `Move ${label(model, entity)} out of ${label(model, from)}`;
     } else {
-      commands.push({ type: "MoveEntity", entity, transform: world });
+      // It stands free, on the floor under where it is dropped.
+      const stand = standFree(model, entity, world);
+      if (!stand)
+        return refuse("not-placed", "The floor there is not placed", entity);
+      commands.push(stand);
+      if (from !== undefined)
+        text = `Move ${label(model, entity)} out of ${label(model, from)}`;
     }
   }
 
@@ -539,6 +550,14 @@ export function placeArticle(
       }
       commands.push(...join);
       text = `${text} to ${label(model, group)}`;
+    } else {
+      // It stands free, on the floor under it.
+      const stand = reground(model, part.id);
+      if (stand) {
+        const result = editor.dispatch(stand);
+        if (!result.ok) return result;
+        commands.push(stand);
+      }
     }
     return {
       ok: true,
@@ -1143,11 +1162,14 @@ export function breakTemplate(session: Session, group: EntityId): ActionResult {
           `${label(model, member)} is not placed`,
           member,
         );
-      commands.push({
-        type: "SetParent",
-        entity: member,
-        transform: { position: at.position, yaw: normaliseYaw(at.yaw) },
+      // Each stands free where it is, on the floor the set stood on.
+      const stand = standFree(model, member, {
+        position: at.position,
+        yaw: normaliseYaw(at.yaw),
       });
+      if (!stand)
+        return refuse("not-placed", "The floor there is not placed", member);
+      commands.push(stand);
     }
   }
   commands.push({ type: "DeleteEntity", entity: group });

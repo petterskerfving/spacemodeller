@@ -5,6 +5,9 @@ import {
   createEditor,
   type DispatchResult,
   type DomainModule,
+  emptyModel,
+  groundAt,
+  isGround,
   ParseError,
   parseCommand,
   worldTransform,
@@ -885,5 +888,44 @@ describe("Parts a module says are one thing", () => {
     expect(codesOf(editorWith(false).dispatch(moveB(0.5)))).toEqual([
       "parts-overlap",
     ]);
+  });
+});
+
+describe("What a part standing free stands on", () => {
+  // Left of x = 0 stands on the pad `pad`; elsewhere on the world's floor.
+  const pads: DomainModule = {
+    name: "test",
+    components: {},
+    ground: (model, point) =>
+      point[0] < 0 && model.entities.has("pad") ? "pad" : undefined,
+    isGround: (_model, id) => id === "pad",
+  };
+  const other: DomainModule = {
+    name: "other",
+    components: {},
+    ground: () => "elsewhere",
+  };
+
+  it("asks the modules in turn, the first that names one winning", () => {
+    const model = emptyModel([pads, other]);
+    expect(groundAt(model, [1, 0, 0])).toBe("elsewhere");
+    const editor = createEditor({ actor: "test", modules: [pads] });
+    expect(groundAt(editor.model, [-1, 0, 0])).toBeUndefined();
+    expect(
+      editor.dispatch({
+        type: "CreateEntity",
+        id: "pad",
+        transform: { position: [-5, 0, 0] },
+      }).ok,
+    ).toBe(true);
+    expect(groundAt(editor.model, [-1, 0, 0])).toBe("pad");
+    expect(groundAt(editor.model, [1, 0, 0])).toBeUndefined();
+  });
+
+  it("says which entities are grounds", () => {
+    const model = emptyModel([pads]);
+    expect(isGround(model, "pad")).toBe(true);
+    expect(isGround(model, "box")).toBe(false);
+    expect(isGround(emptyModel(), "pad")).toBe(false);
   });
 });
