@@ -27,6 +27,8 @@ export {
 export {
   architectureModule,
   edgesJoining,
+  FLOOR,
+  FLOOR_SURFACE,
   JUNCTION,
   WALL,
   WALL_FLOOR_JUNCTION,
@@ -38,7 +40,7 @@ export * from "./view.js";
 
 /**
  * The architecture domain's connector kinds (the wall–floor junction, the wall surface
- * above it, and what mates each) and its door types, with origins at the bottom centre,
+ * above it, the floor's surface, and what mates each) and its door types, with origins at the bottom centre,
  * the frame's middle in the wall's plane (see "Doors and windows" in the spec).
  */
 export const architectureCatalog: Catalog = parseCatalog(

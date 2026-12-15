@@ -8,7 +8,21 @@
       "licence": "CC0-1.0"
     },
     {
+      "type": "sofa@2",
+      "purposes": ["proxy", "real-time"],
+      "file": "sofa.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/loungeSofa.glb",
+      "licence": "CC0-1.0"
+    },
+    {
       "type": "armchair@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "armchair.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/loungeChair.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "armchair@2",
       "purposes": ["proxy", "real-time"],
       "file": "armchair.glb",
       "source": "Kenney Furniture Kit 2.0, Models/GLTF format/loungeChair.glb",
@@ -22,7 +36,21 @@
       "licence": "CC0-1.0"
     },
     {
+      "type": "coffee-table@2",
+      "purposes": ["proxy", "real-time"],
+      "file": "coffee-table.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/tableCoffee.glb",
+      "licence": "CC0-1.0"
+    },
+    {
       "type": "floor-lamp@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "floor-lamp.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/lampRoundFloor.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "floor-lamp@2",
       "purposes": ["proxy", "real-time"],
       "file": "floor-lamp.glb",
       "source": "Kenney Furniture Kit 2.0, Models/GLTF format/lampRoundFloor.glb",

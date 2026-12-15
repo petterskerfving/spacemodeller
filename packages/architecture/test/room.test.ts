@@ -20,6 +20,8 @@ import {
   describeSpace,
   EDGE,
   edgeGeometry,
+  FLOOR,
+  FLOOR_SURFACE,
   joinPlanes,
   PLANE,
   removePlane,
@@ -476,6 +478,80 @@ describe("the wall above the junction", () => {
     expect(moved.ok).toBe(true);
     expect(rounded(worldTransform(s.editor.model, "cab").position)).toEqual([
       11, 1.4, 5.7,
+    ]);
+  });
+});
+
+describe("the floor's surface", () => {
+  const chairs: Catalog = {
+    name: "chairs",
+    connectorKinds: {},
+    types: [
+      {
+        id: "chair@1",
+        connectors: [
+          {
+            name: "bottom",
+            kind: "floor-surface-bottom",
+            frame: { position: [0, 0, 0] },
+          },
+        ],
+      },
+    ],
+  };
+  const rounded = (v: readonly number[]) =>
+    v.map((x) => Math.round(x * 1e9) / 1e9 + 0);
+
+  /** A chair placed only by its mate with the floor of `living`. */
+  function seated(sess: Session, along: number, up: number, yaw = 0) {
+    const editor = sess.editor;
+    expect(editor.install(chairs).ok).toBe(true);
+    editor.dispatch({
+      type: "CreateEntity",
+      id: "chair",
+      instanceOf: "chair@1",
+    });
+    return editor.dispatch({
+      type: "Connect",
+      from: { entity: "chair", connector: "bottom" },
+      to: { entity: "living-floor", connector: FLOOR },
+      along,
+      up,
+      ...(yaw ? { yaw } : {}),
+    });
+  }
+
+  it("is a level surface without bounds, along x and up z from under the origin", () => {
+    const floor = connectorDefinition(room().editor.model, {
+      entity: "living-floor",
+      connector: FLOOR,
+    });
+    expect(floor?.kind).toBe(FLOOR_SURFACE);
+    expect(floor?.frame.position).toEqual([0, 0, 0]);
+    expect(floor?.surface).toEqual({ direction: [1, 0, 0], up: [0, 0, 1] });
+  });
+
+  it("is offered on floors only", () => {
+    const model = room().editor.model;
+    expect(
+      connectorDefinition(model, { entity: "w1", connector: FLOOR }),
+    ).toBeUndefined();
+  });
+
+  it("stands a part anywhere on the floor, turned on it, and takes it along when the room moves", () => {
+    const s = corner([10, 0, 5]);
+    expect(codes(seated(s, 1, 2, Math.PI / 2))).toEqual([]);
+    const placed = worldTransform(s.editor.model, "chair");
+    expect(rounded(placed.position)).toEqual([11, 0, 7]);
+    expect(placed.yaw).toBeCloseTo(Math.PI / 2, 9);
+    const moved = s.editor.dispatch({
+      type: "MoveEntity",
+      entity: "living",
+      transform: { position: [20, 0, 5] },
+    });
+    expect(moved.ok).toBe(true);
+    expect(rounded(worldTransform(s.editor.model, "chair").position)).toEqual([
+      21, 0, 7,
     ]);
   });
 });

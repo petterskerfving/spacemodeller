@@ -64,6 +64,13 @@ export const JUNCTION = "junction";
 export const WALL_SURFACE = "wall-surface";
 /** The name of that surface connector on its edge, beside the junction. */
 export const WALL = "wall";
+/**
+ * The kind of a level floor, a surface connector; parts standing on the floor mate with
+ * it by name (see "Parts mate, groups never do" in the spec).
+ */
+export const FLOOR_SURFACE = "floor-surface";
+/** The name of that surface connector on its floor plane. */
+export const FLOOR = "floor";
 
 function violation(code: string, message: string, entity: EntityId): Violation {
   return { code, message, entity };
@@ -341,6 +348,29 @@ function wallConnectorsOf(model: Model, id: EntityId): DerivedConnector[] {
   ];
 }
 
+/**
+ * What a level floor plane offers: a level surface named `floor` of kind `floor-surface`,
+ * without bounds, whose `along` and `up` follow the space's x and z axes from the point
+ * of the floor under the space's origin. Whether a point is on the floor is the room
+ * outline's check (`floorUnder`), not the surface's bounds, since an outline can be any
+ * polygon. A sloping floor offers none for now.
+ */
+function floorConnectorsOf(model: Model, id: EntityId): DerivedConnector[] {
+  const plane = planeOf(model, id);
+  if (plane?.role !== "floor") return [];
+  const [nx, ny, nz] = plane.normal;
+  const length = Math.hypot(nx, ny, nz);
+  if (length < 1e-12 || Math.hypot(nx, nz) > 1e-9 * length) return [];
+  return [
+    {
+      name: FLOOR,
+      kind: FLOOR_SURFACE,
+      frame: { position: [0, (plane.offset * ny) / (length * length), 0] },
+      surface: { direction: [1, 0, 0], up: [0, 0, 1] },
+    },
+  ];
+}
+
 export const architectureModule: DomainModule = {
   name: "architecture",
   components: {
@@ -379,7 +409,7 @@ export const architectureModule: DomainModule = {
     [DOOR_MATCH]: [{ type: DOOR_MATCH }],
   },
   connectors(model, id) {
-    return wallConnectorsOf(model, id);
+    return [...wallConnectorsOf(model, id), ...floorConnectorsOf(model, id)];
   },
   together: matchedTogether,
   ground: floorUnder,

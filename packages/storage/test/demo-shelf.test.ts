@@ -99,3 +99,39 @@ describe("demo-shelf catalog", () => {
     ]);
   });
 });
+
+describe("standing on the floor", () => {
+  it("gives the side panel a third version with a bottom at its origin, mating with the floor", () => {
+    expect(demoShelfCatalog.connectorKinds["floor-surface-bottom"]).toEqual({
+      matesWith: ["floor-surface"],
+    });
+    const second = demoShelfCatalog.types.find((t) => t.id === "side-panel@2");
+    const third = demoShelfCatalog.types.find((t) => t.id === "side-panel@3");
+    expect(third?.connectors).toEqual([
+      ...(second?.connectors ?? []),
+      {
+        name: "bottom",
+        kind: "floor-surface-bottom",
+        frame: { position: [0, 0, 0] },
+      },
+    ]);
+  });
+
+  it("builds the third bookcase from it, as the second otherwise", () => {
+    const templates = demoShelfCatalog.templates ?? [];
+    const second = templates.find((t) => t.id === "bookcase@2");
+    const third = templates.find((t) => t.id === "bookcase@3");
+    expect(third?.slots.map((s) => s.fill)).toEqual([
+      "side-panel@3",
+      "side-panel@3",
+    ]);
+    expect({ ...third, id: "", slots: [] }).toEqual({
+      ...second,
+      id: "",
+      slots: [],
+    });
+    expect(third?.slots.map((s) => ({ ...s, fill: "" }))).toEqual(
+      second?.slots.map((s) => ({ ...s, fill: "" })),
+    );
+  });
+});

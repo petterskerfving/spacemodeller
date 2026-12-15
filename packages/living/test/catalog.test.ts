@@ -23,13 +23,61 @@ describe("the living catalog", () => {
     expect(editor.install(livingCatalog).ok).toBe(true);
     expect([...editor.model.types.keys()]).toEqual([
       "sofa@1",
+      "sofa@2",
       "armchair@1",
+      "armchair@2",
       "coffee-table@1",
+      "coffee-table@2",
       "floor-lamp@1",
+      "floor-lamp@2",
     ]);
     for (const type of livingCatalog.types)
       expect(type.behaviours?.map((b) => b.type)).toEqual(["no-overlap"]);
     expect(editor.model.templates.get("lounge@1")?.label).toBe("Lounge");
+  });
+});
+
+describe("standing on the floor", () => {
+  const types = ["sofa", "armchair", "coffee-table", "floor-lamp"];
+
+  it("gives every type a second version with a bottom at its origin, mating with the floor", () => {
+    expect(livingCatalog.connectorKinds["floor-surface-bottom"]).toEqual({
+      matesWith: ["floor-surface"],
+    });
+    for (const name of types) {
+      const first = livingCatalog.types.find((t) => t.id === `${name}@1`);
+      const second = livingCatalog.types.find((t) => t.id === `${name}@2`);
+      expect(first?.connectors).toBeUndefined();
+      expect(second?.connectors).toEqual([
+        {
+          name: "bottom",
+          kind: "floor-surface-bottom",
+          frame: { position: [0, 0, 0] },
+        },
+      ]);
+      expect({ ...second, id: "", connectors: undefined }).toEqual({
+        ...first,
+        id: "",
+        connectors: undefined,
+      });
+      expect(assetFor(`${name}@2`, "real-time")).toBe(
+        assetFor(`${name}@1`, "real-time"),
+      );
+    }
+  });
+
+  it("fills the second lounge with them, and offers them for exchange", () => {
+    const lounge = livingCatalog.templates?.find((t) => t.id === "lounge@2");
+    expect(lounge?.slots.map((s) => s.fill)).toEqual([
+      "coffee-table@2",
+      "sofa@2",
+      "armchair@2",
+      "floor-lamp@2",
+    ]);
+    expect(
+      livingCatalog.exchangeGroups?.find((g) => g.id === "lounge-seating@2")
+        ?.types,
+    ).toEqual(["sofa@1", "sofa@2", "armchair@1", "armchair@2"]);
   });
 });
 

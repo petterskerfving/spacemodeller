@@ -41,14 +41,29 @@ const assetPath = (file: string) =>
 const BASE = [
   "base-cabinet@1",
   "base-cabinet@2",
+  "base-cabinet@3",
   "drawer-cabinet@1",
   "drawer-cabinet@2",
+  "drawer-cabinet@3",
   "sink-cabinet@1",
+  "sink-cabinet@2",
   "stove@1",
   "stove@2",
+  "stove@3",
   "stove-electric@1",
   "stove-electric@2",
+  "stove-electric@3",
   "fridge-built-in@1",
+  "fridge-built-in@2",
+];
+/** The newest version of each base section, standing on the floor by its `bottom`. */
+const FLOOR_STANDING = [
+  "base-cabinet@3",
+  "drawer-cabinet@3",
+  "sink-cabinet@2",
+  "stove@3",
+  "stove-electric@3",
+  "fridge-built-in@2",
 ];
 const WALL_SECTIONS = [
   "wall-cabinet@1",
@@ -199,6 +214,49 @@ describe("the kitchen catalog", () => {
   });
 });
 
+describe("standing on the floor", () => {
+  it("gives every base section a new version with a bottom at its origin, mating with the floor", () => {
+    expect(kitchenCatalog.connectorKinds["floor-surface-bottom"]).toEqual({
+      matesWith: ["floor-surface"],
+    });
+    for (const id of FLOOR_STANDING) {
+      const [name, version] = id.split("@");
+      const type = kitchenCatalog.types.find((t) => t.id === id);
+      const before = kitchenCatalog.types.find(
+        (t) => t.id === `${name}@${Number(version) - 1}`,
+      );
+      expect(type?.connectors?.at(-1), id).toEqual({
+        name: "bottom",
+        kind: "floor-surface-bottom",
+        frame: { position: [0, 0, 0] },
+      });
+      expect(type?.connectors?.slice(0, -1), id).toEqual(before?.connectors);
+      expect({ ...type, id: "", connectors: [] }).toEqual({
+        ...before,
+        id: "",
+        connectors: [],
+      });
+      expect(assetFor(id, "real-time"), id).toBe(
+        assetFor(before?.id ?? "", "real-time"),
+      );
+    }
+    for (const type of wallTypes)
+      expect(type.connectors?.some((c) => c.name === "bottom")).toBe(false);
+  });
+
+  it("offers them beside the earlier versions in a third group of base sections", () => {
+    const was = kitchenCatalog.exchangeGroups?.find(
+      (g) => g.id === "base-sections@2",
+    );
+    const now = kitchenCatalog.exchangeGroups?.find(
+      (g) => g.id === "base-sections@3",
+    );
+    expect(now?.types).toEqual(
+      expect.arrayContaining([...(was?.types ?? []), ...FLOOR_STANDING]),
+    );
+  });
+});
+
 describe("the tops of the base sections", () => {
   // A test accessory: a 0.2 m box standing on its bottom, which mates with any top.
   const cupCatalog: Catalog = {
@@ -266,7 +324,15 @@ describe("the tops of the base sections", () => {
 
   it("has no top on the sink, the stoves, the fridge or the cabinets' first versions", () => {
     for (const type of baseTypes) {
-      if (["base-cabinet@2", "drawer-cabinet@2"].includes(type.id)) continue;
+      if (
+        [
+          "base-cabinet@2",
+          "base-cabinet@3",
+          "drawer-cabinet@2",
+          "drawer-cabinet@3",
+        ].includes(type.id)
+      )
+        continue;
       expect(
         type.connectors?.some((c) => c.surface),
         type.id,
