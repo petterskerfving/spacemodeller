@@ -58,6 +58,8 @@
 
 - Window groups slide along their walls (15 Dec 2026, card "Rooms: slide a window group along its walls", branch `feat/window-group-slide`; first commit merged in petterskerfving/spacemodeller#81, the rest in petterskerfving/spacemodeller#82), see "Doors and windows" in the spec. A selected group drags on the wall of the window pressed: every window slides the same distance along its own wall, whichever wall it is in, and the group goes up or down with it; a drag straying less than 5 cm up or down keeps its height. ←/→ slide it, ↑/↓ raise or lower it. One action, `moveOpening`, now moves a door, a window or a window group (with `along`, `by` or `sill`; `along` on a group is refused), and `removeOpening` deletes any of them, a group with its windows; `moveWindowGroup` is internal and `removeWindowGroup` is gone, so neither client branches on what it was given. A group move that would be refused with the height changed first is tried with the slide first. The CLI has `sm opening move <model> <id> --by d`. Tried in the browser pane: the group nudged and dragged sideways, lowered and slid off a door in one drag, a window and then the group deleted, and the group's deletion undone in one step. A drag level on screen climbs a wall seen at an angle, so a long one can pass the 5 cm and change the height. Next: the owner raised the wider question of how domains and clients meet (behaviours the domain can override behind simple interfaces, a drag hook so the kitchen can reconfigure a run dragged round a corner, and domains developed independently, since most pull requests touch many packages); it is on the Open questions card "The interface between a domain and its clients", with the owner's answers so far, and not to be built until it has been thought through.
 
+- The README is now public-facing, with the demo video at the top (15 Dec 2026, branch `docs/readme-public`).
+
 ## Known gaps
 
 - Fixed 13 Dec 2026 ("Web view opens a model the CLI created" card): the web view opens a shared model created by the CLI (`sm new --server`), which has no bookcase; its incomplete list now covers the whole model. Sets and furniture can be placed in such a model; shelf parts cannot, since none is placed on the floor. The camera stays framed on the origin, so a set placed there fills the view.
@@ -84,5 +86,4 @@ pnpm --filter @space-model/web build # static site in packages/web/dist
 
 ## Access
 
-- Private GitHub repo; the local `main` branch is pushed to `origin`.
-- Read access for the course goes through a fine-grained token limited to this one repo, read-only, short expiry. The token is never stored in the repo or in any file. Revoke it after the course.
+- Public GitHub repo; anyone with the link can read it. The local `main` branch is pushed to `origin`.
