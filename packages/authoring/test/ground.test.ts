@@ -342,6 +342,40 @@ describe("a group on the floor", () => {
     s = done(moveMember(s, chair, { position: [was[0] + 0.2, 0, was[2]] }));
     expect(floorMate(s, chair)?.along).toBeCloseTo(was[0] + 0.2 - 10, 9);
   });
+
+  it("takes the room made around it when a member is moved", () => {
+    // Placed before the room is made, as a set a room is drawn around: in the world.
+    let s = startSession(catalog, [], { actor: "test", modules: [rooms] });
+    const result = placeTemplate(s, "set@1", { position: [12, 0, 6.5] });
+    s = done(result);
+    const set = result.ok ? result.step.entity : "";
+    for (const command of [
+      {
+        type: "CreateEntity" as const,
+        id: "room",
+        transform: { position: [10, 0, 5] as Vec3 },
+      },
+      {
+        type: "CreateEntity" as const,
+        id: "room-floor",
+        parent: "room",
+        ext: { [FLOOR]: true },
+      },
+    ])
+      expect(s.editor.dispatch(command).ok).toBe(true);
+    expect(parentOf(s, set)).toBeUndefined();
+    const members = s.editor.model.entities.get(set)?.components.members ?? [];
+    const chair = members[1] as EntityId;
+    const was = at(s, chair)?.position ?? [0, 0, 0];
+    s = done(moveMember(s, chair, { position: [was[0] + 0.2, 0, was[2]] }));
+    expect(parentOf(s, set)).toBe("room");
+    near(at(s, set)?.position, [12, 0, 6.5]);
+    for (const m of members)
+      expect(floorMate(s, m)?.other.entity).toBe("room-floor");
+    // Moved again, it stays the room's.
+    s = done(move(s, set, { position: [2.2, 0, 1.5] }));
+    expect(parentOf(s, set)).toBe("room");
+  });
 });
 
 describe("adopting what stands loose", () => {

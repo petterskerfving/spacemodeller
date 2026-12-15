@@ -70,6 +70,7 @@ function step(
   label: string,
   entity: EntityId,
   build: (editor: Editor) => Command[] | Violation,
+  room?: EntityId,
 ): ActionResult {
   return act(session, (editor) => {
     const commands = build(editor);
@@ -79,12 +80,23 @@ function step(
     // the spec), in the same step.
     const sent = changeKeepingRuns(editor, commands);
     if (!sent.ok) return sent;
+    // What stands loose over `room`'s floor once the step has shaped it, as furniture a
+    // room was drawn around, becomes the room's and mates with its floor (see "Parts
+    // mate, groups never do" in the spec).
+    const adopted: Command[] = [];
+    if (room !== undefined) {
+      for (const command of adoptLoose(editor.model, room)) {
+        const result = editor.dispatch(command);
+        if (!result.ok) return result;
+        adopted.push(command);
+      }
+    }
     const created = commands.flatMap((c) =>
       c.type === "CreateEntity" ? [c.id] : [],
     );
     return {
       ok: true,
-      commands: [...sent.commands],
+      commands: [...sent.commands, ...adopted],
       label,
       entity,
       created,
@@ -149,9 +161,13 @@ export function addPlane(
   },
 ): ActionResult {
   const { space, id, normal, offset, role } = options;
-  return step(session, `Add ${role} ${id}`, id, () => [
-    createPlane(space, id, normal, offset, role),
-  ]);
+  return step(
+    session,
+    `Add ${role} ${id}`,
+    id,
+    () => [createPlane(space, id, normal, offset, role)],
+    space,
+  );
 }
 
 /** Joins two planes of a space with an edge, saying which half of each is the surface. */
@@ -166,9 +182,13 @@ export function joinPlanes(
 ): ActionResult {
   const { space, planes, corner } = options;
   const id = options.id ?? edgeIdOf(planes[0], planes[1]);
-  return step(session, `Join ${planes[0]} and ${planes[1]}`, id, () => [
-    createEdge(space, id, planes, corner),
-  ]);
+  return step(
+    session,
+    `Join ${planes[0]} and ${planes[1]}`,
+    id,
+    () => [createEdge(space, id, planes, corner)],
+    space,
+  );
 }
 
 /**
@@ -203,64 +223,70 @@ export function addWall(
     closes,
     closingCorner = "convex",
   } = options;
-  return step(session, `Add wall ${id}`, id, (editor) => {
-    const model = editor.model;
-    if (!spaceOf(model, space)) {
-      return {
-        code: "no-space",
-        message: `${space} is not a space`,
-        entity: space,
-      };
-    }
-    const size = Math.hypot(facing[0], facing[1]);
-    if (!(size > 1e-9) || !Number.isFinite(size)) {
-      return {
-        code: "no-facing",
-        message: `Wall ${id} must face some way along the floor`,
-        entity: id,
-      };
-    }
-    const planes = planesOf(model, space);
-    for (const other of [meets, closes]) {
-      if (other !== undefined && planes.get(other)?.role !== "wall") {
+  return step(
+    session,
+    `Add wall ${id}`,
+    id,
+    (editor) => {
+      const model = editor.model;
+      if (!spaceOf(model, space)) {
         return {
-          code: "no-wall",
-          message: `${other} is not a wall of ${space}`,
-          entity: other,
+          code: "no-space",
+          message: `${space} is not a space`,
+          entity: space,
         };
       }
-    }
-    if (meets !== undefined && meets === closes) {
-      return {
-        code: "joined-twice",
-        message: `Wall ${id} cannot meet ${meets} at both ends`,
-        entity: id,
-      };
-    }
-    const normal: Vec3 = [facing[0] / size, 0, facing[1] / size];
-    const offset = normal[0] * through[0] + normal[2] * through[1];
-    const commands: Command[] = [
-      createPlane(space, id, normal, offset, "wall"),
-    ];
-    for (const [floor, plane] of planes) {
-      if (plane.role === "floor") {
+      const size = Math.hypot(facing[0], facing[1]);
+      if (!(size > 1e-9) || !Number.isFinite(size)) {
+        return {
+          code: "no-facing",
+          message: `Wall ${id} must face some way along the floor`,
+          entity: id,
+        };
+      }
+      const planes = planesOf(model, space);
+      for (const other of [meets, closes]) {
+        if (other !== undefined && planes.get(other)?.role !== "wall") {
+          return {
+            code: "no-wall",
+            message: `${other} is not a wall of ${space}`,
+            entity: other,
+          };
+        }
+      }
+      if (meets !== undefined && meets === closes) {
+        return {
+          code: "joined-twice",
+          message: `Wall ${id} cannot meet ${meets} at both ends`,
+          entity: id,
+        };
+      }
+      const normal: Vec3 = [facing[0] / size, 0, facing[1] / size];
+      const offset = normal[0] * through[0] + normal[2] * through[1];
+      const commands: Command[] = [
+        createPlane(space, id, normal, offset, "wall"),
+      ];
+      for (const [floor, plane] of planes) {
+        if (plane.role === "floor") {
+          commands.push(
+            createEdge(space, edgeIdOf(id, floor), [id, floor], "convex"),
+          );
+        }
+      }
+      if (meets !== undefined) {
         commands.push(
-          createEdge(space, edgeIdOf(id, floor), [id, floor], "convex"),
+          createEdge(space, edgeIdOf(id, meets), [id, meets], corner),
         );
       }
-    }
-    if (meets !== undefined) {
-      commands.push(
-        createEdge(space, edgeIdOf(id, meets), [id, meets], corner),
-      );
-    }
-    if (closes !== undefined) {
-      commands.push(
-        createEdge(space, edgeIdOf(id, closes), [id, closes], closingCorner),
-      );
-    }
-    return commands;
-  });
+      if (closes !== undefined) {
+        commands.push(
+          createEdge(space, edgeIdOf(id, closes), [id, closes], closingCorner),
+        );
+      }
+      return commands;
+    },
+    space,
+  );
 }
 
 /**
@@ -273,31 +299,38 @@ export function moveWall(
   options: { wall: EntityId; by: number },
 ): ActionResult {
   const { wall, by } = options;
-  return step(session, `Move wall ${wall}`, wall, (editor) => {
-    const plane = planeOf(editor.model, wall);
-    if (plane?.role !== "wall") {
-      return {
-        code: "no-wall",
-        message: `${wall} is not a wall`,
-        entity: wall,
-      };
-    }
-    if (!Number.isFinite(by)) {
-      return {
-        code: "invalid-distance",
-        message: `Wall ${wall} must move a finite distance`,
-        entity: wall,
-      };
-    }
-    return [
-      {
-        type: "SetDomainComponent",
-        entity: wall,
-        component: PLANE,
-        value: { ...plane, offset: plane.offset + by },
-      },
-    ];
-  });
+  const room = session.editor.model.entities.get(wall)?.components.parent;
+  return step(
+    session,
+    `Move wall ${wall}`,
+    wall,
+    (editor) => {
+      const plane = planeOf(editor.model, wall);
+      if (plane?.role !== "wall") {
+        return {
+          code: "no-wall",
+          message: `${wall} is not a wall`,
+          entity: wall,
+        };
+      }
+      if (!Number.isFinite(by)) {
+        return {
+          code: "invalid-distance",
+          message: `Wall ${wall} must move a finite distance`,
+          entity: wall,
+        };
+      }
+      return [
+        {
+          type: "SetDomainComponent",
+          entity: wall,
+          component: PLANE,
+          value: { ...plane, offset: plane.offset + by },
+        },
+      ];
+    },
+    room,
+  );
 }
 
 /** Deletes a plane and, in the same step, the edges that join it. */

@@ -243,13 +243,23 @@ export function liftOn(
  * Mates what stands on the floor for `entity` (itself, or a group's members) with the
  * floor under each, where its type has a connector for it and it has no floor mate yet.
  * A member over another floor than its group mates with that one (decided with the
- * owner); one over no floor stands in the world.
+ * owner); one over no floor stands in the world. A group standing free whose parent is
+ * not the owner of the floor under it, as one a room was drawn around, takes it first
+ * (see `standFreeOn`).
  */
 export function lowerOn(
   editor: Editor,
   commands: Command[],
   entity: EntityId,
 ): Failure | undefined {
+  if (isGroup(editor.model, entity) && standsFree(editor.model, entity)) {
+    const model = editor.model;
+    const at = frameAt(model, entity);
+    const ground = at && groundAt(model, at.position);
+    const owner = ground === undefined ? undefined : ownerOf(model, ground);
+    if (owner !== model.entities.get(entity)?.components.parent)
+      return standFreeOn(editor, commands, entity);
+  }
   for (const part of standersOf(editor.model, entity)) {
     const model = editor.model;
     if (floorMatesOf(model, part).length > 0) continue;

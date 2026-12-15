@@ -33,7 +33,7 @@ import {
   removeSpace,
 } from "@space-model/products/modules";
 import { describe, expect, it } from "vitest";
-import { startDemoSession } from "./session.js";
+import { rotate, shift, startDemoSession } from "./session.js";
 
 function done(result: ActionResult): Session {
   if (!result.ok)
@@ -394,6 +394,40 @@ describe("a set standing in a room", () => {
   });
 });
 
+describe("a room drawn around furniture", () => {
+  it("takes the set and the chair standing on its floor, which then move as in any room", () => {
+    let s = startDemoSession({ seed: [] });
+    const set = placeTemplate(s, installed(s.editor.model, "dining-set"), {
+      position: [2, 0, 1.5],
+    });
+    s = done(set);
+    const setId = set.ok ? set.step.entity : "";
+    const chair = placeArticle(s, installed(s.editor.model, "chair"), {
+      position: [6, 0, 4],
+    });
+    s = done(chair);
+    const chairId = chair.ok ? chair.step.entity : "";
+    s = box(s, "living", 7, 5, [0, 0, 0]);
+    expect(parentOf(s, setId)).toBe("living");
+    expect(parentOf(s, chairId)).toBe("living");
+    expect(floorOf(s, chairId)).toBe("living-floor");
+    const members =
+      s.editor.model.entities.get(setId)?.components.members ?? [];
+    const table = members.find((m) => m.startsWith("table")) as EntityId;
+    const seat = members.find((m) => m.startsWith("chair")) as EntityId;
+    expect(floorOf(s, table)).toBe("living-floor");
+    near(at(s, setId), [2, 0, 1.5]);
+    s = done(shift(s, chairId, [0.1, 0, 0]));
+    s = done(rotate(s, chairId, 0.3));
+    s = done(shift(s, seat, [0.1, 0, 0]));
+    s = done(shift(s, setId, [0.1, 0, 0]));
+    s = done(rotate(s, setId, 0.3));
+    expect(parentOf(s, setId)).toBe("living");
+    expect(floorOf(s, seat)).toBe("living-floor");
+    expect(floorOf(s, chairId)).toBe("living-floor");
+  });
+});
+
 describe("a bookcase standing in a room", () => {
   it("stands by its side panels, which mate with the floor", () => {
     let s = twoRooms();
@@ -465,7 +499,7 @@ describe("connecting rooms", () => {
     );
   }
 
-  it("takes room B's furniture along, wherever it stood before", () => {
+  it("takes room B's furniture along, wherever it stood before it was drawn", () => {
     let s = startDemoSession({ seed: [] });
     s = box(s, "living", 4, 3, [0, 0, 0]);
     // The hall starts far off and turned; its chair stood there before it was drawn.
@@ -475,9 +509,10 @@ describe("connecting rooms", () => {
     });
     s = done(chair);
     const id = chair.ok ? chair.step.entity : "";
+    // Drawing the hall around it took it (see "a room drawn around furniture").
     s = box(s, "hall", 3, 3, [20, 0, 10], 0.7);
-    expect(parentOf(s, id)).toBeUndefined();
-    expect(looseIn(s.editor.model, "hall").map((l) => l.entity)).toEqual([id]);
+    expect(parentOf(s, id)).toBe("hall");
+    expect(looseIn(s.editor.model, "hall")).toEqual([]);
     const before = worldTransform(s.editor.model, id);
     const hallBefore = worldTransform(s.editor.model, "hall");
     s = withDoors(s);

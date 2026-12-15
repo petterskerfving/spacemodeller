@@ -773,6 +773,11 @@ Chosen while building:
 - **In the authoring layer**, `ground.ts` has `standFreeOn` (put a part or group at a place: its floor mates taken apart, the floor's owner as its parent, its parts mated again), `regroundOn` (after a move: the same where it now is, or for a member of a group its mate again), `offGroundOn` (before a part is held by a wall or a neighbour), `liftOn` and `lowerOn` (take apart and make the floor mates of a part or a group's members), and `ownerOf` (what a mate with a connector of an entity belongs to: a floor's or an edge's room, the parent of an entity a domain module places, else the entity). The core exports `connectorsOf(model, id)`, every connector of an entity including those its modules derive, and `domainPlacement`.
 - **Not built:** wall-held kitchen sections and parts already standing in a room in models made before are not adopted until an action touches them; the web view shows nothing new (the inspector shows the room as the parent and the floor mate).
 
+**Fixed after trying it, 15 Dec 2026** (the owner: furniture a room was drawn around did not show as the room's in the inspector):
+
+- **A room takes what stands loose on its floor whenever it is shaped**: adding a wall (so closing a room), joining two planes, adding a plane and moving a wall adopt, in the same step, the parts and groups standing loose over the room's floor afterwards (`adoptLoose`), as connecting rooms already did. So furniture a room is drawn around becomes the room's, and mates with its floor, as the room closes, and a wall moved out takes what it brings inside. What a wall moved in leaves outside stays the room's until it is next moved.
+- **A group takes the floor's owner when its members are mated again**: moving one article of a set within it mated its members with the floor but left the set itself where it was in the tree. Now `lowerOn` first gives a group standing free the owner of the floor under its position, such as the room drawn around it, as `standFreeOn` does.
+
 ### Placing things against the room: linear connectors
 
 Decided with the owner 13 Dec 2026, for the phase 4 exit (a rail on a wall):
