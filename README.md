@@ -1,14 +1,16 @@
+
+
+
+
 # Space Modeller
 
-> **Draft for Petter to rewrite in his own words.**
+This is my pet project based on a domain I have expended a lot of thought on. :) Home planning. Define your space and furnish it: line kitchen sections up along a wall, place a bookcase and add shelves one at a time, or drop a whole dining set or lounge on the floor. Pick a part and the places where it fits light up; click one and it snaps into place. Open the same model in a second browser, or from the command line, and every change shows in both.
 
-Plan a room in the browser. Draw its walls corner by corner, then furnish it: line kitchen sections up along a wall, place a bookcase and add shelves one at a time, or drop a whole dining set or lounge on the floor. Pick a part and the places where it fits light up; click one and it snaps into place. Open the same model in a second browser, or from the command line, and every change shows in both.
-
-<!-- Add a GIF or screenshot from the demo video here. -->
+[<!-- Add a GIF or screenshot from the demo video here. -->](https://github.com/user-attachments/assets/3fce1142-a5bb-4263-8bb4-6c66da5368d5)
 
 ## The problem
 
-Tools for planning furniture, storage systems and rooms tend to tie what a thing *is* to how it is *drawn*. The shelf lives inside the 3D scene, the rules live inside the UI, and every new view or client (a text description, a 2D plan, an app, an AI agent) has to re-implement them. People also rarely know everything up front: they measure one wall, pick one shelf, and fill in the rest later. Most tools treat that as an error.
+Tools for planning furniture, storage systems and rooms tend to tie what a thing *is* to how it is *drawn*. The shelf lives inside the 3D scene, the rules live inside the UI, and every new view or client (a text description, a 2D plan, an app, an AI agent) has to re-implement them. People also rarely know everything up front: they measure one wall, pick one shelf, and fill in the rest later. Most tools treat that as if it was a problem.
 
 ## The bet
 
@@ -18,7 +20,7 @@ Tools for planning furniture, storage systems and rooms tend to tie what a thing
 - Every change is a command that goes through one pipeline. The CLI, the browser and the server all send the same commands and get the same verdict.
 - Views are projections of the model: text, bill of materials, a 3D scene. Adding one doesn't touch the core.
 - Domains (storage, furniture, kitchens, rooms) are data and plug-in modules, not changes to the core.
-- An incomplete model is a valid model. What's missing is a computed status, not an error.
+- An incomplete model is a valid model. What's missing is simply a computed status.
 
 ## What works today
 
@@ -37,7 +39,7 @@ Tools for planning furniture, storage systems and rooms tend to tie what a thing
 
 | Package | What it does |
 | --- | --- |
-| `core` | The model, the command pipeline and its log, connectors and mates (points on a 32 mm hole lattice and lines along walls), three hierarchies (groups, containment, parenting), behaviours, templates, domain modules, undo and redo, and projections for bill of materials, incomplete status and text. Pure TypeScript, no I/O. |
+| `core` | The model, the command pipeline and its log, connectors and mates (points on a 32 mm hole lattice and lines along walls), three hierarchies (groups, containment, parenting), behaviours, templates, domain modules, undo and redo, and projections for bill of materials, incomplete status and text. Pure TypeScript, no UI. |
 | `authoring` | Turns user actions (attach, move, drag, turn, replace, delete…) into commands, so every client behaves the same. Rows along a line are generic here, for any type that declares them. |
 | `storage`, `dining`, `living`, `kitchen` | Catalogs as plain JSON: an invented shelving system with a bookcase template, dining furniture and sets, a lounge, and kitchen base sections that line up along walls, with their glTF assets. |
 | `architecture` | Rooms as a domain module: spaces, the planes that bound them and the edges where planes meet. |
@@ -48,14 +50,12 @@ Tools for planning furniture, storage systems and rooms tend to tie what a thing
 
 About 720 unit tests, plus an end-to-end story test that assembles a bookcase. The story was written before the core existed.
 
-Not yet: login and access rights, storage in a database, wall cabinets and corner kitchen parts, shelving mounted on a wall, water points, connecting rooms, a 2D plan, continuing a room drawing after stopping, and multi-select. See [the roadmap](docs/spec.md#roadmap) and the open questions in the spec.
+Not yet: login and access rights, storage in a database, shelving mounted on a wall, water points, connecting rooms, a 2D plan, and multi-select. See [the roadmap](docs/spec.md#roadmap) and the open questions in the spec.
 
 ## What I learned
 
-*(Petter: replace with your own. Some candidates from the history of this repo.)*
-
 - Writing the spec first, and keeping it as the single source of truth, is what made working with AI tools productive. Every session starts from the same document, and decisions are written down instead of being remade.
-- A test written against the API I wanted, before any code existed, kept the design honest.
+- A test written against the API I wanted, before any code existed. This maintained the integrity of the design and avoided regression.
 - Treating "incomplete" as a status rather than an error changed the interaction. A shelf resting on two of its four pins is a normal state the UI can explain, not a failure.
 - The separation held. The first web view needed no change to the core. The questions it raised (a dry-run check, undo as a command) were written down and later answered in the core: `fork()` for trying a change, and undo and redo as actions in the log.
 - New domains came as data. The dining sets, the lounge and the bookcase are templates in catalog files, and rooms arrived as a module, without the core knowing about furniture or walls. Kitchen sections stand on a wall by naming the wall's connector kind, so the kitchen package doesn't depend on rooms.
