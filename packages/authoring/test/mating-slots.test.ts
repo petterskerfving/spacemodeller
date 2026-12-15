@@ -267,11 +267,11 @@ const slots = (session: Session, group = "set-1") =>
 const top = (entity: string) => ({ entity, connector: "top" });
 
 describe("mating slots", () => {
-  it("stands a slot's article on its host's top, a member of the set with its host as parent", () => {
+  it("stands a slot's article on its host's top, a member of the set placed by its mate alone", () => {
     const session = room();
     const model = session.editor.model;
     expect(slots(session)).toEqual({ table: "table-2", vase: "vase-3" });
-    expect(model.entities.get("vase-3")?.components.parent).toBe("table-2");
+    expect(model.entities.get("vase-3")?.components.parent).toBeUndefined();
     expect(topOf(model, "vase-3")).toMatchObject({
       host: "table-2",
       along: 0.5,
@@ -353,7 +353,7 @@ describe("mating slots", () => {
     const small = slots(session).table ?? "";
     expect(model.entities.get(small)?.components.instanceOf).toBe("small@1");
     expect(slots(session).vase).toBe("vase-3");
-    expect(model.entities.get("vase-3")?.components.parent).toBe(small);
+    expect(model.entities.get("vase-3")?.components.parent).toBeUndefined();
     // The small top is 0.6 × 0.4 m: the vase, 0.2 m square and turned 0.3 rad, reaches
     // 0.1 × (cos 0.3 + sin 0.3) from its middle each way, so it is kept that far inside
     // the top's ends, along and up.
@@ -414,7 +414,7 @@ describe("mating slots", () => {
       up: 0.1,
       yaw: 0.3,
     });
-    expect(model.entities.get(jar)?.components.parent).toBe("table-2");
+    expect(model.entities.get(jar)?.components.parent).toBeUndefined();
     expect(templateGroupOf(model, jar)).toBe("set-1");
     // A free one standing on a free table, too.
     const free = ok(
@@ -500,6 +500,6 @@ describe("mating slots", () => {
     const model = session.editor.model;
     expect(model.entities.has("set-1")).toBe(false);
     expect(topOf(model, "vase-3")?.host).toBe("table-2");
-    expect(model.entities.get("vase-3")?.components.parent).toBe("table-2");
+    expect(model.entities.get("vase-3")?.components.parent).toBeUndefined();
   });
 });

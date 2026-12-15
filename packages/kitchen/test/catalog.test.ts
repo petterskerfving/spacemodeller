@@ -13,6 +13,7 @@ import {
   canExchange,
   exchange,
   exchangesFor,
+  hostOf,
   placeInRun,
   runOf,
   type Session,
@@ -446,7 +447,8 @@ describe("kitchen sections in a room", () => {
     const stove = exchange(after, ["k2"], "stove-electric@2");
     const done = ok(stove);
     const electric = stove.ok ? (stove.step.created[0] ?? "") : "";
-    expect(parentOf(done.editor.model, "k3")).toBe(electric);
+    expect(hostOf(done.editor.model, "k3")?.host).toBe(electric);
+    expect(parentOf(done.editor.model, "k3")).toBeUndefined();
     expect(incomplete(done.editor.model)).toEqual([]);
   });
 
@@ -482,7 +484,8 @@ describe("kitchen sections in a room", () => {
     // 75 cm over the gas hob, 65 cm over the electric one.
     expect(at("k2")).toEqual([1, 1.65, -1.715]);
     expect(at("k4")).toEqual([3, 1.55, -1.715]);
-    expect(parentOf(session.editor.model, "k2")).toBe("k1");
+    expect(hostOf(session.editor.model, "k2")?.host).toBe("k1");
+    expect(parentOf(session.editor.model, "k2")).toBeUndefined();
     expect(incomplete(session.editor.model)).toEqual([]);
     session = ok(slideRun(session, "k1", 5));
     expect(at("k2")).toEqual([5, 1.65, -1.715]);
@@ -517,9 +520,10 @@ describe("kitchen sections in a room", () => {
     expect(at("k3")).toEqual([1, 1.45, -1.78]);
     expect(at("k4")[0]).toBe(1.86);
     expect(runOf(session.editor.model, "k4")).toEqual(["k3", "k4"]);
-    // Held by the wall, it is its room's child (see "Parts mate, groups never do").
-    expect(parentOf(session.editor.model, "k4")).toBe("kitchen");
-    expect(parentOf(session.editor.model, "k1")).toBe("kitchen");
+    // Held by the wall, its mates alone place it, with no parent (see "The tree is
+    // composition; mates give the place").
+    expect(parentOf(session.editor.model, "k4")).toBeUndefined();
+    expect(parentOf(session.editor.model, "k1")).toBeUndefined();
     expect(incomplete(session.editor.model)).toEqual([]);
   });
 

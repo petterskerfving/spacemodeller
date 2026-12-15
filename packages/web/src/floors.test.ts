@@ -153,7 +153,7 @@ describe("a part standing free in a room", () => {
     const placed = placeArticle(s, chair, { position: [1, 0, 1], yaw: 0.5 });
     s = done(placed);
     const id = placed.ok ? placed.step.entity : "";
-    expect(parentOf(s, id)).toBe("living");
+    expect(parentOf(s, id)).toBeUndefined();
     expect(floorOf(s, id)).toBe("living-floor");
     near(at(s, id), [1, 0, 1]);
     expect(worldTransform(s.editor.model, id)?.yaw).toBeCloseTo(0.5, 9);
@@ -182,7 +182,7 @@ describe("a part standing free in a room", () => {
     const placed = placeArticle(s, "chair@1", { position: [1, 0, 1] });
     s = done(placed);
     const id = placed.ok ? placed.step.entity : "";
-    expect(parentOf(s, id)).toBe("living");
+    expect(parentOf(s, id)).toBeUndefined();
     expect(floorOf(s, id)).toBeUndefined();
   });
 
@@ -194,7 +194,7 @@ describe("a part standing free in a room", () => {
     const swapped = exchange(s, [old], installed(s.editor.model, "chair"));
     s = done(swapped);
     const id = swapped.ok ? swapped.step.entity : "";
-    expect(parentOf(s, id)).toBe("living");
+    expect(parentOf(s, id)).toBeUndefined();
     expect(floorOf(s, id)).toBe("living-floor");
     near(at(s, id), [1, 0, 1]);
     const again = exchange(s, [id], installed(s.editor.model, "chair-modern"));
@@ -224,7 +224,7 @@ describe("a part standing free in a room", () => {
     expect(floorOf(s, id)).toBe("living-floor");
   });
 
-  it("leaves the floor as its parent, as built before, for the room once moved", () => {
+  it("leaves the floor as its parent, as built before, once moved", () => {
     let s = twoRooms();
     const placed = placeArticle(s, installed(s.editor.model, "chair"), {
       position: [1, 0, 1],
@@ -238,11 +238,16 @@ describe("a part standing free in a room", () => {
         from: { entity: id, connector: "bottom" },
         to: { entity: "living-floor", connector: "floor" },
       },
+      {
+        type: "MoveEntity" as const,
+        entity: id,
+        transform: { position: [1, 0, 1] as Vec3, yaw: 0 },
+      },
       { type: "SetParent" as const, entity: id, parent: "living-floor" },
     ])
       expect(s.editor.dispatch(command).ok).toBe(true);
     s = done(moveMember(s, id, { position: [2, 0, 1] }));
-    expect(parentOf(s, id)).toBe("living");
+    expect(parentOf(s, id)).toBeUndefined();
     expect(floorOf(s, id)).toBe("living-floor");
     near(at(s, id), [2, 0, 1]);
   });
@@ -265,11 +270,11 @@ describe("a part standing free in a room", () => {
     s = done(placed);
     const id = placed.ok ? placed.step.entity : "";
     s = done(moveMember(s, id, { position: [7, 0, 2], yaw: 1 }));
-    expect(parentOf(s, id)).toBe("hall");
+    expect(parentOf(s, id)).toBeUndefined();
     expect(floorOf(s, id)).toBe("hall-floor");
     near(at(s, id), [7, 0, 2]);
     s = done(moveMember(s, id, { position: [7.5, 0, 2.5], yaw: 1 }));
-    expect(parentOf(s, id)).toBe("hall");
+    expect(parentOf(s, id)).toBeUndefined();
     expect(floorOf(s, id)).toBe("hall-floor");
     near(at(s, id), [7.5, 0, 2.5]);
     s = done(moveMember(s, id, { position: [5, 0, 1] }));
@@ -292,11 +297,11 @@ describe("a part standing free in a room", () => {
     });
     s = done(placed);
     const id = placed.ok ? placed.step.entity : "";
-    expect(parentOf(s, id)).toBe("turned");
+    expect(parentOf(s, id)).toBeUndefined();
     expect(floorOf(s, id)).toBe("turned-floor");
     near(at(s, id), inRoom(1, 1));
     s = done(moveMember(s, id, { position: inRoom(2, 2.5), yaw: 0.2 }));
-    expect(parentOf(s, id)).toBe("turned");
+    expect(parentOf(s, id)).toBeUndefined();
     expect(floorOf(s, id)).toBe("turned-floor");
     near(at(s, id), inRoom(2, 2.5));
     expect(worldTransform(s.editor.model, id)?.yaw).toBeCloseTo(0.2, 9);
@@ -329,9 +334,8 @@ describe("a set standing in a room", () => {
     const members = s.editor.model.entities.get(set)?.components.members ?? [];
     expect(members.length).toBeGreaterThan(0);
     // Each is under the set, or stands on another article of it, such as a plant on
-    // the table.
-    for (const m of members)
-      expect([set, ...members]).toContain(parentOf(s, m));
+    // the table, placed by that mate alone.
+    for (const m of members) expect([set, undefined]).toContain(parentOf(s, m));
     expect(
       members.filter((m) => parentOf(s, m) === set).length,
     ).toBeGreaterThan(0);
@@ -359,7 +363,7 @@ describe("a set standing in a room", () => {
     const where = members.map((m) => at(s, m));
     s = done(breakTemplate(s, set));
     members.forEach((m, i) => {
-      expect(parentOf(s, m)).toBe("living");
+      expect(parentOf(s, m)).toBeUndefined();
       expect(floorOf(s, m)).toBe("living-floor");
       near(at(s, m), where[i] as Vec3);
     });
@@ -409,7 +413,7 @@ describe("a room drawn around furniture", () => {
     const chairId = chair.ok ? chair.step.entity : "";
     s = box(s, "living", 7, 5, [0, 0, 0]);
     expect(parentOf(s, setId)).toBe("living");
-    expect(parentOf(s, chairId)).toBe("living");
+    expect(parentOf(s, chairId)).toBeUndefined();
     expect(floorOf(s, chairId)).toBe("living-floor");
     const members =
       s.editor.model.entities.get(setId)?.components.members ?? [];
@@ -463,10 +467,10 @@ describe("a free row of kitchen sections", () => {
     expect(floorOf(s, a)).toBeUndefined();
     s = box(s, "kitchen", 4, 4, [0, 0, 0]);
     s = done(moveFree(s, a, [0.1, 0, 0], true));
-    expect(parentOf(s, a)).toBe("kitchen");
+    expect(parentOf(s, a)).toBeUndefined();
     expect(floorOf(s, a)).toBe("kitchen-floor");
     // The rest hang on their neighbour, as the room's children too.
-    expect(parentOf(s, b)).toBe("kitchen");
+    expect(parentOf(s, b)).toBeUndefined();
     expect(floorOf(s, b)).toBeUndefined();
     expect(
       s.editor.model.entities.get(b)?.components.transform,
@@ -511,13 +515,13 @@ describe("connecting rooms", () => {
     const id = chair.ok ? chair.step.entity : "";
     // Drawing the hall around it took it (see "a room drawn around furniture").
     s = box(s, "hall", 3, 3, [20, 0, 10], 0.7);
-    expect(parentOf(s, id)).toBe("hall");
+    expect(parentOf(s, id)).toBeUndefined();
     expect(looseIn(s.editor.model, "hall")).toEqual([]);
     const before = worldTransform(s.editor.model, id);
     const hallBefore = worldTransform(s.editor.model, "hall");
     s = withDoors(s);
     s = done(connectDoors(s, { doors: ["d1", "d2"] }));
-    expect(parentOf(s, id)).toBe("hall");
+    expect(parentOf(s, id)).toBeUndefined();
     expect(floorOf(s, id)).toBe("hall-floor");
     // It moved with the hall: the same place relative to the room as before.
     const hall = worldTransform(s.editor.model, "hall");

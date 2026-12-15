@@ -113,15 +113,14 @@ export function templateOf(
 /**
  * The template group `entity` is in: its parent, if that is a group placed from a
  * template and holds it as a member (in a slot or at the top level); or, for an article
- * in a mating slot, whose parent is its host, the group of that slot.
+ * in a mating slot, which stands on its host's top, the group of that slot.
  */
 export function templateGroupOf(
   model: Model,
   entity: EntityId,
 ): EntityId | undefined {
   const parent = model.entities.get(entity)?.components.parent;
-  if (!parent) return undefined;
-  if (templateOf(model, parent)) {
+  if (parent !== undefined && templateOf(model, parent)) {
     const members = model.entities.get(parent)?.components.members ?? [];
     if (members.includes(entity)) return parent;
   }

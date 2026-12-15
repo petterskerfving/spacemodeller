@@ -132,7 +132,7 @@ describe("standing on tops", () => {
     expect(standsOnTops(model, "table@1")).toBe(false);
   });
 
-  it("places a part on a top, facing the way asked, the host its parent", () => {
+  it("places a part on a top, facing the way asked, placed by its mate alone", () => {
     const session = ok(
       placeOnTop(
         room(),
@@ -143,7 +143,7 @@ describe("standing on tops", () => {
     );
     const model = session.editor.model;
     const vase = model.entities.get("vase-3");
-    expect(vase?.components.parent).toBe("table-1");
+    expect(vase?.components.parent).toBeUndefined();
     expect(vase?.components.transform).toBeUndefined();
     expect(topOf(model, "vase-3")).toMatchObject({
       host: "table-1",
@@ -215,11 +215,11 @@ describe("standing on tops", () => {
     expect(session.steps.at(-1)?.commands.map((c) => c.type)).toEqual([
       "Slide",
     ]);
-    // Across the gap onto the second table, which becomes its parent.
+    // Across the gap onto the second table, still with no parent.
     session = ok(moveOnTop(session, "vase-3", [2.3, 0, -0.1]));
     const model = session.editor.model;
     expect(topOf(model, "vase-3")?.host).toBe("table-2");
-    expect(model.entities.get("vase-3")?.components.parent).toBe("table-2");
+    expect(model.entities.get("vase-3")?.components.parent).toBeUndefined();
     expect(model.entities.get("vase-3")?.components.transform).toBeUndefined();
     expect(standingOn(model, "table-1")).toEqual([]);
     const where = at(session, "vase-3");

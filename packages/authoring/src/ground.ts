@@ -1,12 +1,12 @@
-// Parts standing on the floor (see "Parts mate, groups never do" in the spec, decided
-// with the owner 15 Dec 2026). A part on the floor, such as a chair, mates with it: its
-// point connector (a `bottom`) with a level surface the floor offers. Its parent is its
-// group if it is in one, otherwise whatever owns the floor, such as the room; a group
-// never mates, and its parent is the owner of the floor under its own position. Parts
-// keep a transform relative to their parent, so the floor mate is a loop the core checks
-// (chosen with the owner). Outside every room a part stands in the world, with no
-// parent and no mate. A part whose type has no connector for the floor, such as an older
-// version, takes the same parent and no mate. The authoring layer knows no rooms: it
+// Parts standing on the floor (see "The tree is composition; mates give the place" in
+// the spec, decided with the owner 15 Dec 2026). A part on the floor, such as a chair,
+// mates with it: its point connector (a `bottom`) with a level surface the floor offers,
+// and that mate alone places it, with no parent and no transform of its own, so it moves
+// with its room. Outside every room a part stands in the world, with a transform and no
+// mate. A part whose type has no connector for the floor, such as an older version,
+// keeps a transform in the world. A group never mates; until sets are built as lists of
+// members, its parent is the owner of the floor under its own position and its members
+// keep transforms relative to it, the floor mate being a loop the core checks. The authoring layer knows no rooms: it
 // asks the core what stands under a point (`groundAt`) and what is a ground
 // (`isGround`). Pure.
 
@@ -80,14 +80,15 @@ function isGroup(model: Model, id: EntityId): boolean {
 }
 
 /**
- * True when `entity` stands free: a part or a group with a transform of its own whose
- * parent is nothing, a ground (as models made before 15 Dec 2026 have it) or the owner
- * of a ground, such as a room. A member of a group, a part on a top or a part hanging on
- * a wall does not.
+ * True when `entity` stands free: a part or a group with a transform of its own, or a
+ * part placed by its floor mate alone, whose parent is nothing, a ground or the owner of
+ * a ground (as models made before the tree was composition have it, such as a room). A
+ * member of a group, a part on a top or a part hanging on a wall does not.
  */
 export function standsFree(model: Model, entity: EntityId): boolean {
   const c = model.entities.get(entity)?.components;
-  if (!c?.transform) return false;
+  if (!c) return false;
+  if (!c.transform && floorMatesOf(model, entity).length === 0) return false;
   const parent = c.parent;
   return (
     parent === undefined || isGround(model, parent) || ownsGround(model, parent)
@@ -184,13 +185,22 @@ function standersOf(model: Model, entity: EntityId): EntityId[] {
 
 /**
  * The commands that stand the loose `entity` (a part or a group) on the floor it is over,
- * without moving it: the floor's owner as its parent, and the floor mates of its parts.
- * Empty over no floor. For adopting what stands loose in a room.
+ * without moving it: a part's floor mate, which then places it alone; or, for a group,
+ * the floor's owner as its parent and the floor mates of its members. Empty over no
+ * floor. For what stands loose in a room as it is shaped or connected.
  */
 export function adoptCommands(model: Model, entity: EntityId): Command[] {
   const at = frameAt(model, entity);
   const ground = at && groundAt(model, at.position);
   if (!at || ground === undefined || !frameAt(model, ground)) return [];
+  if (!isGroup(model, entity)) {
+    if (floorMatesOf(model, entity).length > 0) return [];
+    const mate = floorConnect(model, entity, ground, at);
+    if (!mate) return [];
+    return model.entities.get(entity)?.components.transform
+      ? [mate, { type: "ClearTransform", entity }]
+      : [mate];
+  }
   const out: Command[] = [
     { type: "SetParent", entity, parent: ownerOf(model, ground) },
   ];
@@ -270,8 +280,25 @@ export function lowerOn(
     if (!mate) continue;
     const failed = send(editor, commands, mate);
     if (failed) return failed;
+    const settled = settleOn(editor, commands, part);
+    if (settled) return settled;
   }
   return undefined;
+}
+
+/**
+ * Takes away the transform of `part`, standing free with no parent and mated with the
+ * floor, so that the mate alone places it and it moves with its room.
+ */
+function settleOn(
+  editor: Editor,
+  commands: Command[],
+  part: EntityId,
+): Failure | undefined {
+  const c = editor.model.entities.get(part)?.components;
+  if (!c?.transform || c.parent !== undefined) return undefined;
+  if (floorMatesOf(editor.model, part).length === 0) return undefined;
+  return send(editor, commands, { type: "ClearTransform", entity: part });
 }
 
 /**
@@ -294,9 +321,15 @@ export function standFreeOn(
     : here;
   if (!at) return refuse("not-placed", `${entity} is not placed`, entity);
   const ground = groundAt(model, at.position);
-  const owner = ground === undefined ? undefined : ownerOf(model, ground);
+  // Only a group takes the floor's owner as its parent; a part's floor mate places it.
+  const owner =
+    ground === undefined || !isGroup(model, entity)
+      ? undefined
+      : ownerOf(model, ground);
   const base = owner === undefined ? undefined : frameAt(model, owner);
   if (owner !== undefined && !base)
+    return refuse("not-placed", "The floor there is not placed", entity);
+  if (ground !== undefined && !frameAt(model, ground))
     return refuse("not-placed", "The floor there is not placed", entity);
   const lifted = liftOn(editor, commands, entity);
   if (lifted) return lifted;
@@ -317,6 +350,7 @@ export function standFreeOn(
   const moves =
     world !== undefined ||
     !here ||
+    !model.entities.get(entity)?.components.transform ||
     Math.abs(here.position[1] - target.position[1]) > 1e-9;
   let command: Command | undefined;
   if (parent === owner) {

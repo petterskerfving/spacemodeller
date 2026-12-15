@@ -138,33 +138,47 @@ describe("DeleteEntity", () => {
     ]);
   });
 
-  it("leaves a part with nothing left to hold it unplaced, not deleted", () => {
+  it("leaves a part with nothing left to hold it where it was, with a transform of its own", () => {
     const editor = built();
+    const before = worldTransform(editor.model, "beam");
     editor.dispatch({ type: "DeleteEntity", entity: "pin-1" });
     editor.dispatch({ type: "DeleteEntity", entity: "pin-2" });
     expect(editor.model.entities.has("beam")).toBe(true);
-    expect(() => worldTransform(editor.model, "beam")).toThrow();
+    expect(worldTransform(editor.model, "beam")).toEqual(before);
+    expect(editor.model.entities.get("beam")?.components.transform).toEqual(
+      before,
+    );
     expect(incomplete(editor.model)).toEqual([
-      { entity: "beam", kind: "unplaced" },
       { entity: "beam", kind: "unconnected", connector: "a" },
       { entity: "beam", kind: "unconnected", connector: "b" },
     ]);
   });
 
-  it("deletes an anchored part, which unplaces what hangs from it", () => {
+  it("deletes an anchored part, leaving what hung from it where it was", () => {
     const editor = built();
+    const before = ["pin-1", "pin-2", "beam"].map((id) =>
+      worldTransform(editor.model, id),
+    );
     expect(editor.dispatch({ type: "DeleteEntity", entity: "plate" }).ok).toBe(
       true,
     );
-    expect(() => worldTransform(editor.model, "pin-1")).toThrow();
+    // The first part that hung from it keeps its place as a transform of its own; the
+    // rest stay placed by their mates with it.
+    expect(editor.model.entities.get("pin-1")?.components.transform).toEqual(
+      before[0],
+    );
+    expect(editor.model.entities.get("pin-2")?.components.transform).toBe(
+      undefined,
+    );
+    ["pin-1", "pin-2", "beam"].forEach((id, i) => {
+      const at = worldTransform(editor.model, id);
+      const was = before[i];
+      for (let k = 0; k < 3; k++)
+        expect(at.position[k]).toBeCloseTo(was?.position[k] as number, 9);
+    });
     expect(
       incomplete(editor.model).filter((g) => g.kind === "unplaced"),
-    ).toEqual(
-      ["pin-1", "pin-2", "beam"].map((entity) => ({
-        entity,
-        kind: "unplaced",
-      })),
-    );
+    ).toEqual([]);
   });
 
   it("deletes a group and leaves its members", () => {

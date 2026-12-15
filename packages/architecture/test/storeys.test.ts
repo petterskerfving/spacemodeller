@@ -728,9 +728,13 @@ describe("a room drawn around furniture", () => {
   const floorMate = (s: Session, id: EntityId) =>
     s.editor.model.entities.get(id)?.components.mates?.[0];
 
-  it("takes what stands on its floor once closed, where it stands, in the closing step", () => {
+  it("mates what stands on its floor once closed, where it stands, in the closing step", () => {
     const s = box(withChairs([1, 0, 1], [10, 0, 10]), "living", 4, 3);
-    expect(parentOf(s, "c1")).toBe("living");
+    // The floor mate alone places it: no parent and no transform of its own.
+    expect(parentOf(s, "c1")).toBeUndefined();
+    expect(
+      s.editor.model.entities.get("c1")?.components.transform,
+    ).toBeUndefined();
     expect(floorMate(s, "c1")?.other).toEqual({
       entity: "living-floor",
       connector: "floor",
@@ -739,14 +743,14 @@ describe("a room drawn around furniture", () => {
     expect(parentOf(s, "c2")).toBeUndefined();
     expect(floorMate(s, "c2")).toBeUndefined();
     const before = undo(s);
-    expect(parentOf(before, "c1")).toBeUndefined();
+    expect(floorMate(before, "c1")).toBeUndefined();
   });
 
-  it("takes what a wall moved out brings onto its floor", () => {
+  it("mates what a wall moved out brings onto its floor", () => {
     let s = box(withChairs([4.5, 0, 1]), "living", 4, 3);
-    expect(parentOf(s, "c1")).toBeUndefined();
+    expect(floorMate(s, "c1")).toBeUndefined();
     s = done(moveWall(s, { wall: "living-w3", by: -1 }));
-    expect(parentOf(s, "c1")).toBe("living");
+    expect(parentOf(s, "c1")).toBeUndefined();
     expect(floorMate(s, "c1")).toBeDefined();
   });
 });
