@@ -618,6 +618,8 @@ async function connect(args: Args, env: Env, io: Io): Promise<void> {
     args.depth === undefined ? undefined : number(args.depth, "--depth");
   const target = targetOf(args, env);
   let match = "";
+  let moved = bName;
+  let stayed = aName;
   kept(
     await target.perform((s) => {
       const model = s.editor.model;
@@ -625,7 +627,12 @@ async function connect(args: Args, env: Env, io: Io): Promise<void> {
         doors: [resolveEntity(model, aName), resolveEntity(model, bName)],
         ...(depth === undefined ? {} : { depth }),
       });
-      if (result.ok) match = result.step.entity ?? "";
+      if (result.ok) {
+        match = result.step.entity ?? "";
+        // The second door's room moves, unless it shares a door already.
+        const doors = doorMatchOf(result.session.editor.model, match)?.doors;
+        if (doors) [stayed, moved] = doors;
+      }
       return result;
     }),
     target,
@@ -633,7 +640,7 @@ async function connect(args: Args, env: Env, io: Io): Promise<void> {
     `connect ${aName} ${bName}`,
   );
   io.out(
-    `Connected ${aName} and ${bName} as ${match} in ${target.where}; the room with ${bName} moved to face ${aName}.`,
+    `Connected ${aName} and ${bName} as ${match} in ${target.where}; the room with ${moved} moved to face ${stayed}.`,
   );
 }
 

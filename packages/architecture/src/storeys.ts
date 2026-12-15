@@ -262,6 +262,23 @@ function outlinesOf(model: Model, space: EntityId): [number, number][][] {
     );
 }
 
+/**
+ * A room's walls in the world, seen from above as [x, z] segments: only the stretch of
+ * each wall that is known, between its corners. An open wall's loose end is not its real
+ * extent, so it is left out, and a wall with no corner at all gives nothing.
+ */
+function wallsOf(model: Model, space: EntityId): [P2, P2][] {
+  const at = spaceFrame(model, space);
+  if (!at) return [];
+  const flat = (p: Vec3): P2 => {
+    const w = add(at.position, rotateY(p, at.yaw));
+    return [w[0], w[2]];
+  };
+  return spaceView(model, space, { past: 0, lone: 0 })
+    .walls.map((w): [P2, P2] => [flat(w.from), flat(w.to)])
+    .filter(([a, b]) => Math.hypot(b[0] - a[0], b[1] - a[1]) > 1e-6);
+}
+
 export type P2 = readonly [number, number];
 const cross2 = (o: P2, a: P2, b: P2) =>
   (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
@@ -324,6 +341,23 @@ export function outlinesOverlap(a: readonly P2[], b: readonly P2[]): boolean {
   );
 }
 
+/**
+ * Whether a known stretch of wall in `mine` crosses one in `theirs`, or ends inside one of
+ * the closed `outlines` of the other room (decided with the owner 15 Dec 2026: the walls
+ * of any two rooms, open or closed, count).
+ */
+function wallsCross(
+  mine: readonly [P2, P2][],
+  theirs: readonly [P2, P2][],
+  outlines: readonly (readonly P2[])[] = [],
+): boolean {
+  return mine.some(
+    ([a, b]) =>
+      theirs.some(([c, d]) => segmentsCross(a, b, c, d)) ||
+      outlines.some((poly) => insideOutline(a, poly) || insideOutline(b, poly)),
+  );
+}
+
 /** A room's floor height above its storey's, for a level floor, or undefined. */
 function floorHeight(
   model: Model,
@@ -359,12 +393,16 @@ export function reportStorey(model: Model, storey: EntityId): StoreyReport {
     }
   }
   const outlines = new Map(rooms.map((r) => [r, outlinesOf(model, r)]));
+  const walls = new Map(rooms.map((r) => [r, wallsOf(model, r)]));
   const overlaps: RoomsOverlap[] = [];
   rooms.forEach((a, i) => {
     for (const b of rooms.slice(i + 1)) {
-      const hit = (outlines.get(a) ?? []).some((pa) =>
-        (outlines.get(b) ?? []).some((pb) => outlinesOverlap(pa, pb)),
-      );
+      const hit =
+        (outlines.get(a) ?? []).some((pa) =>
+          (outlines.get(b) ?? []).some((pb) => outlinesOverlap(pa, pb)),
+        ) ||
+        wallsCross(walls.get(a) ?? [], walls.get(b) ?? [], outlines.get(b)) ||
+        wallsCross(walls.get(b) ?? [], walls.get(a) ?? [], outlines.get(a));
       if (hit) overlaps.push({ rooms: [a, b] });
     }
   });

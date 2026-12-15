@@ -247,15 +247,77 @@ describe("connecting rooms through doors", () => {
     expect(codes(connectDoors(s, { doors: ["d6", "d1"] }))).toEqual([
       "door-matched",
     ]);
-    // The living room shares a door, so it cannot be the one that moves.
-    expect(codes(connectDoors(s, { doors: ["d6", "d5"] }))).toEqual([
-      "room-connected",
-    ]);
     // Picked the other way round, the study moves to it.
     expect(connectDoors(s, { doors: ["d5", "d6"] }).ok).toBe(true);
     expect(codes(connectDoors(s, { doors: ["d1", "w"] }))).toEqual(["no-door"]);
     expect(codes(connectDoors(s, { doors: ["d5", "d6"], depth: 0 }))).toEqual([
       "invalid-depth",
+    ]);
+  });
+});
+
+describe("connecting to a room that shares a door already", () => {
+  /** The connected living room and hall, and a study far off with door d6. */
+  function withStudy(): Session {
+    let s = connected();
+    s = box(s, "study", 3, 3, [-20, 0, 0]);
+    s = done(
+      addOpening(s, {
+        wall: "living-w2",
+        id: "d5",
+        along: 1,
+        kind: { door: "door@1" },
+      }),
+    );
+    return done(
+      addOpening(s, {
+        wall: "study-w2",
+        id: "d6",
+        along: 1,
+        kind: { door: "door-glass@1" },
+      }),
+    );
+  }
+
+  it("moves the free room to the locked one, whichever door is picked first", () => {
+    const s = withStudy();
+    const livingBefore = worldTransform(s.editor.model, "living");
+    // The living room shares a door, so the study moves, though its door came first.
+    const after = done(connectDoors(s, { doors: ["d6", "d5"] }));
+    const model = after.editor.model;
+    expect(worldTransform(model, "living")).toEqual(livingBefore);
+    expect(storeyOfRoom(model, "study")).toBe(storeyOfRoom(model, "living"));
+    const match = matchOfDoor(model, "d6");
+    expect(match).toBe("d6~d5");
+    expect(doorMatchOf(model, match ?? "")?.doors).toEqual(["d5", "d6"]);
+    // The study's door takes the type of the door it comes to; the living room's stays.
+    expect(model.entities.get("d6")?.components.instanceOf).toBe("door@1");
+    expect(model.entities.get("d5")?.components.instanceOf).toBe("door@1");
+    expect(
+      reportStorey(model, storeyOfRoom(model, "living") ?? "").drifts,
+    ).toEqual([]);
+  });
+
+  it("refuses when both rooms share a door already", () => {
+    let s = done(connectDoors(withStudy(), { doors: ["d5", "d6"] }));
+    s = done(
+      addOpening(s, {
+        wall: "hall-w3",
+        id: "d7",
+        along: 1,
+        kind: { door: "door@1" },
+      }),
+    );
+    s = done(
+      addOpening(s, {
+        wall: "study-w4",
+        id: "d8",
+        along: -1.5,
+        kind: { door: "door@1" },
+      }),
+    );
+    expect(codes(connectDoors(s, { doors: ["d7", "d8"] }))).toEqual([
+      "room-connected",
     ]);
   });
 });
@@ -462,6 +524,70 @@ describe("a storey's warnings", () => {
     const s = done(moveWall(connected(), { wall: "living-w4", by: -0.3 }));
     const r = reportStorey(s.editor.model, "storey-1");
     expect(r.overlaps).toEqual([{ rooms: ["living", "hall"] }]);
+  });
+
+  /**
+   * The connected rooms, and an open room `nook` in their storey at `at`: three walls,
+   * so only the one between its two corners, `nook-w2` along x for `w` m, is known.
+   */
+  function withNook(at: [number, number, number], w: number) {
+    let s = connected();
+    s = done(addSpace(s, { id: "nook", at: [0, 0, -30] }));
+    s = done(
+      addWall(s, {
+        space: "nook",
+        id: "nook-w1",
+        through: [0, 0],
+        facing: [1, 0],
+      }),
+    );
+    s = done(
+      addWall(s, {
+        space: "nook",
+        id: "nook-w2",
+        through: [0, 0],
+        facing: [0, 1],
+        meets: "nook-w1",
+      }),
+    );
+    s = done(
+      addWall(s, {
+        space: "nook",
+        id: "nook-w3",
+        through: [w, 0],
+        facing: [-1, 0],
+        meets: "nook-w2",
+      }),
+    );
+    const editor = s.editor.fork();
+    expect(
+      editor.dispatch({
+        type: "SetParent",
+        entity: "nook",
+        parent: "storey-1",
+        transform: { position: at },
+      }).ok,
+    ).toBe(true);
+    return reportStorey(editor.model, "storey-1");
+  }
+
+  it("tells an open room whose known wall crosses another room's wall", () => {
+    // The nook's wall runs from x = 3 to 5 at z = 1.5, through the living room's x = 4.
+    expect(withNook([3, 0, 1.5], 2).overlaps).toEqual([
+      { rooms: ["living", "nook"] },
+    ]);
+  });
+
+  it("tells an open room whose known wall lies inside another room", () => {
+    expect(withNook([1, 0, 1], 1).overlaps).toEqual([
+      { rooms: ["living", "nook"] },
+    ]);
+  });
+
+  it("does not judge an open room's loose ends, or one well clear", () => {
+    // Its known wall runs from x = -1 to 0.5 at z = -0.5, clear of the living room, but
+    // nook-w3, at x = 0.5 and open towards +z, would cut through it if drawn on.
+    expect(withNook([-1, 0, -0.5], 1.5).overlaps).toEqual([]);
   });
 
   it("tells a room whose floor is more than 20 cm off its storey's height", () => {

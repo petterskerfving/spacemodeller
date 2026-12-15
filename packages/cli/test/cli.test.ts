@@ -1037,11 +1037,42 @@ describe("connecting rooms from the CLI", () => {
     return model;
   }
 
+  it("moves the room not yet connected, whichever door comes first", async () => {
+    const model = await rooms();
+    expect((await cli("connect", model, "d1", "d2")).code).toBe(0);
+    for (const args of [
+      ["space", model, "study", "--at", "-20,0,0"],
+      ["wall", model, "study", "s1", "--through", "0,0", "--facing", "1,0"],
+      [
+        "wall",
+        model,
+        "study",
+        "s2",
+        "--through",
+        "0,0",
+        "--facing",
+        "0,1",
+        "--meets",
+        "s1",
+      ],
+      ["opening", "door", model, "s2", "d3", "--along", "1"],
+      ["opening", "door", model, "w1", "d4", "--along", "-1"],
+    ]) {
+      expect((await cli(...args)).code).toBe(0);
+    }
+    // The living room shares a door already, so the study moves to it.
+    const result = await cli("connect", model, "d3", "d4");
+    expect(result.err).toBe("");
+    expect(result.out).toContain("Connected d3 and d4 as d3~d4 in ");
+    expect(result.out).toContain("the room with d3 moved to face d4.");
+  });
+
   it("connects two rooms through their doors, told in the text output", async () => {
     const model = await rooms();
     const result = await cli("connect", model, "d1", "d2", "--depth", "0.15");
     expect(result.err).toBe("");
     expect(result.out).toContain("Connected d1 and d2 as d1~d2");
+    expect(result.out).toContain("the room with d2 moved to face d1.");
     const text = (await cli("get", model)).out;
     expect(text).toContain(
       [
