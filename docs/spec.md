@@ -720,6 +720,8 @@ Chosen while building, and gone through with the owner 15 Dec 2026:
 - The lock also holds when a connected room is put in its own storey again with a transform (`SetParent`), which before moved it past the lock.
 - A slide of a matched door that would take its other side off its wall is refused as a whole (`opening-off-wall`): the two sides never drift apart through a slide. This was already so; a test now says it.
 - In the web view, starting to connect puts down a part being placed, a part picked to attach, and a room being drawn, so connecting no longer stops as soon as it begins.
+- Whether a point is inside a room's outline judged a point lying on the line of any edge, even beyond the edge's end, as on the outline. In an L-shaped room that put points inside it outside, so a wall ending there was not warned of, and a part standing there was not on the room's floor. Only the edge itself counts now.
+- The CLI's connect message names the doors as they were typed, by label too, not by id.
 
 **Known gap, closed 15 Dec 2026:** furniture standing free in room B stayed where it was when B moved to connect. It now stands on B's floor and moves with it (see "Standing on a room's floor").
 

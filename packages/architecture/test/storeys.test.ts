@@ -22,11 +22,13 @@ import {
   connectDoors,
   DOOR_MATCH,
   doorMatchOf,
+  insideOutline,
   leaveStorey,
   matchOfDoor,
   moveOpening,
   moveWall,
   openingOf,
+  type P2,
   removeOpening,
   removeSpace,
   reportStorey,
@@ -659,5 +661,28 @@ describe("a storey's warnings", () => {
     ).toBe(true);
     const r = reportStorey(editor.model, "storey-1");
     expect(r.offLevel).toEqual([{ room: "loft", height: 0.5 }]);
+  });
+});
+
+describe("a point inside a room's outline", () => {
+  // An L: its inner corner at (2, 2), so the lines of two edges run on through the room.
+  const ell: P2[] = [
+    [0, 0],
+    [4, 0],
+    [4, 2],
+    [2, 2],
+    [2, 4],
+    [0, 4],
+  ];
+
+  it("is inside where it lines up with an edge that ends before it", () => {
+    expect(insideOutline([1, 2], ell)).toBe(true);
+    expect(insideOutline([2, 1], ell)).toBe(true);
+  });
+
+  it("is not inside on an edge, nor outside the room", () => {
+    expect(insideOutline([3, 2], ell)).toBe(false);
+    expect(insideOutline([0, 1], ell)).toBe(false);
+    expect(insideOutline([3, 3], ell)).toBe(false);
   });
 });

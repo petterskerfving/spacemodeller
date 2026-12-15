@@ -1067,6 +1067,26 @@ describe("connecting rooms from the CLI", () => {
     expect(result.out).toContain("the room with d3 moved to face d4.");
   });
 
+  it("names the doors as they were typed, by label too", async () => {
+    const model = await rooms();
+    const more = write("labelled.json", {
+      commands: [
+        {
+          type: "CreateEntity",
+          id: "d9",
+          label: "Hall door",
+          parent: "h1",
+          instanceOf: "door@1",
+          ext: { "architecture/opening": { plane: "h1", along: -1 } },
+        },
+      ],
+    });
+    expect((await cli("apply", model, more)).err).toBe("");
+    const result = await cli("connect", model, "d1", "hall door");
+    expect(result.err).toBe("");
+    expect(result.out).toContain("the room with hall door moved to face d1.");
+  });
+
   it("connects two rooms through their doors, told in the text output", async () => {
     const model = await rooms();
     const result = await cli("connect", model, "d1", "d2", "--depth", "0.15");
