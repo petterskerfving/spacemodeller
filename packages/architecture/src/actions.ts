@@ -34,6 +34,7 @@ import {
   WINDOW_GROUP,
   windowGroupOf,
 } from "./components.js";
+import { adoptLoose } from "./floors.js";
 import { edgesOf, planesOf } from "./geometry.js";
 import { edgesJoining } from "./module.js";
 import {
@@ -831,6 +832,19 @@ export function connectDoors(
       };
     }
     const commands: Command[] = [];
+
+    // What stands loose in either room stands on its floor first, so it moves with its
+    // room: B's furniture goes along when B moves to face A's door (see "Standing on a
+    // room's floor" in the spec).
+    const adopted = new Set<EntityId>();
+    for (const room of [roomA, roomB]) {
+      for (const command of adoptLoose(model, room)) {
+        if (command.type !== "SetParent" || adopted.has(command.entity))
+          continue;
+        adopted.add(command.entity);
+        commands.push(command);
+      }
+    }
 
     // B's door takes A's door type: the same door, seen from both sides.
     const typeA = model.entities.get(a)?.components.instanceOf;

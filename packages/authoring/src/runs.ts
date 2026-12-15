@@ -23,6 +23,7 @@ import {
 } from "@space-model/core";
 import type { Commands } from "./assembly.js";
 import { connectorPosition, placement } from "./connectors.js";
+import { offGround, reground, standFree } from "./ground.js";
 import { type GuidePoint, guideShift, pointGuidesOf } from "./guides.js";
 import {
   frameOnLine,
@@ -744,7 +745,11 @@ function letGo(
     if (failed) return failed;
   }
   const up = wall && back ? nearestUp(m, wall.line, back) : undefined;
-  if (!wall || up === undefined) return undefined;
+  if (!wall || up === undefined) {
+    // No wall to hang on: it stands where it is, on the floor under it.
+    const stand = reground(editor.model, entity);
+    return stand ? apply(editor, commands, stand) : undefined;
+  }
   const cleared = apply(editor, commands, { type: "ClearTransform", entity });
   if (cleared) return cleared;
   const moving = single(editor.model, entity, wall.line, up);
@@ -2603,14 +2608,19 @@ function rebuildFree(
   }
   for (const id of order.slice(1)) {
     if (model.entities.get(id)?.components.transform !== undefined) {
+      // It hangs on its neighbour now, so it leaves the floor it stood on.
+      const off = offGround(model, id);
+      if (off) out.push(off);
       out.push({ type: "ClearTransform", entity: id });
     }
   }
-  out.push({
-    type: "MoveEntity",
-    entity: first,
-    transform: { position: sub(left, rotateY(shape.left, yaw)), yaw },
+  // The first part stands on the floor under it, or in the world outside every room.
+  const stand = standFree(model, first, {
+    position: sub(left, rotateY(shape.left, yaw)),
+    yaw,
   });
+  if (!stand) return refuse("not-placed", "The floor there is not placed");
+  out.push(stand);
   for (let i = 1; i < order.length; i++) {
     const a = order[i - 1] as EntityId;
     const b = order[i] as EntityId;
@@ -3043,7 +3053,12 @@ function ontoLineFromFloor(
   if (!type || !offsets || !runFirst || !runLast)
     return refuse("no-line", "The line is not placed");
   // It stops standing on its own; the line holds it once settled.
-  if (model.entities.get(first)?.components.transform !== undefined) {
+  const off = offGround(model, first);
+  if (off) {
+    const failed = apply(editor, commands, off);
+    if (failed) return failed;
+  }
+  if (editor.model.entities.get(first)?.components.transform !== undefined) {
     const failed = apply(editor, commands, {
       type: "ClearTransform",
       entity: first,

@@ -156,7 +156,7 @@ export function doorDirection(model: Model, door: EntityId): Vec3 | undefined {
   return line && at ? rotateY(line.direction, at.yaw) : undefined;
 }
 
-function spaceFrame(model: Model, space: EntityId): Frame | undefined {
+export function spaceFrame(model: Model, space: EntityId): Frame | undefined {
   try {
     const at = worldTransform(model, space);
     return at ? { position: at.position, yaw: at.yaw ?? 0 } : undefined;
@@ -262,7 +262,7 @@ function outlinesOf(model: Model, space: EntityId): [number, number][][] {
     );
 }
 
-type P2 = readonly [number, number];
+export type P2 = readonly [number, number];
 const cross2 = (o: P2, a: P2, b: P2) =>
   (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
 
@@ -280,7 +280,7 @@ function segmentsCross(a: P2, b: P2, c: P2, d: P2): boolean {
 }
 
 /** Whether a point is inside a polygon, by more than a hair. */
-function inside(p: P2, poly: readonly P2[]): boolean {
+export function insideOutline(p: P2, poly: readonly P2[]): boolean {
   let within = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
     const a = poly[i] as P2;
@@ -317,10 +317,10 @@ export function outlinesOverlap(a: readonly P2[], b: readonly P2[]): boolean {
     return m;
   };
   return (
-    a.some((p) => inside(p, b)) ||
-    b.some((p) => inside(p, a)) ||
-    inside(middle(a), b) ||
-    inside(middle(b), a)
+    a.some((p) => insideOutline(p, b)) ||
+    b.some((p) => insideOutline(p, a)) ||
+    insideOutline(middle(a), b) ||
+    insideOutline(middle(b), a)
   );
 }
 

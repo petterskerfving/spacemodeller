@@ -510,6 +510,15 @@ export interface DomainModule {
    * between rooms, so the core's no-overlap does not compare them with each other. Pure.
    */
   together?(model: Model, a: EntityId, b: EntityId): boolean;
+  /**
+   * What a part standing free on the floor at `point` (in the world) stands on, such as
+   * the floor of the room around it, or undefined for the world's floor. Such a part is
+   * that entity's child, with a transform relative to it, so it moves with it (see
+   * "Standing on a room's floor" in the spec). Pure.
+   */
+  ground?(model: Model, point: Vec3): EntityId | undefined;
+  /** True for an entity `ground` can name, such as a room's floor. Pure. */
+  isGround?(model: Model, id: EntityId): boolean;
 }
 
 /** One side's view of a connection between two connectors. */

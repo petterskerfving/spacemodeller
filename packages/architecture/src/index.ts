@@ -10,6 +10,7 @@ export * from "./actions.js";
 export * from "./components.js";
 export * from "./describe.js";
 export * from "./drawing.js";
+export * from "./floors.js";
 export {
   type CornerMismatch,
   type EdgeGeometry,
