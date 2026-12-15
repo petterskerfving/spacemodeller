@@ -86,5 +86,4 @@ pnpm --filter @space-model/web build # static site in packages/web/dist
 
 ## Access
 
-- Private GitHub repo; the local `main` branch is pushed to `origin`.
-- Read access for the course goes through a fine-grained token limited to this one repo, read-only, short expiry. The token is never stored in the repo or in any file. Revoke it after the course.
+- Public GitHub repo; anyone with the link can read it. The local `main` branch is pushed to `origin`.
