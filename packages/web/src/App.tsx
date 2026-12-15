@@ -17,13 +17,11 @@ import {
   joinPlanes,
   moveOpening,
   moveWall,
-  moveWindowGroup,
   openingOf,
   openingSize,
   planeOf,
   removeOpening,
   removePlane,
-  removeWindowGroup,
   windowGroupOf,
   windowsIn,
 } from "@space-model/products/modules";
@@ -312,16 +310,6 @@ interface RoomDrawing {
  * be (along the wall, and a window's sill), and what the core made of moving it there.
  */
 /** Moves a door or window, or a window group up or down. */
-function moveOpeningOrGroup(
-  session: Session,
-  id: string,
-  to: OpeningTo,
-): ActionResult {
-  return windowGroupOf(session.editor.model, id)
-    ? moveWindowGroup(session, { group: id, ...to })
-    : moveOpening(session, { opening: id, ...to });
-}
-
 /** A moved opening or window group in words. */
 function movedSummary(model: Model, id: string): string {
   return windowGroupSummary(model, id) ?? openingSummary(model, id) ?? id;
@@ -1735,7 +1723,7 @@ function Builder({
       setOpeningDrag({
         ...d,
         to,
-        result: moveOpeningOrGroup(d.base, d.opening, to),
+        result: moveOpening(d.base, { opening: d.opening, ...to }),
       });
     },
     [setOpeningDrag],
@@ -1750,7 +1738,7 @@ function Builder({
     }
     const { opening, to } = d;
     void act(
-      (s) => moveOpeningOrGroup(s, opening, to),
+      (s) => moveOpening(s, { opening, ...to }),
       remote ? undefined : d.result,
       "Not moved",
       (result) => {
@@ -1779,7 +1767,7 @@ function Builder({
                 sill: Math.max(0, Math.round((value.sill + step) * 100) / 100),
               };
         void act(
-          (s) => moveWindowGroup(s, { group, ...to }),
+          (s) => moveOpening(s, { opening: group, ...to }),
           undefined,
           "Not moved",
           (result, redone) =>
@@ -2238,33 +2226,22 @@ function Builder({
 
   const deleteChosen = useCallback(() => {
     if (!chosen) return;
-    if (windowGroupOf(model, chosen)) {
-      const group = chosen;
-      void act(
-        (s) => removeWindowGroup(s, group),
-        undefined,
-        "Not deleted",
-        (result, redone) => {
-          setChosen(undefined);
-          setStatus({
-            tone: "ok",
-            text: `Deleted ${result.step.commands.length - 1 === 1 ? "the window" : `${result.step.commands.length - 1} windows`}; the walls are whole there again.${redone ? REDONE : ""}`,
-          });
-        },
-      );
-      return;
-    }
-    if (openingOf(model, chosen)) {
+    // A door, a window, or a window group with all its windows: one action for each.
+    if (openingOf(model, chosen) || windowGroupOf(model, chosen)) {
       const opening = chosen;
+      const group = windowGroupOf(model, opening) !== undefined;
       void act(
         (s) => removeOpening(s, opening),
         undefined,
         "Not deleted",
         (result, redone) => {
           setChosen(undefined);
+          const windows = result.step.commands.length - 1;
           setStatus({
             tone: "ok",
-            text: `${result.step.label}; the wall is whole there again.${redone ? REDONE : ""}`,
+            text: group
+              ? `Deleted ${windows === 1 ? "the window" : `${windows} windows`}; the walls are whole there again.${redone ? REDONE : ""}`
+              : `${result.step.label}; the wall is whole there again.${redone ? REDONE : ""}`,
           });
         },
       );

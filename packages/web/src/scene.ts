@@ -596,21 +596,26 @@ export function openingDragTo(
   return { along, sill: Math.max(0, size.sill + step(rise)) };
 }
 
-/** How far a drag must go up or down to take a window out of its room's group. */
+/**
+ * How far a drag must go up or down to take a window out of its room's group, or to move
+ * a window group up or down.
+ */
 export const UNGROUP_RISE = 0.05;
 
 /**
  * Where a drag takes a window group, pressed on its `window`: `offset` is how far the
  * pointer went on that window's wall, in the world. Every window of the group slides `by`
  * along its own wall, as far as the pointer went along the pressed one's, and the group
- * goes up or down to `sill`, not below the floor; each to 1 cm.
+ * goes up or down to `sill`, not below the floor; each to 1 cm. As for a window of the
+ * group dragged alone, a drag that strays less than `UNGROUP_RISE` up or down keeps the
+ * group's height, so a slide does not move it a little up or down too.
  */
 export function windowGroupDragTo(
   model: Model,
   group: EntityId,
   window: EntityId,
   offset: Vec3,
-): { by: number; sill: number } | undefined {
+): { by: number; sill?: number } | undefined {
   const value = windowGroupOf(model, group);
   const plane = openingOf(model, window)?.plane;
   const line = plane === undefined ? undefined : wallLine(model, plane);
@@ -618,13 +623,10 @@ export function windowGroupDragTo(
   if (!value || !line || !at) return undefined;
   if (model.entities.get(window)?.components.parent !== group) return undefined;
   const step = (v: number) => Math.round(v * 100) / 100 + 0;
-  return {
-    by: step(dot3(offset, rotateY(line.direction, at.yaw))),
-    sill: Math.max(
-      0,
-      step(value.sill + dot3(offset, rotateY(line.up, at.yaw))),
-    ),
-  };
+  const by = step(dot3(offset, rotateY(line.direction, at.yaw)));
+  const rise = dot3(offset, rotateY(line.up, at.yaw));
+  if (Math.abs(rise) < UNGROUP_RISE) return { by };
+  return { by, sill: Math.max(0, step(value.sill + rise)) };
 }
 
 /**

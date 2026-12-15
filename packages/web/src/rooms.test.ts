@@ -12,7 +12,7 @@ import {
   DEFAULT_WINDOW,
   domainModules,
   joinPlanes,
-  moveWindowGroup,
+  moveOpening,
   openingOf,
   windowGroupOf,
 } from "@space-model/products/modules";
@@ -414,6 +414,13 @@ describe("doors and windows in the 3D view", () => {
     expect(
       windowGroupDragTo(model, "living-windows", "win1", [-0.2, -1, 0]),
     ).toEqual({ by: -0.2, sill: 0 });
+    // Straying less than 5 cm up or down keeps the group's height.
+    expect(
+      windowGroupDragTo(model, "living-windows", "win1", [0.4, 0.04, 0]),
+    ).toEqual({ by: 0.4 });
+    expect(
+      windowGroupDragTo(model, "living-windows", "win1", [0, -0.049, 0]),
+    ).toEqual({ by: 0 });
     expect(windowGroupDragTo(model, "win1", "win1", [0, 1, 0])).toBeUndefined();
     // The door is not one of the group's windows.
     expect(
@@ -437,7 +444,7 @@ describe("doors and windows in the 3D view", () => {
       "win1",
       [0.5, 0, 0],
     );
-    s = done(moveWindowGroup(s, { group: "living-windows", ...to }));
+    s = done(moveOpening(s, { opening: "living-windows", ...to }));
     expect(openingOf(s.editor.model, "win1")?.along).toBe(3.5);
     expect(openingOf(s.editor.model, "win2")?.along).toBe(-1.5);
   });
@@ -455,7 +462,7 @@ describe("doors and windows in the 3D view", () => {
 
   it("moves the window group, and tells an opening in words", () => {
     let s = withOpenings();
-    s = done(moveWindowGroup(s, { group: "living-windows", sill: 0.9 }));
+    s = done(moveOpening(s, { opening: "living-windows", sill: 0.9 }));
     expect(windowGroupOf(s.editor.model, "living-windows")?.sill).toBe(0.9);
     expect(openingSummary(s.editor.model, "d1")).toBe(
       "Door d1 in wall w2, 0.97 m wide and 2.02 m high.",

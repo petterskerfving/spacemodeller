@@ -422,27 +422,42 @@ export function addOpening(
 }
 
 /**
- * Moves an opening along its wall to `along`, and a window up or down to `sill`. A window
- * in a group stays in it when moved along its wall; moved up or down it leaves the group
- * first, keeping the group's size as its own (decided with the owner 14 Dec 2026).
- * `moveWindowGroup` moves the whole group.
+ * Moves a door, a window or a room's window group, whichever `opening` names (decided
+ * with the owner 15 Dec 2026, so clients need not tell them apart):
+ * - a door or a window along its wall, to `along` or `by` a distance from where it is,
+ *   and a window up or down to `sill`. A window in a group stays in it when moved along
+ *   its wall; moved up or down it leaves the group first, keeping the group's size as
+ *   its own (decided with the owner 14 Dec 2026).
+ * - a window group up or down to `sill`, all its windows with it, and each of its windows
+ *   `by` along its own wall. A group has no place along a wall, so `along` is refused.
+ * Where `by` takes an opening is kept to 0.1 mm.
  */
 export function moveOpening(
   session: Session,
-  options: { opening: EntityId; along?: number; sill?: number },
+  options: { opening: EntityId; along?: number; by?: number; sill?: number },
 ): ActionResult {
-  const { opening: id, along, sill } = options;
+  const { opening: id, along, by, sill } = options;
+  if (windowGroupOf(session.editor.model, id)) {
+    if (along !== undefined) {
+      return step(session, `Move ${id}`, id, () => ({
+        code: "window-group-along",
+        message: `${id} is a window group, which has no place along a wall: slide its windows by a distance instead`,
+        entity: id,
+      }));
+    }
+    return moveWindowGroup(session, id, { sill, by });
+  }
   return step(session, `Move ${id}`, id, (editor) => {
     const model = editor.model;
     const opening = openingOf(model, id);
     if (!opening) {
       return {
         code: "no-opening",
-        message: `${id} is not a door or a window`,
+        message: `${id} is not a door, a window or a window group`,
         entity: id,
       };
     }
-    for (const n of [along, sill]) {
+    for (const n of [along, by, sill]) {
       if (n !== undefined && !Number.isFinite(n)) {
         return {
           code: "invalid-distance",
@@ -450,6 +465,13 @@ export function moveOpening(
           entity: id,
         };
       }
+    }
+    if (along !== undefined && by !== undefined) {
+      return {
+        code: "along-and-by",
+        message: `Opening ${id} moves to a place along its wall or by a distance, not both`,
+        entity: id,
+      };
     }
     const commands: Command[] = [];
     let own = opening;
@@ -471,6 +493,7 @@ export function moveOpening(
           : { ...own, sill };
     }
     if (along !== undefined) own = { ...own, along };
+    if (by !== undefined) own = { ...own, along: slid(opening.along, by) };
     if (own.along !== opening.along || own.sill !== opening.sill) {
       commands.push({
         type: "SetDomainComponent",
@@ -530,16 +553,37 @@ export function leaveWindowGroup(
   });
 }
 
+/** Where an opening at `along` is when slid `by`, to 0.1 mm. */
+const slid = (along: number, by: number) =>
+  Math.round((along + by) * 1e4) / 1e4 + 0;
+
 /**
- * Moves a window group: up or down to `sill`, and each of its windows `by` along its own
- * wall, left or right as you face it, whichever wall it is in (decided with the owner
- * 15 Dec 2026), in one step. Where a window ends up is kept to 0.1 mm.
+ * Moves window group `id` for `moveOpening`: up or down to `sill`, and each of its windows
+ * `by` along its own wall, left or right as you face it, whichever wall it is in (decided
+ * with the owner 15 Dec 2026), in one step.
  */
-export function moveWindowGroup(
+function moveWindowGroup(
   session: Session,
-  options: { group: EntityId; sill?: number; by?: number },
+  id: EntityId,
+  options: { sill?: number | undefined; by?: number | undefined },
 ): ActionResult {
-  const { group: id, sill, by } = options;
+  // Each command is checked as it goes, so a move both up or down and along could be
+  // refused on the way, though not where it ends: a window above a door, lowered first
+  // onto it before sliding clear, say. When the height first is refused, the slide goes
+  // first.
+  const first = moveWindowGroupIn(session, id, options, "sill-first");
+  if (first.ok || options.sill === undefined || !options.by) return first;
+  const second = moveWindowGroupIn(session, id, options, "slide-first");
+  return second.ok ? second : first;
+}
+
+function moveWindowGroupIn(
+  session: Session,
+  id: EntityId,
+  options: { sill?: number | undefined; by?: number | undefined },
+  order: "sill-first" | "slide-first",
+): ActionResult {
+  const { sill, by } = options;
   return step(session, `Move ${id}`, id, (editor) => {
     const model = editor.model;
     const group = windowGroupOf(model, id);
@@ -559,15 +603,16 @@ export function moveWindowGroup(
         };
       }
     }
-    const commands: Command[] = [];
+    const height: Command[] = [];
     if (sill !== undefined && sill !== group.sill) {
-      commands.push({
+      height.push({
         type: "SetDomainComponent",
         entity: id,
         component: WINDOW_GROUP,
         value: { ...group, sill },
       });
     }
+    const slide: Command[] = [];
     if (by !== undefined && by !== 0) {
       // The windows that lead the way move first, so none passes through where a
       // neighbour on its wall still is.
@@ -576,9 +621,9 @@ export function moveWindowGroup(
       for (const window of windows) {
         const opening = openingOf(model, window);
         if (!opening) continue;
-        const along = Math.round((opening.along + by) * 1e4) / 1e4 + 0;
+        const along = slid(opening.along, by);
         if (along === opening.along) continue;
-        commands.push({
+        slide.push({
           type: "SetDomainComponent",
           entity: window,
           component: OPENING,
@@ -586,6 +631,8 @@ export function moveWindowGroup(
         });
       }
     }
+    const commands =
+      order === "sill-first" ? [...height, ...slide] : [...slide, ...height];
     if (commands.length === 0) {
       return {
         code: "in-place",
@@ -597,41 +644,32 @@ export function moveWindowGroup(
   });
 }
 
-/** Deletes a window group with all its windows, in one step. */
-export function removeWindowGroup(
-  session: Session,
-  group: EntityId,
-): ActionResult {
-  return step(session, `Remove ${group}`, group, (editor) => {
-    const model = editor.model;
-    if (!windowGroupOf(model, group)) {
-      return {
-        code: "no-window-group",
-        message: `${group} is not a window group`,
-        entity: group,
-      };
-    }
-    const remove = (id: EntityId): Command => ({
-      type: "DeleteEntity",
-      entity: id,
-    });
-    return [...windowsIn(model, group).map(remove), remove(group)];
-  });
-}
-
-/** Deletes a door or a window. Its window group stays, empty or not. */
+/**
+ * Deletes a door, a window or a room's window group, whichever `opening` names (decided
+ * with the owner 15 Dec 2026, so clients need not tell them apart). A door or a window
+ * goes alone, and its window group stays, empty or not; a window group goes with all its
+ * windows, in one step.
+ */
 export function removeOpening(
   session: Session,
   opening: EntityId,
 ): ActionResult {
   return step(session, `Remove ${opening}`, opening, (editor) => {
-    if (!openingOf(editor.model, opening)) {
+    const model = editor.model;
+    const remove = (id: EntityId): Command => ({
+      type: "DeleteEntity",
+      entity: id,
+    });
+    if (windowGroupOf(model, opening)) {
+      return [...windowsIn(model, opening).map(remove), remove(opening)];
+    }
+    if (!openingOf(model, opening)) {
       return {
         code: "no-opening",
-        message: `${opening} is not a door or a window`,
+        message: `${opening} is not a door, a window or a window group`,
         entity: opening,
       };
     }
-    return [{ type: "DeleteEntity", entity: opening }];
+    return [remove(opening)];
   });
 }
