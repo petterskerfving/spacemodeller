@@ -12,6 +12,12 @@
     },
     "wall-surface-back": {
       "matesWith": ["wall-surface"]
+    },
+    "floor-surface": {
+      "matesWith": ["floor-surface-bottom"]
+    },
+    "floor-surface-bottom": {
+      "matesWith": ["floor-surface"]
     }
   },
   "types": [

@@ -15,6 +15,13 @@
       "licence": "CC0-1.0"
     },
     {
+      "type": "base-cabinet@3",
+      "purposes": ["proxy", "real-time"],
+      "file": "base-cabinet.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenCabinet.glb",
+      "licence": "CC0-1.0"
+    },
+    {
       "type": "drawer-cabinet@1",
       "purposes": ["proxy", "real-time"],
       "file": "drawer-cabinet.glb",
@@ -29,7 +36,21 @@
       "licence": "CC0-1.0"
     },
     {
+      "type": "drawer-cabinet@3",
+      "purposes": ["proxy", "real-time"],
+      "file": "drawer-cabinet.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenCabinetDrawer.glb",
+      "licence": "CC0-1.0"
+    },
+    {
       "type": "sink-cabinet@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "sink-cabinet.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenSink.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "sink-cabinet@2",
       "purposes": ["proxy", "real-time"],
       "file": "sink-cabinet.glb",
       "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenSink.glb",
@@ -50,6 +71,13 @@
       "licence": "CC0-1.0"
     },
     {
+      "type": "stove@3",
+      "purposes": ["proxy", "real-time"],
+      "file": "stove.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenStove.glb",
+      "licence": "CC0-1.0"
+    },
+    {
       "type": "stove-electric@1",
       "purposes": ["proxy", "real-time"],
       "file": "stove-electric.glb",
@@ -64,7 +92,21 @@
       "licence": "CC0-1.0"
     },
     {
+      "type": "stove-electric@3",
+      "purposes": ["proxy", "real-time"],
+      "file": "stove-electric.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenStoveElectric.glb",
+      "licence": "CC0-1.0"
+    },
+    {
       "type": "fridge-built-in@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "fridge-built-in.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenFridgeBuiltIn.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "fridge-built-in@2",
       "purposes": ["proxy", "real-time"],
       "file": "fridge-built-in.glb",
       "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenFridgeBuiltIn.glb",

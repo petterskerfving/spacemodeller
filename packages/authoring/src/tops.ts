@@ -11,6 +11,7 @@ import {
   type ConnectorRef,
   connectorDefinition,
   type EntityId,
+  isGround,
   isLevel,
   type Model,
   type SlotOn,
@@ -104,6 +105,8 @@ export function standsOnTops(model: Model, type: TypeRef): boolean {
 /** Where `entity` stands on a top, or undefined when it stands on none. */
 export function topOf(model: Model, entity: EntityId): OnTop | undefined {
   for (const mate of model.entities.get(entity)?.components.mates ?? []) {
+    // A floor is a level surface too, but no top: a chair stands on it, not on a host.
+    if (isGround(model, mate.other.entity)) continue;
     if (!isTop(connectorDefinition(model, mate.other))) continue;
     return {
       host: mate.other.entity,
@@ -120,6 +123,7 @@ export function topOf(model: Model, entity: EntityId): OnTop | undefined {
 /** The parts standing on the tops of `host`. */
 export function standingOn(model: Model, host: EntityId): EntityId[] {
   const out: EntityId[] = [];
+  if (isGround(model, host)) return out;
   for (const mate of model.entities.get(host)?.components.mates ?? []) {
     const def = connectorDefinition(model, {
       entity: host,

@@ -280,6 +280,82 @@ describe.each(diningCatalog.templates ?? [])("template $id", (template) => {
   });
 });
 
+describe("standing on the floor", () => {
+  const bottom = {
+    name: "bottom",
+    kind: "floor-surface-bottom",
+    frame: { position: [0, 0, 0] },
+  };
+  const newest = (name: string) =>
+    diningCatalog.types
+      .filter((t) => t.id.startsWith(`${name}@`))
+      .sort((a, b) => Number(b.id.split("@")[1]) - Number(a.id.split("@")[1]));
+
+  it("gives every article a new version with a bottom at its origin, mating with the floor", () => {
+    expect(diningCatalog.connectorKinds["floor-surface-bottom"]).toEqual({
+      matesWith: ["floor-surface"],
+    });
+    const names = new Set(diningCatalog.types.map((t) => t.id.split("@")[0]));
+    expect(names.size).toBe(16);
+    for (const name of names) {
+      const [last, before] = newest(name as string);
+      expect(last?.connectors?.at(-1), last?.id).toEqual(bottom);
+      expect(last?.connectors?.slice(0, -1) ?? [], last?.id).toEqual(
+        before?.connectors ?? [],
+      );
+      expect(
+        before?.connectors?.some((c) => c.name === "bottom"),
+        before?.id,
+      ).not.toBe(true);
+    }
+  });
+
+  it("fills the fourth version of every set with them, the third's slots otherwise", () => {
+    const templates = diningCatalog.templates ?? [];
+    for (const name of [
+      "dining-set",
+      "dining-set-round",
+      "dining-set-glass",
+      "dining-set-benches",
+    ]) {
+      const third = templates.find((t) => t.id === `${name}@3`);
+      const fourth = templates.find((t) => t.id === `${name}@4`);
+      expect(fourth?.slots.length, name).toBe(third?.slots.length);
+      third?.slots.forEach((slot, i) => {
+        const fill = fourth?.slots[i]?.fill ?? "";
+        const kept = newest((slot.fill ?? "").split("@")[0] as string)[0];
+        if (slot.categories.includes("plant")) expect(fill).toBe(slot.fill);
+        else expect(fill, `${name} ${slot.id}`).toBe(kept?.id);
+        expect({ ...fourth?.slots[i], fill: "" }).toEqual({
+          ...slot,
+          fill: "",
+        });
+      });
+    }
+  });
+
+  it("offers them in new versions of the exchange groups, beside the earlier ones", () => {
+    for (const [group, version] of [
+      ["dining-chairs", 2],
+      ["dining-tables", 3],
+      ["benches", 2],
+      ["bar-stools", 2],
+    ] as const) {
+      const was = diningCatalog.exchangeGroups?.find(
+        (g) => g.id === `${group}@${version - 1}`,
+      );
+      const now = diningCatalog.exchangeGroups?.find(
+        (g) => g.id === `${group}@${version}`,
+      );
+      for (const type of was?.types ?? []) expect(now?.types).toContain(type);
+      for (const type of was?.types ?? []) {
+        const last = newest(type.split("@")[0] as string)[0]?.id;
+        expect(now?.types, group).toContain(last);
+      }
+    }
+  });
+});
+
 describe("the articles", () => {
   it("are tables, chairs, benches and stools, each with an asset", () => {
     const kinds = new Set(

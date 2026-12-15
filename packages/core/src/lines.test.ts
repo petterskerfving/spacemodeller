@@ -3,6 +3,7 @@ import {
   applyChanges,
   type Catalog,
   connectorDefinition,
+  connectorsOf,
   createEditor,
   type DispatchResult,
   type DomainModule,
@@ -696,5 +697,53 @@ describe("connectorDefinition", () => {
     expect(
       connectorDefinition(editor.model, { entity: "gone", connector: "hole" }),
     ).toBeUndefined();
+  });
+});
+
+describe("connectorsOf", () => {
+  it("lists a type's connectors, or those a module derives", () => {
+    const module: DomainModule = {
+      name: "test",
+      components: { "test/flat": () => true },
+      connectors: (model, id) =>
+        model.entities.get(id)?.components.ext?.["test/flat"] === undefined
+          ? []
+          : [
+              {
+                name: "edge",
+                kind: "track",
+                frame: { position: [0, 0, 0] },
+                line: { direction: [1, 0, 0] },
+              },
+              {
+                name: "track",
+                kind: "track",
+                frame: { position: [0, 0, 0] },
+                line: { direction: [1, 0, 0] },
+              },
+            ],
+    };
+    const editor = createEditor({ actor: "test", modules: [module] });
+    editor.install(catalog);
+    editor.dispatch({
+      type: "CreateEntity",
+      id: "r",
+      instanceOf: "rail@1",
+      transform: { position: [0, 0, 0] },
+    });
+    editor.dispatch({
+      type: "CreateEntity",
+      id: "flat",
+      transform: { position: [0, 0, 0] },
+      ext: { "test/flat": true },
+    });
+    expect(connectorsOf(editor.model, "r").map((c) => c.name)).toEqual([
+      "track",
+    ]);
+    expect(connectorsOf(editor.model, "flat").map((c) => c.name)).toEqual([
+      "edge",
+      "track",
+    ]);
+    expect(connectorsOf(editor.model, "gone")).toEqual([]);
   });
 });

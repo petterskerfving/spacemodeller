@@ -6,6 +6,7 @@ import {
   undo,
 } from "@space-model/authoring";
 import {
+  type Catalog,
   type Command,
   type DispatchResult,
   type EntityId,
@@ -684,5 +685,68 @@ describe("a point inside a room's outline", () => {
     expect(insideOutline([3, 2], ell)).toBe(false);
     expect(insideOutline([0, 1], ell)).toBe(false);
     expect(insideOutline([3, 3], ell)).toBe(false);
+  });
+});
+
+describe("a room drawn around furniture", () => {
+  const chairs: Catalog = {
+    name: "chairs",
+    connectorKinds: {},
+    types: [
+      {
+        id: "chair@1",
+        connectors: [
+          {
+            name: "bottom",
+            kind: "floor-surface-bottom",
+            frame: { position: [0, 0, 0] },
+          },
+        ],
+      },
+    ],
+  };
+
+  /** A session with loose chairs at `spots`, `c1`, `c2`, …, standing in the world. */
+  function withChairs(...spots: Vec3[]): Session {
+    const s = session();
+    expect(s.editor.install(chairs).ok).toBe(true);
+    spots.forEach((position, i) => {
+      expect(
+        s.editor.dispatch({
+          type: "CreateEntity",
+          id: `c${i + 1}`,
+          instanceOf: "chair@1",
+          transform: { position },
+        }).ok,
+      ).toBe(true);
+    });
+    return s;
+  }
+
+  const parentOf = (s: Session, id: EntityId) =>
+    s.editor.model.entities.get(id)?.components.parent;
+  const floorMate = (s: Session, id: EntityId) =>
+    s.editor.model.entities.get(id)?.components.mates?.[0];
+
+  it("takes what stands on its floor once closed, where it stands, in the closing step", () => {
+    const s = box(withChairs([1, 0, 1], [10, 0, 10]), "living", 4, 3);
+    expect(parentOf(s, "c1")).toBe("living");
+    expect(floorMate(s, "c1")?.other).toEqual({
+      entity: "living-floor",
+      connector: "floor",
+    });
+    expect(worldTransform(s.editor.model, "c1").position).toEqual([1, 0, 1]);
+    expect(parentOf(s, "c2")).toBeUndefined();
+    expect(floorMate(s, "c2")).toBeUndefined();
+    const before = undo(s);
+    expect(parentOf(before, "c1")).toBeUndefined();
+  });
+
+  it("takes what a wall moved out brings onto its floor", () => {
+    let s = box(withChairs([4.5, 0, 1]), "living", 4, 3);
+    expect(parentOf(s, "c1")).toBeUndefined();
+    s = done(moveWall(s, { wall: "living-w3", by: -1 }));
+    expect(parentOf(s, "c1")).toBe("living");
+    expect(floorMate(s, "c1")).toBeDefined();
   });
 });

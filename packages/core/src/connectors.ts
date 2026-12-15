@@ -405,6 +405,28 @@ function latticeProblem(
 }
 
 /**
+ * Every connector of an entity: its type's, then those the domain modules derive for it,
+ * leaving out names that clash. For actions that look for a connector by what it is, such
+ * as a level surface to stand on, rather than by name. Pure.
+ */
+export function connectorsOf(model: Model, entity: string): ConnectorDef[] {
+  const e = model.entities.get(entity);
+  if (!e) return [];
+  const names = new Set<string>();
+  const typeRef = e.components.instanceOf;
+  for (const c of (typeRef ? model.types.get(typeRef)?.connectors : []) ?? [])
+    names.add(c.name);
+  for (const module of model.modules ?? [])
+    for (const c of module.connectors?.(model, entity) ?? []) names.add(c.name);
+  const out: ConnectorDef[] = [];
+  for (const connector of names) {
+    const def = connectorDefinition(model, { entity, connector });
+    if (def) out.push(def);
+  }
+  return out;
+}
+
+/**
  * A connector's definition, from the entity's type or derived by a domain module, or
  * undefined when it has none or the name clashes. For a lattice, the definition of the
  * whole lattice, whatever `at` says. For actions and views that need to know what a

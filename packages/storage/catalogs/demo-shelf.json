@@ -13,6 +13,9 @@
     },
     "seat": {
       "matesWith": ["ledge"]
+    },
+    "floor-surface-bottom": {
+      "matesWith": ["floor-surface"]
     }
   },
   "types": [
@@ -71,6 +74,43 @@
             "pitch": 0.032,
             "columns": 9,
             "rows": 25
+          }
+        }
+      ]
+    },
+    {
+      "id": "side-panel@3",
+      "label": "Side panel",
+      "categories": ["side-panel"],
+      "envelope": {
+        "size": [0.018, 0.8, 0.288]
+      },
+      "behaviours": [
+        {
+          "type": "connector-compatibility"
+        },
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "connectors": [
+        {
+          "name": "hole",
+          "kind": "hole",
+          "frame": {
+            "position": [0.018, 0, 0]
+          },
+          "grid": {
+            "pitch": 0.032,
+            "columns": 9,
+            "rows": 25
+          }
+        },
+        {
+          "name": "bottom",
+          "kind": "floor-surface-bottom",
+          "frame": {
+            "position": [0, 0, 0]
           }
         }
       ]
@@ -177,6 +217,30 @@
           "id": "right",
           "categories": ["side-panel"],
           "fill": "side-panel@2",
+          "transform": {
+            "position": [0.636, 0, 0.288],
+            "yaw": 3.141592653589793
+          }
+        }
+      ]
+    },
+    {
+      "id": "bookcase@3",
+      "label": "Bookcase",
+      "membersMoveAlone": false,
+      "slots": [
+        {
+          "id": "left",
+          "categories": ["side-panel"],
+          "fill": "side-panel@3",
+          "transform": {
+            "position": [0, 0, 0]
+          }
+        },
+        {
+          "id": "right",
+          "categories": ["side-panel"],
+          "fill": "side-panel@3",
           "transform": {
             "position": [0.636, 0, 0.288],
             "yaw": 3.141592653589793

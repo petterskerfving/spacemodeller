@@ -8,9 +8,11 @@ export {
 export {
   alongLine,
   connectorDefinition,
+  connectorsOf,
   isLevel,
   lineSpan,
 } from "./connectors.js";
+export { domainPlacement } from "./domains.js";
 export { createEditor } from "./editor.js";
 export { groundAt, isGround } from "./ground.js";
 export { children, containerOf, contents, parentOf } from "./hierarchies.js";
