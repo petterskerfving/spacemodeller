@@ -33,10 +33,17 @@ export {
   exchangesFor,
 } from "./exchange.js";
 export {
+  adoptCommands,
+  floorConnectorOf,
+  floorMatesOf,
   groundOf,
-  offGround,
-  reground,
-  standFree,
+  liftOn,
+  lowerOn,
+  offGroundOn,
+  ownerOf,
+  ownsGround,
+  regroundOn,
+  standFreeOn,
   standsFree,
 } from "./ground.js";
 export {

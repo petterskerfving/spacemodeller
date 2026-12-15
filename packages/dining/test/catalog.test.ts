@@ -323,7 +323,7 @@ describe("standing on the floor", () => {
       expect(fourth?.slots.length, name).toBe(third?.slots.length);
       third?.slots.forEach((slot, i) => {
         const fill = fourth?.slots[i]?.fill ?? "";
-        const kept = newest(slot.fill.split("@")[0] as string)[0];
+        const kept = newest((slot.fill ?? "").split("@")[0] as string)[0];
         if (slot.categories.includes("plant")) expect(fill).toBe(slot.fill);
         else expect(fill, `${name} ${slot.id}`).toBe(kept?.id);
         expect({ ...fourth?.slots[i], fill: "" }).toEqual({

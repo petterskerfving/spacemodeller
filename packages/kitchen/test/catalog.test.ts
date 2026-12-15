@@ -517,7 +517,9 @@ describe("kitchen sections in a room", () => {
     expect(at("k3")).toEqual([1, 1.45, -1.78]);
     expect(at("k4")[0]).toBe(1.86);
     expect(runOf(session.editor.model, "k4")).toEqual(["k3", "k4"]);
-    expect(parentOf(session.editor.model, "k4")).toBeUndefined();
+    // Held by the wall, it is its room's child (see "Parts mate, groups never do").
+    expect(parentOf(session.editor.model, "k4")).toBe("kitchen");
+    expect(parentOf(session.editor.model, "k1")).toBe("kitchen");
     expect(incomplete(session.editor.model)).toEqual([]);
   });
 

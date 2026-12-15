@@ -37,7 +37,7 @@ import {
   supportedAttachments,
   supportsFor,
 } from "./connectors.js";
-import { reground } from "./ground.js";
+import { regroundOn as standAgainOn } from "./ground.js";
 import { standingOn } from "./tops.js";
 
 /** One action, such as "attach a shelf", and the commands it became. */
@@ -724,10 +724,9 @@ function regroundOn(
   entity: EntityId,
   commands: readonly Command[],
 ): Commands {
-  const stand = reground(editor.model, entity);
-  if (!stand) return { ok: true, commands: [...commands] };
-  const result = editor.dispatch(stand);
-  return result.ok ? { ok: true, commands: [...commands, stand] } : result;
+  const out = [...commands];
+  const failed = standAgainOn(editor, out, entity);
+  return failed ?? { ok: true, commands: out };
 }
 
 function asStep(

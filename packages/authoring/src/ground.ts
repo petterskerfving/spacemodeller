@@ -1,105 +1,364 @@
-// Parts standing free on the floor (see "Standing on a room's floor" in the spec,
-// decided with the owner 15 Dec 2026). A part standing free, such as a chair, a dining
-// set or the first part of a free row, is the child of what a domain module says it
-// stands on where it is, such as the floor of the room around it, with a transform
-// relative to it; outside every room it stands in the world. The authoring layer knows
-// no rooms: it asks the core (`groundAt`, `isGround`). Pure.
+// Parts standing on the floor (see "Parts mate, groups never do" in the spec, decided
+// with the owner 15 Dec 2026). A part on the floor, such as a chair, mates with it: its
+// point connector (a `bottom`) with a level surface the floor offers. Its parent is its
+// group if it is in one, otherwise whatever owns the floor, such as the room; a group
+// never mates, and its parent is the owner of the floor under its own position. Parts
+// keep a transform relative to their parent, so the floor mate is a loop the core checks
+// (chosen with the owner). Outside every room a part stands in the world, with no
+// parent and no mate. A part whose type has no connector for the floor, such as an older
+// version, takes the same parent and no mate. The authoring layer knows no rooms: it
+// asks the core what stands under a point (`groundAt`) and what is a ground
+// (`isGround`). Pure.
 
 import {
   type Command,
+  type ConnectorDef,
+  connectorsOf,
+  domainPlacement,
+  type Editor,
   type EntityId,
   groundAt,
   isGround,
+  isLevel,
   type Model,
   type Transform,
   type Vec3,
+  type Violation,
 } from "@space-model/core";
-import { placement } from "./connectors.js";
-import { normalizeYaw } from "./hosts.js";
+import { compatibleKinds, placement } from "./connectors.js";
+import {
+  type Frame,
+  frameOf,
+  normalizeYaw,
+  rotateY,
+  unit,
+  worldOf,
+} from "./hosts.js";
 
-interface Frame {
-  readonly position: Vec3;
-  readonly yaw: number;
-}
+type Failure = { ok: false; violations: readonly Violation[] };
 
-const rotateY = (v: Vec3, yaw: number): Vec3 => {
-  const c = Math.cos(yaw);
-  const s = Math.sin(yaw);
-  return [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c];
-};
+const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 /** `world` as the transform of a child of `frame`. */
-function within(frame: Frame, world: Transform): Transform {
-  const d: Vec3 = [
-    world.position[0] - frame.position[0],
-    world.position[1] - frame.position[1],
-    world.position[2] - frame.position[2],
-  ];
+function within(frame: Frame, world: Frame): Transform {
   return {
-    position: rotateY(d, -frame.yaw),
-    yaw: normalizeYaw((world.yaw ?? 0) - frame.yaw),
+    position: rotateY(sub(world.position, frame.position), -frame.yaw),
+    yaw: normalizeYaw(world.yaw - frame.yaw),
   };
 }
 
-/** True when `entity` stands free: no parent, or a parent it stands on (a floor). */
-export function standsFree(model: Model, entity: EntityId): boolean {
-  const parent = model.entities.get(entity)?.components.parent;
-  return parent === undefined || isGround(model, parent);
+function frameAt(model: Model, id: EntityId): Frame | undefined {
+  const at = placement(model, id);
+  return at && { position: at.position, yaw: at.yaw ?? 0 };
 }
 
-/** What `entity` stands on, if it stands free on something rather than in the world. */
+/**
+ * What a part mating with a connector of `id` belongs to: for an entity a domain module
+ * places within its parent, such as a room's floor or the edge a wall's junction runs
+ * along, that parent (the room); otherwise `id` itself, such as a table whose top a
+ * lamp stands on.
+ */
+export function ownerOf(model: Model, id: EntityId): EntityId {
+  const parent = model.entities.get(id)?.components.parent;
+  return parent !== undefined && domainPlacement(model, id) !== undefined
+    ? parent
+    : id;
+}
+
+/** True for an entity that owns a ground, such as a room with a floor. */
+export function ownsGround(model: Model, id: EntityId): boolean {
+  for (const e of model.entities.values())
+    if (e.components.parent === id && isGround(model, e.id)) return true;
+  return false;
+}
+
+/** True for a group: an entity with members and no type, such as a dining set. */
+function isGroup(model: Model, id: EntityId): boolean {
+  const c = model.entities.get(id)?.components;
+  return c?.members !== undefined && c.instanceOf === undefined;
+}
+
+/**
+ * True when `entity` stands free: a part or a group with a transform of its own whose
+ * parent is nothing, a ground (as models made before 15 Dec 2026 have it) or the owner
+ * of a ground, such as a room. A member of a group, a part on a top or a part hanging on
+ * a wall does not.
+ */
+export function standsFree(model: Model, entity: EntityId): boolean {
+  const c = model.entities.get(entity)?.components;
+  if (!c?.transform) return false;
+  const parent = c.parent;
+  return (
+    parent === undefined || isGround(model, parent) || ownsGround(model, parent)
+  );
+}
+
+/**
+ * What `entity`, standing free, stands on: the ground it is the child of (as built before
+ * 15 Dec 2026) or mates with. Undefined in the world.
+ */
 export function groundOf(model: Model, entity: EntityId): EntityId | undefined {
   const parent = model.entities.get(entity)?.components.parent;
-  return parent !== undefined && isGround(model, parent) ? parent : undefined;
+  if (parent !== undefined && isGround(model, parent)) return parent;
+  return floorMatesOf(model, entity)[0]?.other.entity;
 }
 
-/**
- * The command that puts `entity`, standing free or about to, at `world`: on what it
- * stands on there (see `groundAt`), with a transform relative to it. A `MoveEntity`
- * where that is already its parent, else a `SetParent` onto it, or off every ground into
- * the world. Undefined when the ground under `world` is not placed.
- */
-export function standFree(
+/** `entity`'s mates with a ground, such as a chair's with the floor. */
+export function floorMatesOf(model: Model, entity: EntityId) {
+  return (model.entities.get(entity)?.components.mates ?? []).filter((m) =>
+    isGround(model, m.other.entity),
+  );
+}
+
+/** The level surface of `ground` that `entity`'s type stands on, and the part's own connector. */
+export function floorConnectorOf(
   model: Model,
   entity: EntityId,
-  world: Transform,
+  ground: EntityId,
+): { own: ConnectorDef; floor: ConnectorDef } | undefined {
+  const type = model.entities.get(entity)?.components.instanceOf;
+  if (type === undefined) return undefined;
+  const floors = connectorsOf(model, ground).filter(
+    (d) => d.surface !== undefined && isLevel(d.surface),
+  );
+  if (floors.length === 0) return undefined;
+  for (const own of model.types.get(type)?.connectors ?? []) {
+    if (own.line || own.surface || own.grid || own.snap) continue;
+    const kinds = compatibleKinds(model, own.kind);
+    const floor = floors.find((f) => kinds.has(f.kind));
+    if (floor) return { own, floor };
+  }
+  return undefined;
+}
+
+/**
+ * The `Connect` that mates `entity`, its own connector at `at` (its placement in the
+ * world), with the floor `ground` under it. Undefined when its type has no connector for
+ * the floor or the floor is not placed.
+ */
+function floorConnect(
+  model: Model,
+  entity: EntityId,
+  ground: EntityId,
+  at: Frame,
 ): Command | undefined {
-  const at: Transform = {
-    position: world.position,
-    yaw: normalizeYaw(world.yaw ?? 0),
+  const fit = floorConnectorOf(model, entity, ground);
+  const g = frameAt(model, ground);
+  if (!fit || !g || !fit.floor.surface) return undefined;
+  const floor = worldOf(g, frameOf(fit.floor));
+  const own = worldOf(at, frameOf(fit.own));
+  const local = rotateY(sub(own.position, floor.position), -floor.yaw);
+  const yaw = normalizeYaw(own.yaw - floor.yaw);
+  return {
+    type: "Connect",
+    from: { entity, connector: fit.own.name },
+    to: { entity: ground, connector: fit.floor.name },
+    along: dot(local, unit(fit.floor.surface.direction)),
+    up: dot(local, unit(fit.floor.surface.up)),
+    ...(Math.abs(yaw) > 1e-12 ? { yaw } : {}),
   };
+}
+
+/** The height of `ground`'s level surface, if it has one and is placed. */
+function floorHeight(model: Model, ground: EntityId): number | undefined {
+  const g = frameAt(model, ground);
+  const def = connectorsOf(model, ground).find(
+    (d) => d.surface !== undefined && isLevel(d.surface),
+  );
+  return g && def ? worldOf(g, frameOf(def)).position[1] : undefined;
+}
+
+/**
+ * The parts that stand on the floor for `entity`, standing free: itself if it is a part,
+ * or a group's members that are its children with a transform of their own, such as the
+ * table and chairs of a dining set or a bookcase's side panels.
+ */
+function standersOf(model: Model, entity: EntityId): EntityId[] {
+  if (!isGroup(model, entity)) return [entity];
+  return (model.entities.get(entity)?.components.members ?? []).filter((m) => {
+    const c = model.entities.get(m)?.components;
+    return c?.parent === entity && c.transform !== undefined;
+  });
+}
+
+/**
+ * The commands that stand the loose `entity` (a part or a group) on the floor it is over,
+ * without moving it: the floor's owner as its parent, and the floor mates of its parts.
+ * Empty over no floor. For adopting what stands loose in a room.
+ */
+export function adoptCommands(model: Model, entity: EntityId): Command[] {
+  const at = frameAt(model, entity);
+  const ground = at && groundAt(model, at.position);
+  if (!at || ground === undefined || !frameAt(model, ground)) return [];
+  const out: Command[] = [
+    { type: "SetParent", entity, parent: ownerOf(model, ground) },
+  ];
+  for (const part of standersOf(model, entity)) {
+    if (floorMatesOf(model, part).length > 0) continue;
+    const p = frameAt(model, part);
+    const under = p && groundAt(model, p.position);
+    const mate =
+      p && under !== undefined && floorConnect(model, part, under, p);
+    if (mate) out.push(mate);
+  }
+  return out;
+}
+
+function send(
+  editor: Editor,
+  commands: Command[],
+  command: Command,
+): Failure | undefined {
+  const result = editor.dispatch(command);
+  if (!result.ok) return result;
+  commands.push(command);
+  return undefined;
+}
+
+function refuse(code: string, message: string, entity: EntityId): Failure {
+  return { ok: false, violations: [{ code, message, entity }] };
+}
+
+/** Takes apart the floor mates of `entity` and of what stands on the floor for it, before a move. */
+export function liftOn(
+  editor: Editor,
+  commands: Command[],
+  entity: EntityId,
+): Failure | undefined {
+  for (const part of [entity, ...standersOf(editor.model, entity)]) {
+    for (const mate of floorMatesOf(editor.model, part)) {
+      const failed = send(editor, commands, {
+        type: "Disconnect",
+        from: { entity: part, connector: mate.connector },
+        to: mate.other,
+      });
+      if (failed) return failed;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Mates what stands on the floor for `entity` (itself, or a group's members) with the
+ * floor under each, where its type has a connector for it and it has no floor mate yet.
+ * A member over another floor than its group mates with that one (decided with the
+ * owner); one over no floor stands in the world.
+ */
+export function lowerOn(
+  editor: Editor,
+  commands: Command[],
+  entity: EntityId,
+): Failure | undefined {
+  for (const part of standersOf(editor.model, entity)) {
+    const model = editor.model;
+    if (floorMatesOf(model, part).length > 0) continue;
+    const at = frameAt(model, part);
+    const ground = at && groundAt(model, at.position);
+    if (!at || ground === undefined) continue;
+    const mate = floorConnect(model, part, ground, at);
+    if (!mate) continue;
+    const failed = send(editor, commands, mate);
+    if (failed) return failed;
+  }
+  return undefined;
+}
+
+/**
+ * Stands `entity`, a part or a group standing free or about to, at `world` (or where it
+ * is, without `world`) on the floor under it: the floor's owner, such as the room,
+ * becomes its parent, at the height of the floor, and its parts mate with the floor. In
+ * the world outside every room it has no parent and no mate. Sends the commands to
+ * `editor` and adds them to `commands`; the editor is left part-way on failure.
+ */
+export function standFreeOn(
+  editor: Editor,
+  commands: Command[],
+  entity: EntityId,
+  world?: Transform,
+): Failure | undefined {
+  const model = editor.model;
+  const here = frameAt(model, entity);
+  const at: Frame | undefined = world
+    ? { position: world.position, yaw: normalizeYaw(world.yaw ?? 0) }
+    : here;
+  if (!at) return refuse("not-placed", `${entity} is not placed`, entity);
   const ground = groundAt(model, at.position);
-  const placed = ground === undefined ? undefined : placement(model, ground);
-  const frame = placed && { position: placed.position, yaw: placed.yaw ?? 0 };
-  if (ground !== undefined && !frame) return undefined;
-  const transform = frame ? within(frame, at) : at;
+  const owner = ground === undefined ? undefined : ownerOf(model, ground);
+  const base = owner === undefined ? undefined : frameAt(model, owner);
+  if (owner !== undefined && !base)
+    return refuse("not-placed", "The floor there is not placed", entity);
+  const lifted = liftOn(editor, commands, entity);
+  if (lifted) return lifted;
+  // On a floor, a part with a connector for it, or a group, stands at the floor's height.
+  const height =
+    ground !== undefined &&
+    (isGroup(model, entity) || floorConnectorOf(model, entity, ground))
+      ? floorHeight(model, ground)
+      : undefined;
+  const target: Frame =
+    height === undefined
+      ? at
+      : { position: [at.position[0], height, at.position[2]], yaw: at.yaw };
   const parent = model.entities.get(entity)?.components.parent;
-  if (parent === ground) return { type: "MoveEntity", entity, transform };
-  if (ground === undefined) return { type: "SetParent", entity, transform };
-  return { type: "SetParent", entity, parent: ground, transform };
+  const transform = base
+    ? within(base, target)
+    : within({ position: [0, 0, 0], yaw: 0 }, target);
+  const moves =
+    world !== undefined ||
+    !here ||
+    Math.abs(here.position[1] - target.position[1]) > 1e-9;
+  let command: Command | undefined;
+  if (parent === owner) {
+    if (moves) command = { type: "MoveEntity", entity, transform };
+  } else if (owner === undefined) {
+    command = { type: "SetParent", entity, transform };
+  } else {
+    command = { type: "SetParent", entity, parent: owner, transform };
+  }
+  if (command) {
+    const failed = send(editor, commands, command);
+    if (failed) return failed;
+  }
+  return lowerOn(editor, commands, entity);
 }
 
 /**
- * The command that puts `entity`, standing free, on what it stands on where it now is:
- * onto the floor it has come to, or off a floor it has left. Undefined when it stands on
- * the right one already, is not placed, or does not stand free.
+ * Stands `entity`, if it stands free, on the floor it is over now (see `standFreeOn`):
+ * after a move, onto the floor it has come to or off the one it left, and its parts
+ * mated with the floor again. A member of a group mates with the floor where it now is.
+ * Nothing for anything else.
  */
-export function reground(model: Model, entity: EntityId): Command | undefined {
-  if (!standsFree(model, entity)) return undefined;
-  const at = placement(model, entity);
-  if (!at) return undefined;
-  if (groundAt(model, at.position) === groundOf(model, entity))
-    return undefined;
-  return standFree(model, entity, at);
+export function regroundOn(
+  editor: Editor,
+  commands: Command[],
+  entity: EntityId,
+): Failure | undefined {
+  const model = editor.model;
+  if (standsFree(model, entity)) return standFreeOn(editor, commands, entity);
+  // A member of a group standing free mates with the floor where it now is.
+  const parent = model.entities.get(entity)?.components.parent;
+  return parent !== undefined &&
+    isGroup(model, parent) &&
+    standersOf(model, parent).includes(entity)
+    ? lowerOn(editor, commands, parent)
+    : undefined;
 }
 
 /**
- * The command that takes `entity` off the floor it stands on, keeping where it is, for a
- * part about to be held by something else, such as a wall or a neighbour in a row.
- * Undefined when it stands on no floor.
+ * Takes `entity` off the floor it stands on, keeping where it is, for a part about to be
+ * held by something else, such as a wall or a neighbour in a row: its floor mates are
+ * taken apart, and a floor as its parent (as models made before 15 Dec 2026 have it)
+ * gives way to none. Its parent as a room stays.
  */
-export function offGround(model: Model, entity: EntityId): Command | undefined {
-  return groundOf(model, entity) === undefined
-    ? undefined
-    : { type: "SetParent", entity };
+export function offGroundOn(
+  editor: Editor,
+  commands: Command[],
+  entity: EntityId,
+): Failure | undefined {
+  const lifted = liftOn(editor, commands, entity);
+  if (lifted) return lifted;
+  const parent = editor.model.entities.get(entity)?.components.parent;
+  if (parent === undefined || !isGround(editor.model, parent)) return undefined;
+  return send(editor, commands, { type: "SetParent", entity });
 }

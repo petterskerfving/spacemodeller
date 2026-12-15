@@ -13,6 +13,7 @@ import {
   connectorDefinition,
   type Editor,
   type EntityId,
+  isGround,
   lineSpan,
   type Model,
   previewCommand,
@@ -23,7 +24,13 @@ import {
 } from "@space-model/core";
 import type { Commands } from "./assembly.js";
 import { connectorPosition, placement } from "./connectors.js";
-import { offGround, reground, standFree } from "./ground.js";
+import {
+  offGroundOn,
+  ownerOf,
+  ownsGround,
+  regroundOn,
+  standFreeOn,
+} from "./ground.js";
 import { type GuidePoint, guideShift, pointGuidesOf } from "./guides.js";
 import {
   frameOnLine,
@@ -39,6 +46,106 @@ import { lineMatesOf, nearestAlong, nearestUp, surfaceHit } from "./lines.js";
 import type { ActionResult, Maker, Session } from "./session.js";
 import { act } from "./session.js";
 import { deleteStandingOn } from "./tops.js";
+
+/** The entities `commands` name. */
+function touchedBy(commands: readonly Command[]): Set<EntityId> {
+  const out = new Set<EntityId>();
+  for (const c of commands) {
+    const any = c as {
+      id?: EntityId;
+      entity?: EntityId;
+      member?: EntityId;
+      from?: { entity: EntityId };
+      to?: { entity: EntityId };
+    };
+    for (const id of [
+      any.id,
+      any.entity,
+      any.member,
+      any.from?.entity,
+      any.to?.entity,
+    ])
+      if (id !== undefined) out.add(id);
+  }
+  return out;
+}
+
+/**
+ * Gives the parts of the runs `touched` are in the parent "Parts mate, groups never do"
+ * in the spec asks for. A part placed by its mates rather than a transform of its own is
+ * the child of whatever owns what its run stands on: the room for a wall's junction or
+ * surface, and for a free row the room its first part stands in, or nothing in the
+ * world. A part held by another, such as a hood by its stove, keeps it, and so does a run
+ * hung on a part rather than on the room. The first part of a free row stands on the
+ * floor by itself (see `standFreeOn`).
+ */
+function ownRunsOn(
+  editor: Editor,
+  commands: Command[],
+  touched: Iterable<EntityId>,
+): Failure | undefined {
+  const done = new Set<EntityId>();
+  // Rooms and floors, or nothing: parents this may change; any other is a holder's.
+  const ours = (model: Model, parent: EntityId | undefined) =>
+    parent === undefined ||
+    isGround(model, parent) ||
+    ownsGround(model, parent);
+  for (const id of touched) {
+    const model = editor.model;
+    if (done.has(id) || !model.entities.has(id) || !isRunPart(model, id))
+      continue;
+    const run = runOf(model, id);
+    for (const p of run) done.add(p);
+    const root = runRootOf(model, id);
+    let wanted: EntityId | undefined;
+    if (root) {
+      wanted = ownerOf(model, root.line.entity);
+      if (wanted === root.line.entity) continue;
+    } else {
+      const first = run.find(
+        (p) => model.entities.get(p)?.components.transform !== undefined,
+      );
+      const parent =
+        first === undefined
+          ? undefined
+          : model.entities.get(first)?.components.parent;
+      if (first === undefined || !ours(model, parent)) continue;
+      wanted =
+        parent !== undefined && isGround(model, parent)
+          ? ownerOf(model, parent)
+          : parent;
+    }
+    for (const p of run) {
+      const c = editor.model.entities.get(p)?.components;
+      if (!c || c.transform !== undefined || c.parent === wanted) continue;
+      if (!ours(editor.model, c.parent)) continue;
+      const failed =
+        apply(
+          editor,
+          commands,
+          wanted === undefined
+            ? { type: "SetParent", entity: p }
+            : { type: "SetParent", entity: p, parent: wanted },
+        ) ?? apply(editor, commands, { type: "ClearTransform", entity: p });
+      if (failed) return failed;
+    }
+  }
+  return undefined;
+}
+
+/** A run action as one step (see `act`), its runs' parts given their parents after. */
+function actRun(
+  session: Session,
+  run: Parameters<typeof act>[1],
+): ActionResult {
+  return act(session, (editor, make) => {
+    const result = run(editor, make);
+    if (!result.ok) return result;
+    const commands = [...result.commands];
+    const failed = ownRunsOn(editor, commands, touchedBy(result.commands));
+    return failed ?? { ...result, commands };
+  });
+}
 
 /**
  * Metres within which a part dropped near the free end of a run snaps to it. A part
@@ -747,8 +854,7 @@ function letGo(
   const up = wall && back ? nearestUp(m, wall.line, back) : undefined;
   if (!wall || up === undefined) {
     // No wall to hang on: it stands where it is, on the floor under it.
-    const stand = reground(editor.model, entity);
-    return stand ? apply(editor, commands, stand) : undefined;
+    return regroundOn(editor, commands, entity);
   }
   const cleared = apply(editor, commands, { type: "ClearTransform", entity });
   if (cleared) return cleared;
@@ -1273,7 +1379,7 @@ export function placeInRun(
       `${type} hangs on a surface: say how high, or give its type a run height`,
     );
   }
-  return act(
+  return actRun(
     session,
     holding((editor, make) => {
       const offsets = sideOffsets(editor.model, type, line);
@@ -1361,7 +1467,7 @@ export function slideRun(
       entity,
     );
   }
-  return act(
+  return actRun(
     session,
     holding((editor) => {
       const found = movingRun(editor.model, entity);
@@ -1550,7 +1656,7 @@ export function slideRunPart(
   // Taken over a part that can hold it, such as a hood over a stove, it is held there.
   const host = hostFor(model, entity, target, along, toUp, new Set([entity]));
   if (host) {
-    return act(session, (editor) => {
+    return actRun(session, (editor) => {
       const commands: Command[] = [];
       const failed = hang(editor, commands, entity, host.line, host.along);
       if (failed) return failed;
@@ -1578,7 +1684,7 @@ export function slideRunPart(
       );
     }
     const order = [...rest.slice(0, best), self, ...rest.slice(best)];
-    return act(
+    return actRun(
       session,
       holding((editor) => {
         const commands: Command[] = [];
@@ -1595,7 +1701,7 @@ export function slideRunPart(
       }),
     );
   }
-  return act(
+  return actRun(
     session,
     holding((editor) => {
       const commands: Command[] = [];
@@ -1676,7 +1782,7 @@ export function removeRunPart(
       entity,
     );
   }
-  return act(session, (editor) => {
+  return actRun(session, (editor) => {
     const commands: Command[] = [];
     const failed =
       releaseHeld(editor, commands, entity) ??
@@ -1823,7 +1929,7 @@ export function removeRun(session: Session, entity: EntityId): ActionResult {
       entity,
     );
   }
-  return act(session, (editor) => {
+  return actRun(session, (editor) => {
     const commands: Command[] = [];
     // What the parts hold, such as a hood over a stove, stays on the wall.
     for (const part of parts) {
@@ -1914,7 +2020,7 @@ export function moveHeld(
       : undefined;
   const stay = own && own.distance <= RUN_SNAP ? own : (other ?? onWall);
   if (stay) {
-    return act(session, (editor) => {
+    return actRun(session, (editor) => {
       const commands: Command[] = [];
       const failed =
         apply(editor, commands, {
@@ -1933,7 +2039,7 @@ export function moveHeld(
       entity,
     );
   }
-  return act(session, (editor) => {
+  return actRun(session, (editor) => {
     const commands: Command[] = [];
     for (const command of [
       { type: "Disconnect", from: hosting.connector, to: hosting.line },
@@ -2586,6 +2692,12 @@ function rebuildFree(
   for (let i = 1; i < order.length; i++) {
     wanted.add(`${order[i - 1]}>${order[i]}`);
   }
+  // Every part of the row leaves the floor first: the first stands on it again below,
+  // the others hang on their left neighbours.
+  for (const id of order) {
+    const off = offGroundOn(editor, commands, id);
+    if (off) return off;
+  }
   const out: Command[] = [];
   const seen = new Set<string>();
   for (const id of new Set([...involved, ...order])) {
@@ -2607,20 +2719,21 @@ function rebuildFree(
     }
   }
   for (const id of order.slice(1)) {
-    if (model.entities.get(id)?.components.transform !== undefined) {
-      // It hangs on its neighbour now, so it leaves the floor it stood on.
-      const off = offGround(model, id);
-      if (off) out.push(off);
+    if (editor.model.entities.get(id)?.components.transform !== undefined) {
+      // It hangs on its neighbour now.
       out.push({ type: "ClearTransform", entity: id });
     }
   }
+  for (const command of out.splice(0)) {
+    const failed = apply(editor, commands, command);
+    if (failed) return failed;
+  }
   // The first part stands on the floor under it, or in the world outside every room.
-  const stand = standFree(model, first, {
+  const stood = standFreeOn(editor, commands, first, {
     position: sub(left, rotateY(shape.left, yaw)),
     yaw,
   });
-  if (!stand) return refuse("not-placed", "The floor there is not placed");
-  out.push(stand);
+  if (stood) return stood;
   for (let i = 1; i < order.length; i++) {
     const a = order[i - 1] as EntityId;
     const b = order[i] as EntityId;
@@ -2879,7 +2992,7 @@ export function placeFree(
       `${model.types.get(type)?.label ?? type} cannot stand on the floor: it hangs on a line or surface, and there is none`,
     );
   }
-  return act(
+  return actRun(
     session,
     holding((editor, make) => {
       const part = make.part(type);
@@ -2940,7 +3053,7 @@ export function moveFree(
     alone || ids.length === 1
       ? `Move ${nameOf(model, entity)}`
       : `Move the run of ${ids.length} with ${nameOf(model, entity)}`;
-  return act(
+  return actRun(
     session,
     holding((editor) => {
       const commands: Command[] = [];
@@ -3053,11 +3166,8 @@ function ontoLineFromFloor(
   if (!type || !offsets || !runFirst || !runLast)
     return refuse("no-line", "The line is not placed");
   // It stops standing on its own; the line holds it once settled.
-  const off = offGround(model, first);
-  if (off) {
-    const failed = apply(editor, commands, off);
-    if (failed) return failed;
-  }
+  const off = offGroundOn(editor, commands, first);
+  if (off) return off;
   if (editor.model.entities.get(first)?.components.transform !== undefined) {
     const failed = apply(editor, commands, {
       type: "ClearTransform",
@@ -3120,7 +3230,7 @@ export function turnFree(
       entity,
     );
   }
-  return act(
+  return actRun(
     session,
     holding((editor) => {
       const { total } = widthsOf(model, ids);
@@ -3168,7 +3278,7 @@ export function removeFreeRunPart(
   }
   const ids = row.parts.map((p) => p.id);
   const i = ids.indexOf(entity);
-  return act(session, (editor) => {
+  return actRun(session, (editor) => {
     const commands: Command[] = [];
     const released = releaseHeld(editor, commands, entity);
     if (released) return released;

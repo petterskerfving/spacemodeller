@@ -17,7 +17,7 @@ import type {
 } from "@space-model/core";
 import { heldBy } from "./assembly.js";
 import { placement } from "./connectors.js";
-import { reground, standFree } from "./ground.js";
+import { liftOn, lowerOn, regroundOn, standFreeOn } from "./ground.js";
 import {
   type ActionResult,
   act,
@@ -388,13 +388,10 @@ export function placeTemplate(
       commands.push(join);
       created.push(part.id);
     }
-    // The set stands on the floor under it, so it moves with its room.
-    const stand = reground(editor.model, group.id);
-    if (stand) {
-      const result = editor.dispatch(stand);
-      if (!result.ok) return result;
-      commands.push(stand);
-    }
+    // The set's parent is the room whose floor is under it, and its members mate with
+    // the floor (see "Parts mate, groups never do" in the spec).
+    const stood = standFreeOn(editor, commands, group.id);
+    if (stood) return stood;
     return {
       ok: true,
       commands,
@@ -448,57 +445,61 @@ export function moveMember(
     yaw: normaliseYaw(transform.yaw ?? 0),
   };
 
-  const commands: Command[] = [];
   let text = `Move ${label(model, entity)}`;
-  if (to !== undefined && to === from) {
-    const frame = placement(model, to);
-    if (!frame)
-      return refuse("not-placed", `${label(model, to)} is not placed`, to);
-    commands.push({
-      type: "MoveEntity",
-      entity,
-      transform: relativeTo(frame, world),
-    });
-  } else {
-    if (from !== undefined) {
-      commands.push({ type: "RemoveFromGroup", group: from, member: entity });
-    }
-    if (to !== undefined) {
-      const frame = placement(model, to);
-      if (!frame)
-        return refuse("not-placed", `${label(model, to)} is not placed`, to);
-      const slot = emptySlotAt(model, to, entity, transform.position);
-      commands.push(
-        {
-          type: "AddToGroup",
-          group: to,
-          member: entity,
-          ...(slot === undefined ? {} : { slot }),
-        },
-        {
-          type: "SetParent",
-          entity,
-          parent: to,
-          transform: relativeTo(frame, world),
-        },
-      );
+  const frame = to === undefined ? undefined : placement(model, to);
+  if (to !== undefined && !frame)
+    return refuse("not-placed", `${label(model, to)} is not placed`, to);
+  if (to === undefined || to !== from) {
+    if (to !== undefined)
       text = `Move ${label(model, entity)} to ${label(model, to)}`;
-    } else {
-      // It stands free, on the floor under where it is dropped.
-      const stand = standFree(model, entity, world);
-      if (!stand)
-        return refuse("not-placed", "The floor there is not placed", entity);
-      commands.push(stand);
-      if (from !== undefined)
-        text = `Move ${label(model, entity)} out of ${label(model, from)}`;
-    }
+    else if (from !== undefined)
+      text = `Move ${label(model, entity)} out of ${label(model, from)}`;
   }
 
   return act(session, (editor) => {
-    for (const command of commands) {
+    const commands: Command[] = [];
+    const send = (command: Command) => {
       const result = editor.dispatch(command);
-      if (!result.ok) return result;
+      if (result.ok) commands.push(command);
+      return result.ok ? undefined : result;
+    };
+    let failed: ReturnType<typeof send>;
+    if (to !== undefined && frame) {
+      // It moves in a group, or into one: off the floor first, then the group's
+      // members onto the floor where they stand.
+      failed = liftOn(editor, commands, entity);
+      if (!failed && from !== undefined && from !== to)
+        failed = send({ type: "RemoveFromGroup", group: from, member: entity });
+      if (!failed && to === from) {
+        failed = send({
+          type: "MoveEntity",
+          entity,
+          transform: relativeTo(frame, world),
+        });
+      } else if (!failed) {
+        const slot = emptySlotAt(model, to, entity, transform.position);
+        failed =
+          send({
+            type: "AddToGroup",
+            group: to,
+            member: entity,
+            ...(slot === undefined ? {} : { slot }),
+          }) ??
+          send({
+            type: "SetParent",
+            entity,
+            parent: to,
+            transform: relativeTo(frame, world),
+          });
+      }
+      if (!failed) failed = lowerOn(editor, commands, to);
+    } else {
+      if (from !== undefined)
+        failed = send({ type: "RemoveFromGroup", group: from, member: entity });
+      // It stands free, on the floor under where it is dropped.
+      if (!failed) failed = standFreeOn(editor, commands, entity, world);
     }
+    if (failed) return failed;
     return { ok: true, commands, label: text, entity };
   });
 }
@@ -550,14 +551,12 @@ export function placeArticle(
       }
       commands.push(...join);
       text = `${text} to ${label(model, group)}`;
+      const lowered = lowerOn(editor, commands, group);
+      if (lowered) return lowered;
     } else {
       // It stands free, on the floor under it.
-      const stand = reground(model, part.id);
-      if (stand) {
-        const result = editor.dispatch(stand);
-        if (!result.ok) return result;
-        commands.push(stand);
-      }
+      const stood = standFreeOn(editor, commands, part.id);
+      if (stood) return stood;
     }
     return {
       ok: true,
@@ -732,6 +731,9 @@ function swapAll(
     }
     const failed = reseat(editor, commands, riders[i] ?? [], id);
     if (failed) return failed;
+    // Its mate with the floor went with the old one: the new one mates where it stands.
+    const stood = on ? undefined : regroundOn(editor, commands, id);
+    if (stood) return stood;
   }
   return { ok: true, commands, id: ids[0] ?? "", ids };
 }
@@ -1151,33 +1153,34 @@ export function breakTemplate(session: Session, group: EntityId): ActionResult {
       group,
     );
   const members = model.entities.get(group)?.components.members ?? [];
-  const commands: Command[] = [];
   for (const member of members) {
-    commands.push({ type: "RemoveFromGroup", group, member });
-    if (model.entities.get(member)?.components.parent === group) {
-      const at = placement(model, member);
-      if (!at)
-        return refuse(
-          "not-placed",
-          `${label(model, member)} is not placed`,
-          member,
-        );
-      // Each stands free where it is, on the floor the set stood on.
-      const stand = standFree(model, member, {
-        position: at.position,
-        yaw: normaliseYaw(at.yaw),
-      });
-      if (!stand)
-        return refuse("not-placed", "The floor there is not placed", member);
-      commands.push(stand);
-    }
+    if (
+      model.entities.get(member)?.components.parent === group &&
+      !placement(model, member)
+    )
+      return refuse(
+        "not-placed",
+        `${label(model, member)} is not placed`,
+        member,
+      );
   }
-  commands.push({ type: "DeleteEntity", entity: group });
   return act(session, (editor) => {
-    for (const command of commands) {
-      const result = editor.dispatch(command);
+    const commands: Command[] = [];
+    for (const member of members) {
+      const out: Command = { type: "RemoveFromGroup", group, member };
+      const result = editor.dispatch(out);
       if (!result.ok) return result;
+      commands.push(out);
+      if (editor.model.entities.get(member)?.components.parent !== group)
+        continue;
+      // Each stands free where it is, on the floor under it, keeping its floor mate.
+      const stood = standFreeOn(editor, commands, member);
+      if (stood) return stood;
     }
+    const gone: Command = { type: "DeleteEntity", entity: group };
+    const deleted = editor.dispatch(gone);
+    if (!deleted.ok) return deleted;
+    commands.push(gone);
     return {
       ok: true,
       commands,

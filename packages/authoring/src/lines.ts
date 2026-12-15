@@ -8,6 +8,7 @@ import {
   connectorDefinition,
   type Editor,
   type EntityId,
+  isGround,
   lineSpan,
   type Model,
   type Vec3,
@@ -41,7 +42,9 @@ export function lineMatesOf(model: Model, entity: EntityId): LineMate[] {
   const mates = model.entities.get(entity)?.components.mates ?? [];
   const out: LineMate[] = [];
   for (const mate of mates) {
-    if (mate.along === undefined) continue;
+    // A part on the floor mates with a surface too, but does not hang on a line.
+    if (mate.along === undefined || isGround(model, mate.other.entity))
+      continue;
     const def = connectorDefinition(model, mate.other);
     const line = def && alongLine(def);
     if (!line) continue;

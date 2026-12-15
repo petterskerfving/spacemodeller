@@ -88,32 +88,34 @@ describe("the demo's catalog", () => {
       startDemoSession({ seed: bookcaseSeed }).editor.model,
     );
     expect(items.filter((f) => f.kind === "set").map((f) => f.id)).toEqual([
-      "bookcase@2",
-      "dining-set@3",
-      "dining-set-round@3",
-      "dining-set-glass@3",
-      "dining-set-benches@3",
-      "lounge@1",
+      "bookcase@3",
+      "dining-set@4",
+      "dining-set-round@4",
+      "dining-set-glass@4",
+      "dining-set-benches@4",
+      "lounge@2",
     ]);
     const articles = items.filter((f) => f.kind === "article");
     expect(articles.map((f) => f.id)).toEqual(
       expect.arrayContaining([
-        "chair@1",
-        "chair-rounded@1",
-        "stool-bar@1",
-        "sofa@1",
-        "table@2",
+        "chair@2",
+        "chair-rounded@2",
+        "stool-bar@2",
+        "sofa@2",
+        "table@3",
       ]),
     );
-    // The tables' first versions, without a top, are superseded.
+    // The earlier versions, without a top or a bottom, are superseded.
     expect(articles.map((f) => f.id)).not.toContain("table@1");
+    expect(articles.map((f) => f.id)).not.toContain("table@2");
+    expect(articles.map((f) => f.id)).not.toContain("chair@1");
     expect(articles.map((f) => f.id)).not.toContain("shelf@1");
     const shelfOnly = startSession(demoShelfCatalog, demoSeed, {
       actor: "web",
     });
     expect(furnitureIn(shelfOnly.editor.model).map((f) => f.id)).toEqual([
-      "bookcase@2",
-      "side-panel@2",
+      "bookcase@3",
+      "side-panel@3",
     ]);
   });
 });
@@ -236,8 +238,8 @@ describe("the palette lists newest versions only", () => {
     const model = added.editor.model;
     expect(model.templates.has("bookcase@1")).toBe(true);
     expect(furnitureIn(model).map((f) => f.id)).toEqual([
-      "bookcase@2",
-      "side-panel@2",
+      "bookcase@3",
+      "side-panel@3",
     ]);
   });
 });
@@ -266,7 +268,7 @@ describe("the bookcase template", () => {
   it("starts the demo empty, the catalogs installed and the bookcase on offer", () => {
     const model = startDemoSession().editor.model;
     expect(model.entities.size).toBe(0);
-    expect(furnitureIn(model).map((f) => f.id)).toContain("bookcase@2");
+    expect(furnitureIn(model).map((f) => f.id)).toContain("bookcase@3");
   });
 
   it("opens with a hint to place something first, while the scene is empty", () => {

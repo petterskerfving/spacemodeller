@@ -1,8 +1,10 @@
-// What stands on a room's floor (see "Standing on a room's floor" in the spec, decided
-// with the owner 15 Dec 2026). A part standing free in a closed room is the child of the
-// room's floor, with a transform relative to it, so it moves wherever the room moves.
-// The architecture module answers the core's `ground` hook with these. Pure.
+// What stands on a room's floor (see "Standing on a room's floor" and "Parts mate, groups
+// never do" in the spec, decided with the owner 15 Dec 2026). A part standing free in a
+// closed room is the room's child, with a transform relative to it, and mates with the
+// floor's surface, so it moves wherever the room moves. The architecture module answers
+// the core's `ground` hook with these. Pure.
 
+import { adoptCommands } from "@space-model/authoring";
 import {
   type Command,
   type EntityId,
@@ -77,7 +79,7 @@ export function floorUnder(model: Model, point: Vec3): EntityId | undefined {
   return best?.floor;
 }
 
-/** True for a floor plane, which parts standing free in its room are children of. */
+/** True for a floor plane, which parts standing free in its room mate with. */
 export function isFloor(model: Model, id: EntityId): boolean {
   return planeOf(model, id)?.role === "floor";
 }
@@ -114,12 +116,11 @@ export function looseIn(
 
 /**
  * The commands that stand the loose parts over `space`'s floors on them, each keeping
- * where it is in the world (see `looseIn`).
+ * where it is in the world (see `looseIn`): the room as its parent, and its parts mated
+ * with the floor (see `adoptCommands`).
  */
 export function adoptLoose(model: Model, space: EntityId): Command[] {
-  return looseIn(model, space).map(({ entity, floor }) => ({
-    type: "SetParent",
-    entity,
-    parent: floor,
-  }));
+  return looseIn(model, space).flatMap(({ entity }) =>
+    adoptCommands(model, entity),
+  );
 }

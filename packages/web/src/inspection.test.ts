@@ -129,9 +129,10 @@ describe("the inspector's tree", () => {
       "hall",
       "living",
     ]);
-    // The set stands on the living room's floor; its articles are its children.
-    const floor = find(tree, "living-floor");
-    expect(floor?.children.map((n) => n.id)).toContain(set);
+    // The set stands in the living room, its articles mated with its floor; its
+    // articles are its children.
+    const room = find(tree, "living");
+    expect(room?.children.map((n) => n.id)).toContain(set);
     const group = find(tree, set);
     expect(group?.type).toMatch(/^dining-set@/);
     expect(group?.children.length).toBeGreaterThan(0);
