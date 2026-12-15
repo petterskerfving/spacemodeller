@@ -144,14 +144,30 @@ function templateProblems(
   for (const slot of template.slots) {
     if (ids.has(slot.id)) problems.push(`slot ${slot.id} is defined twice`);
     ids.add(slot.id);
+  }
+  for (const slot of template.slots) {
+    if ((slot.transform === undefined) === (slot.on === undefined)) {
+      problems.push(`slot ${slot.id} needs exactly one of transform and on`);
+    } else if (slot.on !== undefined) {
+      const host = template.slots.find((s) => s.id === slot.on?.slot);
+      if (!host || host === slot) {
+        problems.push(
+          `slot ${slot.id} stands on ${slot.on.slot}, which is not another slot`,
+        );
+      } else if (host.on !== undefined) {
+        problems.push(
+          `slot ${slot.id} stands on ${host.id}, which stands on another slot itself`,
+        );
+      }
+    }
     if (slot.fill === undefined) continue;
     const type =
       types.find((t) => t.id === slot.fill) ?? model.types.get(slot.fill);
-    if (!type) {
-      problems.push(`slot ${slot.id} is filled by unknown type ${slot.fill}`);
-    } else if (
-      !(type.categories ?? []).some((c) => slot.categories.includes(c))
-    ) {
+    // A fill may come from a catalog not installed yet, such as a plant on a dining
+    // table: placing the template leaves its slot empty until it is (decided with the
+    // owner 14 Dec 2026, see "Mating slots" in the spec).
+    if (!type) continue;
+    if (!(type.categories ?? []).some((c) => slot.categories.includes(c))) {
       problems.push(
         `slot ${slot.id} is filled by ${slot.fill}, which is not ${slot.categories.join(" or ")}`,
       );

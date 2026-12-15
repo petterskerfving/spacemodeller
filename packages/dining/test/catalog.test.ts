@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import {
   canExchange,
   exchange,
@@ -8,14 +9,41 @@ import {
   placeTemplate,
   startSession,
 } from "@space-model/authoring";
-import { type Catalog, createEditor, worldTransform } from "@space-model/core";
+import {
+  type Catalog,
+  createEditor,
+  parseCatalog,
+  worldTransform,
+} from "@space-model/core";
 import { describe, expect, it } from "vitest";
 import { diningCatalog } from "../src/index.js";
+
+// The third versions of the dining sets have a plant from the accessories catalog on the
+// table (see "Mating slots" in the spec), so the dining catalog installs with it, as the
+// clients install all catalogs together. Read from its file: the accessories package
+// depends on this one in its tests, and a dependency back would make a loop.
+const accessories = parseCatalog(
+  JSON.parse(
+    readFileSync(
+      new URL("../../accessories/catalogs/accessories.json", import.meta.url),
+      "utf8",
+    ),
+  ),
+  "accessories",
+);
+const withPlants: Catalog = {
+  ...diningCatalog,
+  connectorKinds: {
+    ...accessories.connectorKinds,
+    ...diningCatalog.connectorKinds,
+  },
+  types: [...diningCatalog.types, ...accessories.types],
+};
 
 describe("the dining catalog", () => {
   it("installs a table and a chair, each kept apart by no-overlap", () => {
     const editor = createEditor({ actor: "test" });
-    expect(editor.install(diningCatalog).ok).toBe(true);
+    expect(editor.install(withPlants).ok).toBe(true);
     for (const id of ["table@1", "chair@1"]) {
       const type = editor.model.types.get(id);
       expect(type?.envelope?.min, id).toBeDefined();
@@ -111,6 +139,26 @@ describe("the tops of the tables", () => {
     }
   });
 
+  it("puts a plant in the middle of the table in the third version of every set", () => {
+    const templates = diningCatalog.templates ?? [];
+    for (const name of [
+      "dining-set",
+      "dining-set-round",
+      "dining-set-glass",
+      "dining-set-benches",
+    ]) {
+      const second = templates.find((t) => t.id === `${name}@2`);
+      const third = templates.find((t) => t.id === `${name}@3`);
+      expect(third?.slots.slice(0, -1), name).toEqual(second?.slots);
+      expect(third?.slots.at(-1), name).toEqual({
+        id: "centrepiece",
+        categories: ["plant"],
+        fill: "plant-small-1@1",
+        on: { slot: "table", along: 0, up: 0 },
+      });
+    }
+  });
+
   it("offers the second versions in the exchange group of tables", () => {
     const group = diningCatalog.exchangeGroups?.find(
       (g) => g.id === "dining-tables@2",
@@ -134,14 +182,14 @@ describe("the tops of the tables", () => {
       ),
     };
     expect(editor.install(before).ok).toBe(true);
-    const missing = missingFrom(editor.model, diningCatalog);
+    const missing = missingFrom(editor.model, withPlants);
     expect(missing && editor.install(missing).ok).toBe(true);
     expect(exchangesFor(editor.model, "table@1")).toContain("table@2");
   });
 
   it("stands a part on a table, moving and turning with it", () => {
     const editor = createEditor({ actor: "test" });
-    expect(editor.install(diningCatalog).ok).toBe(true);
+    expect(editor.install(withPlants).ok).toBe(true);
     expect(
       editor.install({
         name: "vases",
@@ -195,7 +243,11 @@ describe("the tops of the tables", () => {
 });
 
 describe.each(diningCatalog.templates ?? [])("template $id", (template) => {
-  const seats = template.slots.filter((s) => s.id !== template.anchor);
+  const seats = template.slots.flatMap((s) =>
+    s.id !== template.anchor && s.transform
+      ? [{ ...s, transform: s.transform }]
+      : [],
+  );
 
   it("is anchored by a table, with seats in its other slots", () => {
     const anchor = template.slots.find((s) => s.id === template.anchor);
@@ -216,7 +268,7 @@ describe.each(diningCatalog.templates ?? [])("template $id", (template) => {
   });
 
   it("places as a whole, without overlapping, with every slot filled", () => {
-    const session = startSession(diningCatalog, [], { actor: "test" });
+    const session = startSession(withPlants, [], { actor: "test" });
     const result = placeTemplate(session, template.id, {
       position: [0, 0, 0],
     });
@@ -238,7 +290,7 @@ describe("the articles", () => {
 
   it("lets any chair take a dining set's chair slot, but not a stool", () => {
     const placed = placeTemplate(
-      startSession(diningCatalog, [], { actor: "test" }),
+      startSession(withPlants, [], { actor: "test" }),
       "dining-set@1",
       { position: [0, 0, 0] },
     );
@@ -290,6 +342,7 @@ describe("the dining set template", () => {
 
   it("puts every chair facing the table", () => {
     for (const { transform, id } of chairs) {
+      if (!transform) throw new Error(`${id} stands on another slot`);
       const yaw = transform.yaw ?? 0;
       // The chair's front (+z) turned by its yaw, as the core turns parts.
       const front = [Math.sin(yaw), Math.cos(yaw)];
@@ -302,7 +355,7 @@ describe("the dining set template", () => {
   });
 
   it("places as a whole, without overlapping, with every slot filled", () => {
-    const session = startSession(diningCatalog, [], { actor: "test" });
+    const session = startSession(withPlants, [], { actor: "test" });
     const result = placeTemplate(session, "dining-set@1", {
       position: [0, 0, 0],
     });
@@ -315,7 +368,7 @@ describe("the dining set template", () => {
 
   it("lets a chair leave beyond 1 m of the table and come back", () => {
     const placed = placeTemplate(
-      startSession(diningCatalog, [], { actor: "test" }),
+      startSession(withPlants, [], { actor: "test" }),
       "dining-set@1",
       { position: [0, 0, 0] },
     );
@@ -337,7 +390,7 @@ describe("the dining set template", () => {
 describe("exchanging in a dining set", () => {
   it("exchanges all six chairs for modern ones as one step", () => {
     const placed = placeTemplate(
-      startSession(diningCatalog, [], { actor: "test" }),
+      startSession(withPlants, [], { actor: "test" }),
       "dining-set@1",
       { position: [0, 0, 0] },
     );
@@ -362,7 +415,7 @@ describe("exchanging in a dining set", () => {
 
   it("exchanges one chair of a set for another chair, never for a table or a bench", () => {
     const placed = placeTemplate(
-      startSession(diningCatalog, [], { actor: "test" }),
+      startSession(withPlants, [], { actor: "test" }),
       "dining-set@1",
       { position: [0, 0, 0] },
     );
@@ -380,7 +433,7 @@ describe("exchanging in a dining set", () => {
 
   it("refuses benches in the chair slots", () => {
     const placed = placeTemplate(
-      startSession(diningCatalog, [], { actor: "test" }),
+      startSession(withPlants, [], { actor: "test" }),
       "dining-set@1",
       { position: [0, 0, 0] },
     );

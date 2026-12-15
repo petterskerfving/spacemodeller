@@ -144,6 +144,10 @@ export {
 } from "./templates.js";
 export {
   deleteStandingOn,
+  emptyMatingSlotAt,
+  type MatingSlot,
+  matingSlotOf,
+  matingSlotsOn,
   moveOnTop,
   moveOnTopTo,
   type OnTop,

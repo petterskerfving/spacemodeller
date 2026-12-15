@@ -10,6 +10,7 @@ import type {
   ConnectorKind,
   ConnectorRef,
   Json,
+  SlotOn,
   Transform,
   Vec3,
 } from "./api.js";
@@ -337,6 +338,16 @@ function strings(value: unknown, path: string): string[] {
   return array(value, path).map((v, i) => string(v, `${path}[${i}]`));
 }
 
+function slotOn(value: unknown, path: string): SlotOn {
+  const rec = record(value, path, ["slot", "along", "up", "yaw"]);
+  return {
+    slot: string(rec.slot, `${path}.slot`),
+    along: number(rec.along, `${path}.along`),
+    up: number(rec.up, `${path}.up`),
+    ...maybe("yaw", optional(rec, "yaw", path, number)),
+  };
+}
+
 function catalogTemplate(value: unknown, path: string): CatalogTemplate {
   const rec = record(value, path, [
     "id",
@@ -356,13 +367,15 @@ function catalogTemplate(value: unknown, path: string): CatalogTemplate {
         "categories",
         "fill",
         "transform",
+        "on",
         "slotType",
       ]);
       return {
         id: string(slot.id, `${p}.id`),
         categories: strings(slot.categories, `${p}.categories`),
         ...maybe("fill", optional(slot, "fill", p, versionedId)),
-        transform: transform(slot.transform, `${p}.transform`),
+        ...maybe("transform", optional(slot, "transform", p, transform)),
+        ...maybe("on", optional(slot, "on", p, slotOn)),
         ...maybe("slotType", optional(slot, "slotType", p, string)),
       };
     }),

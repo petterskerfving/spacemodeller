@@ -123,14 +123,34 @@ export interface TemplateSlot {
   readonly categories: readonly string[];
   /** The article that fills the slot when the template is placed; without one it starts empty. */
   readonly fill?: TypeRef;
-  /** Where the slot's article stands, relative to the template's origin. */
-  readonly transform: Transform;
+  /**
+   * Where the slot's article stands, relative to the template's origin. A slot has
+   * exactly one of `transform` and `on`.
+   */
+  readonly transform?: Transform;
+  /**
+   * The slot's article stands on the top of another slot's article instead, such as a
+   * plant on a dining table (see "Mating slots" in the spec).
+   */
+  readonly on?: SlotOn;
   /**
    * The slot type it shares with slots holding the same kind of article, such as the
    * chairs around a table; replacing a slot type's article replaces it in all of them.
    * Without one, the slot is a slot type of its own (named by its id).
    */
   readonly slotType?: string;
+}
+
+/** Where a mating slot's article stands: on the top of the host slot's article. */
+export interface SlotOn {
+  /** The host slot; not itself an `on` slot. */
+  readonly slot: string;
+  /** Metres along the top's `direction` from its start, as a mate stores it. */
+  readonly along: number;
+  /** Metres along the top's `up` from its start. */
+  readonly up: number;
+  /** Radians, relative to the top; 0 when left out. */
+  readonly yaw?: number;
 }
 
 export interface CatalogType {

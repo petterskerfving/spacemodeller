@@ -24,7 +24,18 @@ import {
   move,
   type Session,
 } from "./session.js";
-import { topOf, turnOnTop } from "./tops.js";
+import {
+  matingSlotOf,
+  refuseLooseOnTop,
+  reseat,
+  ridersOn,
+  slideOnTop,
+  standingConnectorOf,
+  standOn,
+  topFor,
+  topOf,
+  turnOnTop,
+} from "./tops.js";
 
 function refuse(code: string, message: string, entity?: EntityId) {
   const violation: Violation =
@@ -100,16 +111,20 @@ export function templateOf(
 
 /**
  * The template group `entity` is in: its parent, if that is a group placed from a
- * template and holds it as a member (in a slot or at the top level).
+ * template and holds it as a member (in a slot or at the top level); or, for an article
+ * in a mating slot, whose parent is its host, the group of that slot.
  */
 export function templateGroupOf(
   model: Model,
   entity: EntityId,
 ): EntityId | undefined {
   const parent = model.entities.get(entity)?.components.parent;
-  if (!parent || !templateOf(model, parent)) return undefined;
-  const members = model.entities.get(parent)?.components.members ?? [];
-  return members.includes(entity) ? parent : undefined;
+  if (!parent) return undefined;
+  if (templateOf(model, parent)) {
+    const members = model.entities.get(parent)?.components.members ?? [];
+    if (members.includes(entity)) return parent;
+  }
+  return matingSlotOf(model, entity)?.group;
 }
 
 /**
@@ -226,8 +241,11 @@ export function templateGroupAt(
     if (!template?.joinDistance) continue;
     // The anchor slot takes no extra members. (A group whose anchor slot is empty has
     // nothing to measure from, so nothing joins it by distance anyway.)
+    // Nor do mating slots: an article joins one by standing on its host's top.
     const takes = (slot: TemplateSlot) =>
-      fits(categories, slot) && slot.id !== template.anchor;
+      fits(categories, slot) &&
+      slot.id !== template.anchor &&
+      slot.on === undefined;
     if (!template.slots.some(takes)) continue;
     const d = anchorDistance(model, id, point);
     if (d > template.joinDistance) continue;
@@ -255,6 +273,7 @@ export function emptySlotAt(
   let best: { slot: string; d: number } | undefined;
   for (const slot of template.slots) {
     if (filled[slot.id] !== undefined || !fits(categories, slot)) continue;
+    if (!slot.transform) continue; // a mating slot, taken on its host's top
     const at = inWorld(frame, slot.transform.position);
     const d = Math.hypot(at[0] - point[0], at[2] - point[2]);
     if (!best || d < best.d) best = { slot: slot.id, d };
@@ -273,10 +292,22 @@ export function dragTarget(model: Model, entity: EntityId): EntityId {
 }
 
 /**
+ * True if the slot's fill is installed and has a category the slot allows. A fill from
+ * another catalog is checked only here, when placing (see "Mating slots" in the spec).
+ */
+function fillFits(model: Model, slot: TemplateSlot): boolean {
+  const type = slot.fill === undefined ? undefined : model.types.get(slot.fill);
+  return type !== undefined && fits(type.categories ?? [], slot);
+}
+
+/**
  * Places the template `templateId` at `transform`, as one step: a group placed from it,
  * labelled with the template's label and the lowest free number ("Dining set 1"), and an
  * article in each slot that has a `fill`, at the slot's place, a child and member of the
- * group filling that slot. The core refuses it if anything overlaps.
+ * group filling that slot; in a mating slot, standing on its host slot's article. A slot
+ * whose fill is not installed or does not fit it, or whose host has no top for it,
+ * starts empty. The core
+ * refuses it if anything overlaps.
  */
 export function placeTemplate(
   session: Session,
@@ -298,7 +329,9 @@ export function placeTemplate(
     const commands: Command[] = [group];
     const created = [group.id];
     for (const slot of template.slots) {
-      if (slot.fill === undefined) continue;
+      // A fill from a catalog the model lacks leaves its slot empty.
+      if (slot.fill === undefined || !slot.transform) continue;
+      if (!fillFits(session.editor.model, slot)) continue;
       const part = make.part(slot.fill, {
         parent: group.id,
         transform: {
@@ -317,6 +350,42 @@ export function placeTemplate(
     for (const command of commands) {
       const result = editor.dispatch(command);
       if (!result.ok) return result;
+    }
+    // Then each filled mating slot's article, standing on its host slot's article. One
+    // whose host slot is empty, or has no top for it, starts empty.
+    for (const slot of template.slots) {
+      const on = slot.on;
+      if (slot.fill === undefined || !on) continue;
+      if (!fillFits(editor.model, slot)) continue;
+      const host = editor.model.entities.get(group.id)?.components.slots?.[
+        on.slot
+      ];
+      const top = host ? topFor(editor.model, host, slot.fill) : undefined;
+      const own = standingConnectorOf(editor.model, slot.fill);
+      if (!top || !own) continue;
+      const part = make.part(slot.fill);
+      const made = editor.dispatch(part);
+      if (!made.ok) return made;
+      commands.push(part);
+      const failed = standOn(
+        editor,
+        commands,
+        part.id,
+        own.name,
+        { top, along: on.along, up: on.up },
+        on.yaw ?? 0,
+      );
+      if (failed) return failed;
+      const join: Command = {
+        type: "AddToGroup",
+        group: group.id,
+        member: part.id,
+        slot: slot.id,
+      };
+      const joined = editor.dispatch(join);
+      if (!joined.ok) return joined;
+      commands.push(join);
+      created.push(part.id);
     }
     return {
       ok: true,
@@ -347,6 +416,13 @@ export function moveMember(
     return refuse("unknown-entity", `Entity ${entity} does not exist`, entity);
   if (typeOf(model, entity) === undefined)
     return refuse("not-an-article", `${entity} is not an article`, entity);
+  // A part on a top, such as a plant on a table, moves across the tops (`moveOnTop`).
+  if (topOf(model, entity))
+    return refuse(
+      "on-a-top",
+      `${label(model, entity)} stands on a top: it moves across the tops`,
+      entity,
+    );
   const from = templateGroupOf(model, entity);
   // An article its template holds (`membersMoveAlone: false`) moves only with its group,
   // as a bookcase's side panel does. Parts without categories, such as the bookcase's
@@ -569,18 +645,44 @@ function swapAll(
       slot: group ? slotOf(model, group, entity) : undefined,
       transform: current.transform ?? placement(model, entity),
       parent: current.parent,
+      // An article standing on a top, such as a plant on a table, is placed by its mate:
+      // the new one stands at the same place on the same top.
+      on: topOf(model, entity),
     });
   }
+  // What stands on an article in its mating slots stands again on the new one.
+  const riders = entities.map((entity) => ridersOn(model, entity));
   const commands: Command[] = places.map(({ entity }) => ({
     type: "DeleteEntity",
     entity,
   }));
+  for (const command of commands) {
+    const result = editor.dispatch(command);
+    if (!result.ok) return result;
+  }
+  // Deleting its host left each where it stood, by a transform of its own: take that
+  // away until it stands on the new article, so the new one does not overlap it there
+  // (an envelope may reach above its top, as a glass table's does).
+  for (const rider of riders.flat()) {
+    if (!editor.model.entities.get(rider.entity)?.components.transform)
+      continue;
+    const free: Command = { type: "ClearTransform", entity: rider.entity };
+    const result = editor.dispatch(free);
+    if (!result.ok) return result;
+    commands.push(free);
+  }
+  const sent = commands.length;
   const ids: EntityId[] = [];
-  for (const { group, slot, transform, parent } of places) {
-    const part = make.part(type, {
-      ...(transform ? { transform } : {}),
-      ...(parent ? { parent } : {}),
-    });
+  for (const { group, slot, transform, parent, on } of places) {
+    const part = make.part(
+      type,
+      on
+        ? {}
+        : {
+            ...(transform ? { transform } : {}),
+            ...(parent ? { parent } : {}),
+          },
+    );
     ids.push(part.id);
     commands.push(part);
     if (group) {
@@ -592,9 +694,25 @@ function swapAll(
       });
     }
   }
-  for (const command of commands) {
+  for (const command of commands.slice(sent)) {
     const result = editor.dispatch(command);
     if (!result.ok) return result;
+  }
+  for (const [i, id] of ids.entries()) {
+    const on = places[i]?.on;
+    if (on) {
+      const own = standingConnectorOf(editor.model, type);
+      if (!own)
+        return refuse(
+          "not-on-tops",
+          `${typeLabel(editor.model, type)} does not stand on a top`,
+          id,
+        );
+      const failed = standOn(editor, commands, id, own.name, on, on.yaw);
+      if (failed) return failed;
+    }
+    const failed = reseat(editor, commands, riders[i] ?? [], id);
+    if (failed) return failed;
   }
   return { ok: true, commands, id: ids[0] ?? "", ids };
 }
@@ -665,6 +783,8 @@ export function exchangeSlotTypeWith(
   );
   const held = refuseHeld(model, members, "exchanged");
   if (held) return held;
+  const loose = refuseLooseOnTop(model, members);
+  if (loose) return loose;
   return act(session, (editor, make) => {
     const set: Command = {
       type: "SetSlotTypeArticle",
@@ -721,6 +841,8 @@ export function followSlotType(
   if (article !== undefined && article !== type) {
     const held = refuseHeld(model, [entity], "exchanged");
     if (held) return held;
+    const loose = refuseLooseOnTop(model, [entity]);
+    if (loose) return loose;
   }
   return act(session, (editor, make) => {
     const flag: Command = {
@@ -862,6 +984,24 @@ function reposition(
         member,
       );
     const world = next({ position: at.position, yaw: at.yaw });
+    // One standing on a top, such as a plate on a table, slides along it: the mate
+    // places it, not a transform of its own.
+    if (topOf(model, member)) {
+      const slide = slideOnTop(
+        model,
+        member,
+        [
+          world.position[0] - at.position[0],
+          0,
+          world.position[2] - at.position[2],
+        ],
+        (world.yaw ?? 0) - at.yaw,
+      );
+      if (slide) {
+        commands.push(slide);
+        continue;
+      }
+    }
     const parent = model.entities.get(member)?.components.parent;
     const frame = parent === undefined ? undefined : placement(model, parent);
     if (parent !== undefined && !frame)
