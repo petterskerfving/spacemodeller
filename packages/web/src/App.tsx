@@ -2878,11 +2878,11 @@ function Builder({
           onClick={() => setSceneOnly((on) => !on)}
           title={
             sceneOnly
-              ? "Show the panels again (H)"
+              ? "Show the menus again (H)"
               : "Hide the panels and show only the scene (H)"
           }
         >
-          {sceneOnly ? "Show panels" : "Scene only"}
+          {sceneOnly ? "Show menus" : "Scene only"}
         </button>
         <div className={`status ${shownStatus.tone}`}>{shownStatus.text}</div>
       </main>
