@@ -89,7 +89,8 @@ function apart(a: Box, b: Box, margin: number): boolean {
  * Parts with an envelope may not overlap: `{ type, margin? }`, where `margin` (metres,
  * default 0) is the clearance required. Checks every part the command places or moves,
  * against every other placed part with an envelope, except a part it is mated with on a
- * surface (its host, or what stands on it). Touching is allowed.
+ * surface (its host, or what stands on it) and a part a domain module says it is one
+ * thing with (`together`, such as the two sides of a matched door). Touching is allowed.
  */
 export const noOverlap: Behaviour<Params> = {
   type: "no-overlap",
@@ -131,6 +132,9 @@ export const noOverlap: Behaviour<Params> = {
         const key = [id, otherId].sort().join("|");
         if (seen.has(key)) continue;
         if (onSurfaceOf(after, id, otherId)) continue;
+        if (after.modules?.some((m) => m.together?.(after, id, otherId))) {
+          continue;
+        }
         const other = boxOf(after, otherId, otherPlacement);
         if (other && !apart(box, other, margin)) {
           seen.add(key);

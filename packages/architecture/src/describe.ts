@@ -2,9 +2,10 @@
 // the widths between facing walls, whether it is closed, and corner flags to check.
 
 import type { EntityId, Model } from "@space-model/core";
-import { openingOf, spaceOf } from "./components.js";
+import { doorMatchOf, openingOf, spaceOf } from "./components.js";
 import { reportSpace } from "./geometry.js";
 import { isDoor, openingSize, openingsOn } from "./openings.js";
+import { reportStorey, roomOfDoor, TURN_TOLERANCE } from "./storeys.js";
 
 const metres = (value: number): string => `${Number(value.toFixed(3))} m`;
 
@@ -50,6 +51,39 @@ export function describeSpace(model: Model, space: EntityId): string {
   for (const m of report.mismatches) {
     lines.push(
       `  warning: corner ${nameOf(model, m.edge)} is stored as ${m.stored} but its walls make it ${m.outline}`,
+    );
+  }
+  return lines.join("\n");
+}
+
+/** A storey in words, a line each: its rooms, its matched doors, and its warnings. */
+export function describeStorey(model: Model, storey: EntityId): string {
+  const report = reportStorey(model, storey);
+  const building = model.entities.get(storey)?.components.parent;
+  const lines = [
+    `Storey ${nameOf(model, storey)}${building === undefined ? "" : ` of ${nameOf(model, building)}`}: ${report.rooms.map((r) => nameOf(model, r)).join(", ")}`,
+  ];
+  for (const id of report.matches) {
+    const match = doorMatchOf(model, id);
+    if (!match) continue;
+    const [a, b] = match.doors;
+    lines.push(
+      `  door ${nameOf(model, a)} (${roomOfDoor(model, a) ?? "?"}) matched with ${nameOf(model, b)} (${roomOfDoor(model, b) ?? "?"}), ${metres(match.depth)} deep`,
+    );
+  }
+  for (const d of report.drifts) {
+    lines.push(
+      `  warning: the two sides of ${nameOf(model, d.match)} are ${metres(d.apart)} out${d.turned > TURN_TOLERANCE ? ` and turned ${Number(((d.turned * 180) / Math.PI).toFixed(1))}°` : ""}`,
+    );
+  }
+  for (const o of report.overlaps) {
+    lines.push(
+      `  warning: the walls of ${nameOf(model, o.rooms[0])} and ${nameOf(model, o.rooms[1])} cut into each other`,
+    );
+  }
+  for (const l of report.offLevel) {
+    lines.push(
+      `  warning: the floor of ${nameOf(model, l.room)} is ${metres(l.height)} off the storey's height`,
     );
   }
   return lines.join("\n");

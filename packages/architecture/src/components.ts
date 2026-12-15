@@ -10,6 +10,9 @@ export const PLANE = "architecture/plane";
 export const EDGE = "architecture/edge";
 export const OPENING = "architecture/opening";
 export const WINDOW_GROUP = "architecture/window-group";
+export const BUILDING = "architecture/building";
+export const STOREY = "architecture/storey";
+export const DOOR_MATCH = "architecture/door-match";
 
 /** A space: a room, open or closed, in its own frame. It holds nothing yet. */
 export type Space = Record<string, never>;
@@ -54,6 +57,24 @@ export interface Opening extends Partial<WindowSize> {
 
 /** A room's window group: the size and sill its windows share. */
 export type WindowGroup = WindowSize;
+
+/** A building: a set of storeys at any heights, not a stack. It holds nothing yet. */
+export type Building = Record<string, never>;
+
+/**
+ * A storey: a group of rooms with a reasonably level floor, its height its own place in
+ * its building. It holds nothing yet.
+ */
+export type Storey = Record<string, never>;
+
+/**
+ * Two doors, one in each of two rooms of a storey, matched as one door: `depth` apart,
+ * the wall's thickness there, in metres.
+ */
+export interface DoorMatch {
+  readonly doors: readonly [EntityId, EntityId];
+  readonly depth: number;
+}
 
 function record(value: unknown, what: string): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -161,6 +182,33 @@ export function parseWindowGroup(value: unknown): Json {
   return { ...windowSize(rec, "A window group") };
 }
 
+export function parseBuilding(value: unknown): Json {
+  only(record(value, "A building"), [], "A building");
+  return {};
+}
+
+export function parseStorey(value: unknown): Json {
+  only(record(value, "A storey"), [], "A storey");
+  return {};
+}
+
+export function parseDoorMatch(value: unknown): Json {
+  const rec = record(value, "A door match");
+  only(rec, ["doors", "depth"], "A door match");
+  const doors = rec.doors;
+  if (
+    !Array.isArray(doors) ||
+    doors.length !== 2 ||
+    !doors.every((d) => typeof d === "string" && d !== "")
+  ) {
+    throw new Error("A door match's doors must be two door ids");
+  }
+  return {
+    doors: [doors[0], doors[1]],
+    depth: positive(rec.depth, "A door match's depth"),
+  };
+}
+
 function ext(model: Model, id: EntityId, component: string): unknown {
   return model.entities.get(id)?.components.ext?.[component];
 }
@@ -186,4 +234,16 @@ export function windowGroupOf(
   id: EntityId,
 ): WindowGroup | undefined {
   return ext(model, id, WINDOW_GROUP) as WindowGroup | undefined;
+}
+
+export function buildingOf(model: Model, id: EntityId): Building | undefined {
+  return ext(model, id, BUILDING) as Building | undefined;
+}
+
+export function storeyOf(model: Model, id: EntityId): Storey | undefined {
+  return ext(model, id, STOREY) as Storey | undefined;
+}
+
+export function doorMatchOf(model: Model, id: EntityId): DoorMatch | undefined {
+  return ext(model, id, DOOR_MATCH) as DoorMatch | undefined;
 }

@@ -8,16 +8,20 @@ import {
   changeKeepingRuns,
   type Session,
 } from "@space-model/authoring";
-import type {
-  Command,
-  Editor,
-  EntityId,
-  TypeRef,
-  Vec3,
-  Violation,
+import {
+  type Command,
+  type Editor,
+  type EntityId,
+  type TypeRef,
+  type Vec3,
+  type Violation,
+  worldTransform,
 } from "@space-model/core";
 import {
+  BUILDING,
   type Corner,
+  DOOR_MATCH,
+  doorMatchOf,
   EDGE,
   OPENING,
   openingOf,
@@ -25,6 +29,7 @@ import {
   planeOf,
   type Role,
   SPACE,
+  STOREY,
   spaceOf,
   WINDOW_GROUP,
   windowGroupOf,
@@ -41,6 +46,18 @@ import {
   windowGroupIdOf,
   windowsIn,
 } from "./openings.js";
+import {
+  DEFAULT_DOOR_DEPTH,
+  doorDirection,
+  doorFrame,
+  freeId,
+  matchesOfRoom,
+  matchOfDoor,
+  otherSide,
+  roomFacing,
+  roomOfDoor,
+  storeyOfRoom,
+} from "./storeys.js";
 
 /** The floor `addSpace` makes, `<space>-floor`. */
 export const floorIdOf = (space: EntityId): EntityId => `${space}-floor`;
@@ -293,8 +310,12 @@ export function removePlane(session: Session, plane: EntityId): ActionResult {
         entity: plane,
       };
     }
+    const openings = openingsNaming(model, plane);
     return [
-      ...openingsNaming(model, plane).map(
+      ...matchesOf(model, openings).map(
+        (match): Command => ({ type: "DeleteEntity", entity: match }),
+      ),
+      ...openings.map(
         (opening): Command => ({ type: "DeleteEntity", entity: opening }),
       ),
       ...edgesJoining(model, plane).map(
@@ -323,6 +344,7 @@ export function removeSpace(session: Session, space: EntityId): ActionResult {
     const planes = planesOf(model, space);
     const group = windowGroupIdOf(space);
     return [
+      ...matchesOfRoom(model, space).map(remove),
       ...openingsIn(model)
         .filter((id) => planes.has(openingOf(model, id)?.plane ?? ""))
         .map(remove),
@@ -502,6 +524,25 @@ export function moveOpening(
         value: { ...own },
       });
     }
+    // A matched door's other side slides with it along its own wall, so the two keep
+    // facing each other (see "Connecting rooms through doors" in the spec).
+    const partner = otherSide(model, id);
+    const theirs =
+      partner === undefined ? undefined : openingOf(model, partner);
+    if (partner !== undefined && theirs && own.along !== opening.along) {
+      const mine = doorDirection(model, id);
+      const other = doorDirection(model, partner);
+      const turn = mine && other ? dot3(mine, other) : -1;
+      const along = slid(theirs.along, (own.along - opening.along) * turn);
+      if (along !== theirs.along) {
+        commands.push({
+          type: "SetDomainComponent",
+          entity: partner,
+          component: OPENING,
+          value: { ...theirs, along },
+        });
+      }
+    }
     if (
       own.sill !== undefined &&
       model.entities.get(id)?.components.parent !== opening.plane
@@ -670,6 +711,272 @@ export function removeOpening(
         entity: opening,
       };
     }
+    // A matched door is one door seen from two rooms: both sides go, with the match,
+    // and both walls close (see "Connecting rooms through doors" in the spec).
+    const match = matchOfDoor(model, opening);
+    const partner = otherSide(model, opening);
+    if (match !== undefined && partner !== undefined) {
+      return [remove(match), remove(opening), remove(partner)];
+    }
     return [remove(opening)];
+  });
+}
+
+const dot3 = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+/** The door matches of any of `doors`, each once. */
+function matchesOf(model: Editor["model"], doors: readonly EntityId[]) {
+  return [
+    ...new Set(
+      doors.flatMap((d) => {
+        const m = matchOfDoor(model, d);
+        return m === undefined ? [] : [m];
+      }),
+    ),
+  ];
+}
+
+// Connecting rooms through doors (see "Connecting rooms through doors" in the spec).
+
+/** The match `connectDoors` makes unless given an id: `<door a>~<door b>`. */
+export const doorMatchIdOf = (a: EntityId, b: EntityId): EntityId =>
+  `${a}~${b}`;
+
+/**
+ * Connects two rooms through a door in each: room B, with the second door, turns and
+ * moves so its door faces the first `depth` away (10 cm unless said), and the two doors
+ * are matched as one, B's taking A's door type. Both rooms go into A's storey, made with
+ * a building where A has none (named `building` and `storey`, or the first `building-n`
+ * and `storey-n` free). A room that already shares a door stays in place, so B must not.
+ */
+export function connectDoors(
+  session: Session,
+  options: {
+    doors: readonly [EntityId, EntityId];
+    depth?: number;
+    id?: EntityId;
+    storey?: EntityId;
+    building?: EntityId;
+  },
+): ActionResult {
+  const [a, b] = options.doors;
+  const depth = options.depth ?? DEFAULT_DOOR_DEPTH;
+  const id = options.id ?? doorMatchIdOf(a, b);
+  return step(session, `Connect ${a} and ${b}`, id, (editor) => {
+    const model = editor.model;
+    for (const door of [a, b]) {
+      if (!isDoor(model, door)) {
+        return {
+          code: "no-door",
+          message: `${door} is not a door`,
+          entity: door,
+        };
+      }
+    }
+    if (!(depth > 0) || !Number.isFinite(depth)) {
+      return {
+        code: "invalid-depth",
+        message: `A door match's depth must be a finite distance above 0`,
+        entity: id,
+      };
+    }
+    const roomA = roomOfDoor(model, a);
+    const roomB = roomOfDoor(model, b);
+    if (roomA === undefined || roomB === undefined) {
+      return {
+        code: "no-door",
+        message: `${roomA === undefined ? a : b} is not a door in a room`,
+        entity: roomA === undefined ? a : b,
+      };
+    }
+    if (roomA === roomB) {
+      return {
+        code: "door-match-same-room",
+        message: `${a} and ${b} are both in ${roomA}: pick a door in another room`,
+        entity: b,
+      };
+    }
+    for (const door of [a, b]) {
+      const match = matchOfDoor(model, door);
+      if (match !== undefined) {
+        return {
+          code: "door-matched",
+          message: `Door ${door} is already matched by ${match}`,
+          entity: door,
+        };
+      }
+    }
+    if (matchesOfRoom(model, roomB).length > 0) {
+      return {
+        code: "room-connected",
+        message: `${roomB} already shares a door, so it stays in place: pick its door first, then a door of the room to move`,
+        entity: roomB,
+      };
+    }
+    const facing = doorFrame(model, a);
+    const atA = facing && frameOf(editor, roomA);
+    if (!facing || !atA) {
+      return {
+        code: "not-placed",
+        message: `${roomA} is not placed`,
+        entity: roomA,
+      };
+    }
+    const target = roomFacing(model, b, facing, depth);
+    if (!target) {
+      return {
+        code: "not-placed",
+        message: `${b} is not on a wall standing on a floor`,
+        entity: b,
+      };
+    }
+    const commands: Command[] = [];
+
+    // B's door takes A's door type: the same door, seen from both sides.
+    const typeA = model.entities.get(a)?.components.instanceOf;
+    const doorB = model.entities.get(b);
+    if (doorB && typeA !== undefined && doorB.components.instanceOf !== typeA) {
+      const opening = openingOf(model, b);
+      commands.push(
+        { type: "DeleteEntity", entity: b },
+        {
+          type: "CreateEntity",
+          id: b,
+          ...(doorB.components.label !== undefined
+            ? { label: doorB.components.label }
+            : {}),
+          parent: doorB.components.parent as EntityId,
+          instanceOf: typeA,
+          ext: { [OPENING]: { ...opening } },
+        },
+      );
+    }
+
+    // A's storey, or a new one in a new building standing where A stands.
+    let storey = storeyOfRoom(model, roomA);
+    if (storey === undefined) {
+      const building = options.building ?? freeId(model, "building");
+      storey = options.storey ?? freeId(model, "storey");
+      commands.push(
+        {
+          type: "CreateEntity",
+          id: building,
+          transform: { position: atA.position, yaw: atA.yaw },
+          ext: { [BUILDING]: {} },
+        },
+        {
+          type: "CreateEntity",
+          id: storey,
+          parent: building,
+          transform: { position: [0, 0, 0] },
+          ext: { [STOREY]: {} },
+        },
+        { type: "SetParent", entity: roomA, parent: storey },
+      );
+    }
+
+    // B joins the storey where it stands, the doors are matched, and B then moves to
+    // where its door faces A's: the one move a connected room may make, and the match
+    // tells no-overlap the two sides are one door.
+    // A new storey stands where A does; an existing one where it is.
+    const atStorey =
+      storeyOfRoom(model, roomA) === undefined ? atA : frameOf(editor, storey);
+    if (!atStorey) {
+      return {
+        code: "not-placed",
+        message: `${storey} is not placed`,
+        entity: storey,
+      };
+    }
+    if (model.entities.get(roomB)?.components.parent !== storey) {
+      if (model.entities.get(roomB)?.components.parent !== undefined) {
+        commands.push({ type: "SetParent", entity: roomB });
+      }
+      commands.push({ type: "SetParent", entity: roomB, parent: storey });
+    }
+    const local = rotateY(
+      [
+        target.position[0] - atStorey.position[0],
+        target.position[1] - atStorey.position[1],
+        target.position[2] - atStorey.position[2],
+      ],
+      -atStorey.yaw,
+    );
+    commands.push(
+      {
+        type: "CreateEntity",
+        id,
+        parent: storey,
+        ext: { [DOOR_MATCH]: { doors: [a, b], depth } },
+      },
+      {
+        type: "MoveEntity",
+        entity: roomB,
+        transform: { position: local, yaw: target.yaw - atStorey.yaw },
+      },
+    );
+    return commands;
+  });
+}
+
+const rotateY = (v: Vec3, yaw: number): Vec3 => {
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  return [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c];
+};
+
+function frameOf(editor: Editor, space: EntityId) {
+  try {
+    const at = worldTransform(editor.model, space);
+    return at ? { position: at.position, yaw: at.yaw ?? 0 } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Takes a door match apart, given the match or either of its doors: each room keeps its
+ * own door, and both rooms stay where they are in their storey.
+ */
+export function separateDoors(
+  session: Session,
+  matchOrDoor: EntityId,
+): ActionResult {
+  return step(session, `Take ${matchOrDoor} apart`, matchOrDoor, (editor) => {
+    const model = editor.model;
+    const match = doorMatchOf(model, matchOrDoor)
+      ? matchOrDoor
+      : matchOfDoor(model, matchOrDoor);
+    if (match === undefined) {
+      return {
+        code: "not-matched",
+        message: `${matchOrDoor} is not a door match or a matched door`,
+        entity: matchOrDoor,
+      };
+    }
+    return [{ type: "DeleteEntity", entity: match }];
+  });
+}
+
+/**
+ * Takes a room out of its storey, to stand on its own in the world where it is; the
+ * door matches it is in are taken apart in the same step.
+ */
+export function leaveStorey(session: Session, space: EntityId): ActionResult {
+  return step(session, `Take ${space} out of its storey`, space, (editor) => {
+    const model = editor.model;
+    if (storeyOfRoom(model, space) === undefined) {
+      return {
+        code: "not-in-storey",
+        message: `${space} is not a room in a storey`,
+        entity: space,
+      };
+    }
+    return [
+      ...matchesOfRoom(model, space).map(
+        (match): Command => ({ type: "DeleteEntity", entity: match }),
+      ),
+      { type: "SetParent", entity: space },
+    ];
   });
 }

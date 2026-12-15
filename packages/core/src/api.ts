@@ -505,6 +505,11 @@ export interface DomainModule {
    * entities are (that would run the placement solver again).
    */
   place?(model: Model, id: EntityId): Transform | undefined;
+  /**
+   * Whether two parts are one thing seen as two, such as the two sides of a door matched
+   * between rooms, so the core's no-overlap does not compare them with each other. Pure.
+   */
+  together?(model: Model, a: EntityId, b: EntityId): boolean;
 }
 
 /** One side's view of a connection between two connectors. */

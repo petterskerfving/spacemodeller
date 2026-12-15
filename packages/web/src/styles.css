@@ -284,6 +284,12 @@ td.num {
   top: 16px;
   right: 16px;
 }
+/* Connecting rooms through a door, under the fit button while a door is chosen. */
+.stage .connect {
+  position: absolute;
+  top: 52px;
+  right: 16px;
+}
 
 /* The models on the server, and saving the local demo as one. */
 .shared.deleted {

@@ -32,6 +32,7 @@ export {
   WALL_SURFACE,
 } from "./module.js";
 export * from "./openings.js";
+export * from "./storeys.js";
 export * from "./view.js";
 
 /**

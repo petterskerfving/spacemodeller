@@ -3,15 +3,22 @@
 import { type Place, placement, placesFor } from "@space-model/authoring";
 import type { EntityId, Model, TypeRef, Vec3 } from "@space-model/core";
 import {
+  doorMatchesIn,
+  doorMatchOf,
   type FloorOutline,
   isDoor,
+  matchOfDoor,
   openingOf,
   openingSize,
+  otherSide,
   planeOf,
   type Reach,
   reportSpace,
+  reportStorey,
+  roomOfDoor,
   spacesIn,
   spaceView,
+  storeysIn,
   type WallHole,
   type WallSpan,
   wallLine,
@@ -37,11 +44,28 @@ export interface PartView {
   readonly size: Vec3;
   /** The envelope's low corner relative to the part's origin. */
   readonly min: Vec3;
+  /**
+   * The first side of a door matched between rooms: its model's frame is stretched this
+   * far back, across the wall to the other room's face (see "Connecting rooms through
+   * doors" in the spec).
+   */
+  readonly stretch?: number;
+  /** The second side of a matched door, drawn by the first: picked, never drawn. */
+  readonly drawnByOtherSide?: boolean;
 }
 
 /** Placed parts with an envelope, in a stable order. */
 export function parts(model: Model): PartView[] {
   const out: PartView[] = [];
+  // A matched door is one door: its first side draws it across the depth.
+  const stretched = new Map<EntityId, number>();
+  const drawnElsewhere = new Set<EntityId>();
+  for (const match of doorMatchesIn(model)) {
+    const m = doorMatchOf(model, match);
+    if (!m) continue;
+    stretched.set(m.doors[0], m.depth);
+    drawnElsewhere.add(m.doors[1]);
+  }
   for (const [id, entity] of model.entities) {
     const type = entity.components.instanceOf;
     const envelope = type ? model.types.get(type)?.envelope : undefined;
@@ -54,6 +78,8 @@ export function parts(model: Model): PartView[] {
       yaw: at.yaw,
       size: envelope.size,
       min: envelope.min ?? [0, 0, 0],
+      ...(stretched.has(id) ? { stretch: stretched.get(id) as number } : {}),
+      ...(drawnElsewhere.has(id) ? { drawnByOtherSide: true } : {}),
     });
   }
   return out;
@@ -680,5 +706,57 @@ export function openingSummary(
     : "Window";
   const grouped =
     !door && model.entities.get(opening)?.components.parent !== value.plane;
-  return `${label} ${name(opening)} in wall ${name(value.plane)}, ${metres(size.width)} wide and ${metres(size.height)} high${door ? "" : `, ${metres(size.sill)} above the floor${grouped ? ", with the other windows of its room" : ", on its own"}`}.`;
+  const partner = door ? otherSide(model, opening) : undefined;
+  const match = partner === undefined ? undefined : matchOfDoor(model, opening);
+  const depth =
+    match === undefined ? undefined : doorMatchOf(model, match)?.depth;
+  const shared =
+    partner === undefined || depth === undefined
+      ? ""
+      : ` It is one door with ${name(partner)} in ${name(roomOfDoor(model, partner) ?? "")}, through a wall ${metres(depth)} thick.`;
+  return `${label} ${name(opening)} in wall ${name(value.plane)}, ${metres(size.width)} wide and ${metres(size.height)} high${door ? "" : `, ${metres(size.sill)} above the floor${grouped ? ", with the other windows of its room" : ", on its own"}`}.${shared}`;
+}
+
+/** A storey's warning for people, with the parts to select for it, if any. */
+export interface StoreyWarning {
+  readonly key: string;
+  readonly text: string;
+  readonly entities: readonly EntityId[];
+}
+
+/**
+ * What the storeys of a model warn of, in words: matched doors whose sides drifted
+ * apart, rooms whose walls cut into each other, floors off their storey's height (see
+ * "Connecting rooms through doors" in the spec). Advice, never a refusal.
+ */
+export function storeyWarnings(model: Model): StoreyWarning[] {
+  const name = (id: EntityId) => model.entities.get(id)?.components.label ?? id;
+  const cm = (m: number) => `${Math.round(m * 100)} cm`;
+  const out: StoreyWarning[] = [];
+  for (const storey of storeysIn(model)) {
+    const report = reportStorey(model, storey);
+    for (const d of report.drifts) {
+      const doors = doorMatchOf(model, d.match)?.doors ?? [];
+      out.push({
+        key: `drift/${d.match}`,
+        text: `The two sides of door ${doors.map(name).join(" and ")} are ${d.apart < 0.005 ? "turned" : `${cm(d.apart)} out`}; move a wall so they face each other again.`,
+        entities: doors,
+      });
+    }
+    for (const o of report.overlaps) {
+      out.push({
+        key: `overlap/${o.rooms.join("/")}`,
+        text: `The walls of ${name(o.rooms[0])} and ${name(o.rooms[1])} cut into each other; a measurement is wrong somewhere.`,
+        entities: [],
+      });
+    }
+    for (const l of report.offLevel) {
+      out.push({
+        key: `level/${l.room}`,
+        text: `The floor of ${name(l.room)} is ${cm(Math.abs(l.height))} ${l.height > 0 ? "above" : "below"} the rest of its storey.`,
+        entities: [],
+      });
+    }
+  }
+  return out;
 }
