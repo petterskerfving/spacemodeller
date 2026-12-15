@@ -15,6 +15,7 @@ import {
   placeTemplate,
   type Session,
   turn,
+  undo,
 } from "@space-model/authoring";
 import {
   type EntityId,
@@ -33,7 +34,7 @@ import {
   removeSpace,
 } from "@space-model/products/modules";
 import { describe, expect, it } from "vitest";
-import { dragAxis, rotate, shift, startDemoSession } from "./session.js";
+import { dragAxis, nudge, rotate, shift, startDemoSession } from "./session.js";
 
 function done(result: ActionResult): Session {
   if (!result.ok)
@@ -580,5 +581,56 @@ describe("taking a room away", () => {
     expect(parentOf(s, id)).toBeUndefined();
     expect(floorOf(s, id)).toBeUndefined();
     near(at(s, id), [1, 0, 1]);
+  });
+});
+
+describe("a set nudged in its room", () => {
+  it("stays on the floor, placed from its table, and undoes back to it", () => {
+    let s = twoRooms();
+    const placed = placeTemplate(s, installed(s.editor.model, "dining-set"), {
+      position: [2, 0, 1.5],
+    });
+    s = done(placed);
+    const set = placed.ok ? placed.step.entity : "";
+    const table = (
+      s.editor.model.entities.get(set)?.components.members ?? []
+    ).find((m) => m.startsWith("table")) as EntityId;
+    const check = () => {
+      expect(s.editor.model.entities.get(set)?.components.transform).toBe(
+        undefined,
+      );
+      expect(floorOf(s, table)).toBe("living-floor");
+    };
+    check();
+    s = done(nudge(s, set, [-0.1, 0, 0]));
+    check();
+    near(at(s, set), [1.9, 0, 1.5]);
+    s = undo(s);
+    check();
+    near(at(s, set), [2, 0, 1.5]);
+  });
+
+  it("stands free once its table is moved past the wall, and on the floor again once back", () => {
+    let s = twoRooms();
+    const placed = placeTemplate(s, installed(s.editor.model, "dining-set"), {
+      position: [0.3, 0, 1.5],
+    });
+    s = done(placed);
+    const set = placed.ok ? placed.step.entity : "";
+    const table = (
+      s.editor.model.entities.get(set)?.components.members ?? []
+    ).find((m) => m.startsWith("table")) as EntityId;
+    expect(floorOf(s, table)).toBe("living-floor");
+    s = done(nudge(s, set, [-0.6, 0, 0]));
+    expect(floorOf(s, table)).toBe(undefined);
+    expect(
+      s.editor.model.entities.get(set)?.components.transform?.position,
+    ).toEqual([-0.3, 0, 1.5]);
+    s = done(nudge(s, set, [0.6, 0, 0]));
+    expect(floorOf(s, table)).toBe("living-floor");
+    expect(s.editor.model.entities.get(set)?.components.transform).toBe(
+      undefined,
+    );
+    near(at(s, set), [0.3, 0, 1.5]);
   });
 });
