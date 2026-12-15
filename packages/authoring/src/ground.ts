@@ -24,6 +24,7 @@ import {
   isLevel,
   type Model,
   referenceMember,
+  referenceOf,
   type Transform,
   type Vec3,
   type Violation,
@@ -258,12 +259,29 @@ function refuse(code: string, message: string, entity: EntityId): Failure {
   return { ok: false, violations: [{ code, message, entity }] };
 }
 
-/** Takes apart the floor mates of `entity` and of what stands on the floor for it, before a move. */
+/**
+ * Takes apart the floor mates of `entity` and of what stands on the floor for it, before a
+ * move. When `entity` is the member its set is placed from (see `referenceOf` in the
+ * core), the set is first given its place in the world as a transform of its own, so it
+ * and its other members stay placed while that member is lifted; `lowerOn` on the set
+ * takes the transform away again once the member stands on the floor.
+ */
 export function liftOn(
   editor: Editor,
   commands: Command[],
   entity: EntityId,
 ): Failure | undefined {
+  const parent = editor.model.entities.get(entity)?.components.parent;
+  if (parent !== undefined && referenceOf(editor.model, parent) === entity) {
+    const at = frameAt(editor.model, parent);
+    if (!at) return refuse("not-placed", `${parent} is not placed`, parent);
+    const pinned = send(editor, commands, {
+      type: "MoveEntity",
+      entity: parent,
+      transform: { position: at.position, yaw: at.yaw ?? 0 },
+    });
+    if (pinned) return pinned;
+  }
   for (const part of [entity, ...standersOf(editor.model, entity)]) {
     for (const mate of floorMatesOf(editor.model, part)) {
       const failed = send(editor, commands, {

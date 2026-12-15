@@ -135,6 +135,25 @@ const catalog: Catalog = {
         },
       ],
     },
+    {
+      // No anchor: placed from its first slot's chair, which moves alone.
+      id: "pair@1",
+      label: "Pair",
+      slots: [
+        {
+          id: "left",
+          categories: ["seat"],
+          fill: "chair@2",
+          transform: { position: [-0.5, 0, 0] },
+        },
+        {
+          id: "right",
+          categories: ["seat"],
+          fill: "chair@2",
+          transform: { position: [0.5, 0, 0] },
+        },
+      ],
+    },
   ],
 };
 
@@ -453,6 +472,50 @@ describe("what is in a room", () => {
     expect(members).not.toContain(inside.id);
     expect(contentsOf(s.editor.model, "room")).toEqual(
       [setId, ...members, inside.id].sort(),
+    );
+  });
+});
+
+describe("the article a set is placed from", () => {
+  /** A pair of chairs on the room's floor, placed from its left chair. */
+  function withPair() {
+    const placedPair = placeTemplate(withRoom(), "pair@1", {
+      position: [12, 0, 6.5],
+    });
+    const s = done(placedPair);
+    const set = placedPair.ok ? placedPair.step.entity : "";
+    const chair = referenceOf(s.editor.model, set) as EntityId;
+    expect(chair).toBe(
+      s.editor.model.entities.get(set)?.components.slots?.left,
+    );
+    return { s, set, chair };
+  }
+
+  it("keeps the set placed when moved within it, and the set where it was", () => {
+    const { s, set, chair } = withPair();
+    const was = at(s, set);
+    const from = at(s, chair);
+    const to: Vec3 = [from.position[0] - 0.2, 0, from.position[2] + 0.1];
+    const moved = done(moveMember(s, chair, { position: to, yaw: from.yaw }));
+    expect(parentOf(moved, chair)).toBe(set);
+    near(at(moved, set).position, was.position);
+    near(at(moved, chair).position, to);
+    expect(floorMate(moved, chair)).toBeDefined();
+    expect(moved.editor.model.entities.get(set)?.components.transform).toBe(
+      undefined,
+    );
+  });
+
+  it("keeps the set placed when turned where it stands", () => {
+    const { s, set, chair } = withPair();
+    const was = at(s, set);
+    const from = at(s, chair);
+    const turned = done(turn(s, chair, Math.PI / 2));
+    near(at(turned, set).position, was.position);
+    near(at(turned, chair).position, from.position);
+    expect(floorMate(turned, chair)).toBeDefined();
+    expect(turned.editor.model.entities.get(set)?.components.transform).toBe(
+      undefined,
     );
   });
 });
