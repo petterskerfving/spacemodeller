@@ -65,6 +65,7 @@ import {
   windowGroupDragTo,
   windowGroupSummary,
 } from "./scene.js";
+import { togglesSceneOnly } from "./scene-only.js";
 import {
   browserStorage,
   MODELS,
@@ -524,6 +525,8 @@ function Builder({
   // rather than square. The pointer's events tell it; while drawing, the keys do too, so
   // the preview follows a key pressed without moving the pointer.
   const [freeAngle, setFreeAngle] = useState(false);
+  // Scene only hides everything but the 3D view, for recording; never saved.
+  const [sceneOnly, setSceneOnly] = useState(false);
   const isDrawing = drawing !== undefined;
   useEffect(() => {
     if (!isDrawing) return;
@@ -2302,6 +2305,19 @@ function Builder({
     );
   }, [chosen, model, act, runLevel]);
 
+  // H hides the panels and brings them back, but not mid-drag: the view would resize under it.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!togglesSceneOnly(e)) return;
+      if (dragRef.current || wallDragRef.current || openingDragRef.current)
+        return;
+      e.preventDefault();
+      setSceneOnly((on) => !on);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   // The pointer cursor follows the app's idea of the hovered spot, so it resets on undo.
   useEffect(() => {
     document.body.style.cursor = hovered ? "pointer" : "";
@@ -2664,7 +2680,7 @@ function Builder({
   )?.key;
 
   return (
-    <div className="app">
+    <div className={sceneOnly ? "app scene-only" : "app"}>
       <aside className="palette">
         <h1>Space Modeller</h1>
         <p className="muted">Catalogue: {session.catalog.name}</p>
@@ -2800,7 +2816,8 @@ function Builder({
           unit; drag it or use the arrow keys to move it along the floor.
           Option/Alt + ←/→ turns a set or a piece of furniture 90°, with Shift
           15°. Drag elsewhere to orbit, scroll to zoom, F frames the selection
-          or everything. Esc lets go, ⌘Z / Ctrl+Z undoes.
+          or everything. Esc lets go, ⌘Z / Ctrl+Z undoes. H hides the panels to
+          show only the scene, and brings them back.
         </p>
       </aside>
 
@@ -2854,6 +2871,18 @@ function Builder({
           }
         >
           {fitsSelection ? "Fit selection" : "Fit view"}
+        </button>
+        <button
+          type="button"
+          className="scene-toggle"
+          onClick={() => setSceneOnly((on) => !on)}
+          title={
+            sceneOnly
+              ? "Show the panels again (H)"
+              : "Hide the panels and show only the scene (H)"
+          }
+        >
+          {sceneOnly ? "Show panels" : "Scene only"}
         </button>
         <div className={`status ${shownStatus.tone}`}>{shownStatus.text}</div>
       </main>

@@ -340,3 +340,27 @@ td.num {
 .models .model .delete:hover {
   color: #c0392b;
 }
+
+/* Scene only: the 3D view fills the page, for recording. The way back shows on hover. */
+.stage .scene-toggle {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+}
+.app.scene-only {
+  grid-template-columns: 1fr;
+}
+.app.scene-only .palette,
+.app.scene-only .panel,
+.app.scene-only .stage .fit,
+.app.scene-only .stage .status {
+  display: none;
+}
+.app.scene-only .stage .scene-toggle {
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.app.scene-only .stage .scene-toggle:hover,
+.app.scene-only .stage .scene-toggle:focus-visible {
+  opacity: 1;
+}
