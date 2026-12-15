@@ -17,6 +17,7 @@ import {
   moveOpening,
   moveWindowGroup,
   OPENING,
+  openingOf,
   openingRect,
   openingSize,
   openingsOn,
@@ -226,6 +227,67 @@ describe("windows", () => {
     expect(s.editor.model.entities.get("win2")?.components.parent).toBe(
       "living-windows",
     );
+  });
+
+  it("slide along their walls as a group, each along its own, in one step", () => {
+    let s = done(
+      addOpening(room(), { wall: "w2", id: "win1", along: 1, kind: window }),
+    );
+    s = done(
+      addOpening(s, { wall: "w2", id: "win2", along: 2.5, kind: window }),
+    );
+    // w4's junction runs along -x from (0, 0, 3): along -2 is x = 2.
+    s = done(
+      addOpening(s, { wall: "w4", id: "win3", along: -2, kind: window }),
+    );
+    const before = s;
+    s = done(
+      moveWindowGroup(s, { group: "living-windows", by: 0.3, sill: 0.8 }),
+    );
+    const m = s.editor.model;
+    expect(openingOf(m, "win1")?.along).toBe(1.3);
+    expect(openingOf(m, "win2")?.along).toBe(2.8);
+    expect(openingOf(m, "win3")?.along).toBe(-1.7);
+    expect(worldTransform(m, "win3")?.position[0]).toBeCloseTo(1.7);
+    expect(worldTransform(m, "win1")?.position[1]).toBeCloseTo(0.8);
+    expect(windowsIn(m, "living-windows")).toHaveLength(3);
+    // One step: undone together.
+    expect(undo(s).editor.model).toEqual(before.editor.model);
+  });
+
+  it("slide side by side on a wall either way, without one meeting the next", () => {
+    let s = done(
+      addOpening(room(), { wall: "w2", id: "win1", along: 1, kind: window }),
+    );
+    // 1 m apart, so 0.12 m between them: a slide of 0.3 would meet the next one if the
+    // windows moved one by one in the wrong order.
+    s = done(addOpening(s, { wall: "w2", id: "win2", along: 2, kind: window }));
+    const right = done(
+      moveWindowGroup(s, { group: "living-windows", by: 0.3 }),
+    );
+    expect(openingOf(right.editor.model, "win1")?.along).toBe(1.3);
+    expect(openingOf(right.editor.model, "win2")?.along).toBe(2.3);
+    const left = done(
+      moveWindowGroup(s, { group: "living-windows", by: -0.3 }),
+    );
+    expect(openingOf(left.editor.model, "win1")?.along).toBe(0.7);
+    expect(openingOf(left.editor.model, "win2")?.along).toBe(1.7);
+  });
+
+  it("refuse a group slide that takes one past its wall's end", () => {
+    let s = done(
+      addOpening(room(), { wall: "w2", id: "win1", along: 1, kind: window }),
+    );
+    s = done(addOpening(s, { wall: "w2", id: "win2", along: 3, kind: window }));
+    expect(
+      codes(moveWindowGroup(s, { group: "living-windows", by: 0.8 })),
+    ).toEqual(["opening-off-wall"]);
+    expect(
+      codes(moveWindowGroup(s, { group: "living-windows", by: 0 })),
+    ).toEqual(["in-place"]);
+    expect(
+      codes(moveWindowGroup(s, { group: "living-windows", by: Number.NaN })),
+    ).toEqual(["invalid-distance"]);
   });
 
   it("refuse a group move that would put one over a door", () => {

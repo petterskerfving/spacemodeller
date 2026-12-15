@@ -13,6 +13,7 @@ import {
   domainModules,
   joinPlanes,
   moveWindowGroup,
+  openingOf,
   windowGroupOf,
 } from "@space-model/products/modules";
 import { describe, expect, it } from "vitest";
@@ -404,15 +405,41 @@ describe("doors and windows in the 3D view", () => {
     );
   });
 
-  it("drags a window group up or down, not below the floor", () => {
+  it("drags a window group along its windows' walls and up or down, not below the floor", () => {
     const model = withOpenings().editor.model;
-    expect(windowGroupDragTo(model, "living-windows", [0.4, 0.236, 0])).toEqual(
-      { sill: 0.94 },
+    // w2 runs along +x and up is +y; a push into the wall (z) counts for nothing.
+    expect(
+      windowGroupDragTo(model, "living-windows", "win1", [0.4, 0.236, 0.3]),
+    ).toEqual({ by: 0.4, sill: 0.94 });
+    expect(
+      windowGroupDragTo(model, "living-windows", "win1", [-0.2, -1, 0]),
+    ).toEqual({ by: -0.2, sill: 0 });
+    expect(windowGroupDragTo(model, "win1", "win1", [0, 1, 0])).toBeUndefined();
+    // The door is not one of the group's windows.
+    expect(
+      windowGroupDragTo(model, "living-windows", "d1", [0, 1, 0]),
+    ).toBeUndefined();
+  });
+
+  it("slides the window group along its walls, as a drag would", () => {
+    let s = withOpenings();
+    s = done(
+      addOpening(s, {
+        wall: "w4",
+        id: "win2",
+        along: -2,
+        kind: { window: true },
+      }),
     );
-    expect(windowGroupDragTo(model, "living-windows", [0, -1, 0])).toEqual({
-      sill: 0,
-    });
-    expect(windowGroupDragTo(model, "win1", [0, 1, 0])).toBeUndefined();
+    const to = windowGroupDragTo(
+      s.editor.model,
+      "living-windows",
+      "win1",
+      [0.5, 0, 0],
+    );
+    s = done(moveWindowGroup(s, { group: "living-windows", ...to }));
+    expect(openingOf(s.editor.model, "win1")?.along).toBe(3.5);
+    expect(openingOf(s.editor.model, "win2")?.along).toBe(-1.5);
   });
 
   it("keeps a window dragged a little up or down in its group", () => {

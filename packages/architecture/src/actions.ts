@@ -530,14 +530,19 @@ export function leaveWindowGroup(
   });
 }
 
-/** Moves a window group, and so all its windows, up or down to `sill`. */
+/**
+ * Moves a window group: up or down to `sill`, and each of its windows `by` along its own
+ * wall, left or right as you face it, whichever wall it is in (decided with the owner
+ * 15 Dec 2026), in one step. Where a window ends up is kept to 0.1 mm.
+ */
 export function moveWindowGroup(
   session: Session,
-  options: { group: EntityId; sill: number },
+  options: { group: EntityId; sill?: number; by?: number },
 ): ActionResult {
-  const { group: id, sill } = options;
+  const { group: id, sill, by } = options;
   return step(session, `Move ${id}`, id, (editor) => {
-    const group = windowGroupOf(editor.model, id);
+    const model = editor.model;
+    const group = windowGroupOf(model, id);
     if (!group) {
       return {
         code: "no-window-group",
@@ -545,28 +550,50 @@ export function moveWindowGroup(
         entity: id,
       };
     }
-    if (!Number.isFinite(sill)) {
-      return {
-        code: "invalid-distance",
-        message: `Window group ${id} must move a finite distance`,
-        entity: id,
-      };
+    for (const n of [sill, by]) {
+      if (n !== undefined && !Number.isFinite(n)) {
+        return {
+          code: "invalid-distance",
+          message: `Window group ${id} must move a finite distance`,
+          entity: id,
+        };
+      }
     }
-    if (sill === group.sill) {
+    const commands: Command[] = [];
+    if (sill !== undefined && sill !== group.sill) {
+      commands.push({
+        type: "SetDomainComponent",
+        entity: id,
+        component: WINDOW_GROUP,
+        value: { ...group, sill },
+      });
+    }
+    if (by !== undefined && by !== 0) {
+      // The windows that lead the way move first, so none passes through where a
+      // neighbour on its wall still is.
+      const ahead = (w: EntityId) => (openingOf(model, w)?.along ?? 0) * by;
+      const windows = windowsIn(model, id).sort((a, b) => ahead(b) - ahead(a));
+      for (const window of windows) {
+        const opening = openingOf(model, window);
+        if (!opening) continue;
+        const along = Math.round((opening.along + by) * 1e4) / 1e4 + 0;
+        if (along === opening.along) continue;
+        commands.push({
+          type: "SetDomainComponent",
+          entity: window,
+          component: OPENING,
+          value: { ...opening, along },
+        });
+      }
+    }
+    if (commands.length === 0) {
       return {
         code: "in-place",
         message: `${id} is already there`,
         entity: id,
       };
     }
-    return [
-      {
-        type: "SetDomainComponent",
-        entity: id,
-        component: WINDOW_GROUP,
-        value: { ...group, sill },
-      },
-    ];
+    return commands;
   });
 }
 

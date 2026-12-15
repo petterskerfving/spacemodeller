@@ -113,8 +113,11 @@ interface Props {
   drag:
     | {
         along: "vertical" | "floor" | "wall";
-        /** For `wall`, the way the wall faces, square to its plane. */
-        facing?: Vec3;
+        /**
+         * For `wall`, the way the wall faces, square to its plane: given, or found from
+         * the part pressed (for a window group, the wall of the window pressed).
+         */
+        facing?: Vec3 | ((part: string) => Vec3 | undefined);
         /** The drag began, with `part` the part pressed. */
         onStart: (part: string) => void;
         onMove: (offset: Vec3) => void;
@@ -175,7 +178,8 @@ function DragController({
       const along = latest.current?.along;
       if (along === undefined) return;
       const plane = new Plane();
-      const facing = latest.current?.facing;
+      const given = latest.current?.facing;
+      const facing = typeof given === "function" ? given(part) : given;
       if (along === "floor") {
         plane.setFromNormalAndCoplanarPoint(new Vector3(0, 1, 0), from);
       } else if (along === "wall" && facing) {
