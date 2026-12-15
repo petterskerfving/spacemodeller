@@ -13,6 +13,8 @@ import {
   type EntityId,
   isLevel,
   type Model,
+  type SlotOn,
+  type TemplateSlot,
   type TypeRef,
   type Vec3,
   type Violation,
@@ -251,7 +253,7 @@ function yawOn(model: Model, top: ConnectorRef, world: number): number {
  * `place` by its connector `connector`, at the yaw `yaw` relative to the top: the mate,
  * then the top's part as its parent, and no transform of its own, so the mate places it.
  */
-function standOn(
+export function standOn(
   editor: { dispatch(command: Command): { ok: boolean } },
   commands: Command[],
   entity: EntityId,
@@ -306,6 +308,8 @@ export function placeOnTop(
     const commands: Command[] = [part];
     const failed = standOn(editor, commands, part.id, own.name, place, yaw);
     if (failed) return failed;
+    const joined = joinMatingSlot(editor, commands, part.id, place);
+    if (joined) return joined;
     return {
       ok: true,
       commands,
@@ -411,8 +415,23 @@ export function moveOnTopTo(
       commands.push(slide);
       return { ok: true, commands, label, entity };
     }
-    // Onto another top: off this one, then onto that one facing as it did.
+    // Onto another top: off this one, then onto that one facing as it did. Onto
+    // another part, it leaves the mating slot it fills (see "Mating slots" in the spec).
     const facing = at.yaw;
+    const leaving =
+      place.top.entity === on.host
+        ? undefined
+        : matingSlotOf(editor.model, entity);
+    if (leaving) {
+      const out: Command = {
+        type: "RemoveFromGroup",
+        group: leaving.group,
+        member: entity,
+      };
+      const left = editor.dispatch(out);
+      if (!left.ok) return left;
+      commands.push(out);
+    }
     const off: Command = {
       type: "Disconnect",
       from: on.connector,
@@ -430,6 +449,10 @@ export function moveOnTopTo(
       yawOn(editor.model, place.top, facing),
     );
     if (failed) return failed;
+    if (place.top.entity !== on.host) {
+      const joined = joinMatingSlot(editor, commands, entity, place);
+      if (joined) return joined;
+    }
     return {
       ok: true,
       commands,
@@ -524,4 +547,215 @@ export function partOnTop(
   };
   const world = worldOf(at, local);
   return partFor({ position: world.position, yaw: facing }, frameOf(own));
+}
+
+// Mating slots (see "Mating slots" in the spec): a template's slot whose article stands
+// on the top of the article filling another slot, its host slot, such as a plant on a
+// dining table. Here rather than with templates, since placing and moving on tops use
+// them; nothing names a template or a slot.
+
+/** A mating slot of a template group, and the article filling its host slot. */
+export interface MatingSlot {
+  readonly group: EntityId;
+  readonly slot: TemplateSlot & { readonly on: SlotOn };
+  readonly host: EntityId;
+}
+
+/** The template group `entity` is a member of through its parent, if any. */
+function parentGroupOf(model: Model, entity: EntityId): EntityId | undefined {
+  const parent = model.entities.get(entity)?.components.parent;
+  const group = parent ? model.entities.get(parent)?.components : undefined;
+  return group?.template !== undefined && group.members?.includes(entity)
+    ? parent
+    : undefined;
+}
+
+/** The mating slots of the group `host` is in whose host slot `host` fills. */
+export function matingSlotsOn(model: Model, host: EntityId): MatingSlot[] {
+  const group = parentGroupOf(model, host);
+  const components = group ? model.entities.get(group)?.components : undefined;
+  const template = components?.template
+    ? model.templates.get(components.template)
+    : undefined;
+  if (!group || !template) return [];
+  const filled = components?.slots ?? {};
+  const out: MatingSlot[] = [];
+  for (const slot of template.slots) {
+    const on = slot.on;
+    if (on && filled[on.slot] === host)
+      out.push({ group, slot: { ...slot, on }, host });
+  }
+  return out;
+}
+
+/** The mating slot `entity` fills, standing on its host's top; undefined for none. */
+export function matingSlotOf(
+  model: Model,
+  entity: EntityId,
+): MatingSlot | undefined {
+  const on = topOf(model, entity);
+  if (!on) return undefined;
+  return matingSlotsOn(model, on.host).find(
+    (m) =>
+      model.entities.get(m.group)?.components.slots?.[m.slot.id] === entity,
+  );
+}
+
+/**
+ * The empty mating slot a part of `type` standing at `place` takes: of those on the
+ * part with the top that its categories fit, the one whose place on the top is nearest
+ * (the first in the template on a tie); undefined for none.
+ */
+export function emptyMatingSlotAt(
+  model: Model,
+  type: TypeRef,
+  place: TopPlace,
+): MatingSlot | undefined {
+  const categories = model.types.get(type)?.categories ?? [];
+  let best: { slot: MatingSlot; d: number } | undefined;
+  for (const m of matingSlotsOn(model, place.top.entity)) {
+    const filled = model.entities.get(m.group)?.components.slots ?? {};
+    if (filled[m.slot.id] !== undefined) continue;
+    if (!m.slot.categories.some((c) => categories.includes(c))) continue;
+    const d = Math.hypot(
+      m.slot.on.along - place.along,
+      m.slot.on.up - place.up,
+    );
+    if (!best || d < best.d) best = { slot: m, d };
+  }
+  return best?.slot;
+}
+
+/**
+ * Puts `entity`, just stood on `place`, in the empty mating slot there that it fits, if
+ * any, sent to `editor`. Returns the failure, if any.
+ */
+function joinMatingSlot(
+  editor: { model: Model; dispatch(command: Command): { ok: boolean } },
+  commands: Command[],
+  entity: EntityId,
+  place: TopPlace,
+) {
+  const type = typeOf(editor.model, entity);
+  const slot = type && emptyMatingSlotAt(editor.model, type, place);
+  if (!slot) return undefined;
+  const join: Command = {
+    type: "AddToGroup",
+    group: slot.group,
+    member: entity,
+    slot: slot.slot.id,
+  };
+  const result = editor.dispatch(join);
+  if (!result.ok) return result as Exclude<ActionResult, { ok: true }>;
+  commands.push(join);
+  return undefined;
+}
+
+/**
+ * The top of `host` a part of `type` stands on: its first level surface whose kind the
+ * part's standing connector mates with; undefined for none.
+ */
+export function topFor(
+  model: Model,
+  host: EntityId,
+  type: TypeRef,
+): ConnectorRef | undefined {
+  const own = standingConnectorOf(model, type);
+  const hostType = typeOf(model, host);
+  if (!own || !hostType) return undefined;
+  const kinds = compatibleKinds(model, own.kind);
+  const def = (model.types.get(hostType)?.connectors ?? []).find(
+    (d) => isTop(d) && kinds.has(d.kind),
+  );
+  return def ? { entity: host, connector: def.name } : undefined;
+}
+
+/**
+ * A `has-parts-on-top` refusal for the first of `entities` with something standing on it
+ * in no mating slot of its own (such a part would not come with the new article), or
+ * undefined if there is none. Used before an article is exchanged.
+ */
+export function refuseLooseOnTop(model: Model, entities: readonly EntityId[]) {
+  for (const entity of entities) {
+    const loose = standingOn(model, entity).filter(
+      (p) => matingSlotOf(model, p) === undefined,
+    );
+    if (loose.length > 0) {
+      const what =
+        loose.length === 1
+          ? nameOf(model, loose[0] as EntityId)
+          : `${loose.length} things`;
+      return refuse(
+        "has-parts-on-top",
+        `${nameOf(model, entity)} has ${what} on it: take ${loose.length === 1 ? "it" : "them"} off first`,
+        entity,
+      );
+    }
+  }
+  return undefined;
+}
+
+/** Where a part stood on a top before its host was exchanged. */
+export type Rider = OnTop & { readonly entity: EntityId };
+
+/** What stands on `host` in its own mating slots: to stand again on its replacement. */
+export function ridersOn(model: Model, host: EntityId): Rider[] {
+  const out: Rider[] = [];
+  for (const part of standingOn(model, host)) {
+    const on = topOf(model, part);
+    if (on && matingSlotOf(model, part)) out.push({ ...on, entity: part });
+  }
+  return out;
+}
+
+const clamp = (v: number, span?: readonly [number, number]) =>
+  span ? Math.min(Math.max(v, span[0]), span[1]) : v;
+
+/**
+ * Stands `riders`, which stood on a part now exchanged, on the top of `host`, its
+ * replacement, at the same place and yaw, kept within the new top, sent to `editor`
+ * (see "Mating slots" in the spec). Refused as `no-top` where the new part has none for
+ * them. Returns the failure, if any.
+ */
+export function reseat(
+  editor: { model: Model; dispatch(command: Command): { ok: boolean } },
+  commands: Command[],
+  riders: readonly Rider[],
+  host: EntityId,
+) {
+  for (const rider of riders) {
+    const type = typeOf(editor.model, rider.entity);
+    const top = type && topFor(editor.model, host, type);
+    const surface = top && connectorDefinition(editor.model, top)?.surface;
+    if (!top || !surface) {
+      return refuse(
+        "no-top",
+        `${nameOf(editor.model, host)} has no top for ${nameOf(editor.model, rider.entity)}`,
+        rider.entity,
+      );
+    }
+    const place: TopPlace = {
+      top,
+      along: clamp(rider.along, surface.ends),
+      up: clamp(rider.up, surface.upEnds),
+    };
+    // Deleting the old host left it where it stood, by a transform of its own: the
+    // mate places it now.
+    if (editor.model.entities.get(rider.entity)?.components.transform) {
+      const free: Command = { type: "ClearTransform", entity: rider.entity };
+      const cleared = editor.dispatch(free);
+      if (!cleared.ok) return cleared as Exclude<ActionResult, { ok: true }>;
+      commands.push(free);
+    }
+    const failed = standOn(
+      editor,
+      commands,
+      rider.entity,
+      rider.connector.connector,
+      place,
+      rider.yaw,
+    );
+    if (failed) return failed;
+  }
+  return undefined;
 }

@@ -24,7 +24,7 @@ import {
   templateGroupOf,
   templateOf,
 } from "./templates.js";
-import { standingOn } from "./tops.js";
+import { refuseLooseOnTop } from "./tops.js";
 
 function refuse(code: string, message: string, entity?: EntityId) {
   const violation: Violation =
@@ -146,18 +146,13 @@ export function exchange(
     if (failed) return failed;
   }
   // What stands on a part, such as a vase on a table, is not carried over to the new one
-  // yet (chosen while building; an open question in the spec): take it off first.
-  for (const entity of unique) {
-    if (typeOf(model, entity) === type) continue;
-    const standing = standingOn(model, entity);
-    if (standing.length > 0) {
-      return refuse(
-        "has-parts-on-top",
-        `${nameOf(model, entity)} has ${standing.length === 1 ? nameOf(model, standing[0] as EntityId) : `${standing.length} things`} on it: take ${standing.length === 1 ? "it" : "them"} off first`,
-        entity,
-      );
-    }
-  }
+  // (chosen while building; an open question in the spec): take it off first. What
+  // stands on it in a mating slot of its template stands again on the new one.
+  const loose = refuseLooseOnTop(
+    model,
+    unique.filter((e) => typeOf(model, e) !== type),
+  );
+  if (loose) return loose;
   const changing = unique.filter((e) => typeOf(model, e) !== type);
   if (changing.length === 0)
     return refuse(

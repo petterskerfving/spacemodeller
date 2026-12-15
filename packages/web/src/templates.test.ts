@@ -89,10 +89,10 @@ describe("the demo's catalog", () => {
     );
     expect(items.filter((f) => f.kind === "set").map((f) => f.id)).toEqual([
       "bookcase@2",
-      "dining-set@2",
-      "dining-set-round@2",
-      "dining-set-glass@2",
-      "dining-set-benches@2",
+      "dining-set@3",
+      "dining-set-round@3",
+      "dining-set-glass@3",
+      "dining-set-benches@3",
       "lounge@1",
     ]);
     const articles = items.filter((f) => f.kind === "article");

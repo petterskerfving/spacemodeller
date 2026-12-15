@@ -133,10 +133,11 @@ describe("installing templates", () => {
     const result = editor.install({ ...catalog, templates: [bad] });
     expect(result.ok).toBe(false);
     const messages = result.ok ? [] : result.violations.map((v) => v.message);
-    expect(codes(result)).toEqual(Array(4).fill("invalid-template"));
+    // A fill not installed (ghost@1) may come from another catalog later.
+    expect(codes(result)).toEqual(Array(3).fill("invalid-template"));
     expect(messages.join("\n")).toMatch(/desk@1, which is not seat/);
     expect(messages.join("\n")).toMatch(/slot a is defined twice/);
-    expect(messages.join("\n")).toMatch(/unknown type ghost@1/);
+    expect(messages.join("\n")).not.toMatch(/ghost@1/);
     expect(messages.join("\n")).toMatch(/anchor nowhere is not a slot/);
   });
 
@@ -310,6 +311,105 @@ describe("parsing", () => {
     };
     expect(() => parseCatalog(wrong)).toThrow(
       /templates\[0\]\.membersMoveAlone/,
+    );
+  });
+});
+
+describe("mating slots", () => {
+  const lamp = {
+    id: "lamp",
+    categories: ["lamp"],
+    on: { slot: "desk", along: 0.2, up: 0.1, yaw: 0.5 },
+  };
+  const withLamp: CatalogTemplate = { ...pair, slots: [...pair.slots, lamp] };
+
+  it("installs a slot standing on another slot", () => {
+    const editor = createEditor({ actor: "test" });
+    expect(editor.install({ ...catalog, templates: [withLamp] }).ok).toBe(true);
+    expect(editor.model.templates.get("pair@1")?.slots[3]?.on).toEqual(lamp.on);
+  });
+
+  it("needs exactly one of transform and on, and another slot to stand on that stands on none", () => {
+    const editor = createEditor({ actor: "test" });
+    const bad: CatalogTemplate = {
+      id: "bad@1",
+      slots: [
+        {
+          id: "desk",
+          categories: ["desk"],
+          transform: { position: [0, 0, 0] },
+        },
+        { id: "neither", categories: ["lamp"] },
+        {
+          id: "both",
+          categories: ["lamp"],
+          transform: { position: [0, 0, 0] },
+          on: { slot: "desk", along: 0, up: 0 },
+        },
+        {
+          id: "ghost",
+          categories: ["lamp"],
+          on: { slot: "nowhere", along: 0, up: 0 },
+        },
+        {
+          id: "self",
+          categories: ["lamp"],
+          on: { slot: "self", along: 0, up: 0 },
+        },
+        {
+          id: "chain",
+          categories: ["lamp"],
+          on: { slot: "ghost", along: 0, up: 0 },
+        },
+      ],
+    };
+    const result = editor.install({ ...catalog, templates: [bad] });
+    const messages = result.ok ? [] : result.violations.map((v) => v.message);
+    expect(codes(result)).toEqual(Array(5).fill("invalid-template"));
+    const text = messages.join("\n");
+    expect(text).toMatch(/slot neither needs exactly one of transform and on/);
+    expect(text).toMatch(/slot both needs exactly one of transform and on/);
+    expect(text).toMatch(
+      /slot ghost stands on nowhere, which is not another slot/,
+    );
+    expect(text).toMatch(/slot self stands on self, which is not another slot/);
+    expect(text).toMatch(
+      /slot chain stands on ghost, which stands on another slot itself/,
+    );
+  });
+
+  it("parses on, with its yaw optional", () => {
+    const data = { ...catalog, templates: [withLamp] };
+    expect(parseCatalog(JSON.parse(JSON.stringify(data)))).toEqual(data);
+    const noYaw = {
+      ...catalog,
+      templates: [
+        {
+          id: "p@1",
+          slots: [
+            { id: "l", categories: [], on: { slot: "d", along: 1, up: 2 } },
+          ],
+        },
+      ],
+    };
+    expect(parseCatalog(noYaw).templates?.[0]?.slots[0]?.on).toEqual({
+      slot: "d",
+      along: 1,
+      up: 2,
+    });
+    const wrong = {
+      ...catalog,
+      templates: [
+        {
+          id: "p@1",
+          slots: [
+            { id: "l", categories: [], on: { slot: "d", along: "x", up: 2 } },
+          ],
+        },
+      ],
+    };
+    expect(() => parseCatalog(wrong)).toThrow(
+      /templates\[0\]\.slots\[0\]\.on\.along/,
     );
   });
 });

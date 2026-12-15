@@ -85,8 +85,7 @@ describe("opening a shared model", () => {
 
   it("says so when adding the catalogs is refused", async () => {
     await start(remote("old-web"), sceneAction(demoShelfCatalog, demoSeed));
-    // A catalog on offer that the core refuses: its template fills a slot with a type
-    // no catalog has.
+    // A catalog on offer that the core refuses: its template's anchor names no slot.
     const [shelf] = loaded;
     if (!shelf) throw new Error("no catalogs");
     const broken: LoadedCatalog = {
@@ -97,11 +96,11 @@ describe("opening a shared model", () => {
         templates: [
           {
             id: "ghost-set@1",
+            anchor: "nowhere",
             slots: [
               {
                 id: "a",
                 categories: ["ghost"],
-                fill: "ghost@1",
                 transform: { position: [0, 0, 0] },
               },
             ],
