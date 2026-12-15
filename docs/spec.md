@@ -267,7 +267,7 @@ Instances reference a type at a version, such as `shelf-unit@3`. A catalog updat
 
 ### Models referencing models
 
-A storage solution is its own model with its own log, owner and sharing, edited in the storage planner. A room model holds a placed instance that references it, as linked files do in CAD. The reference is either pinned to a version or follows the latest. This makes the solitaire boundary between applications a document boundary as well.
+A storage solution is its own model with its own log, owner and sharing, edited in the storage planner. A room model holds a placed instance that references it, as linked files do in CAD. The reference is either pinned to a version or follows the latest. This makes the solitaire boundary between applications a document boundary as well. Rooms are to become models of their own in the same way, placed in a storey model (direction from the owner, 15 Dec 2026; see "Connecting rooms through doors").
 
 ### Versions and alternatives
 
@@ -650,17 +650,49 @@ Decided with the owner 13 Dec 2026. The planes alone do not say what the room is
 - **The flag is stored because the normals cannot tell.** At a convex corner and at a concave one the two planes face the same ways (with walls x = 0 facing +x and z = 0 facing +z, the room is the quarter x > 0, z > 0 in one case and the three other quarters in the other); only which halves are the walls differs. Once a face is bounded all round, its outline is a polygon and the geometry does tell, so the domain checks the flag against it then and reports a mismatch as a warning, like a mismatch of measurements.
 - **Derived, not stored:** an edge's line (where its planes intersect) and its ends (where other edges cut it, or none, so it runs on without end); corner points, where three planes meet pairwise through edges; a face's outline, the edges around it in order; and an edge's connector kind, from the roles of its planes, such as `wall-floor-junction` for a wall and a floor, the linear connector storage mates with.
 - **A plane entity is one connected face.** Two pieces of wall in one geometric plane, such as either side of a niche, are two planes, so two planes meet in at most one edge. Keeping such pieces coplanar can come later as a constraint.
-- **Rules:** an edge's planes belong to the same space and are not parallel, or the action is refused; deleting a plane deletes its edges in the same action; moving a plane keeps its edges and changes only the derived geometry, and a move that makes an edge's planes parallel is refused. Connecting two rooms is not an edge: it creates a wall between spaces (see "Connecting rooms").
+- **Rules:** an edge's planes belong to the same space and are not parallel, or the action is refused; deleting a plane deletes its edges in the same action; moving a plane keeps its edges and changes only the derived geometry, and a move that makes an edge's planes parallel is refused. Connecting two rooms is not an edge: it matches doors in their walls (see "Connecting rooms through doors").
 - **Why an entity, not data on the planes:** a mate to the junction names a real entity and connector rather than a pair of planes; the edge can carry things of its own later (a skirting board, a measured length); and nothing has to agree across two entities, as "A meets B" written on both planes would.
-- **Naming:** "edge" is the entity inside a space; "junction" stays for where physical walls meet in a storey's graph, and in connector kind names such as `wall-floor-junction`.
+- **Naming:** "edge" is the entity inside a space; "junction" stays in connector kind names such as `wall-floor-junction`.
 
-### Walls emerge when rooms connect
+### Walls are surfaces of their own room
 
-From inside a room the user knows a wall's inner face, not its thickness, so a wall plane is a surface only. The thickness of walls is ignored until rooms start to be connected (decided with the owner 13 Dec 2026). A physical wall element, with thickness and a wall type, is created when the room on the other side is connected or the thickness is stated. Across rooms, walls and their junctions form a graph per storey, so moving one moves all connected walls.
+From inside a room the user knows a wall's inner face, not its thickness, so a wall plane is a surface only. Decided with the owner 15 Dec 2026, replacing "Walls emerge when rooms connect" (13 Dec 2026): walls do not connect, and nothing records that two wall planes are the two sides of one wall. No physical wall element and no graph of walls per storey is created when rooms are connected. A wall's thickness shows only where a door joins two rooms, as the door's depth (see "Connecting rooms through doors"). Wall materials and wall types will be kept one level above the rooms, on the storey.
 
-### Connecting rooms
+### Buildings and storeys
 
-Connecting two rooms states that two wall planes are the two sides of one wall, or that a door joins them. This is a mate in core terms. It aligns the rooms' frames, creates the shared wall and records any mismatch between measurements as a visible warning instead of rejecting the command. Which room moves depends on the order the user picked them in: the one picked first stays where it is (decided with the owner 13 Dec 2026).
+Decided with the owner 15 Dec 2026.
+
+- **A building is a set of storeys, not a stack.** Each storey has its own height and its own place in the building, and storeys may overlap in plan at any heights: a split-level house is two storeys about 1.4 m apart. Nothing requires one storey to sit on top of another.
+- **A storey is a group of rooms with a reasonably level floor.** A room's floor far from its storey's height is shown as a warning (the threshold is left to the card).
+- **Lofts.** An attic is a storey of its own whose rooms have sloping ceilings, which planes of any orientation already allow. A sleeping loft or mezzanine open to the room below is a small storey at its own height, overlapping the room under it in plan; the room below keeps its own, taller ceiling, so a double-height room is no special case. The way between storeys, a stair through an opening in a floor, is a later kind of connection.
+- **Rooms follow their storey.** A room is a child of its storey, placed relative to it, as a template's members are relative to the template; a storey is a child of its building. Moving the storey moves all its rooms. Rooms do not follow each other.
+- **Buildings and storeys stay optional.** A room floats on its own until it is connected to another room or placed in a storey.
+
+### Connecting rooms through doors
+
+Decided with the owner 15 Dec 2026, replacing "Connecting rooms" (13 Dec 2026, where two wall planes were mated as the two sides of one wall and the room picked first stayed put). Rooms are connected through their doors, as a user sees them in the real space.
+
+- **Connecting matches two doors.** The user picks a door in room A and then a door in room B. Room B is turned and moved so that the two doors face each other, their middles lined up, the depth of the door apart, and the two doors are matched as one door. B's door takes A's door type.
+- **The depth sits on the door match**: the distance between the two wall faces at the door, 10 cm by default (the owner), and the wall's thickness there. Nothing else in the model has a wall thickness.
+- **The storey is made when needed.** Connecting two rooms that are in no storey makes a building and a storey and puts both rooms in it, keeping where they stand; connecting a room to one in a storey puts it in that storey.
+- **A connected room is locked in place.** Once a room is in a storey and shares a door with another room, moving or turning it on its own is refused (`room-connected`), whichever client sends it: a module rule, not only the web view's. What is not right is fixed by editing the walls. The storey still moves as a whole, with its rooms; a room in a storey that shares no door can still move, and so can a room whose shared doors are taken apart or deleted.
+- **Walls still move.** Moving a wall moves its side of a matched door with it. Sliding a matched door along its wall slides the other side along its own wall too, so the match keeps its doors face to face.
+- **Mismatches are warnings, never refusals**, as measurement mismatches are elsewhere (see "Partial knowledge"): the two sides of a matched door no longer facing each other at the match's depth, as after a wall is moved; and a wall of one room cutting into another room of the same storey, which means a measurement is wrong somewhere. Editing the walls is how they are fixed, so refusing those edits would block the fix.
+- **Disconnecting is explicit**, and none of it moves a room:
+  - Deleting a matched door, as when a renovation closes it, deletes both sides and the match. Both walls close, and the rooms keep their places in the storey.
+  - Taking a match apart leaves each room its own door.
+  - Taking a room out of its storey makes it stand on its own in the world, where it is.
+- **Drawn as one door.** The frame of the Kenney door models has its vertices at only two depths, its front and back faces, so the view draws each face with its own room and the frame's lining stretches across the depth between them. The leaf keeps its own thickness.
+- **CLI:** `sm connect <model> <door-a> <door-b> [--depth 0.1]`. The web view picks a door in room A, then a door in room B.
+
+**Built for rooms becoming models of their own** (direction from the owner, 15 Dec 2026). A room will later be a model of its own, placed in a storey model by reference (see "Models referencing models"), so a room planner can work on one room with its own log and undo. Connecting is built in one model first, shaped so that the data splits along that line without moving:
+
+- Nothing in a room refers to anything outside it. A room's space, planes, edges, openings and furniture name only each other. Each room keeps its own door, which shows with its hole when the room is seen on its own.
+- What ties rooms together is the storey's: where each room stands in it, and the door matches, which name the two doors (later each by its room model and the door's id).
+- What the storey checks across rooms is a warning in the storey. Once rooms are models of their own, an edit in a room cannot be refused on the storey's account, since the room's editor may not see the storey. The lock on a room's place is the storey's own data, so it can stay a refusal.
+- An action that changes both rooms, such as connecting (B's door type) or sliding a matched door, is written so that it can later become an action in each room's log.
+
+**Not in this slice:** rooms as models of their own and model references; which way a door swings and which side its leaf sits; wall materials and types on the storey; stairs and other ways between storeys; joining rooms without a door, such as through an open side; windows between rooms; merging two rooms into one. The names of the new components, and how a room's floor height is judged against its storey's, are left to the card.
 
 ### Placing things against the room: linear connectors
 
@@ -690,7 +722,7 @@ Decided with the owner 13 Dec 2026. Everything the core places stands upright; e
 
 ### Openings, floors and types
 
-Doors and windows are hosted by a plane, which they name, with a position in the plane's own coordinates (built for walls 14 Dec 2026, see "Doors and windows") (see "Gravity is special"). A door also creates a connects-to relation between the two spaces. Floors are planes like walls; a slab's thickness, like a wall's, comes when storeys or rooms below are connected, and snap-to-floor uses the floor plane. Wall, door and window types carry shared properties such as thickness, layer build-up and fire rating. Construction elements store parameters only; geometry is generated from them.
+Doors and windows are hosted by a plane, which they name, with a position in the plane's own coordinates (built for walls 14 Dec 2026, see "Doors and windows") (see "Gravity is special"). Two rooms are connected through a door in each, matched as one (see "Connecting rooms through doors"). Floors are planes like walls; a slab's thickness comes when storeys or rooms below are connected, and snap-to-floor uses the floor plane. Wall, door and window types carry shared properties such as thickness, layer build-up and fire rating. Construction elements store parameters only; geometry is generated from them.
 
 ### Domains register their own components and behaviours
 
@@ -754,10 +786,10 @@ The action names are illustrative; none is decided.
 2. Add a wall plane: the floor and the wall meet in a junction line, both running on without end.
 3. Add a second wall plane at right angles: a corner, with a junction to the floor; still open, no lengths yet.
 4. Add the other walls; once the opposite wall exists the room's width is a measurement. Add a window to one wall plane.
-5. Connect a wall plane of the living room to one of the hallway's: the hallway (picked second) moves, the shared wall is created with a thickness, and any mismatch is reported.
+5. Connect a door of the living room to one of the hallway's: the hallway (picked second) moves so the doors face each other, both rooms go into a new storey, and any mismatch is reported as a warning.
 6. Mount a storage frame on the wall–floor junction and slide it along the wall.
 
-Buildings and storeys are optional; a room can float until it is placed in one. Containment rules: walls, slabs and junctions belong to the storey; furniture belongs to a space.
+Buildings and storeys are optional; a room can float until it is placed in one (see "Buildings and storeys"). Containment rules: rooms belong to a storey, storeys to a building; furniture belongs to a space.
 
 ### Still open
 
@@ -957,7 +989,7 @@ Decided with the owner on the "Rooms: add and edit windows and doors from the CL
   - A wall moved, or a corner added, so that an opening ends up past the wall's end is not refused or warned about yet; only adding and moving an opening is checked.
   - The window group stays, empty, when its last window is deleted or leaves; `removeSpace` deletes it.
   - The view takes a window out of its group only by moving it up or down; the CLI also with `sm opening leave`.
-- **Not in this slice:** editing sizes, matching openings between rooms (an opening in an inner wall will be matched between the two rooms when they are joined, with the door relation between the spaces), turning a corner while dragging, openings in floors and ceilings, and a door's swing.
+- **Not in this slice:** editing sizes, matching openings between rooms (since designed: see "Connecting rooms through doors"), turning a corner while dragging, openings in floors and ceilings, and a door's swing.
 
 ### Native clients
 
