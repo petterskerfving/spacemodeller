@@ -700,7 +700,7 @@ Built on the "Connect rooms through a door" card. Decided with the owner while b
 
 - **Components.** `architecture/building` and `architecture/storey` are `{}` for now: a building stands in the world with a transform, a storey is its child, and its height is its own transform's. `architecture/door-match` is `{ doors: [a, b], depth }`, a child of the storey, placed by the module at the storey's origin. A room in a storey is the storey's child, with a transform relative to it.
 - **Off level** is a floor more than 20 cm above or below its storey's height (the owner).
-- **B's door takes A's type** by being deleted and made again with the same id, in the same place, with A's door type, in the connecting step; if that no longer fits B's wall, connecting is refused.
+- **B's door takes A's type** by being deleted and made again with the same id, in the same place, with A's door type, in the connecting step; if that no longer fits B's wall, connecting is refused. It keeps its label, transform, container and domain components, and what it held is put back on it (fixed after review, 15 Dec 2026; mates and behaviours of its own are not kept, as nothing is made with them).
 - **No-overlap and matched doors.** Each door frame stands 9 cm out of its wall, so across a 10 cm wall the two sides of a matched door overlap. A domain module can now say two parts are one thing, `together(model, a, b)`, and the core's no-overlap does not compare them; the architecture module says so for the two sides of a matched door. The core still knows no doors.
 - **The lock lets one move through:** a connected room may move only to where every matched door of it faces its other side, within 1 mm and 0.001 rad. That is how connecting places room B: B joins the storey where it stands, the doors are matched, and then B moves to face A's door. In practice a connected room stays where it is.
 - **In the web view**, a picked door shows a "Connect to another room" button under "Fit view"; after it, clicking a door in another room connects them, and Esc, "Stop connecting" or a click on nothing stops. A picked matched door shows "Take the door apart" instead, and its status line names its other side. Backspace on a matched door deletes both sides. The storey's warnings are listed under Checks; a drifted door's warning selects one side, then the other.
@@ -714,6 +714,12 @@ Chosen while building, and gone through with the owner 15 Dec 2026:
 - **Rooms cutting into each other, changed by the owner.** Closed rooms are compared by their floor outlines seen from above, as built; besides, the walls of any two rooms, open or closed, are compared (the owner): a known stretch of wall of one that crosses a wall of the other, or ends inside the other's closed outline, is warned about too. Only the stretch of a wall between its corners is known; an open wall's loose end, drawn in the view a reach past its corner, is not its real extent and is not judged (chosen while building). Built 15 Dec 2026.
 - **Drawing, kept for now.** The door's leaf is drawn in the middle of the wall's depth, and the depth is not edited in the view yet. Later (the owner's wish) the leaf sits on the side of the room the door opens into, which comes with door swing.
 - **CLI, confirmed:** `sm connect <model> <door-a> <door-b> [--depth d]`; `sm connect leave <model> <room>`; `sm delete` on a match takes it apart, and on a matched door deletes both sides. `sm get -o text` ends with a section per storey: its rooms, matched doors and warnings.
+
+**Fixed after review, 15 Dec 2026** (card "Connect rooms through a door"):
+
+- The lock also holds when a connected room is put in its own storey again with a transform (`SetParent`), which before moved it past the lock.
+- A slide of a matched door that would take its other side off its wall is refused as a whole (`opening-off-wall`): the two sides never drift apart through a slide. This was already so; a test now says it.
+- In the web view, starting to connect puts down a part being placed, a part picked to attach, and a room being drawn, so connecting no longer stops as soon as it begins.
 
 **Known gap, closed 15 Dec 2026:** furniture standing free in room B stayed where it was when B moved to connect. It now stands on B's floor and moves with it (see "Standing on a room's floor").
 

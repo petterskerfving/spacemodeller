@@ -1,10 +1,12 @@
 import {
   type ActionResult,
+  act,
   type Session,
   startSession,
   undo,
 } from "@space-model/authoring";
 import {
+  type Command,
   type DispatchResult,
   type EntityId,
   type Vec3,
@@ -323,6 +325,20 @@ describe("connecting to a room that shares a door already", () => {
 });
 
 describe("a connected room", () => {
+  it("is not moved by putting it in its storey again somewhere else", () => {
+    const editor = connected().editor.fork();
+    expect(
+      codes(
+        editor.dispatch({
+          type: "SetParent",
+          entity: "hall",
+          parent: "storey-1",
+          transform: { position: [5, 0, 5] },
+        }),
+      ),
+    ).toEqual(["room-connected"]);
+  });
+
   it("stays in place: moving or turning it on its own is refused", () => {
     const editor = connected().editor.fork();
     for (const room of ["hall", "living"]) {
@@ -410,6 +426,39 @@ describe("a connected room", () => {
   });
 });
 
+describe("a door taking the other side's type", () => {
+  it("still holds what it held, where it held it", () => {
+    const hang: Command = {
+      type: "CreateEntity",
+      id: "sign",
+      parent: "d2",
+      transform: { position: [0, 1.5, 0.05] },
+    };
+    let s = done(
+      act(twoRooms(), (editor) => {
+        const r = editor.dispatch(hang);
+        return r.ok
+          ? { ok: true, commands: [hang], label: "Hang a sign", entity: "sign" }
+          : r;
+      }),
+    );
+    s = done(connectDoors(s, { doors: ["d1", "d2"] }));
+    const m = s.editor.model;
+    expect(m.entities.get("d2")?.components.instanceOf).toBe("door@1");
+    expect(m.entities.get("sign")?.components.parent).toBe("d2");
+    // Held where it was on the door, which moved with its room.
+    const d2 = worldTransform(m, "d2");
+    const sign = worldTransform(m, "sign");
+    expect(sign?.position[1]).toBeCloseTo(1.5);
+    expect(
+      Math.hypot(
+        (sign?.position[0] ?? 0) - (d2?.position[0] ?? 0),
+        (sign?.position[2] ?? 0) - (d2?.position[2] ?? 0),
+      ),
+    ).toBeCloseTo(0.05);
+  });
+});
+
 describe("a matched door", () => {
   it("slides both its sides along their walls", () => {
     const s = done(moveOpening(connected(), { opening: "d1", by: 0.5 }));
@@ -420,6 +469,12 @@ describe("a matched door", () => {
     expect(reportStorey(s.editor.model, "storey-1").drifts).toEqual([]);
     const back = done(moveOpening(s, { opening: "d2", along: 1 }));
     expect(position(back, "d1")[0]).toBeCloseTo(2);
+  });
+
+  it("does not slide where its other side would leave its wall", () => {
+    // The hall's wall is 2 m: its side would go 1.2 m past the middle, off the wall.
+    const result = moveOpening(connected(), { opening: "d1", by: 1.2 });
+    expect(codes(result)).toContain("opening-off-wall");
   });
 
   it("is deleted with both its sides and its match, the rooms staying", () => {

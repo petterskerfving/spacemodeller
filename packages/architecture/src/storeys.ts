@@ -613,6 +613,14 @@ export function roomViolations(
     if (matches.length > 0 && parent !== parentOf(model, id)) {
       return [connected(model, id, matches)];
     }
+    // Put in its own storey again with a transform, it moves: the same lock holds.
+    if (
+      matches.length > 0 &&
+      command.transform !== undefined &&
+      !facingAfter(model, command, matches)
+    ) {
+      return [connected(model, id, matches)];
+    }
     if (parent === undefined) return [];
   } else if (
     (command.type === "MoveEntity" || command.type === "ClearTransform") &&
@@ -622,18 +630,9 @@ export function roomViolations(
     // room faces its other side, which is how connecting puts a room in place.
     const matches = matchesOfRoom(model, id);
     if (matches.length === 0) return [];
-    const after = previewCommand(model, command);
-    const facing =
-      after !== undefined &&
-      matches.every((m) => {
-        const drift = matchDrift(after, m);
-        return (
-          drift !== undefined &&
-          drift.apart <= MATCH_TOLERANCE &&
-          drift.turned <= TURN_TOLERANCE
-        );
-      });
-    return facing ? [] : [connected(model, id, matches)];
+    return facingAfter(model, command, matches)
+      ? []
+      : [connected(model, id, matches)];
   } else {
     return [];
   }
@@ -646,6 +645,26 @@ export function roomViolations(
           id,
         ),
       ];
+}
+
+/** Whether every one of `matches` still has its doors facing once `command` is done. */
+function facingAfter(
+  model: Model,
+  command: Command,
+  matches: readonly EntityId[],
+): boolean {
+  const after = previewCommand(model, command);
+  return (
+    after !== undefined &&
+    matches.every((m) => {
+      const drift = matchDrift(after, m);
+      return (
+        drift !== undefined &&
+        drift.apart <= MATCH_TOLERANCE &&
+        drift.turned <= TURN_TOLERANCE
+      );
+    })
+  );
 }
 
 function connected(model: Model, id: EntityId, matches: EntityId[]): Violation {
