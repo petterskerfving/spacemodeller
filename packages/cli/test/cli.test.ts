@@ -988,3 +988,107 @@ describe("doors and windows from the CLI", () => {
     ).toContain("door types come with the architecture catalog");
   });
 });
+
+describe("connecting rooms from the CLI", () => {
+  /**
+   * The living room's corner at the origin with door d1 in w2 (z = 0), and a hall's
+   * corner far off with door d2 in h2.
+   */
+  async function rooms(): Promise<string> {
+    const model = join(dir, "connect.json");
+    const steps = [
+      ["new", model, "--catalog", "architecture"],
+      ["space", model, "living"],
+      ["wall", model, "living", "w1", "--through", "0,0", "--facing", "1,0"],
+      [
+        "wall",
+        model,
+        "living",
+        "w2",
+        "--through",
+        "0,0",
+        "--facing",
+        "0,1",
+        "--meets",
+        "w1",
+      ],
+      ["opening", "door", model, "w2", "d1", "--along", "1"],
+      ["space", model, "hall", "--at", "10,0,10"],
+      ["wall", model, "hall", "h1", "--through", "0,0", "--facing", "1,0"],
+      [
+        "wall",
+        model,
+        "hall",
+        "h2",
+        "--through",
+        "0,0",
+        "--facing",
+        "0,1",
+        "--meets",
+        "h1",
+      ],
+      ["opening", "door-glass", model, "h2", "d2", "--along", "1"],
+    ];
+    for (const args of steps) {
+      const result = await cli(...args);
+      expect(result.err).toBe("");
+      expect(result.code).toBe(0);
+    }
+    return model;
+  }
+
+  it("connects two rooms through their doors, told in the text output", async () => {
+    const model = await rooms();
+    const result = await cli("connect", model, "d1", "d2", "--depth", "0.15");
+    expect(result.err).toBe("");
+    expect(result.out).toContain("Connected d1 and d2 as d1~d2");
+    const text = (await cli("get", model)).out;
+    expect(text).toContain(
+      [
+        "Storey storey-1 of building-1: living, hall",
+        "  door d1 (living) matched with d2 (hall), 0.15 m deep",
+      ].join("\n"),
+    );
+    const hall = loadModel(model).model.entities.get("hall");
+    expect(hall?.components.parent).toBe("storey-1");
+  });
+
+  it("refuses moving a connected room, and takes a match apart by deleting it", async () => {
+    const model = await rooms();
+    await cli("connect", model, "d1", "d2");
+    const moved = await cli("move", model, "hall", "--to", "1,0,1");
+    expect(moved.code).not.toBe(0);
+    expect(moved.err).toContain("room-connected");
+    const apart = await cli("delete", model, "d1~d2");
+    expect(apart.err).toBe("");
+    expect(apart.out).toContain("Deleted d1~d2");
+    const entities = loadModel(model).model.entities;
+    expect(entities.has("d1")).toBe(true);
+    expect(entities.has("d2")).toBe(true);
+    expect((await cli("move", model, "hall", "--to", "1,0,1")).code).toBe(0);
+  });
+
+  it("deletes a matched door with its other side", async () => {
+    const model = await rooms();
+    await cli("connect", model, "d1", "d2");
+    const deleted = await cli("delete", model, "d2");
+    expect(deleted.out).toContain("Deleted d2 and d1~d2, d1");
+  });
+
+  it("takes a room out of its storey", async () => {
+    const model = await rooms();
+    await cli("connect", model, "d1", "d2");
+    const left = await cli("connect", "leave", model, "hall");
+    expect(left.err).toBe("");
+    expect(left.out).toContain("Took hall out of its storey");
+    const hall = loadModel(model).model.entities.get("hall");
+    expect(hall?.components.parent).toBeUndefined();
+  });
+
+  it("refuses --depth elsewhere", async () => {
+    const model = await rooms();
+    expect((await cli("get", model, "--depth", "1")).err).toContain(
+      "--depth is an option of connect only",
+    );
+  });
+});

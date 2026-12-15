@@ -807,3 +807,83 @@ describe("module rules per component", () => {
     ).toThrow(/not a registered behaviour/);
   });
 });
+
+describe("Parts a module says are one thing", () => {
+  // Two boxes that name each other in `test/twin` are one thing seen as two.
+  const twins: DomainModule = {
+    name: "test",
+    components: {
+      "test/twin": (value) => {
+        if (typeof value !== "string") throw new Error("expected an id");
+        return value;
+      },
+    },
+    together: (model, a, b) =>
+      model.entities.get(a)?.components.ext?.["test/twin"] === b ||
+      model.entities.get(b)?.components.ext?.["test/twin"] === a,
+  };
+  const boxes: Catalog = {
+    name: "boxes",
+    connectorKinds: {},
+    types: [
+      {
+        id: "box@1",
+        connectors: [],
+        envelope: { size: [1, 1, 1], min: [-0.5, 0, -0.5] },
+        behaviours: [{ type: "no-overlap" }],
+      },
+    ],
+  };
+
+  function editorWith(twin: boolean) {
+    const editor = createEditor({ actor: "test", modules: [twins] });
+    expect(editor.install(boxes).ok).toBe(true);
+    for (const id of ["a", "c"]) {
+      expect(
+        editor.dispatch({
+          type: "CreateEntity",
+          id,
+          instanceOf: "box@1",
+          transform: { position: [id === "a" ? 0 : 5, 0, 0] },
+        }).ok,
+      ).toBe(true);
+    }
+    expect(
+      editor.dispatch({
+        type: "CreateEntity",
+        id: "b",
+        instanceOf: "box@1",
+        transform: { position: [3, 0, 0] },
+        ...(twin ? { ext: { "test/twin": "a" } } : {}),
+      }).ok,
+    ).toBe(true);
+    return editor;
+  }
+
+  const moveB = (x: number) => ({
+    type: "MoveEntity" as const,
+    entity: "b",
+    transform: { position: [x, 0, 0] as [number, number, number] },
+  });
+
+  it("are not compared by no-overlap, either way round", () => {
+    const editor = editorWith(true);
+    expect(editor.dispatch(moveB(0.5)).ok).toBe(true);
+    expect(
+      editor.dispatch({
+        type: "MoveEntity",
+        entity: "a",
+        transform: { position: [0.2, 0, 0] },
+      }).ok,
+    ).toBe(true);
+  });
+
+  it("are still compared with everything else", () => {
+    expect(codesOf(editorWith(true).dispatch(moveB(5.5)))).toEqual([
+      "parts-overlap",
+    ]);
+    expect(codesOf(editorWith(false).dispatch(moveB(0.5)))).toEqual([
+      "parts-overlap",
+    ]);
+  });
+});

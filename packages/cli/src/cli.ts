@@ -27,8 +27,12 @@ import {
   addOpening,
   addSpace,
   addWall,
+  connectDoors,
   describeSpace,
+  describeStorey,
+  doorMatchOf,
   joinPlanes,
+  leaveStorey,
   leaveWindowGroup,
   moveOpening,
   openingOf,
@@ -36,8 +40,10 @@ import {
   removeOpening,
   removePlane,
   removeSpace,
+  separateDoors,
   spaceOf,
   spacesIn,
+  storeysIn,
   windowGroupOf,
 } from "@space-model/products/modules";
 import { describeCommand } from "./describe.js";
@@ -100,6 +106,14 @@ Commands:
                                       (<space>-windows), slide each of its windows by d
                                       along its own wall, and move them all up or down
   opening leave <model> <id>          Take a window out of its room's window group
+  connect <model> <door-a> <door-b> [--depth d]
+                                      Connect two rooms through a door in each: the
+                                      second room moves so its door faces the first, d
+                                      apart (0.1 m unless said), both rooms go into a
+                                      storey, and the doors are matched as one; delete
+                                      the match (<door-a>~<door-b>) to take it apart
+  connect leave <model> <room>        Take a room out of its storey, where it stands,
+                                      its door matches taken apart
   undo <model>                        Take back the last action on the model (server only)
   redo <model>                        Do again the last action taken back (server only)
   models                              List the models on the server (server only)
@@ -128,6 +142,7 @@ interface Args {
   by: string | undefined;
   sill: string | undefined;
   alone: boolean;
+  depth: string | undefined;
   server: string | undefined;
   help: boolean;
 }
@@ -148,6 +163,7 @@ function parseArgs(args: string[]): Args {
     by: undefined,
     sill: undefined,
     alone: false,
+    depth: undefined,
     server: undefined,
     help: false,
   };
@@ -172,6 +188,7 @@ function parseArgs(args: string[]): Args {
     else if (arg === "--by") parsed.by = value();
     else if (arg === "--sill") parsed.sill = value();
     else if (arg === "--alone") parsed.alone = true;
+    else if (arg === "--depth") parsed.depth = value();
     else if (arg === "--server") parsed.server = value();
     else if (arg.startsWith("-"))
       throw new CliError(`unknown option ${arg}`, 2);
@@ -587,6 +604,59 @@ async function leaveGroup(args: Args, env: Env, io: Io): Promise<void> {
   io.out(`Took ${name} out of its window group in ${target.where}.`);
 }
 
+async function connect(args: Args, env: Env, io: Io): Promise<void> {
+  if (args.positional[1] === "leave") return leave(args, env, io);
+  const usage = "connect <model> <door-a> <door-b> [--depth d]";
+  expectArgs(args.positional.slice(1), 3, 3, usage);
+  const [, , aName, bName] = args.positional as [
+    string,
+    string,
+    string,
+    string,
+  ];
+  const depth =
+    args.depth === undefined ? undefined : number(args.depth, "--depth");
+  const target = targetOf(args, env);
+  let match = "";
+  kept(
+    await target.perform((s) => {
+      const model = s.editor.model;
+      const result = connectDoors(s, {
+        doors: [resolveEntity(model, aName), resolveEntity(model, bName)],
+        ...(depth === undefined ? {} : { depth }),
+      });
+      if (result.ok) match = result.step.entity ?? "";
+      return result;
+    }),
+    target,
+    io,
+    `connect ${aName} ${bName}`,
+  );
+  io.out(
+    `Connected ${aName} and ${bName} as ${match} in ${target.where}; the room with ${bName} moved to face ${aName}.`,
+  );
+}
+
+async function leave(args: Args, env: Env, io: Io): Promise<void> {
+  const usage = "connect leave <model> <room>";
+  const [, , ...rest] = args.positional;
+  expectArgs(rest, 2, 2, usage);
+  if (args.depth !== undefined) {
+    throw new CliError(`usage: space-model ${usage}`, 2);
+  }
+  const [modelName, name] = rest as [string, string];
+  const target = targetOf({ ...args, positional: ["connect", modelName] }, env);
+  kept(
+    await target.perform((s) =>
+      leaveStorey(s, resolveEntity(s.editor.model, name)),
+    ),
+    target,
+    io,
+    `connect leave ${name}`,
+  );
+  io.out(`Took ${name} out of its storey in ${target.where}.`);
+}
+
 async function join(args: Args, env: Env, io: Io): Promise<void> {
   expectArgs(
     args.positional.slice(1),
@@ -699,9 +769,13 @@ async function remove(args: Args, env: Env, io: Io): Promise<void> {
         : spaceOf(model, entity)
           ? removeSpace(s, entity)
           : openingOf(model, entity) || windowGroupOf(model, entity)
-            ? // A door or a window alone, a window group with its windows.
+            ? // A door or a window alone, a window group with its windows, a
+              // matched door with its other side and the match.
               removeOpening(s, entity)
-            : removeEntity(s, entity);
+            : doorMatchOf(model, entity)
+              ? // Deleting a door match takes it apart: each room keeps its door.
+                separateDoors(s, entity)
+              : removeEntity(s, entity);
       if (result.ok) deleted = result.step.commands.map(deletedEntity);
       return result;
     }),
@@ -782,6 +856,9 @@ async function get(args: Args, env: Env, io: Io): Promise<void> {
       : [
           ...roots.map((root) => renderText(model, { root })),
           ...spaces.map((id) => describeSpace(model, id)),
+          ...storeysIn(model)
+            .filter((id) => entity === undefined || id === entity)
+            .map((id) => describeStorey(model, id)),
         ].join("\n\n"),
   );
 }
@@ -940,6 +1017,9 @@ export async function run(
         2,
       );
     }
+    if (command !== "connect" && args.depth !== undefined) {
+      throw new CliError("--depth is an option of connect only", 2);
+    }
     if (command !== "wall" && command !== "join" && args.concave) {
       throw new CliError("--concave is an option of wall and join only", 2);
     }
@@ -991,6 +1071,9 @@ export async function run(
         break;
       case "opening":
         await opening(args, env, io);
+        break;
+      case "connect":
+        await connect(args, env, io);
         break;
       case "undo":
       case "redo":

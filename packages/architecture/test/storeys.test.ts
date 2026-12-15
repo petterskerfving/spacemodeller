@@ -1,0 +1,482 @@
+import {
+  type ActionResult,
+  type Session,
+  startSession,
+  undo,
+} from "@space-model/authoring";
+import {
+  type DispatchResult,
+  type EntityId,
+  type Vec3,
+  worldTransform,
+} from "@space-model/core";
+import { describe, expect, it } from "vitest";
+import {
+  addOpening,
+  addSpace,
+  addWall,
+  architectureCatalog,
+  architectureModule,
+  connectDoors,
+  DOOR_MATCH,
+  doorMatchOf,
+  leaveStorey,
+  matchOfDoor,
+  moveOpening,
+  moveWall,
+  openingOf,
+  removeOpening,
+  removeSpace,
+  reportStorey,
+  roomsIn,
+  STOREY,
+  separateDoors,
+  storeyOfRoom,
+} from "../src/index.js";
+
+function session(): Session {
+  return startSession(architectureCatalog, [], {
+    actor: "test",
+    modules: [architectureModule],
+  });
+}
+
+function done(result: ActionResult): Session {
+  if (!result.ok) {
+    throw new Error(result.violations.map((v) => v.message).join("; "));
+  }
+  return result.session;
+}
+
+const codes = (result: ActionResult | DispatchResult) =>
+  result.ok ? [] : result.violations.map((v) => v.code);
+
+/**
+ * A closed room `w` by `d` at `at`, turned by `yaw`, its walls facing in, in its own
+ * frame: `<id>-w1` is x = 0 (`along` is -z), `<id>-w2` is z = 0 (`along` is x),
+ * `<id>-w3` is x = w (`along` is z) and `<id>-w4` is z = d (`along` is -x). A junction
+ * starts at the point of its line nearest the room's origin.
+ */
+function box(
+  s: Session,
+  id: EntityId,
+  w: number,
+  d: number,
+  at: Vec3 = [0, 0, 0],
+  yaw?: number,
+): Session {
+  s = done(addSpace(s, { id, at, ...(yaw === undefined ? {} : { yaw }) }));
+  const wall = (n: number) => `${id}-w${n}`;
+  s = done(
+    addWall(s, { space: id, id: wall(1), through: [0, 0], facing: [1, 0] }),
+  );
+  s = done(
+    addWall(s, {
+      space: id,
+      id: wall(2),
+      through: [0, 0],
+      facing: [0, 1],
+      meets: wall(1),
+    }),
+  );
+  s = done(
+    addWall(s, {
+      space: id,
+      id: wall(3),
+      through: [w, 0],
+      facing: [-1, 0],
+      meets: wall(2),
+    }),
+  );
+  return done(
+    addWall(s, {
+      space: id,
+      id: wall(4),
+      through: [0, d],
+      facing: [0, -1],
+      meets: wall(3),
+      closes: wall(1),
+    }),
+  );
+}
+
+/**
+ * The living room, 4 m by 3 m at the origin, with door d1 in its far wall (z = 3); and a
+ * hall, 2 m by 2 m, far off and turned, with a glass door d2 in its near wall (z = 0).
+ */
+function twoRooms(): Session {
+  let s = box(session(), "living", 4, 3);
+  s = box(s, "hall", 2, 2, [10, 0, 10], 0.7);
+  s = done(
+    addOpening(s, {
+      wall: "living-w4",
+      id: "d1",
+      along: -2, // w4's junction runs along -x from x = 0: this is x = 2.
+      kind: { door: "door@1" },
+    }),
+  );
+  return done(
+    addOpening(s, {
+      wall: "hall-w2",
+      id: "d2",
+      along: 1,
+      kind: { door: "door-glass@1" },
+    }),
+  );
+}
+
+const connected = () => done(connectDoors(twoRooms(), { doors: ["d1", "d2"] }));
+
+const position = (s: Session, id: EntityId) =>
+  worldTransform(s.editor.model, id)?.position as Vec3;
+const yawOf = (s: Session, id: EntityId) =>
+  worldTransform(s.editor.model, id)?.yaw ?? 0;
+
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+describe("connecting rooms through doors", () => {
+  it("turns and moves the second room so its door faces the first, 10 cm away", () => {
+    const s = connected();
+    const a = position(s, "d1");
+    const b = position(s, "d2");
+    expect(a[0]).toBeCloseTo(2);
+    expect(a[2]).toBeCloseTo(3);
+    expect(b[0]).toBeCloseTo(2);
+    expect(b[1]).toBeCloseTo(0);
+    expect(b[2]).toBeCloseTo(3.1);
+    expect(wrap(yawOf(s, "d2") - yawOf(s, "d1") - Math.PI)).toBeCloseTo(0);
+  });
+
+  it("leaves the first room where it was", () => {
+    const before = twoRooms();
+    const s = connected();
+    expect(position(s, "living")).toEqual(position(before, "living"));
+    expect(position(s, "d1")[2]).toBeCloseTo(position(before, "d1")[2]);
+  });
+
+  it("matches the doors, the second taking the first's door type", () => {
+    const m = connected().editor.model;
+    expect(doorMatchOf(m, "d1~d2")).toEqual({
+      doors: ["d1", "d2"],
+      depth: 0.1,
+    });
+    expect(matchOfDoor(m, "d2")).toBe("d1~d2");
+    expect(m.entities.get("d2")?.components.instanceOf).toBe("door@1");
+    expect(openingOf(m, "d2")).toEqual({ plane: "hall-w2", along: 1 });
+  });
+
+  it("puts both rooms in a new storey of a new building", () => {
+    const m = connected().editor.model;
+    expect(storeyOfRoom(m, "living")).toBe("storey-1");
+    expect(storeyOfRoom(m, "hall")).toBe("storey-1");
+    expect(roomsIn(m, "storey-1").sort()).toEqual(["hall", "living"]);
+    expect(m.entities.get("storey-1")?.components.parent).toBe("building-1");
+    expect(m.entities.get("d1~d2")?.components.parent).toBe("storey-1");
+  });
+
+  it("takes a given depth, and ids for the match, storey and building", () => {
+    const s = done(
+      connectDoors(twoRooms(), {
+        doors: ["d1", "d2"],
+        depth: 0.25,
+        id: "m",
+        storey: "ground",
+        building: "house",
+      }),
+    );
+    const m = s.editor.model;
+    expect(doorMatchOf(m, "m")?.depth).toBe(0.25);
+    expect(storeyOfRoom(m, "hall")).toBe("ground");
+    expect(m.entities.get("ground")?.components.parent).toBe("house");
+    expect(position(s, "d2")[2]).toBeCloseTo(3.25);
+  });
+
+  it("adds a third room to the storey the first is in", () => {
+    let s = connected();
+    s = box(s, "study", 3, 3, [-20, 0, 0]);
+    s = done(
+      addOpening(s, {
+        wall: "living-w1",
+        id: "d3",
+        along: -1.5,
+        kind: { door: "door@1" },
+      }),
+    );
+    s = done(
+      addOpening(s, {
+        wall: "study-w3",
+        id: "d4",
+        along: 1.5,
+        kind: { door: "door@1" },
+      }),
+    );
+    s = done(connectDoors(s, { doors: ["d3", "d4"] }));
+    expect(storeyOfRoom(s.editor.model, "study")).toBe("storey-1");
+    expect(position(s, "d4")[0]).toBeCloseTo(-0.1);
+    expect(reportStorey(s.editor.model, "storey-1").overlaps).toEqual([]);
+  });
+
+  it("is one step, undone in one", () => {
+    const before = twoRooms();
+    expect(undo(connected()).editor.model).toEqual(before.editor.model);
+  });
+
+  it("refuses doors in one room, a door matched already, and a room that shares a door", () => {
+    let s = twoRooms();
+    s = done(
+      addOpening(s, {
+        wall: "living-w2",
+        id: "d5",
+        along: 1,
+        kind: { door: "door@1" },
+      }),
+    );
+    expect(codes(connectDoors(s, { doors: ["d1", "d5"] }))).toEqual([
+      "door-match-same-room",
+    ]);
+    s = done(connectDoors(s, { doors: ["d1", "d2"] }));
+    s = box(s, "study", 3, 3, [-20, 0, 0]);
+    s = done(
+      addOpening(s, {
+        wall: "study-w2",
+        id: "d6",
+        along: 1,
+        kind: { door: "door@1" },
+      }),
+    );
+    expect(codes(connectDoors(s, { doors: ["d6", "d1"] }))).toEqual([
+      "door-matched",
+    ]);
+    // The living room shares a door, so it cannot be the one that moves.
+    expect(codes(connectDoors(s, { doors: ["d6", "d5"] }))).toEqual([
+      "room-connected",
+    ]);
+    // Picked the other way round, the study moves to it.
+    expect(connectDoors(s, { doors: ["d5", "d6"] }).ok).toBe(true);
+    expect(codes(connectDoors(s, { doors: ["d1", "w"] }))).toEqual(["no-door"]);
+    expect(codes(connectDoors(s, { doors: ["d5", "d6"], depth: 0 }))).toEqual([
+      "invalid-depth",
+    ]);
+  });
+});
+
+describe("a connected room", () => {
+  it("stays in place: moving or turning it on its own is refused", () => {
+    const editor = connected().editor.fork();
+    for (const room of ["hall", "living"]) {
+      expect(
+        codes(
+          editor.dispatch({
+            type: "MoveEntity",
+            entity: room,
+            transform: { position: [1, 0, 1] },
+          }),
+        ),
+      ).toEqual(["room-connected"]);
+      expect(
+        codes(editor.dispatch({ type: "SetParent", entity: room })),
+      ).toEqual(["room-connected"]);
+    }
+  });
+
+  it("may only move to where its matched doors face their other sides", () => {
+    const s = connected();
+    const at = s.editor.model.entities.get("hall")?.components.transform;
+    const editor = s.editor.fork();
+    expect(
+      editor.dispatch({
+        type: "MoveEntity",
+        entity: "hall",
+        transform: at as { position: Vec3; yaw?: number },
+      }).ok,
+    ).toBe(true);
+  });
+
+  it("moves with its storey", () => {
+    const s = connected();
+    const editor = s.editor.fork();
+    const before = position(s, "d2");
+    const result = editor.dispatch({
+      type: "MoveEntity",
+      entity: "storey-1",
+      transform: { position: [1, 0, 0] },
+    });
+    expect(result.ok).toBe(true);
+    const after = worldTransform(editor.model, "d2")?.position as Vec3;
+    expect(after[0] - before[0]).toBeCloseTo(1);
+    expect(reportStorey(editor.model, "storey-1").drifts).toEqual([]);
+  });
+
+  it("is free to move once its match is taken apart, each room keeping its door", () => {
+    const s = done(separateDoors(connected(), "d2"));
+    const m = s.editor.model;
+    expect(doorMatchOf(m, "d1~d2")).toBeUndefined();
+    expect(openingOf(m, "d1")).toBeDefined();
+    expect(openingOf(m, "d2")).toBeDefined();
+    expect(storeyOfRoom(m, "hall")).toBe("storey-1");
+    expect(
+      s.editor.fork().dispatch({
+        type: "MoveEntity",
+        entity: "hall",
+        transform: { position: [1, 0, 1] },
+      }).ok,
+    ).toBe(true);
+    expect(codes(separateDoors(s, "d1"))).toEqual(["not-matched"]);
+  });
+
+  it("leaves its storey where it stands, its matches taken apart", () => {
+    const before = connected();
+    const s = done(leaveStorey(before, "hall"));
+    const m = s.editor.model;
+    expect(storeyOfRoom(m, "hall")).toBeUndefined();
+    expect(doorMatchOf(m, "d1~d2")).toBeUndefined();
+    const was = position(before, "hall");
+    const is = position(s, "hall");
+    for (const i of [0, 1, 2]) expect(is[i]).toBeCloseTo(was[i] as number);
+    expect(codes(leaveStorey(s, "hall"))).toEqual(["not-in-storey"]);
+  });
+
+  it("is only ever in a storey", () => {
+    const s = box(connected(), "study", 3, 3, [-20, 0, 0]);
+    expect(
+      codes(
+        s.editor
+          .fork()
+          .dispatch({ type: "SetParent", entity: "study", parent: "living" }),
+      ),
+    ).toEqual(["room-not-in-storey"]);
+  });
+});
+
+describe("a matched door", () => {
+  it("slides both its sides along their walls", () => {
+    const s = done(moveOpening(connected(), { opening: "d1", by: 0.5 }));
+    expect(position(s, "d1")[0]).toBeCloseTo(2 - 0.5 * 1);
+    const a = position(s, "d1");
+    const b = position(s, "d2");
+    expect(b[0]).toBeCloseTo(a[0]);
+    expect(reportStorey(s.editor.model, "storey-1").drifts).toEqual([]);
+    const back = done(moveOpening(s, { opening: "d2", along: 1 }));
+    expect(position(back, "d1")[0]).toBeCloseTo(2);
+  });
+
+  it("is deleted with both its sides and its match, the rooms staying", () => {
+    const s = done(removeOpening(connected(), "d2"));
+    const m = s.editor.model;
+    for (const id of ["d1", "d2", "d1~d2"]) {
+      expect(m.entities.has(id)).toBe(false);
+    }
+    expect(roomsIn(m, "storey-1").sort()).toEqual(["hall", "living"]);
+  });
+
+  it("is not deleted on its own", () => {
+    const editor = connected().editor.fork();
+    expect(
+      codes(editor.dispatch({ type: "DeleteEntity", entity: "d1" })),
+    ).toEqual(["door-matched"]);
+  });
+
+  it("goes with its match when its room is deleted", () => {
+    const s = done(removeSpace(connected(), "hall"));
+    const m = s.editor.model;
+    expect(m.entities.has("d1~d2")).toBe(false);
+    expect(openingOf(m, "d1")).toBeDefined();
+  });
+});
+
+describe("door match rules", () => {
+  it("refuse a match outside a storey, of one door twice, or of doors in one room", () => {
+    let s = connected();
+    s = done(
+      addOpening(s, {
+        wall: "living-w2",
+        id: "d5",
+        along: 1,
+        kind: { door: "door@1" },
+      }),
+    );
+    const editor = s.editor.fork();
+    const match = (id: EntityId, parent: EntityId, doors: [string, string]) =>
+      codes(
+        editor.dispatch({
+          type: "CreateEntity",
+          id,
+          parent,
+          ext: { [DOOR_MATCH]: { doors, depth: 0.1 } },
+        }),
+      );
+    expect(match("x", "living", ["d1", "d5"])).toEqual([
+      "door-match-not-in-storey",
+    ]);
+    expect(match("x", "storey-1", ["d5", "d5"])).toEqual([
+      "door-match-same-door",
+    ]);
+    expect(match("x", "storey-1", ["d5", "living-w2"])).toEqual([
+      "door-match-not-doors",
+    ]);
+    expect(match("x", "storey-1", ["d1", "d5"])).toEqual(["door-matched"]);
+    expect(match("x", "storey-1", ["d5", "d5x"])).toEqual([
+      "door-match-not-doors",
+    ]);
+  });
+
+  it("refuse a storey outside a building, and deleting one that holds rooms", () => {
+    const editor = connected().editor.fork();
+    expect(
+      codes(
+        editor.dispatch({
+          type: "CreateEntity",
+          id: "loose",
+          transform: { position: [0, 0, 0] },
+          ext: { [STOREY]: {} },
+        }),
+      ),
+    ).toEqual(["storey-not-in-building"]);
+    expect(
+      codes(editor.dispatch({ type: "DeleteEntity", entity: "storey-1" })),
+    ).toEqual(["storey-has-rooms"]);
+    expect(
+      codes(editor.dispatch({ type: "DeleteEntity", entity: "building-1" })),
+    ).toEqual(["building-has-storeys"]);
+  });
+});
+
+describe("a storey's warnings", () => {
+  it("has none once two rooms are connected", () => {
+    const r = reportStorey(connected().editor.model, "storey-1");
+    expect(r.drifts).toEqual([]);
+    expect(r.overlaps).toEqual([]);
+    expect(r.offLevel).toEqual([]);
+    expect(r.matches).toEqual(["d1~d2"]);
+  });
+
+  it("tells a matched door whose sides drifted apart when a wall moved", () => {
+    const s = done(moveWall(connected(), { wall: "living-w4", by: 0.05 }));
+    const r = reportStorey(s.editor.model, "storey-1");
+    expect(r.drifts).toHaveLength(1);
+    expect(r.drifts[0]?.apart).toBeCloseTo(0.05);
+    expect(r.overlaps).toEqual([]);
+  });
+
+  it("tells rooms whose walls cut into each other", () => {
+    const s = done(moveWall(connected(), { wall: "living-w4", by: -0.3 }));
+    const r = reportStorey(s.editor.model, "storey-1");
+    expect(r.overlaps).toEqual([{ rooms: ["living", "hall"] }]);
+  });
+
+  it("tells a room whose floor is more than 20 cm off its storey's height", () => {
+    let s = connected();
+    s = box(s, "loft", 2, 2, [0, 0, -10]);
+    const editor = s.editor.fork();
+    expect(
+      editor.dispatch({
+        type: "SetParent",
+        entity: "loft",
+        parent: "storey-1",
+        transform: { position: [0, 0.5, -10] },
+      }).ok,
+    ).toBe(true);
+    const r = reportStorey(editor.model, "storey-1");
+    expect(r.offLevel).toEqual([{ room: "loft", height: 0.5 }]);
+  });
+});

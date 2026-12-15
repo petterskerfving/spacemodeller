@@ -14,19 +14,25 @@ import type {
   Violation,
 } from "@space-model/core";
 import {
+  BUILDING,
+  DOOR_MATCH,
   EDGE,
   type Edge,
   edgeOf,
   OPENING,
   PLANE,
   type Plane,
+  parseBuilding,
+  parseDoorMatch,
   parseEdge,
   parseOpening,
   parsePlane,
   parseSpace,
+  parseStorey,
   parseWindowGroup,
   planeOf,
   SPACE,
+  STOREY,
   spaceOf,
   WINDOW_GROUP,
 } from "./components.js";
@@ -37,6 +43,14 @@ import {
   openingsNaming,
   windowGroupRule,
 } from "./openings.js";
+import {
+  buildingRule,
+  doorDeleteViolations,
+  doorMatchRule,
+  matchedTogether,
+  roomViolations,
+  storeyRule,
+} from "./storeys.js";
 
 /** The kind of the line where a wall meets a floor; storage mates with it by name. */
 export const WALL_FLOOR_JUNCTION = "wall-floor-junction";
@@ -268,6 +282,20 @@ const spaceRule: Behaviour<null> = {
   },
 };
 
+/** A room is in a storey or in nothing, and stays in place once it shares a door. */
+const roomRule: Behaviour<null> = {
+  type: "architecture/room-in-storey",
+  parse: () => ({ ok: true, params: null }),
+  validate: roomViolations,
+};
+
+/** A matched door goes only with its match. */
+const matchedDoorRule: Behaviour<null> = {
+  type: "architecture/matched-door",
+  parse: () => ({ ok: true, params: null }),
+  validate: doorDeleteViolations,
+};
+
 /**
  * What a wall–floor edge offers: its junction, a line running left to right as you face
  * the wall, and the wall above it, a surface sharing the junction's start, direction and
@@ -320,24 +348,46 @@ export const architectureModule: DomainModule = {
     [EDGE]: parseEdge,
     [OPENING]: parseOpening,
     [WINDOW_GROUP]: parseWindowGroup,
+    [BUILDING]: parseBuilding,
+    [STOREY]: parseStorey,
+    [DOOR_MATCH]: parseDoorMatch,
   },
-  behaviours: [spaceRule, planeRule, edgeRule, openingRule, windowGroupRule],
+  behaviours: [
+    spaceRule,
+    roomRule,
+    planeRule,
+    edgeRule,
+    openingRule,
+    matchedDoorRule,
+    windowGroupRule,
+    buildingRule,
+    storeyRule,
+    doorMatchRule,
+  ],
   rules: {
-    [SPACE]: [{ type: "architecture/space" }],
+    [SPACE]: [
+      { type: "architecture/space" },
+      { type: "architecture/room-in-storey" },
+    ],
     [PLANE]: [{ type: "architecture/plane" }],
     [EDGE]: [{ type: "architecture/edge" }],
-    [OPENING]: [{ type: OPENING }],
+    [OPENING]: [{ type: OPENING }, { type: "architecture/matched-door" }],
     [WINDOW_GROUP]: [{ type: WINDOW_GROUP }],
+    [BUILDING]: [{ type: BUILDING }],
+    [STOREY]: [{ type: STOREY }],
+    [DOOR_MATCH]: [{ type: DOOR_MATCH }],
   },
   connectors(model, id) {
     return wallConnectorsOf(model, id);
   },
+  together: matchedTogether,
   place(model, id) {
     const ext = model.entities.get(id)?.components.ext;
     if (ext?.[OPENING] !== undefined) return openingFrame(model, id);
     return ext?.[PLANE] !== undefined ||
       ext?.[EDGE] !== undefined ||
-      ext?.[WINDOW_GROUP] !== undefined
+      ext?.[WINDOW_GROUP] !== undefined ||
+      ext?.[DOOR_MATCH] !== undefined
       ? { position: [0, 0, 0] }
       : undefined;
   },
