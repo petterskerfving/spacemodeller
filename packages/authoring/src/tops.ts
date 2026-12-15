@@ -708,8 +708,81 @@ export function ridersOn(model: Model, host: EntityId): Rider[] {
   return out;
 }
 
-const clamp = (v: number, span?: readonly [number, number]) =>
-  span ? Math.min(Math.max(v, span[0]), span[1]) : v;
+/**
+ * `v` kept within `span` so that a footprint reaching `reach` below and above it stays
+ * within too; centred in the span where the footprint is wider than it.
+ */
+function within(
+  v: number,
+  span: readonly [number, number] | undefined,
+  reach: readonly [number, number],
+): number {
+  if (!span) return v;
+  const lo = span[0] - reach[0];
+  const hi = span[1] - reach[1];
+  return lo > hi ? (lo + hi) / 2 : Math.min(Math.max(v, lo), hi);
+}
+
+/**
+ * How far the envelope of a part of `type` reaches along and up a top from its
+ * connector `connector` when it stands there at `yaw` relative to the top: the least
+ * (negative or zero) and the most, in metres.
+ */
+function footprintOn(
+  model: Model,
+  type: TypeRef,
+  connector: string,
+  surface: NonNullable<ConnectorDef["surface"]>,
+  yaw: number,
+): { along: [number, number]; up: [number, number] } {
+  const t = model.types.get(type);
+  const own = t?.connectors?.find((c) => c.name === connector);
+  const envelope = t?.envelope;
+  if (!envelope || !own) return { along: [0, 0], up: [0, 0] };
+  const min = envelope.min ?? [0, 0, 0];
+  const origin = own.frame.position;
+  const along: [number, number] = [0, 0];
+  const up: [number, number] = [0, 0];
+  for (const x of [min[0], min[0] + envelope.size[0]]) {
+    for (const z of [min[2], min[2] + envelope.size[2]]) {
+      const corner = rotateY([x - origin[0], 0, z - origin[2]], yaw);
+      const a = dot(corner, unit(surface.direction));
+      const u = dot(corner, unit(surface.up));
+      along[0] = Math.min(along[0], a);
+      along[1] = Math.max(along[1], a);
+      up[0] = Math.min(up[0], u);
+      up[1] = Math.max(up[1], u);
+    }
+  }
+  return { along, up };
+}
+
+/**
+ * The `Slide` that moves `entity`, standing on a top, by `by` across the floor (metres,
+ * in the world) and turns it by `turnBy` (radians), staying on the same top; undefined
+ * for a part standing on none. Used to move a slot type's articles together.
+ */
+export function slideOnTop(
+  model: Model,
+  entity: EntityId,
+  by: Vec3,
+  turnBy: number,
+): Command | undefined {
+  const on = topOf(model, entity);
+  const def = on && connectorDefinition(model, on.top);
+  const host = on && placement(model, on.host);
+  if (!on || !def?.surface || !host) return undefined;
+  const frame = worldOf(host, frameOf(def));
+  const local = rotateY([by[0], 0, by[2]], -frame.yaw);
+  return {
+    type: "Slide",
+    from: on.connector,
+    to: on.top,
+    along: on.along + dot(local, unit(def.surface.direction)),
+    up: on.up + dot(local, unit(def.surface.up)),
+    yaw: normalizeYaw(on.yaw + turnBy),
+  };
+}
 
 /**
  * Stands `riders`, which stood on a part now exchanged, on the top of `host`, its
@@ -734,10 +807,17 @@ export function reseat(
         rider.entity,
       );
     }
+    const reach = footprintOn(
+      editor.model,
+      type,
+      rider.connector.connector,
+      surface,
+      rider.yaw,
+    );
     const place: TopPlace = {
       top,
-      along: clamp(rider.along, surface.ends),
-      up: clamp(rider.up, surface.upEnds),
+      along: within(rider.along, surface.ends, reach.along),
+      up: within(rider.up, surface.upEnds, reach.up),
     };
     // Deleting the old host left it where it stood, by a transform of its own: the
     // mate places it now.
