@@ -361,3 +361,93 @@ td.num {
 .app.scene-only .stage .status {
   display: none;
 }
+
+/* The model inspector in the right pane: the parent tree, an entity's components. */
+.panel-mode {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 12px;
+}
+
+.panel .panel-mode button.on {
+  border-color: #2f6fdf;
+  color: #2f6fdf;
+}
+
+.inspector-tree {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 12px;
+}
+
+.inspector-tree.top {
+  padding: 0;
+}
+
+.inspector-row {
+  display: flex;
+  align-items: baseline;
+  border-radius: 4px;
+}
+
+.inspector-row.related {
+  background: #fff4d6;
+}
+
+.inspector-row.marked {
+  background: #e8f0fd;
+}
+
+.panel .inspector-row button {
+  padding: 1px 2px;
+  border: none;
+  background: none;
+  text-align: left;
+}
+
+.inspector-row .twist {
+  flex: 0 0 16px;
+  width: 16px;
+  color: #777;
+}
+
+.inspector-row .entity {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspector-row .type {
+  color: #8a5a00;
+  font-size: 11px;
+}
+
+.inspector-details {
+  margin: 2px 0 6px 18px;
+  padding: 6px 8px;
+  border-left: 2px solid #2f6fdf;
+  background: #fff;
+}
+
+.inspector-details .component summary {
+  cursor: pointer;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+}
+
+.inspector-details pre {
+  margin: 2px 0 6px;
+  max-height: 240px;
+  overflow: auto;
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.panel .inspector-details button.go {
+  margin: 1px 2px;
+  padding: 0 6px;
+  font-size: 12px;
+  background: #fff4d6;
+}

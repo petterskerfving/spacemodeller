@@ -40,6 +40,7 @@ import {
   useState,
 } from "react";
 import { type Camera, Vector3 } from "three";
+import { Inspector } from "./Inspector.js";
 import { ulid } from "./ids.js";
 import { ModelsSection, pageFor } from "./ModelsSection.js";
 import { type Opened, openWith } from "./opening.js";
@@ -534,6 +535,8 @@ function Builder({
   const [freeAngle, setFreeAngle] = useState(false);
   // Scene only hides everything but the 3D view, for recording; never saved.
   const [sceneOnly, setSceneOnly] = useState(false);
+  // The right pane shows the model inspector instead of the steps panel (page state only).
+  const [inspecting, setInspecting] = useState(false);
   const isDrawing = drawing !== undefined;
   useEffect(() => {
     if (!isDrawing) return;
@@ -1464,6 +1467,31 @@ function Builder({
       clickPart(entity, clicks, adding);
     },
     [clickPart, connecting, model, act],
+  );
+  // An entity picked in the inspector: selected in the scene where the scene can select
+  // it, a wall or floor as a picked plane; one drawn nowhere stays marked in the inspector.
+  const pickInspected = useCallback(
+    (id: string) => {
+      if (planeRole(model, id) !== undefined) {
+        pickPlane(id);
+        return;
+      }
+      const drawn =
+        parts(model).some((p) => p.id === id) ||
+        openingOf(model, id) !== undefined ||
+        windowGroupOf(model, id) !== undefined ||
+        isTemplateGroup(model, id);
+      if (drawn) {
+        setChosenPlane(undefined);
+        choose(id);
+        return;
+      }
+      setStatus({
+        tone: "info",
+        text: `${nameIn(model, id)} is not drawn in the scene, so nothing there is selected.`,
+      });
+    },
+    [model, pickPlane, choose],
   );
   // Placing, drawing or picking a part to attach stops connecting.
   useEffect(() => {
@@ -3022,198 +3050,232 @@ function Builder({
       </main>
 
       <aside className="panel">
-        {chosen !== undefined &&
-          !selected &&
-          !placing &&
-          !slotLevel &&
-          isTemplateGroup(model, chosen) && (
-            <section>
-              <h2>Selected</h2>
-              <p className="small">{nameOf(chosen)}</p>
-              <button
-                type="button"
-                onClick={() => {
-                  const group = chosen;
-                  hold.current = undefined;
-                  void act(
-                    (s) => breakTemplate(s, group),
-                    undefined,
-                    "Can't break up the set",
-                    (result, redone) => {
-                      setChosen(undefined);
-                      setStatus({
-                        tone: "ok",
-                        text: `${result.step.label}: its articles stand free where they were. Undo puts the set back.${redone ? REDONE : ""}`,
-                      });
-                    },
-                  );
-                }}
-                title="Leave its articles standing free where they are; undo puts the set back"
-              >
-                Break up set
-              </button>
-            </section>
-          )}
-        <section>
-          <h2>Bill of materials</h2>
-          <table>
-            <tbody>
-              {bom.map((line) => (
-                <tr key={line.type}>
-                  <td>
-                    <span
-                      className="swatch"
-                      style={{ background: colourOf(line.type) }}
-                    />
-                    {labelOf(line.type)}
-                  </td>
-                  <td className="num">{line.count}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-
-        <section>
-          <h2>Incomplete</h2>
-          {gaps.length === 0 ? (
-            <p className="done">Nothing missing</p>
-          ) : (
-            <ul className="gaps">
-              {gaps.map((g) => (
-                <li key={`${g.entity}/${g.connector ?? ""}`}>
-                  {/* Selects the part, so one that is not placed (and not drawn) can be deleted. */}
+        <div className="panel-mode">
+          <button
+            type="button"
+            className={inspecting ? undefined : "on"}
+            onClick={() => setInspecting(false)}
+            aria-pressed={!inspecting}
+          >
+            Steps
+          </button>
+          <button
+            type="button"
+            className={inspecting ? "on" : undefined}
+            onClick={() => setInspecting(true)}
+            aria-pressed={inspecting}
+            title="The whole model as the parent tree, each entity's components, its mates and groups"
+          >
+            Inspector
+          </button>
+        </div>
+        {inspecting ? (
+          <Inspector
+            model={model}
+            selected={chosenPlane ?? chosen}
+            onPick={pickInspected}
+          />
+        ) : (
+          <>
+            {chosen !== undefined &&
+              !selected &&
+              !placing &&
+              !slotLevel &&
+              isTemplateGroup(model, chosen) && (
+                <section>
+                  <h2>Selected</h2>
+                  <p className="small">{nameOf(chosen)}</p>
                   <button
                     type="button"
-                    className={g.entity === chosen ? "gap chosen" : "gap"}
                     onClick={() => {
-                      setSelected(undefined);
-                      choose(g.entity);
+                      const group = chosen;
+                      hold.current = undefined;
+                      void act(
+                        (s) => breakTemplate(s, group),
+                        undefined,
+                        "Can't break up the set",
+                        (result, redone) => {
+                          setChosen(undefined);
+                          setStatus({
+                            tone: "ok",
+                            text: `${result.step.label}: its articles stand free where they were. Undo puts the set back.${redone ? REDONE : ""}`,
+                          });
+                        },
+                      );
                     }}
+                    title="Leave its articles standing free where they are; undo puts the set back"
                   >
-                    {describeGap(g)}
+                    Break up set
                   </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+                </section>
+              )}
+            <section>
+              <h2>Bill of materials</h2>
+              <table>
+                <tbody>
+                  {bom.map((line) => (
+                    <tr key={line.type}>
+                      <td>
+                        <span
+                          className="swatch"
+                          style={{ background: colourOf(line.type) }}
+                        />
+                        {labelOf(line.type)}
+                      </td>
+                      <td className="num">{line.count}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
 
-        <section>
-          <h2>Checks</h2>
-          {advice.length === 0 && warnings.length === 0 ? (
-            <p className="done">Nothing to advise</p>
-          ) : (
-            <ul className="gaps">
-              {advice.map((f) => {
-                const [first, second] = f.entities;
-                const on = chosen !== undefined && f.entities.includes(chosen);
-                return (
-                  <li key={`${f.check}/${f.entities.join("/")}`}>
-                    {/* Selects the first part; again, the other one. */}
-                    <button
-                      type="button"
-                      className={on ? "gap chosen" : "gap"}
-                      onClick={() => {
-                        setSelected(undefined);
-                        choose(
-                          chosen === first && second !== undefined
-                            ? second
-                            : first,
-                        );
-                      }}
-                    >
-                      {describeFinding(model, f)}
-                    </button>
-                  </li>
-                );
-              })}
-              {warnings.map((w) => {
-                const [first, second] = w.entities;
-                return (
-                  <li key={w.key}>
-                    {first === undefined ? (
-                      <span className="gap">{w.text}</span>
-                    ) : (
-                      // Selects one side of the door; again, the other.
+            <section>
+              <h2>Incomplete</h2>
+              {gaps.length === 0 ? (
+                <p className="done">Nothing missing</p>
+              ) : (
+                <ul className="gaps">
+                  {gaps.map((g) => (
+                    <li key={`${g.entity}/${g.connector ?? ""}`}>
+                      {/* Selects the part, so one that is not placed (and not drawn) can be deleted. */}
                       <button
                         type="button"
-                        className={
-                          chosen !== undefined && w.entities.includes(chosen)
-                            ? "gap chosen"
-                            : "gap"
-                        }
+                        className={g.entity === chosen ? "gap chosen" : "gap"}
                         onClick={() => {
                           setSelected(undefined);
-                          choose(
-                            chosen === first && second !== undefined
-                              ? second
-                              : first,
-                          );
+                          choose(g.entity);
                         }}
                       >
-                        {w.text}
+                        {describeGap(g)}
                       </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            <section>
+              <h2>Checks</h2>
+              {advice.length === 0 && warnings.length === 0 ? (
+                <p className="done">Nothing to advise</p>
+              ) : (
+                <ul className="gaps">
+                  {advice.map((f) => {
+                    const [first, second] = f.entities;
+                    const on =
+                      chosen !== undefined && f.entities.includes(chosen);
+                    return (
+                      <li key={`${f.check}/${f.entities.join("/")}`}>
+                        {/* Selects the first part; again, the other one. */}
+                        <button
+                          type="button"
+                          className={on ? "gap chosen" : "gap"}
+                          onClick={() => {
+                            setSelected(undefined);
+                            choose(
+                              chosen === first && second !== undefined
+                                ? second
+                                : first,
+                            );
+                          }}
+                        >
+                          {describeFinding(model, f)}
+                        </button>
+                      </li>
+                    );
+                  })}
+                  {warnings.map((w) => {
+                    const [first, second] = w.entities;
+                    return (
+                      <li key={w.key}>
+                        {first === undefined ? (
+                          <span className="gap">{w.text}</span>
+                        ) : (
+                          // Selects one side of the door; again, the other.
+                          <button
+                            type="button"
+                            className={
+                              chosen !== undefined &&
+                              w.entities.includes(chosen)
+                                ? "gap chosen"
+                                : "gap"
+                            }
+                            onClick={() => {
+                              setSelected(undefined);
+                              choose(
+                                chosen === first && second !== undefined
+                                  ? second
+                                  : first,
+                              );
+                            }}
+                          >
+                            {w.text}
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+
+            <section>
+              <h2>Steps</h2>
+              <div className="history">
+                <button
+                  type="button"
+                  onClick={undoLast}
+                  disabled={history.undo === undefined}
+                  title={history.undo ? `Undo ${history.undo}` : undefined}
+                >
+                  Undo
+                </button>
+                <button
+                  type="button"
+                  onClick={redoLast}
+                  disabled={history.redo === undefined}
+                  title={history.redo ? `Redo ${history.redo}` : undefined}
+                >
+                  Redo
+                </button>
+              </div>
+              <ol className="steps">
+                {actions.map((a) => (
+                  <li
+                    key={a.action}
+                    className={a.sending ? "sending" : undefined}
+                  >
+                    {a.label}
+                    {remote && (
+                      <span className="muted small">
+                        {" "}
+                        ·{" "}
+                        {a.sending
+                          ? "sending"
+                          : a.actor === remote.actor
+                            ? "you"
+                            : a.actor}
+                      </span>
                     )}
                   </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
-
-        <section>
-          <h2>Steps</h2>
-          <div className="history">
-            <button
-              type="button"
-              onClick={undoLast}
-              disabled={history.undo === undefined}
-              title={history.undo ? `Undo ${history.undo}` : undefined}
-            >
-              Undo
-            </button>
-            <button
-              type="button"
-              onClick={redoLast}
-              disabled={history.redo === undefined}
-              title={history.redo ? `Redo ${history.redo}` : undefined}
-            >
-              Redo
-            </button>
-          </div>
-          <ol className="steps">
-            {actions.map((a) => (
-              <li key={a.action} className={a.sending ? "sending" : undefined}>
-                {a.label}
-                {remote && (
-                  <span className="muted small">
-                    {" "}
-                    ·{" "}
-                    {a.sending
-                      ? "sending"
-                      : a.actor === remote.actor
-                        ? "you"
-                        : a.actor}
-                  </span>
-                )}
-              </li>
-            ))}
-            {pending
-              .filter((p) => p.kind !== "action")
-              .map((p, i) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: queued undo and redo have no id.
-                <li key={`queued-${i}`} className="sending">
-                  {p.label}
-                  <span className="muted small"> · sending</span>
-                </li>
-              ))}
-          </ol>
-          <p className="muted small">
-            {session.editor.log.length} commands in {actions.length} actions in
-            the log, all through the core's pipeline.
-          </p>
-        </section>
+                ))}
+                {pending
+                  .filter((p) => p.kind !== "action")
+                  .map((p, i) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: queued undo and redo have no id.
+                    <li key={`queued-${i}`} className="sending">
+                      {p.label}
+                      <span className="muted small"> · sending</span>
+                    </li>
+                  ))}
+              </ol>
+              <p className="muted small">
+                {session.editor.log.length} commands in {actions.length} actions
+                in the log, all through the core's pipeline.
+              </p>
+            </section>
+          </>
+        )}
       </aside>
     </div>
   );
