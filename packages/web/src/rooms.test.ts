@@ -414,6 +414,13 @@ describe("doors and windows in the 3D view", () => {
     expect(
       windowGroupDragTo(model, "living-windows", "win1", [-0.2, -1, 0]),
     ).toEqual({ by: -0.2, sill: 0 });
+    // Straying less than 5 cm up or down keeps the group's height.
+    expect(
+      windowGroupDragTo(model, "living-windows", "win1", [0.4, 0.04, 0]),
+    ).toEqual({ by: 0.4 });
+    expect(
+      windowGroupDragTo(model, "living-windows", "win1", [0, -0.049, 0]),
+    ).toEqual({ by: 0 });
     expect(windowGroupDragTo(model, "win1", "win1", [0, 1, 0])).toBeUndefined();
     // The door is not one of the group's windows.
     expect(

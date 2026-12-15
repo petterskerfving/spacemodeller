@@ -539,6 +539,21 @@ export function moveWindowGroup(
   session: Session,
   options: { group: EntityId; sill?: number; by?: number },
 ): ActionResult {
+  // Each command is checked as it goes, so a move both up or down and along could be
+  // refused on the way, though not where it ends: a window above a door, lowered first
+  // onto it before sliding clear, say. When the height first is refused, the slide goes
+  // first.
+  const first = moveWindowGroupIn(session, options, "sill-first");
+  if (first.ok || options.sill === undefined || !options.by) return first;
+  const second = moveWindowGroupIn(session, options, "slide-first");
+  return second.ok ? second : first;
+}
+
+function moveWindowGroupIn(
+  session: Session,
+  options: { group: EntityId; sill?: number; by?: number },
+  order: "sill-first" | "slide-first",
+): ActionResult {
   const { group: id, sill, by } = options;
   return step(session, `Move ${id}`, id, (editor) => {
     const model = editor.model;
@@ -559,15 +574,16 @@ export function moveWindowGroup(
         };
       }
     }
-    const commands: Command[] = [];
+    const height: Command[] = [];
     if (sill !== undefined && sill !== group.sill) {
-      commands.push({
+      height.push({
         type: "SetDomainComponent",
         entity: id,
         component: WINDOW_GROUP,
         value: { ...group, sill },
       });
     }
+    const slide: Command[] = [];
     if (by !== undefined && by !== 0) {
       // The windows that lead the way move first, so none passes through where a
       // neighbour on its wall still is.
@@ -578,7 +594,7 @@ export function moveWindowGroup(
         if (!opening) continue;
         const along = Math.round((opening.along + by) * 1e4) / 1e4 + 0;
         if (along === opening.along) continue;
-        commands.push({
+        slide.push({
           type: "SetDomainComponent",
           entity: window,
           component: OPENING,
@@ -586,6 +602,8 @@ export function moveWindowGroup(
         });
       }
     }
+    const commands =
+      order === "sill-first" ? [...height, ...slide] : [...slide, ...height];
     if (commands.length === 0) {
       return {
         code: "in-place",

@@ -274,6 +274,33 @@ describe("windows", () => {
     expect(openingOf(left.editor.model, "win2")?.along).toBe(1.7);
   });
 
+  it("move up or down and along at once where it ends clear, whichever way it goes", () => {
+    // A door from 0.51 m to 1.49 m along w2, 2.02 m high.
+    let s = done(
+      addOpening(room(), { wall: "w2", id: "d1", along: 1, kind: door }),
+    );
+    s = done(addOpening(s, { wall: "w2", id: "win1", along: 3, kind: window }));
+    s = done(moveWindowGroup(s, { group: "living-windows", sill: 2.05 }));
+    s = done(moveWindowGroup(s, { group: "living-windows", by: -2 }));
+    // Above the door: down first would meet it, so the slide goes first.
+    const down = done(
+      moveWindowGroup(s, { group: "living-windows", sill: 0.7, by: 2 }),
+    );
+    expect(openingOf(down.editor.model, "win1")?.along).toBe(3);
+    expect(windowGroupOf(down.editor.model, "living-windows")?.sill).toBe(0.7);
+    // Beside the door: back over it and up at once goes up first, as before.
+    const up = done(
+      moveWindowGroup(down, { group: "living-windows", sill: 2.05, by: -2 }),
+    );
+    expect(openingOf(up.editor.model, "win1")?.along).toBe(1);
+    // Ending over the door is refused either way.
+    expect(
+      codes(
+        moveWindowGroup(down, { group: "living-windows", sill: 1, by: -2 }),
+      ),
+    ).toEqual(["openings-overlap"]);
+  });
+
   it("refuse a group slide that takes one past its wall's end", () => {
     let s = done(
       addOpening(room(), { wall: "w2", id: "win1", along: 1, kind: window }),
