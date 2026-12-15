@@ -47,6 +47,7 @@ import {
   slotOf,
   slotTypeMembers,
   slotTypeOf,
+  standsFree,
   standsOnTops,
   startSession,
   supportedAttachments,
@@ -586,14 +587,20 @@ function turn(v: Vec3, yaw: number): Vec3 {
  * Moves `entity` by `by` (metres, in the world) with the authoring move: what moves is
  * taken off what stays, and its pins are plugged in where they land, or nothing changes.
  * The offset is turned into the frame of the entity's parent, since its transform is
- * relative to that. One undo step.
+ * relative to that. An entity with no parent and no transform of its own, such as a set
+ * placed from its reference article, moves from its place in the world. One undo step.
  */
 export function nudge(
   session: Session,
   entity: EntityId,
   by: Vec3,
 ): ActionResult {
-  const t = session.editor.model.entities.get(entity)?.components.transform;
+  const own = session.editor.model.entities.get(entity)?.components;
+  const t =
+    own?.transform ??
+    (own?.parent === undefined
+      ? placement(session.editor.model, entity)
+      : undefined);
   if (!t) {
     return {
       ok: false,
@@ -1063,7 +1070,9 @@ export function dragAxis(model: Model, entity: EntityId): DragAxis | undefined {
     return { along: "floor", step: DRAG_FLOOR_STEP };
   }
   if (movesOnFloor(model, entity)) {
-    return e.components.transform === undefined
+    // Something placed by the floor alone, such as a chair or a set on a room's floor,
+    // has no transform of its own but is dragged on the floor all the same.
+    return e.components.transform === undefined && !standsFree(model, entity)
       ? undefined
       : { along: "floor", step: DRAG_FLOOR_STEP };
   }

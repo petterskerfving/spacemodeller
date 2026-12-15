@@ -105,12 +105,56 @@ function disagreement(a: Frame, b: Frame): string | undefined {
 }
 
 /**
+ * The member a group with no transform of its own is placed from (see "The tree is
+ * composition; mates give the place" in the spec): the article in its template's anchor
+ * slot, else the first filled slot of its template, else its first member; it must be the
+ * group's child with a transform relative to it. Undefined for anything else, or a group
+ * with a transform or a parent of its own. Pure.
+ */
+export function referenceOf(
+  model: Model,
+  group: EntityId,
+): EntityId | undefined {
+  const c = model.entities.get(group)?.components;
+  if (!c?.members || c.transform || c.parent !== undefined) return undefined;
+  return referenceMember(model, group);
+}
+
+/**
+ * The member `group` is placed from once it has no transform of its own (see
+ * `referenceOf`), whether or not it has one now. Pure.
+ */
+export function referenceMember(
+  model: Model,
+  group: EntityId,
+): EntityId | undefined {
+  const c = model.entities.get(group)?.components;
+  if (!c?.members) return undefined;
+  const template = c.template ? model.templates.get(c.template) : undefined;
+  const filled = c.slots ?? {};
+  const candidates: EntityId[] = [];
+  if (template?.anchor && filled[template.anchor] !== undefined)
+    candidates.push(filled[template.anchor] as EntityId);
+  for (const slot of template?.slots ?? []) {
+    const id = filled[slot.id];
+    if (id !== undefined) candidates.push(id);
+  }
+  candidates.push(...c.members);
+  return candidates.find((id) => {
+    const m = model.entities.get(id)?.components;
+    return m?.parent === group && m.transform !== undefined;
+  });
+}
+
+/**
  * Walks the mate graph and transform parent links from every anchored entity (one with an
  * explicit transform and no parent) and places what it reaches. A child is placed from its
  * parent by its transform, or where a domain module places it when it has none (see
- * `DomainModule.place`), never the other way round. Mates or parent links that reach an
- * already placed entity close a loop; those that disagree beyond the tolerance are
- * reported. Pure.
+ * `DomainModule.place`), never the other way round, except for a group with no transform
+ * and no parent of its own: it is placed from its reference member (see `referenceOf`),
+ * where that member is less its transform relative to the group. Mates or parent links
+ * that reach an already placed entity close a loop; those that disagree beyond the
+ * tolerance are reported. Pure.
  */
 export function solve(model: Model): Solution {
   const placements = new Map<EntityId, Frame>();
@@ -119,6 +163,13 @@ export function solve(model: Model): Solution {
   const reported = new Set<string>();
   const queue: EntityId[] = [];
   const children = new Map<EntityId, EntityId[]>();
+
+  // Groups placed from a member: by that member's id.
+  const derived = new Map<EntityId, EntityId>();
+  for (const entity of model.entities.values()) {
+    const reference = referenceOf(model, entity.id);
+    if (reference !== undefined) derived.set(reference, entity.id);
+  }
 
   for (const entity of model.entities.values()) {
     const { transform, parent } = entity.components;
@@ -140,6 +191,25 @@ export function solve(model: Model): Solution {
     const placement = placements.get(next);
     const mates = model.entities.get(next)?.components.mates ?? [];
     if (!placement) continue;
+
+    // A group placed from this member: where the member is, less its own transform.
+    const group = derived.get(next);
+    const local = model.entities.get(next)?.components.transform;
+    if (group !== undefined && local && !placements.has(group)) {
+      const own = { position: local.position, yaw: local.yaw ?? 0 };
+      const yaw = placement.yaw - own.yaw;
+      const offset = rotateY(own.position, yaw);
+      placements.set(group, {
+        position: [
+          placement.position[0] - offset[0],
+          placement.position[1] - offset[1],
+          placement.position[2] - offset[2],
+        ],
+        yaw: normalizeYaw(yaw),
+      });
+      anchors.set(group, anchors.get(next) as EntityId);
+      queue.push(group);
+    }
 
     for (const mate of mates) {
       const mine = ref(next, mate);

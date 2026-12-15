@@ -116,7 +116,7 @@ describe("the inspector's tree", () => {
     expect(ids.sort()).toEqual([...model.entities.keys()].sort());
   });
 
-  it("is the parent tree, building down to the set's chairs", () => {
+  it("is the parent tree: what things are made of, down to the set's chairs", () => {
     const { model, set } = house();
     const tree = inspectorTree(model);
     expect(tree.map((n) => n.id)).toContain("building-1");
@@ -129,10 +129,11 @@ describe("the inspector's tree", () => {
       "hall",
       "living",
     ]);
-    // The set stands in the living room, its articles mated with its floor; its
-    // articles are its children.
+    // The set stands in the living room, its articles mated with its floor, but the
+    // room does not own it: it is at the top of the tree, its articles its children.
     const room = find(tree, "living");
-    expect(room?.children.map((n) => n.id)).toContain(set);
+    expect(room?.children.map((n) => n.id)).not.toContain(set);
+    expect(tree.map((n) => n.id)).toContain(set);
     const group = find(tree, set);
     expect(group?.type).toMatch(/^dining-set@/);
     expect(group?.children.length).toBeGreaterThan(0);

@@ -925,8 +925,13 @@ export function turn(
       position: at.position,
       yaw: at.yaw + by,
     });
-  } else if (e?.components.members !== undefined && e.components.transform) {
-    const t = e.components.transform;
+  } else if (
+    e?.components.members !== undefined &&
+    (e.components.transform ?? placement(model, target))
+  ) {
+    // A group standing on a floor has no transform of its own and no parent: its place
+    // in the world, from its reference member, is what a move takes.
+    const t = (e.components.transform ?? placement(model, target)) as Transform;
     moved = move(session, target, {
       position: t.position,
       yaw: normaliseYaw((t.yaw ?? 0) + by),

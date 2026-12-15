@@ -4,9 +4,11 @@
 // and that mate alone places it, with no parent and no transform of its own, so it moves
 // with its room. Outside every room a part stands in the world, with a transform and no
 // mate. A part whose type has no connector for the floor, such as an older version,
-// keeps a transform in the world. A group never mates; until sets are built as lists of
-// members, its parent is the owner of the floor under its own position and its members
-// keep transforms relative to it, the floor mate being a loop the core checks. The authoring layer knows no rooms: it
+// keeps a transform in the world. A group never mates and has no parent: its members
+// are its children, with transforms relative to it, and mate with the floor; standing on
+// a floor, the group has no transform of its own and is placed from its reference member
+// (the anchor, else the first slot's article; see `referenceOf` in the core), so it too
+// moves with its room. Outside every room it keeps a transform in the world. The authoring layer knows no rooms: it
 // asks the core what stands under a point (`groundAt`) and what is a ground
 // (`isGround`). Pure.
 
@@ -21,6 +23,7 @@ import {
   isGround,
   isLevel,
   type Model,
+  referenceMember,
   type Transform,
   type Vec3,
   type Violation,
@@ -88,7 +91,7 @@ function isGroup(model: Model, id: EntityId): boolean {
 export function standsFree(model: Model, entity: EntityId): boolean {
   const c = model.entities.get(entity)?.components;
   if (!c) return false;
-  if (!c.transform && floorMatesOf(model, entity).length === 0) return false;
+  if (!c.transform && !standsOnFloor(model, entity)) return false;
   const parent = c.parent;
   return (
     parent === undefined || isGround(model, parent) || ownsGround(model, parent)
@@ -110,6 +113,17 @@ export function floorMatesOf(model: Model, entity: EntityId) {
   return (model.entities.get(entity)?.components.mates ?? []).filter((m) =>
     isGround(model, m.other.entity),
   );
+}
+
+/**
+ * True when the floor places `entity`: a part by its floor mate, or a group by its
+ * reference member's.
+ */
+function standsOnFloor(model: Model, entity: EntityId): boolean {
+  const reference = isGroup(model, entity)
+    ? referenceMember(model, entity)
+    : entity;
+  return reference !== undefined && floorMatesOf(model, reference).length > 0;
 }
 
 /** The level surface of `ground` that `entity`'s type stands on, and the part's own connector. */
@@ -201,17 +215,31 @@ export function adoptCommands(model: Model, entity: EntityId): Command[] {
       ? [mate, { type: "ClearTransform", entity }]
       : [mate];
   }
-  const out: Command[] = [
-    { type: "SetParent", entity, parent: ownerOf(model, ground) },
-  ];
+  const out: Command[] = [];
+  const mated = new Set<EntityId>();
   for (const part of standersOf(model, entity)) {
-    if (floorMatesOf(model, part).length > 0) continue;
+    if (floorMatesOf(model, part).length > 0) {
+      mated.add(part);
+      continue;
+    }
     const p = frameAt(model, part);
     const under = p && groundAt(model, p.position);
     const mate =
       p && under !== undefined && floorConnect(model, part, under, p);
-    if (mate) out.push(mate);
+    if (mate) {
+      out.push(mate);
+      mated.add(part);
+    }
   }
+  const reference = referenceMember(model, entity);
+  const c = model.entities.get(entity)?.components;
+  if (
+    reference !== undefined &&
+    mated.has(reference) &&
+    c?.transform &&
+    c.parent === undefined
+  )
+    out.push({ type: "ClearTransform", entity });
   return out;
 }
 
@@ -262,14 +290,14 @@ export function lowerOn(
   commands: Command[],
   entity: EntityId,
 ): Failure | undefined {
-  if (isGroup(editor.model, entity) && standsFree(editor.model, entity)) {
-    const model = editor.model;
-    const at = frameAt(model, entity);
-    const ground = at && groundAt(model, at.position);
-    const owner = ground === undefined ? undefined : ownerOf(model, ground);
-    if (owner !== model.entities.get(entity)?.components.parent)
-      return standFreeOn(editor, commands, entity);
-  }
+  // A group standing free that a room is the parent of, as models made before the tree
+  // was composition have it, leaves it first (see `standFreeOn`).
+  if (
+    isGroup(editor.model, entity) &&
+    standsFree(editor.model, entity) &&
+    editor.model.entities.get(entity)?.components.parent !== undefined
+  )
+    return standFreeOn(editor, commands, entity);
   for (const part of standersOf(editor.model, entity)) {
     const model = editor.model;
     if (floorMatesOf(model, part).length > 0) continue;
@@ -283,22 +311,25 @@ export function lowerOn(
     const settled = settleOn(editor, commands, part);
     if (settled) return settled;
   }
-  return undefined;
+  return isGroup(editor.model, entity)
+    ? settleOn(editor, commands, entity)
+    : undefined;
 }
 
 /**
- * Takes away the transform of `part`, standing free with no parent and mated with the
- * floor, so that the mate alone places it and it moves with its room.
+ * Takes away the transform of `entity`, standing free with no parent and placed by the
+ * floor (a part by its mate, a group by its reference member's), so that the floor alone
+ * places it and it moves with its room.
  */
 function settleOn(
   editor: Editor,
   commands: Command[],
-  part: EntityId,
+  entity: EntityId,
 ): Failure | undefined {
-  const c = editor.model.entities.get(part)?.components;
+  const c = editor.model.entities.get(entity)?.components;
   if (!c?.transform || c.parent !== undefined) return undefined;
-  if (floorMatesOf(editor.model, part).length === 0) return undefined;
-  return send(editor, commands, { type: "ClearTransform", entity: part });
+  if (!standsOnFloor(editor.model, entity)) return undefined;
+  return send(editor, commands, { type: "ClearTransform", entity });
 }
 
 /**
@@ -321,11 +352,9 @@ export function standFreeOn(
     : here;
   if (!at) return refuse("not-placed", `${entity} is not placed`, entity);
   const ground = groundAt(model, at.position);
-  // Only a group takes the floor's owner as its parent; a part's floor mate places it.
-  const owner =
-    ground === undefined || !isGroup(model, entity)
-      ? undefined
-      : ownerOf(model, ground);
+  // Nothing takes the floor's owner as its parent: the floor places a part by its mate
+  // and a group by its reference member's.
+  const owner: EntityId | undefined = undefined;
   const base = owner === undefined ? undefined : frameAt(model, owner);
   if (owner !== undefined && !base)
     return refuse("not-placed", "The floor there is not placed", entity);
@@ -405,4 +434,32 @@ export function offGroundOn(
   const parent = editor.model.entities.get(entity)?.components.parent;
   if (parent === undefined || !isGround(editor.model, parent)) return undefined;
   return send(editor, commands, { type: "SetParent", entity });
+}
+
+/**
+ * What is in `owner`, such as a room (see "The tree is composition; mates give the
+ * place" in the spec): the parts mated with what it owns (its floor, the junctions and
+ * surfaces of its walls), and what stands on those in turn, such as a lamp on a chair
+ * or a hood over a stove, with the groups any of them is a member of. Not the room's
+ * own entities. Sorted by id. Pure.
+ */
+export function contentsOf(model: Model, owner: EntityId): EntityId[] {
+  const own = new Set<EntityId>();
+  for (const e of model.entities.values())
+    if (e.id === owner || ownerOf(model, e.id) === owner) own.add(e.id);
+  const found = new Set<EntityId>();
+  const queue = [...own];
+  for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+    for (const mate of model.entities.get(next)?.components.mates ?? []) {
+      const other = mate.other.entity;
+      if (own.has(other) || found.has(other)) continue;
+      // Another room's floor or wall, reached through a set across a doorway: not in it.
+      if (ownerOf(model, other) !== other || ownsGround(model, other)) continue;
+      found.add(other);
+      queue.push(other);
+    }
+  }
+  for (const e of model.entities.values())
+    if (e.components.members?.some((m) => found.has(m))) found.add(e.id);
+  return [...found].sort();
 }

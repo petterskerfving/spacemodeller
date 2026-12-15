@@ -19,7 +19,11 @@ export { children, containerOf, contents, parentOf } from "./hierarchies.js";
 export { ulid } from "./ids.js";
 export { applyChanges, emptyModel } from "./model.js";
 export { ParseError, parseCatalog, parseCommand } from "./parse.js";
-export { worldTransform } from "./placement.js";
+export {
+  referenceMember,
+  referenceOf,
+  worldTransform,
+} from "./placement.js";
 export { previewCommand } from "./preview.js";
 export { billOfMaterials } from "./projections/bill-of-materials.js";
 export { incomplete } from "./projections/incomplete.js";
