@@ -1037,6 +1037,17 @@ Decided with the owner on the "Rooms: add and edit windows and doors from the CL
   - The view takes a window out of its group only by moving it up or down; the CLI also with `sm opening leave`.
 - **Not in this slice:** editing sizes, matching openings between rooms (since designed: see "Connecting rooms through doors"), turning a corner while dragging, openings in floors and ceilings, and a door's swing.
 
+#### Model inspector (15 Dec 2026)
+
+Asked for by the owner 15 Dec 2026, card "Model inspector in the web view"; decided with the owner the same day.
+
+- **The right pane switches** between the steps panel and the inspector with two buttons at its top, "Steps" and "Inspector". The mode is page state only, like Scene only: a reload shows the steps.
+- **The tree is the parent tree** of the whole model, every entity in it, drawn or not (groups, buildings, storeys, door matches, edges): entities with no parent, or a parent not in the model, at the top, each with its children under it in the order the model holds them. Each row shows the label (or the id), the id beside a label, the type or template, and how many children it has; a row with children opens and closes. Every entity is reached this way; the tests check it on a model with rooms, a storey and a set. Installed types are not listed for now.
+- **An entity's details** show under its row when it is picked: its id, and each component it has, the core's (`transform`, `parent`, `members`, `mates`, …) by name and each domain's (`architecture/opening`, …) by its namespaced name, each opening to its value as JSON.
+- **Mates and groups.** The details link to the entities it is mated with and to the groups it is in, with their other members; following one opens the tree to it. Those entities are highlighted in the tree while it is picked.
+- **Selection goes both ways.** Picking an entity in the inspector selects it in the scene where the scene can select it: a wall or floor as a picked plane, a part, door, window, window group or set as a chosen part. One drawn nowhere (a storey, a door match, an edge) stays marked in the inspector, the scene's selection is left as it was, and the status line says so. Selecting in the scene marks the entity in the inspector, opens its ancestors and scrolls it into view.
+- **Read-only.** The inspector never changes the model. It works the same on the local demo and on a shared model, following the model as it changes.
+
 ### Native clients
 
 Client SDKs for Swift and Kotlin are generated from the OpenAPI spec. Native 3D views can load the glTF projection. For live previews during manipulation they either ask the server or, later, embed the core through a JavaScript runtime.
