@@ -31,7 +31,6 @@ import {
   joinPlanes,
   leaveWindowGroup,
   moveOpening,
-  moveWindowGroup,
   openingOf,
   planeOf,
   removeOpening,
@@ -95,11 +94,12 @@ Commands:
                                       window (type window) to a wall, its middle x along
                                       it; a window joins its room's window group unless
                                       --alone (door types need --catalog architecture)
-  opening move <model> <id> [--along x] [--sill y]
-                                      Move a door or window along its wall, or a window
-                                      up or down (a grouped window then leaves its
-                                      group); with a window group's id (<space>-windows),
-                                      move all its windows up or down with --sill
+  opening move <model> <id> [--along x | --by d] [--sill y]
+                                      Move a door or window along its wall, to x or by
+                                      d, or a window up or down (a grouped window then
+                                      leaves its group); with a window group's id
+                                      (<space>-windows), slide each of its windows by d
+                                      along its own wall, and move them all up or down
   opening leave <model> <id>          Take a window out of its room's window group
   undo <model>                        Take back the last action on the model (server only)
   redo <model>                        Do again the last action taken back (server only)
@@ -126,6 +126,7 @@ interface Args {
   meets: string | undefined;
   concave: boolean;
   along: string | undefined;
+  by: string | undefined;
   sill: string | undefined;
   alone: boolean;
   server: string | undefined;
@@ -145,6 +146,7 @@ function parseArgs(args: string[]): Args {
     meets: undefined,
     concave: false,
     along: undefined,
+    by: undefined,
     sill: undefined,
     alone: false,
     server: undefined,
@@ -168,6 +170,7 @@ function parseArgs(args: string[]): Args {
     else if (arg === "--meets") parsed.meets = value();
     else if (arg === "--concave") parsed.concave = true;
     else if (arg === "--along") parsed.along = value();
+    else if (arg === "--by") parsed.by = value();
     else if (arg === "--sill") parsed.sill = value();
     else if (arg === "--alone") parsed.alone = true;
     else if (arg === "--server") parsed.server = value();
@@ -484,8 +487,8 @@ async function opening(args: Args, env: Env, io: Io): Promise<void> {
       2,
     );
   }
-  if (args.sill !== undefined) {
-    throw new CliError("--sill is an option of opening move only", 2);
+  if (args.sill !== undefined || args.by !== undefined) {
+    throw new CliError("--sill and --by are options of opening move only", 2);
   }
   if (args.along === undefined) {
     throw new CliError(`usage: space-model ${usage}`, 2);
@@ -524,38 +527,35 @@ async function opening(args: Args, env: Env, io: Io): Promise<void> {
 }
 
 async function moveAnOpening(args: Args, env: Env, io: Io): Promise<void> {
-  const usage = "opening move <model> <id> [--along x] [--sill y]";
+  const usage = "opening move <model> <id> [--along x | --by d] [--sill y]";
   const [, , ...rest] = args.positional;
   expectArgs(rest, 2, 2, usage);
   if (args.alone) throw new CliError("--alone is an option of adding", 2);
-  if (args.along === undefined && args.sill === undefined) {
+  if (
+    (args.along === undefined &&
+      args.by === undefined &&
+      args.sill === undefined) ||
+    (args.along !== undefined && args.by !== undefined)
+  ) {
     throw new CliError(`usage: space-model ${usage}`, 2);
   }
   const along =
     args.along === undefined ? undefined : number(args.along, "--along");
+  const by = args.by === undefined ? undefined : number(args.by, "--by");
   const sill =
     args.sill === undefined ? undefined : number(args.sill, "--sill");
   const [modelName, name] = rest as [string, string];
   const target = targetOf({ ...args, positional: ["opening", modelName] }, env);
   kept(
-    await target.perform((s) => {
-      const id = resolveEntity(s.editor.model, name);
-      if (windowGroupOf(s.editor.model, id)) {
-        // A window group has no place along a wall, only a sill.
-        if (along !== undefined || sill === undefined) {
-          throw new CliError(
-            `${name} is a window group: move it up or down with --sill only`,
-            2,
-          );
-        }
-        return moveWindowGroup(s, { group: id, sill });
-      }
-      return moveOpening(s, {
-        opening: id,
+    await target.perform((s) =>
+      // A door, a window or a window group alike: the domain tells them apart.
+      moveOpening(s, {
+        opening: resolveEntity(s.editor.model, name),
         ...(along === undefined ? {} : { along }),
+        ...(by === undefined ? {} : { by }),
         ...(sill === undefined ? {} : { sill }),
-      });
-    }),
+      }),
+    ),
     target,
     io,
     `opening move ${name}`,
@@ -567,7 +567,12 @@ async function leaveGroup(args: Args, env: Env, io: Io): Promise<void> {
   const usage = "opening leave <model> <id>";
   const [, , ...rest] = args.positional;
   expectArgs(rest, 2, 2, usage);
-  if (args.along !== undefined || args.sill !== undefined || args.alone) {
+  if (
+    args.along !== undefined ||
+    args.by !== undefined ||
+    args.sill !== undefined ||
+    args.alone
+  ) {
     throw new CliError(`usage: space-model ${usage}`, 2);
   }
   const [modelName, name] = rest as [string, string];
@@ -942,10 +947,13 @@ export async function run(
     }
     if (
       command !== "opening" &&
-      (args.along !== undefined || args.sill !== undefined || args.alone)
+      (args.along !== undefined ||
+        args.by !== undefined ||
+        args.sill !== undefined ||
+        args.alone)
     ) {
       throw new CliError(
-        "--along, --sill and --alone are options of opening only",
+        "--along, --by, --sill and --alone are options of opening only",
         2,
       );
     }

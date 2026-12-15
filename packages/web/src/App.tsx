@@ -17,7 +17,6 @@ import {
   joinPlanes,
   moveOpening,
   moveWall,
-  moveWindowGroup,
   openingOf,
   openingSize,
   planeOf,
@@ -312,16 +311,6 @@ interface RoomDrawing {
  * be (along the wall, and a window's sill), and what the core made of moving it there.
  */
 /** Moves a door or window, or a window group up or down. */
-function moveOpeningOrGroup(
-  session: Session,
-  id: string,
-  to: OpeningTo,
-): ActionResult {
-  return windowGroupOf(session.editor.model, id)
-    ? moveWindowGroup(session, { group: id, ...to })
-    : moveOpening(session, { opening: id, ...to });
-}
-
 /** A moved opening or window group in words. */
 function movedSummary(model: Model, id: string): string {
   return windowGroupSummary(model, id) ?? openingSummary(model, id) ?? id;
@@ -1735,7 +1724,7 @@ function Builder({
       setOpeningDrag({
         ...d,
         to,
-        result: moveOpeningOrGroup(d.base, d.opening, to),
+        result: moveOpening(d.base, { opening: d.opening, ...to }),
       });
     },
     [setOpeningDrag],
@@ -1750,7 +1739,7 @@ function Builder({
     }
     const { opening, to } = d;
     void act(
-      (s) => moveOpeningOrGroup(s, opening, to),
+      (s) => moveOpening(s, { opening, ...to }),
       remote ? undefined : d.result,
       "Not moved",
       (result) => {
@@ -1779,7 +1768,7 @@ function Builder({
                 sill: Math.max(0, Math.round((value.sill + step) * 100) / 100),
               };
         void act(
-          (s) => moveWindowGroup(s, { group, ...to }),
+          (s) => moveOpening(s, { opening: group, ...to }),
           undefined,
           "Not moved",
           (result, redone) =>

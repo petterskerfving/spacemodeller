@@ -868,7 +868,21 @@ describe("doors and windows from the CLI", () => {
     ).toBeCloseTo(0.9);
     expect(
       (await cli("opening", "move", model, group, "--along", "1")).err,
-    ).toContain("window group");
+    ).toContain("window-group-along");
+    // Slid by a distance, every window of the group goes along its wall.
+    const slid = await cli("opening", "move", model, group, "--by", "0.2");
+    expect(slid.err).toBe("");
+    expect(slid.out).toContain(`Moved ${group}`);
+    const after = loadModel(model).model;
+    expect(worldTransform(after, "win1").position[0]).toBeCloseTo(1.2);
+    expect(worldTransform(after, "win2").position[0]).toBeCloseTo(3.2);
+    expect(
+      (await cli("opening", "move", model, group, "--by", "-0.2")).code,
+    ).toBe(0);
+    expect(
+      (await cli("opening", "move", model, "win1", "--along", "1", "--by", "1"))
+        .code,
+    ).toBe(2);
     // One window moved up or down leaves the group; the others stay.
     expect(
       (await cli("opening", "move", model, "win3", "--sill", "1.2")).code,

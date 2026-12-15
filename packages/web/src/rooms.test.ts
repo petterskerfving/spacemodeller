@@ -12,7 +12,7 @@ import {
   DEFAULT_WINDOW,
   domainModules,
   joinPlanes,
-  moveWindowGroup,
+  moveOpening,
   openingOf,
   windowGroupOf,
 } from "@space-model/products/modules";
@@ -444,7 +444,7 @@ describe("doors and windows in the 3D view", () => {
       "win1",
       [0.5, 0, 0],
     );
-    s = done(moveWindowGroup(s, { group: "living-windows", ...to }));
+    s = done(moveOpening(s, { opening: "living-windows", ...to }));
     expect(openingOf(s.editor.model, "win1")?.along).toBe(3.5);
     expect(openingOf(s.editor.model, "win2")?.along).toBe(-1.5);
   });
@@ -462,7 +462,7 @@ describe("doors and windows in the 3D view", () => {
 
   it("moves the window group, and tells an opening in words", () => {
     let s = withOpenings();
-    s = done(moveWindowGroup(s, { group: "living-windows", sill: 0.9 }));
+    s = done(moveOpening(s, { opening: "living-windows", sill: 0.9 }));
     expect(windowGroupOf(s.editor.model, "living-windows")?.sill).toBe(0.9);
     expect(openingSummary(s.editor.model, "d1")).toBe(
       "Door d1 in wall w2, 0.97 m wide and 2.02 m high.",
