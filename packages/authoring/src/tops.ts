@@ -255,28 +255,41 @@ function yawOn(model: Model, top: ConnectorRef, world: number): number {
 /**
  * The commands, sent to `editor` as they go, that stand `entity`, standing on no top, on
  * `place` by its connector `connector`, at the yaw `yaw` relative to the top: the mate,
- * then the top's part as its parent, and no transform of its own, so the mate places it.
+ * then no parent and no transform of its own, so the mate alone places it (see "The tree
+ * is composition; mates give the place" in the spec).
  */
 export function standOn(
-  editor: { dispatch(command: Command): { ok: boolean } },
+  editor: {
+    dispatch(command: Command): { ok: boolean };
+    readonly model: Model;
+  },
   commands: Command[],
   entity: EntityId,
   connector: string,
   place: TopPlace,
   yaw: number,
 ) {
-  for (const command of [
-    {
+  const steps: (() => Command | undefined)[] = [
+    () => ({
       type: "Connect",
       from: { entity, connector },
       to: place.top,
       along: place.along,
       up: place.up,
       ...(Math.abs(yaw) > 1e-12 ? { yaw } : {}),
-    },
-    { type: "SetParent", entity, parent: place.top.entity },
-    { type: "ClearTransform", entity },
-  ] as Command[]) {
+    }),
+    () =>
+      editor.model.entities.get(entity)?.components.parent === undefined
+        ? undefined
+        : { type: "SetParent", entity },
+    () =>
+      editor.model.entities.get(entity)?.components.transform === undefined
+        ? undefined
+        : { type: "ClearTransform", entity },
+  ];
+  for (const step of steps) {
+    const command = step();
+    if (!command) continue;
     const result = editor.dispatch(command);
     if (!result.ok) return result as Exclude<ActionResult, { ok: true }>;
     commands.push(command);

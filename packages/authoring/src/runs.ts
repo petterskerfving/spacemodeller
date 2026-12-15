@@ -24,13 +24,7 @@ import {
 } from "@space-model/core";
 import type { Commands } from "./assembly.js";
 import { connectorPosition, placement } from "./connectors.js";
-import {
-  offGroundOn,
-  ownerOf,
-  ownsGround,
-  regroundOn,
-  standFreeOn,
-} from "./ground.js";
+import { offGroundOn, ownsGround, regroundOn, standFreeOn } from "./ground.js";
 import { type GuidePoint, guideShift, pointGuidesOf } from "./guides.js";
 import {
   frameOnLine,
@@ -71,13 +65,13 @@ function touchedBy(commands: readonly Command[]): Set<EntityId> {
 }
 
 /**
- * Gives the parts of the runs `touched` are in the parent "Parts mate, groups never do"
- * in the spec asks for. A part placed by its mates rather than a transform of its own is
- * the child of whatever owns what its run stands on: the room for a wall's junction or
- * surface, and for a free row the room its first part stands in, or nothing in the
- * world. A part held by another, such as a hood by its stove, keeps it, and so does a run
- * hung on a part rather than on the room. The first part of a free row stands on the
- * floor by itself (see `standFreeOn`).
+ * Takes the room (or, as models made before it have it, a floor) away as the parent of
+ * the parts of the runs `touched` are in, as "The tree is composition; mates give the
+ * place" in the spec asks: a part placed by its mates rather than a transform of its own,
+ * such as a section on a wall's junction or the rest of a free row, has no parent, so its
+ * mates alone place it and it moves with its room. A part held by another, such as a hood
+ * by its stove (as models made before have it), keeps it. The first part of a free row
+ * stands on the floor by itself (see `standFreeOn`).
  */
 function ownRunsOn(
   editor: Editor,
@@ -85,48 +79,22 @@ function ownRunsOn(
   touched: Iterable<EntityId>,
 ): Failure | undefined {
   const done = new Set<EntityId>();
-  // Rooms and floors, or nothing: parents this may change; any other is a holder's.
-  const ours = (model: Model, parent: EntityId | undefined) =>
-    parent === undefined ||
-    isGround(model, parent) ||
-    ownsGround(model, parent);
+  // Rooms and floors: parents this takes away; any other is a holder's.
+  const ours = (model: Model, parent: EntityId) =>
+    isGround(model, parent) || ownsGround(model, parent);
   for (const id of touched) {
     const model = editor.model;
     if (done.has(id) || !model.entities.has(id) || !isRunPart(model, id))
       continue;
     const run = runOf(model, id);
     for (const p of run) done.add(p);
-    const root = runRootOf(model, id);
-    let wanted: EntityId | undefined;
-    if (root) {
-      wanted = ownerOf(model, root.line.entity);
-      if (wanted === root.line.entity) continue;
-    } else {
-      const first = run.find(
-        (p) => model.entities.get(p)?.components.transform !== undefined,
-      );
-      const parent =
-        first === undefined
-          ? undefined
-          : model.entities.get(first)?.components.parent;
-      if (first === undefined || !ours(model, parent)) continue;
-      wanted =
-        parent !== undefined && isGround(model, parent)
-          ? ownerOf(model, parent)
-          : parent;
-    }
     for (const p of run) {
       const c = editor.model.entities.get(p)?.components;
-      if (!c || c.transform !== undefined || c.parent === wanted) continue;
+      if (!c || c.transform !== undefined || c.parent === undefined) continue;
       if (!ours(editor.model, c.parent)) continue;
       const failed =
-        apply(
-          editor,
-          commands,
-          wanted === undefined
-            ? { type: "SetParent", entity: p }
-            : { type: "SetParent", entity: p, parent: wanted },
-        ) ?? apply(editor, commands, { type: "ClearTransform", entity: p });
+        apply(editor, commands, { type: "SetParent", entity: p }) ??
+        apply(editor, commands, { type: "ClearTransform", entity: p });
       if (failed) return failed;
     }
   }
@@ -827,6 +795,38 @@ function releaseHeld(
   return undefined;
 }
 
+/**
+ * Takes `entity` off the line of its host, keeping where it is: it is placed by that
+ * mate alone, or (as models made before have it) the host's child, so it is given a
+ * transform in the world first and then its mate is taken apart.
+ */
+function releaseOn(
+  editor: Editor,
+  commands: Command[],
+  entity: EntityId,
+  hosting: { connector: ConnectorRef; line: ConnectorRef },
+): Failure | undefined {
+  const at = placement(editor.model, entity);
+  const transform = at && { position: at.position, yaw: at.yaw ?? 0 };
+  const disconnect: Command = {
+    type: "Disconnect",
+    from: hosting.connector,
+    to: hosting.line,
+  };
+  const parent = editor.model.entities.get(entity)?.components.parent;
+  const steps: Command[] =
+    parent !== undefined
+      ? [disconnect, { type: "SetParent", entity }]
+      : transform
+        ? [disconnect, { type: "MoveEntity", entity, transform }]
+        : [disconnect];
+  for (const command of steps) {
+    const failed = apply(editor, commands, command);
+    if (failed) return failed;
+  }
+  return undefined;
+}
+
 /** Takes the held part `entity` off its host, onto the surface behind it if any. */
 function letGo(
   editor: Editor,
@@ -844,13 +844,8 @@ function letGo(
         (l) => l.up !== undefined && l.distance <= RUN_SNAP,
       )
     : undefined;
-  for (const command of [
-    { type: "Disconnect", from: hosting.connector, to: hosting.line },
-    { type: "SetParent", entity },
-  ] as Command[]) {
-    const failed = apply(editor, commands, command);
-    if (failed) return failed;
-  }
+  const released = releaseOn(editor, commands, entity, hosting);
+  if (released) return released;
   const up = wall && back ? nearestUp(m, wall.line, back) : undefined;
   if (!wall || up === undefined) {
     // No wall to hang on: it stands where it is, on the floor under it.
@@ -2041,14 +2036,10 @@ export function moveHeld(
   }
   return actRun(session, (editor) => {
     const commands: Command[] = [];
-    for (const command of [
-      { type: "Disconnect", from: hosting.connector, to: hosting.line },
-      { type: "SetParent", entity },
-      { type: "ClearTransform", entity },
-    ] as Command[]) {
-      const failed = apply(editor, commands, command);
-      if (failed) return failed;
-    }
+    const released =
+      releaseOn(editor, commands, entity, hosting) ??
+      apply(editor, commands, { type: "ClearTransform", entity });
+    if (released) return released;
     const moving = single(editor.model, entity, wall.line, up);
     if (!moving) return refuse("no-line", "The wall is not placed", entity);
     const settled = settle(editor, moving, wall.line, wall.along);

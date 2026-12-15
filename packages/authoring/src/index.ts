@@ -34,6 +34,7 @@ export {
 } from "./exchange.js";
 export {
   adoptCommands,
+  contentsOf,
   floorConnectorOf,
   floorMatesOf,
   groundOf,

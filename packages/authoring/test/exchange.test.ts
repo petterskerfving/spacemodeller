@@ -397,7 +397,7 @@ describe("exchanging parts of a run on a line", () => {
     const after = ok(result);
     const stove = result.ok ? (result.step.created[0] ?? "") : "";
     expect(hostOf(after.editor.model, "p3")?.host).toBe(stove);
-    expect(parentOf(after.editor.model, "p3")).toBe(stove);
+    expect(parentOf(after.editor.model, "p3")).toBeUndefined();
   });
 
   it("exchanges a hood held over a stove for one held at the same place", () => {

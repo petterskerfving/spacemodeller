@@ -250,4 +250,22 @@ describe("level surfaces", () => {
       parseCommand({ type: "Connect", from, to, along: 0, up: 0, yaw: "x" }),
     ).toThrow();
   });
+
+  it("leaves a part placed by its mate alone where it was when its host is deleted", () => {
+    const { editor, lamp } = setup(0.4);
+    expect(lamp("l", 0.5, -0.2, 0.3).ok).toBe(true);
+    const before = worldTransform(editor.model, "l");
+    expect(
+      editor.model.entities.get("l")?.components.transform,
+    ).toBeUndefined();
+    expect(editor.dispatch({ type: "DeleteEntity", entity: "table" }).ok).toBe(
+      true,
+    );
+    const lamp1 = editor.model.entities.get("l")?.components;
+    expect(lamp1?.mates ?? []).toEqual([]);
+    const after = worldTransform(editor.model, "l");
+    for (let i = 0; i < 3; i++)
+      expect(after.position[i]).toBeCloseTo(before.position[i] as number, 9);
+    expect(after.yaw).toBeCloseTo(before.yaw, 9);
+  });
 });

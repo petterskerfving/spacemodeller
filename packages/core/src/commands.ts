@@ -27,6 +27,7 @@ import {
   resolveSetParent,
 } from "./hierarchies.js";
 import { applyChanges } from "./model.js";
+import { solve } from "./placement.js";
 
 function violation(
   code: string,
@@ -742,6 +743,7 @@ export function resolve(model: Model, command: Command): DispatchResult {
           changes.push({ kind: "set", entity: otherId, set });
         }
       }
+      changes.push(...keepPlaced(model, id, changes));
       changes.push({ kind: "removed", entity: id });
       return { ok: true, changes };
     }
@@ -837,4 +839,53 @@ function runConnectorsProblem(type: CatalogType): string | undefined {
     }
   }
   return undefined;
+}
+
+/**
+ * The transforms that keep standing where they are the parts that only their mates with
+ * the deleted `id` placed, such as a chair on a floor or a section on a wall (see "The
+ * tree is composition; mates give the place" in the spec): each is given its place in the
+ * world as a transform of its own, first those mated with `id` itself, so a lamp on such
+ * a chair stays placed by its mate with the chair. `changes` are the deletion's other
+ * changes. Pure.
+ */
+function keepPlaced(
+  model: Model,
+  id: EntityId,
+  changes: readonly Change[],
+): Change[] {
+  const before = solve(model).placements;
+  const out: Change[] = [];
+  const removed: Change = { kind: "removed", entity: id };
+  for (;;) {
+    const after = solve(
+      applyChanges(model, [...changes, ...out, removed]),
+    ).placements;
+    const lost = [...before.keys()]
+      .filter((e) => {
+        if (e === id || after.has(e)) return false;
+        const c = model.entities.get(e)?.components;
+        return (
+          c !== undefined &&
+          c.parent === undefined &&
+          c.transform === undefined &&
+          !out.some((x) => x.kind === "set" && x.entity === e)
+        );
+      })
+      .sort();
+    if (lost.length === 0) return out;
+    const next =
+      lost.find((e) =>
+        model.entities
+          .get(e)
+          ?.components.mates?.some((m) => m.other.entity === id),
+      ) ?? (lost[0] as EntityId);
+    const at = before.get(next);
+    if (!at) return out;
+    out.push({
+      kind: "set",
+      entity: next,
+      set: { transform: { position: at.position, yaw: at.yaw } },
+    });
+  }
 }

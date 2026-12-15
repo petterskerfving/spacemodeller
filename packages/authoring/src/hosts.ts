@@ -244,8 +244,9 @@ function taken(model: Model, line: ConnectorRef, self?: EntityId): boolean {
 
 /**
  * The commands that hang `entity`, not mated by anything else, on `line` with its held
- * connector `along` metres up it: the line's part becomes its parent, with the transform
- * that puts the connector there, and the connector is mated with the line.
+ * connector `along` metres up it: put where the connector meets the line, mated with it,
+ * and then with no parent and no transform of its own, so the mate alone places it (see
+ * "The tree is composition; mates give the place" in the spec).
  */
 export function holdCommands(
   model: Model,
@@ -255,21 +256,25 @@ export function holdCommands(
 ): Command[] | undefined {
   const held = heldConnectorOf(model, typeOf(model, entity));
   const def = connectorDefinition(model, line);
-  if (!held || !def?.line) return undefined;
+  const host = placement(model, line.entity);
+  if (!held || !def?.line || !host) return undefined;
   const local = partFor(onLine(def, along), frameOf(held));
+  const world = worldOf({ position: host.position, yaw: host.yaw ?? 0 }, local);
+  const transform = {
+    position: world.position,
+    yaw: normalizeYaw(world.yaw),
+  };
   return [
-    {
-      type: "SetParent",
-      entity,
-      parent: line.entity,
-      transform: { position: local.position, yaw: normalizeYaw(local.yaw) },
-    },
+    model.entities.get(entity)?.components.parent === undefined
+      ? { type: "MoveEntity", entity, transform }
+      : { type: "SetParent", entity, transform },
     {
       type: "Connect",
       from: { entity, connector: held.name },
       to: line,
       along,
     },
+    { type: "ClearTransform", entity },
   ];
 }
 

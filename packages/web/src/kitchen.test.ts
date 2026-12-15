@@ -1,6 +1,7 @@
 import {
   type ActionResult,
   checkFindings,
+  hostOf,
   type Session,
   startSession,
   undo,
@@ -650,7 +651,8 @@ describe("a hood over a stove in the web view", () => {
     let s = done(placeOnFloorAt(closed(), "stove@2", [0.5, 0, -1.8]));
     expect(x(s, "k1")).toBe(0.5);
     s = done(placeOnFloorAt(s, "hood-modern@1", [0, 0, 0], 0, aim(0.95, 2)));
-    expect(parentOf(s.editor.model, "k2")).toBe("k1");
+    expect(hostOf(s.editor.model, "k2")?.host).toBe("k1");
+    expect(parentOf(s.editor.model, "k2")).toBeUndefined();
     expect(x(s, "k2")).toBe(0.5);
     expect(dragAxis(s.editor.model, "k2")?.along).toBe("wall");
     expect(incomplete(s.editor.model)).toEqual([]);
