@@ -1,12 +1,8 @@
-
-
-
-
 # Space Modeller
 
-This is my pet project based on a domain I have expended a lot of thought on. :) Home planning. Define your space and furnish it: line kitchen sections up along a wall, place a bookcase and add shelves one at a time, or drop a whole dining set or lounge on the floor. Pick a part and the places where it fits light up; click one and it snaps into place. Open the same model in a second browser, or from the command line, and every change shows in both.
+This is my pet project based on a domain I have spent a lot of thought on: home planning. Define your space and furnish it: line kitchen sections up along a wall, place a bookcase and add shelves one at a time, or drop a whole dining set or lounge on the floor. Pick a part and the places where it fits light up; click one and it snaps into place. Open the same model in a second browser, or from the command line, and every change shows in both.
 
-[<!-- Add a GIF or screenshot from the demo video here. -->](https://github.com/user-attachments/assets/3fce1142-a5bb-4263-8bb4-6c66da5368d5)
+https://github.com/user-attachments/assets/3fce1142-a5bb-4263-8bb4-6c66da5368d5
 
 ## The problem
 
@@ -55,7 +51,7 @@ Not yet: login and access rights, storage in a database, shelving mounted on a w
 ## What I learned
 
 - Writing the spec first, and keeping it as the single source of truth, is what made working with AI tools productive. Every session starts from the same document, and decisions are written down instead of being remade.
-- A test written against the API I wanted, before any code existed. This maintained the integrity of the design and avoided regression.
+- I wrote a test against the API I wanted before any code existed. It kept the design honest and caught regressions.
 - Treating "incomplete" as a status rather than an error changed the interaction. A shelf resting on two of its four pins is a normal state the UI can explain, not a failure.
 - The separation held. The first web view needed no change to the core. The questions it raised (a dry-run check, undo as a command) were written down and later answered in the core: `fork()` for trying a change, and undo and redo as actions in the log.
 - New domains came as data. The dining sets, the lounge and the bookcase are templates in catalog files, and rooms arrived as a module, without the core knowing about furniture or walls. Kitchen sections stand on a wall by naming the wall's connector kind, so the kitchen package doesn't depend on rooms.
