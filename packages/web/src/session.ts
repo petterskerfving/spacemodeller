@@ -28,6 +28,7 @@ import {
   moveOnTop,
   movesAlone,
   type NewId,
+  neededBy,
   needsALine,
   openConnectors,
   placeArticle,
@@ -978,7 +979,12 @@ export function shift(
         : slideRunPart(session, entity, to, target.line, up),
     );
   }
-  if (!movesAlone(model, entity)) return nudge(session, entity, by);
+  // Something that needs to mate wherever it goes, such as a shelf on its pins, lands
+  // where all it needs mates (see "One move for everything" in the spec).
+  if (!movesAlone(model, entity))
+    return neededBy(model, entity).length > 0
+      ? land(session, entity, by)
+      : nudge(session, entity, by);
   const at = placement(model, entity);
   if (!at) return nudge(session, entity, by);
   // Dragged near a slot it fits, empty or its own, it snaps into it (see "Snapping into
@@ -1117,11 +1123,12 @@ export function dragAxis(model: Model, entity: EntityId): DragAxis | undefined {
 export function snapDrag(axis: DragAxis, raw: Vec3): Vec3 {
   // `+ 0` turns -0 into 0, so an offset that rounds to nothing compares equal to none.
   if (axis.along === "rows") {
-    const rows = Math.min(
-      axis.up,
-      Math.max(axis.down, Math.round(raw[1] / axis.pitch)),
-    );
-    return [0, rows * axis.pitch + 0, 0];
+    // Where it lands is the landing's: the nearest holes where all its pins fit, in this
+    // bay or another (see "One move for everything" in the spec). The pointer's offset
+    // goes in whole centimetres, so moves within one try nothing new.
+    const cm = (v: number) =>
+      Math.round(v / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP + 0;
+    return [cm(raw[0]), cm(raw[1]), cm(raw[2])];
   }
   const s = axis.step;
   const snap = (v: number) => Math.round(v / s) * s + 0;

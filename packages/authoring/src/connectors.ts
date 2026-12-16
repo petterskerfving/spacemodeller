@@ -58,7 +58,7 @@ function localPosition(
 }
 
 /** Every connector address of a definition: one, or one per lattice point. */
-function addresses(
+export function addresses(
   def: ConnectorDef,
 ): (readonly [number, number] | undefined)[] {
   if (!def.grid) return [undefined];

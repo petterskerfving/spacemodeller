@@ -69,6 +69,8 @@ export {
   land,
   landingsOf,
   landOn,
+  type Needed,
+  neededBy,
   requiredOf,
 } from "./landing.js";
 export {
