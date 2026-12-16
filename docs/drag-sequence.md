@@ -2,7 +2,7 @@
 
 How a drag in the web client runs, from pointer press to drop. While the pointer moves, each new snapped offset is tried as a whole move on a fork of the editor and only drawn as ghosts; the model changes once, on drop, through the same command path as any other action.
 
-This diagram is not truth: it is a sketch of the code as it stood on 16 Dec 2026, kept by no one and likely to drift. It decides nothing and is never a source of requirements. `docs/spec.md` is the source of truth, and the code is what actually runs; where either disagrees with this file, this file is wrong.
+This diagram is not truth: it is a sketch of the code as it stood on 16 Dec 2026, kept by no one and likely to drift. It decides nothing and is never a source of requirements. `docs/spec.md` is the source of truth, and the code is what actually runs; where either disagrees with this file, this file is wrong. A change that deviates from it is flagged all the same (ground rule 9 in `CLAUDE.md`): its pull request names the deviation, and either updates this file or raises it with the owner.
 
 ```mermaid
 sequenceDiagram
