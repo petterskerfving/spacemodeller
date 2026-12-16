@@ -51,9 +51,11 @@ const BASE = [
   "stove@1",
   "stove@2",
   "stove@3",
+  "stove@4",
   "stove-electric@1",
   "stove-electric@2",
   "stove-electric@3",
+  "stove-electric@4",
   "fridge-built-in@1",
   "fridge-built-in@2",
 ];
@@ -252,6 +254,31 @@ describe("standing on the floor", () => {
     }
     for (const type of wallTypes)
       expect(type.connectors?.some((c) => c.name === "bottom")).toBe(false);
+  });
+
+  it("gives each stove a fourth version whose hood line holds one hood", () => {
+    // The owner, 16 Dec 2026: a stove with its hood offers no room to another, so a
+    // hood on the wall needs no stove while every stove has its hood.
+    for (const name of ["stove", "stove-electric"]) {
+      const type = kitchenCatalog.types.find((t) => t.id === `${name}@4`);
+      const before = kitchenCatalog.types.find((t) => t.id === `${name}@3`);
+      expect(type?.connectors?.find((c) => c.name === "hood")).toEqual({
+        ...before?.connectors?.find((c) => c.name === "hood"),
+        holds: 1,
+      });
+      expect(type?.connectors?.filter((c) => c.name !== "hood")).toEqual(
+        before?.connectors?.filter((c) => c.name !== "hood"),
+      );
+      expect(assetFor(`${name}@4`, "real-time")).toBe(
+        assetFor(`${name}@3`, "real-time"),
+      );
+    }
+    const four = kitchenCatalog.exchangeGroups?.find(
+      (g) => g.id === "base-sections@4",
+    );
+    expect(four?.types).toEqual(
+      expect.arrayContaining(["stove@4", "stove-electric@4", ...BASE]),
+    );
   });
 
   it("offers them beside the earlier versions in a third group of base sections", () => {

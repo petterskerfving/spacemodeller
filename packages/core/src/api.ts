@@ -257,6 +257,13 @@ export interface ConnectorDef {
    */
   readonly instead?: string;
   /**
+   * How many mates it takes, a whole number from 1: a stove's hood line takes one hood.
+   * `Connect` refuses one more (`connector-full`). Without it a line or surface takes any
+   * number and a point is counted as full once mated (see "How many a connector holds"
+   * in the spec). Not on a lattice or a guide.
+   */
+  readonly holds?: number;
+  /**
    * Marks a guide that is never mated: it only lines parts up while they are placed or
    * moved, such as a wall cabinet over the base section below it (see "Guides" in the
    * spec). Never required, and never standing in for another.

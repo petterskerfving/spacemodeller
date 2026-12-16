@@ -11,6 +11,7 @@ import {
   connectorsOf,
   type Editor,
   type EntityId,
+  hasRoom,
   type Model,
   type Transform,
   type Vec3,
@@ -75,7 +76,11 @@ function toLocal(at: Frame, point: Vec3): Vec3 {
 const gap = (a: Vec3, b: Vec3) =>
   Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
-/** True when a connector of `kind` is offered by some entity other than those in `except`. */
+/**
+ * True when some entity other than those in `except` offers a connector of a kind that
+ * `kind` mates with, with room for it (`hasRoom`, as the core's Incomplete list counts
+ * it), what is in `except` leaving it: a stove with its hood offers none to another.
+ */
 function offeredElsewhere(
   model: Model,
   kind: string,
@@ -84,7 +89,15 @@ function offeredElsewhere(
   const kinds = compatibleKinds(model, kind);
   for (const [id] of model.entities) {
     if (except.has(id)) continue;
-    if (connectorsOf(model, id).some((c) => kinds.has(c.kind))) return true;
+    const mates = (model.entities.get(id)?.components.mates ?? []).filter(
+      (m) => !except.has(m.other.entity),
+    );
+    if (
+      connectorsOf(model, id).some(
+        (c) => kinds.has(c.kind) && hasRoom(c, mates),
+      )
+    )
+      return true;
   }
   return false;
 }

@@ -1,4 +1,4 @@
-import type { EntityId, Gap, Model } from "../api.js";
+import type { ConnectorDef, EntityId, Gap, Mate, Model } from "../api.js";
 import { scope } from "../groups.js";
 import { solve } from "../placement.js";
 
@@ -93,21 +93,36 @@ function offered(model: Model): Map<string, Set<EntityId>> {
   };
   for (const [id, entity] of model.entities) {
     const typeRef = entity.components.instanceOf;
-    for (const c of typeRef
-      ? (model.types.get(typeRef)?.connectors ?? [])
-      : []) {
-      add(c.kind, id);
-    }
-    for (const module of model.modules ?? []) {
-      for (const c of module.connectors?.(model, id) ?? []) add(c.kind, id);
+    const mates = entity.components.mates ?? [];
+    for (const c of [
+      ...(typeRef ? (model.types.get(typeRef)?.connectors ?? []) : []),
+      ...(model.modules ?? []).flatMap(
+        (module) => module.connectors?.(model, id) ?? [],
+      ),
+    ]) {
+      if (hasRoom(c, mates)) add(c.kind, id);
     }
   }
   return out;
 }
 
 /**
+ * True while `def` can take another mate (see "How many a connector holds" in the spec):
+ * up to its `holds`; without one, a line, surface or lattice always, and a point until
+ * it is mated.
+ */
+export function hasRoom(def: ConnectorDef, mates: readonly Mate[]): boolean {
+  const taken = mates.filter((m) => m.connector === def.name).length;
+  if (def.holds !== undefined) return taken < def.holds;
+  if (def.line || def.surface) return true;
+  if (def.grid) return taken < def.grid.columns * def.grid.rows;
+  return taken === 0;
+}
+
+/**
  * True if an entity other than `self` offers a connector of a kind that `kind` mates
- * with: then a `"when-available"` connector of that kind is required.
+ * with, and with room for it (`hasRoom`): then a `"when-available"` connector of that
+ * kind is required. So a hood on the wall needs no stove while every stove has its hood.
  */
 function available(
   model: Model,

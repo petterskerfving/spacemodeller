@@ -742,6 +742,79 @@
       }
     },
     {
+      "id": "stove@4",
+      "label": "Stove",
+      "categories": ["kitchen-section", "stove", "appliance"],
+      "connectors": [
+        {
+          "name": "hood",
+          "kind": "stove-hood-line",
+          "frame": {
+            "position": [0, 0, -0.45]
+          },
+          "line": {
+            "direction": [0, 1, 0],
+            "ends": [1.65, 1.9]
+          },
+          "holds": 1
+        },
+        {
+          "name": "back",
+          "kind": "wall-floor-back",
+          "frame": {
+            "position": [0, 0, -0.45]
+          },
+          "required": "when-available"
+        },
+        {
+          "name": "left",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [-0.43, 0, 0]
+          }
+        },
+        {
+          "name": "right",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [0.43, 0, 0]
+          }
+        },
+        {
+          "name": "above",
+          "kind": "wall-section-guide",
+          "frame": {
+            "position": [0, 0, -0.45]
+          },
+          "line": {
+            "direction": [0, 1, 0]
+          },
+          "snap": true
+        },
+        {
+          "name": "bottom",
+          "kind": "floor-surface-bottom",
+          "frame": {
+            "position": [0, 0, 0]
+          }
+        }
+      ],
+      "envelope": {
+        "size": [0.86, 0.9, 0.9],
+        "min": [-0.43, 0, -0.45]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "run": {
+        "back": "back",
+        "left": "left",
+        "right": "right"
+      }
+    },
+    {
       "id": "stove-electric@1",
       "label": "Electric stove",
       "categories": ["kitchen-section", "stove", "appliance"],
@@ -886,6 +959,79 @@
             "direction": [0, 1, 0],
             "ends": [1.55, 1.9]
           }
+        },
+        {
+          "name": "back",
+          "kind": "wall-floor-back",
+          "frame": {
+            "position": [0, 0, -0.45]
+          },
+          "required": "when-available"
+        },
+        {
+          "name": "left",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [-0.43, 0, 0]
+          }
+        },
+        {
+          "name": "right",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [0.43, 0, 0]
+          }
+        },
+        {
+          "name": "above",
+          "kind": "wall-section-guide",
+          "frame": {
+            "position": [0, 0, -0.45]
+          },
+          "line": {
+            "direction": [0, 1, 0]
+          },
+          "snap": true
+        },
+        {
+          "name": "bottom",
+          "kind": "floor-surface-bottom",
+          "frame": {
+            "position": [0, 0, 0]
+          }
+        }
+      ],
+      "envelope": {
+        "size": [0.86, 0.9, 0.9],
+        "min": [-0.43, 0, -0.45]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "run": {
+        "back": "back",
+        "left": "left",
+        "right": "right"
+      }
+    },
+    {
+      "id": "stove-electric@4",
+      "label": "Electric stove",
+      "categories": ["kitchen-section", "stove", "appliance"],
+      "connectors": [
+        {
+          "name": "hood",
+          "kind": "stove-hood-line",
+          "frame": {
+            "position": [0, 0, -0.45]
+          },
+          "line": {
+            "direction": [0, 1, 0],
+            "ends": [1.55, 1.9]
+          },
+          "holds": 1
         },
         {
           "name": "back",
@@ -1503,6 +1649,30 @@
         "stove-electric@1",
         "stove-electric@2",
         "stove-electric@3",
+        "fridge-built-in@1",
+        "fridge-built-in@2"
+      ]
+    },
+    {
+      "id": "base-sections@4",
+      "label": "Base sections",
+      "types": [
+        "base-cabinet@1",
+        "base-cabinet@2",
+        "base-cabinet@3",
+        "drawer-cabinet@1",
+        "drawer-cabinet@2",
+        "drawer-cabinet@3",
+        "sink-cabinet@1",
+        "sink-cabinet@2",
+        "stove@1",
+        "stove@2",
+        "stove@3",
+        "stove@4",
+        "stove-electric@1",
+        "stove-electric@2",
+        "stove-electric@3",
+        "stove-electric@4",
         "fridge-built-in@1",
         "fridge-built-in@2"
       ]

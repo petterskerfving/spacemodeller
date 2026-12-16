@@ -2,6 +2,8 @@ import {
   type ActionResult,
   checkFindings,
   hostOf,
+  type RemoveResult,
+  remove,
   type Session,
   startSession,
   undo,
@@ -35,7 +37,7 @@ import {
   turnFree,
 } from "./session.js";
 
-function done(result: ActionResult): Session {
+function done(result: ActionResult | RemoveResult): Session {
   if (!result.ok)
     throw new Error(result.violations.map((v) => v.message).join("; "));
   return result.session;
@@ -680,8 +682,8 @@ describe("a hood that needs a stove while there is one", () => {
   });
   /** Two stoves 2 m apart on w1, k1 at x 1 and k2 at x 3, and a hood k3 over k1. */
   function twoStoves(): Session {
-    let s = done(placeOnFloorAt(kitchen(), "stove@3", [1, 0, -1]));
-    s = done(placeOnFloorAt(s, "stove@3", [3, 0, -1]));
+    let s = done(placeOnFloorAt(kitchen(), "stove@4", [1, 0, -1]));
+    s = done(placeOnFloorAt(s, "stove@4", [3, 0, -1]));
     s = done(placeOnFloorAt(s, "hood-modern@2", [0, 0, 0], 0, aim(1, 2)));
     expect(hostOf(s.editor.model, "k3")?.host).toBe("k1");
     return s;
@@ -716,7 +718,7 @@ describe("a hood that needs a stove while there is one", () => {
       placeOnFloorAt(kitchen(), "hood-modern@2", [0, 0, 0], 0, aim(0.5, 2)),
     );
     expect(incomplete(s.editor.model)).toEqual([]);
-    s = done(placeOnFloorAt(s, "stove@3", [3, 0, -1]));
+    s = done(placeOnFloorAt(s, "stove@4", [3, 0, -1]));
     // Now there is a stove, so it needs one; moved along the wall, it goes over it.
     s = done(shift(s, "k1", [0.1, 0, 0]));
     expect(hostOf(s.editor.model, "k1")?.host).toBe("k2");
@@ -724,7 +726,7 @@ describe("a hood that needs a stove while there is one", () => {
   });
 
   it("stays on the wall while every stove has its hood", () => {
-    let s = done(placeOnFloorAt(kitchen(), "stove@3", [3, 0, -1]));
+    let s = done(placeOnFloorAt(kitchen(), "stove@4", [3, 0, -1]));
     s = done(placeOnFloorAt(s, "hood-modern@2", [0, 0, 0], 0, aim(3, 2)));
     expect(hostOf(s.editor.model, "k2")?.host).toBe("k1");
     s = done(placeOnFloorAt(s, "hood-modern@2", [0, 0, 0], 0, aim(0.6, 2)));
@@ -733,6 +735,18 @@ describe("a hood that needs a stove while there is one", () => {
     s = done(shift(s, "k3", [0.2, 0, 0]));
     expect(hostOf(s.editor.model, "k3")).toBeUndefined();
     expect(x(s, "k3")).toBeCloseTo(before + 0.2, 6);
+    // Its stove's line holds one hood, so the one on the wall needs no stove (the
+    // owner, 16 Dec 2026).
+    expect(incomplete(s.editor.model)).toEqual([]);
+    // Once the stove's hood is gone, the one on the wall needs it again, and goes over it
+    // when moved.
+    s = done(remove(s, "k2"));
+    expect(incomplete(s.editor.model)).toEqual([
+      { entity: "k3", kind: "unconnected", connector: "stove" },
+    ]);
+    s = done(shift(s, "k3", [0.1, 0, 0]));
+    expect(hostOf(s.editor.model, "k3")?.host).toBe("k1");
+    expect(incomplete(s.editor.model)).toEqual([]);
   });
 });
 

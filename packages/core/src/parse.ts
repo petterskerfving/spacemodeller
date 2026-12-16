@@ -167,6 +167,7 @@ function connectorDef(value: unknown, path: string): ConnectorDef {
     "frame",
     "required",
     "instead",
+    "holds",
     "snap",
     "grid",
     "line",
@@ -203,6 +204,15 @@ function connectorDef(value: unknown, path: string): ConnectorDef {
     ...maybe(
       "instead",
       optional(rec, "instead", path, (v, p) => string(v, p)),
+    ),
+    ...maybe(
+      "holds",
+      optional(rec, "holds", path, (v, p) => {
+        const n = number(v, p);
+        return Number.isInteger(n) && n >= 1
+          ? n
+          : fail(p, "a whole number from 1");
+      }),
     ),
     ...maybe(
       "snap",
