@@ -1,14 +1,29 @@
 import type { Behaviour } from "../api.js";
 import { connectorCompatibility } from "./connector-compatibility.js";
 import { noOverlap } from "./no-overlap.js";
-import { row, rowOf, typeBehaviours, typeRowOf } from "./row.js";
-import { snapToGrid } from "./snap-to-grid.js";
-
-export {
-  connectorCompatibility,
-  noOverlap,
+import {
+  type Hold,
+  holdLike,
+  holdOf,
+  release,
   row,
   rowOf,
+  rowParts,
+  typeBehaviours,
+  typeRowOf,
+} from "./row.js";
+import { snapToGrid } from "./snap-to-grid.js";
+
+export type { Hold };
+export {
+  connectorCompatibility,
+  holdLike,
+  holdOf,
+  noOverlap,
+  release as releaseHold,
+  row,
+  rowOf,
+  rowParts,
   snapToGrid,
   typeBehaviours,
   typeRowOf,

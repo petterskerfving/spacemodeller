@@ -265,8 +265,9 @@ function planFor(
 
 /**
  * The command pipeline on a model, without authorisation or logging (the editor does
- * those): behaviours adjust the command, it is validated, applied, and behaviours react
- * with follow-on commands, which go through the same pipeline. Pure; all or nothing.
+ * those): behaviours adjust the command, it is checked against the schema, applied, and
+ * behaviours react with follow-on commands, which go through the same pipeline; then
+ * behaviours validate it, seeing where things end up. Pure; all or nothing.
  */
 export function execute(
   model: Model,
@@ -301,18 +302,9 @@ export function execute(
   if (!planned.ok) return planned;
   const plan = planned.plan;
 
-  // Validate against the schema first, then against behaviours.
+  // Validate against the schema first; behaviours judge it once its reactions are done.
   const resolved = resolve(model, adjusted);
   if (!resolved.ok) return resolved;
-  const violations = dedupe(
-    plan.flatMap(({ entity, attached }) =>
-      attached.flatMap(
-        ({ behaviour, params }) =>
-          behaviour.validate?.(adjusted, entity, model, params) ?? [],
-      ),
-    ),
-  );
-  if (violations.length > 0) return { ok: false, violations };
 
   // Apply.
   let next = applyChanges(model, resolved.changes);
@@ -327,6 +319,7 @@ export function execute(
         current,
         next,
         params,
+        model,
       ) ?? []) {
         const result = execute(next, registry, followOn, depth + 1);
         if (!result.ok) return result;
@@ -335,5 +328,18 @@ export function execute(
       }
     }
   }
+
+  // Validate against behaviours: the command against the model before it, and where
+  // things end up once the reactions are done.
+  const after = next;
+  const violations = dedupe(
+    plan.flatMap(({ entity, attached }) =>
+      attached.flatMap(
+        ({ behaviour, params }) =>
+          behaviour.validate?.(adjusted, entity, model, params, after) ?? [],
+      ),
+    ),
+  );
+  if (violations.length > 0) return { ok: false, violations };
   return { ok: true, model: next, changes };
 }

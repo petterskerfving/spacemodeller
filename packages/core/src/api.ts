@@ -222,15 +222,32 @@ export interface Behaviour<P = unknown> {
   ): { ok: true; params: P } | { ok: false; error: string };
   /** Adjusts the command before it is validated, for example snapping a position. */
   adjust?(command: Command, entity: Entity, model: Model, params: P): Command;
-  /** Violations of the (adjusted) command, judged against the model before it applies. */
+  /**
+   * Violations of the (adjusted) command, judged against the model before it applies.
+   * `after` is where things end up once the command and the follow-on commands of every
+   * behaviour's reactions are done, for a behaviour that judges the result as a whole,
+   * such as parts let in at a row's seam while the rest shifts along (decided with the
+   * owner 16 Dec 2026).
+   */
   validate?(
     command: Command,
     entity: Entity,
     model: Model,
     params: P,
+    after: Model,
   ): Violation[];
-  /** Follow-on commands after the command applied; `model` includes its effect. */
-  react?(command: Command, entity: Entity, model: Model, params: P): Command[];
+  /**
+   * Follow-on commands after the command applied; `model` includes its effect, and
+   * `before` is the model the command applied to, such as to know where parts stood
+   * before a mate that placed them was cut.
+   */
+  react?(
+    command: Command,
+    entity: Entity,
+    model: Model,
+    params: P,
+    before: Model,
+  ): Command[];
 }
 
 /**

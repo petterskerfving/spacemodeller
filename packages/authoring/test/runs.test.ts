@@ -321,23 +321,24 @@ describe("runs along a line", () => {
     }
   });
 
-  it("deletes a part in the middle, the parts beside it staying where they are", () => {
+  it("deletes a part in the middle, the row closing up behind it", () => {
+    // A row always closes up when a part leaves it (the owner, 16 Dec 2026).
     const session = ok(removeRunPart(withSections(1, 1.6, 2.2), "s2"));
     const model = session.editor.model;
     expect(model.entities.has("s2")).toBe(false);
-    expect(runOf(model, "s1")).toEqual(["s1"]);
-    expect(runOf(model, "s3")).toEqual(["s3"]);
-    expect(x(session, "s3")).toBeCloseTo(2.2, 9);
-    expect(runRootOf(model, "s3")?.root).toBe("s3");
+    expect(runOf(model, "s1")).toEqual(["s1", "s3"]);
+    expect(x(session, "s1")).toBeCloseTo(1, 9);
+    expect(x(session, "s3")).toBeCloseTo(1.6, 9);
+    expect(runRootOf(model, "s3")?.root).toBe("s1");
   });
 
-  it("deletes the root, both sides standing on the line", () => {
+  it("deletes the root, the row closing up and keeping its first part", () => {
     const session = ok(removeRunPart(withSections(1, 1.6, 0.4), "s1"));
     const model = session.editor.model;
-    expect(x(session, "s2")).toBeCloseTo(1.6, 9);
+    expect(runOf(model, "s3")).toEqual(["s3", "s2"]);
     expect(x(session, "s3")).toBeCloseTo(0.4, 9);
-    expect(runRootOf(model, "s2")?.root).toBe("s2");
-    expect(runRootOf(model, "s3")?.root).toBe("s3");
+    expect(x(session, "s2")).toBeCloseTo(1, 9);
+    expect(runRootOf(model, "s2")?.root).toBe("s3");
   });
 
   it("follows a turned line, the parts facing away from it", () => {
@@ -724,13 +725,14 @@ describe("runs standing free on the floor", () => {
     expect(alone.ok ? "" : alone.violations[0]?.code).toBe("turn-the-row");
   });
 
-  it("keeps the parts beside a deleted one where they are", () => {
+  it("closes up behind a deleted part, keeping its first part where it is", () => {
     const session = ok(removeFreeRunPart(row(1, 1.6, 2.2), "s2"));
     const model = session.editor.model;
     expect(model.entities.has("s2")).toBe(false);
+    expect(runOf(model, "s1")).toEqual(["s1", "s3"]);
     expect(at(session, "s1").position[0]).toBeCloseTo(1, 9);
-    expect(at(session, "s3").position[0]).toBeCloseTo(2.2, 9);
-    expect(own(session, "s3")).toBe(true);
+    expect(at(session, "s3").position[0]).toBeCloseTo(1.6, 9);
+    expect(own(session, "s3")).toBe(false);
   });
 
   it("stands a row from the floor on a line it is taken to", () => {
