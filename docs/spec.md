@@ -62,6 +62,17 @@ One core package, shared by browser, server and CLI, holds all model logic; clie
 
 Domain packages build on the core and never the other way round. The server re-runs the same core to validate every command a client sends.
 
+### Principles for structuring the code
+
+Written down with the owner 16 Dec 2026, after the move had grown one mechanism per kind of thing (see "One move for everything, by its connectors and behaviours" under the open questions). They apply to every package, and code that breaks them is debt to be paid, not a pattern to follow.
+
+- **Never ask what a thing is to decide what it does.** How an entity is placed, moved, mated, checked or deleted follows from the data attached to it: its connectors, their kinds, `required`, its behaviours and its components. Code never branches on a type id, a domain, a category or whether something is a reference to pick what to call. "If kitchen or wardrobe, then …" is never the answer, and neither is "if it is a run part, then …" where a run is one kind among several.
+- **A special case is a behaviour the entity carries.** Where some things act differently, such as rows that open up and close so a kitchen can be reordered, the difference is a behaviour attached to the entities that have it, with parameters that name what it needs (its side connectors), and the generic code runs whatever behaviours the entities carry.
+- **Constraints live in the data and the core enforces them.** Where a thing may go is where its required connectors can mate, and limits are the connectors' own, such as a stove's hood line starting at the lowest height a hood may hang. A drag, a snap or a client never re-implements a limit; a rule the data cannot express is a check that reports, not a branch in a gesture.
+- **One action per intent, whatever the gesture.** Dragging, the arrow keys, placing from the palette and the CLI reach the same authoring action, and a preview is what that action would do, drawn. Two gestures for one intent never get two implementations.
+- **Clients present, the authoring layer decides, the core enforces.** A client draws, picks and turns pointer movement into an intent; which commands carry it out is the authoring layer's; whether they are allowed is the core's, in every client and on the server alike.
+- **Before adding a mechanism, look for the general one.** When a feature seems to need a new branch on what a thing is, or a function that only one kind of thing uses, that is the sign the design is missing something general. Stop and raise it with the owner (ground rule 6) rather than add the branch.
+
 ## Core information model
 
 An entity is an id with a set of components; what an entity is follows from its components, not from a class hierarchy. The core knows nothing about rooms, walls or shelves.
