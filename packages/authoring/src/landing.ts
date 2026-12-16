@@ -125,6 +125,17 @@ export function neededBy(model: Model, entity: EntityId): Needed[] {
   return out;
 }
 
+/** What `entity` needs (see `neededBy`) that is not mated with anything outside it. */
+export function openNeeds(model: Model, entity: EntityId): Needed[] {
+  const inside = partsOf(model, entity);
+  return neededBy(model, entity).filter(
+    ({ part, def }) =>
+      !(model.entities.get(part)?.components.mates ?? []).some(
+        (m) => m.connector === def.name && !inside.has(m.other.entity),
+      ),
+  );
+}
+
 /** The connectors of `entity` itself among those it needs (see `neededBy`). */
 export function requiredOf(model: Model, entity: EntityId): ConnectorDef[] {
   return neededBy(model, entity)
@@ -362,14 +373,17 @@ function transformFor(model: Model, entity: EntityId, pose: Frame): Transform {
  * what they land on, as a shelf's pins into holes. Then the open connectors of its parts
  * are fitted where they meet something they mate with. A landing where something it
  * needs is left open is passed over for the next. With nothing it needs, it is moved by
- * `by` as asked. Refused as `nowhere-to-mate` when no landing holds it, and as
- * `in-place` when it would not move.
+ * `by` as asked. A landing where all it needs there mates comes first; where none
+ * has it all, the nearest that leaves open only what is required when available, such
+ * as a hood on the wall while every stove has its hood, unless `strict`. Refused as
+ * `nowhere-to-mate` when no landing holds it, and as `in-place` when it would not move.
  */
 export function landOn(
   editor: Editor,
   entity: EntityId,
   by: Vec3,
   step?: number,
+  strict = false,
 ): Commands {
   const model = editor.model;
   const at = placement(model, entity);
@@ -402,6 +416,26 @@ export function landOn(
     return { ok: true, commands: [...sent, ...fitAll(editor)] };
   }
   const landings = landingsOf(model, entity, by, step ? { step } : {});
+  const commit = (tried: Command[], landed: Model): Commands => {
+    const after = placement(landed, entity);
+    if (
+      after &&
+      gap(after.position, at.position) < 1e-9 &&
+      Math.abs(after.yaw - at.yaw) < 1e-9
+    ) {
+      return fail(
+        "in-place",
+        `${label} stays where it is: nowhere nearer has what it needs`,
+        entity,
+      );
+    }
+    for (const command of tried) {
+      const r = editor.dispatch(command);
+      if (!r.ok) return r;
+    }
+    return { ok: true, commands: tried };
+  };
+  let fallback: { tried: Command[]; model: Model } | undefined;
   // Tried in turn on a fork, so a landing passed over leaves nothing behind.
   for (const landing of landings) {
     const fork = editor.fork();
@@ -448,30 +482,23 @@ export function landOn(
       if (!send(fork, connect, tried).ok) continue;
     }
     tried.push(...fitAll(fork));
-    const allMet = needed.every(({ part, def }) =>
-      (fork.model.entities.get(part)?.components.mates ?? []).some(
-        (m) => m.connector === def.name && !inside.has(m.other.entity),
-      ),
-    );
-    if (!allMet) continue;
-    const after = placement(fork.model, entity);
-    if (
-      after &&
-      gap(after.position, at.position) < 1e-9 &&
-      Math.abs(after.yaw - at.yaw) < 1e-9
-    ) {
-      return fail(
-        "in-place",
-        `${label} stays where it is: nowhere nearer has what it needs`,
-        entity,
-      );
+    // What it needs where it now is: a hood over a stove needs nothing on the wall.
+    const open = openNeeds(fork.model, entity);
+    const full = open.length === 0;
+    // Where only something required when available is left open, such as a hood's hold
+    // on a stove while every stove has its hood, it is kept in case nowhere has it all.
+    if (!full) {
+      if (
+        !strict &&
+        fallback === undefined &&
+        open.every(({ def }) => def.required === "when-available")
+      )
+        fallback = { tried, model: fork.model };
+      continue;
     }
-    for (const command of tried) {
-      const r = editor.dispatch(command);
-      if (!r.ok) return r;
-    }
-    return { ok: true, commands: tried };
+    return commit(tried, fork.model);
   }
+  if (fallback) return commit(fallback.tried, fallback.model);
   return fail(
     "nowhere-to-mate",
     `${label} has nowhere to stand where all it needs is met`,
@@ -485,9 +512,10 @@ export function land(
   entity: EntityId,
   by: Vec3,
   step?: number,
+  strict = false,
 ): ActionResult {
   return act(session, (editor) => {
-    const result = landOn(editor, entity, by, step);
+    const result = landOn(editor, entity, by, step, strict);
     if (!result.ok) return result;
     const label = editor.model.entities.get(entity)?.components.label ?? entity;
     return {

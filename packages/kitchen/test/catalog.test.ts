@@ -72,6 +72,8 @@ const WALL_SECTIONS = [
   "wall-cabinet-low@1",
   "hood-modern@1",
   "hood-large@1",
+  "hood-modern@2",
+  "hood-large@2",
 ];
 const SECTIONS = [...BASE, ...WALL_SECTIONS];
 const baseTypes = kitchenCatalog.types.filter((t) => BASE.includes(t.id));
@@ -80,7 +82,7 @@ const wallTypes = kitchenCatalog.types.filter((t) =>
 );
 
 describe("the kitchen catalog", () => {
-  it("installs eight base sections and five wall sections that line up in runs", () => {
+  it("installs the base and wall sections that line up in runs", () => {
     const editor = createEditor({ actor: "test" });
     expect(editor.install(kitchenCatalog).ok).toBe(true);
     expect([...editor.model.types.keys()]).toEqual(SECTIONS);
@@ -143,16 +145,23 @@ describe("the kitchen catalog", () => {
         line: { direction: [0, 1, 0], ends: [lowest, 1.9] },
       });
     }
-    for (const id of ["hood-modern@1", "hood-large@1"]) {
+    for (const id of [
+      "hood-modern@1",
+      "hood-large@1",
+      "hood-modern@2",
+      "hood-large@2",
+    ]) {
       const held = kitchenCatalog.types
         .find((t) => t.id === id)
         ?.connectors?.find((c) => c.name === "stove");
-      // At the bottom middle of its back, standing in for its back on the wall.
+      // At the bottom middle of its back, standing in for its back on the wall; from
+      // the @2s on, required while the model has a stove (the owner, 16 Dec 2026).
       expect(held).toEqual({
         name: "stove",
         kind: "hood-on-stove",
         frame: { position: [0, 0, -0.285] },
         instead: "back",
+        ...(id.endsWith("@2") ? { required: "when-available" } : {}),
       });
     }
   });

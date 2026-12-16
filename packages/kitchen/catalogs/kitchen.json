@@ -1317,23 +1317,141 @@
         "right": "right",
         "up": 2.23
       }
+    },
+    {
+      "id": "hood-modern@2",
+      "label": "Hood",
+      "categories": ["kitchen-wall-section", "hood", "appliance"],
+      "connectors": [
+        {
+          "name": "stove",
+          "kind": "hood-on-stove",
+          "frame": {
+            "position": [0, 0, -0.285]
+          },
+          "instead": "back",
+          "required": "when-available"
+        },
+        {
+          "name": "back",
+          "kind": "wall-surface-back",
+          "frame": {
+            "position": [0, 0.8, -0.285]
+          },
+          "required": true
+        },
+        {
+          "name": "left",
+          "kind": "kitchen-wall-side",
+          "frame": {
+            "position": [-0.43, 0.8, -0.285]
+          }
+        },
+        {
+          "name": "right",
+          "kind": "kitchen-wall-side",
+          "frame": {
+            "position": [0.43, 0.8, -0.285]
+          }
+        }
+      ],
+      "envelope": {
+        "size": [0.86, 0.8, 0.57],
+        "min": [-0.43, 0, -0.285]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "run": {
+        "back": "back",
+        "left": "left",
+        "right": "right",
+        "up": 2.23
+      }
+    },
+    {
+      "id": "hood-large@2",
+      "label": "Large hood",
+      "categories": ["kitchen-wall-section", "hood", "appliance"],
+      "connectors": [
+        {
+          "name": "stove",
+          "kind": "hood-on-stove",
+          "frame": {
+            "position": [0, 0, -0.285]
+          },
+          "instead": "back",
+          "required": "when-available"
+        },
+        {
+          "name": "back",
+          "kind": "wall-surface-back",
+          "frame": {
+            "position": [0, 0.74, -0.285]
+          },
+          "required": true
+        },
+        {
+          "name": "left",
+          "kind": "kitchen-wall-side",
+          "frame": {
+            "position": [-0.43, 0.74, -0.285]
+          }
+        },
+        {
+          "name": "right",
+          "kind": "kitchen-wall-side",
+          "frame": {
+            "position": [0.43, 0.74, -0.285]
+          }
+        }
+      ],
+      "envelope": {
+        "size": [0.86, 0.74, 0.57],
+        "min": [-0.43, 0, -0.285]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "run": {
+        "back": "back",
+        "left": "left",
+        "right": "right",
+        "up": 2.23
+      }
     }
   ],
   "checks": [
     {
       "id": "sink-stove-worktop@1",
       "advice": "Keep at least 60 cm of worktop between a sink and a stove.",
-      "spacing": { "from": "sink", "to": "stove", "atLeast": 0.6 }
+      "spacing": {
+        "from": "sink",
+        "to": "stove",
+        "atLeast": 0.6
+      }
     },
     {
       "id": "fridge-stove-apart@1",
       "advice": "Keep a fridge at least 50 cm from a stove, as the stove's heat wears the fridge.",
-      "spacing": { "from": "fridge", "to": "stove", "atLeast": 0.5 }
+      "spacing": {
+        "from": "fridge",
+        "to": "stove",
+        "atLeast": 0.5
+      }
     },
     {
       "id": "stove-side-wall@1",
       "advice": "Keep a stove at least 30 cm from a wall at its side.",
-      "spacing": { "from": "stove", "toLineEnd": true, "atLeast": 0.3 }
+      "spacing": {
+        "from": "stove",
+        "toLineEnd": true,
+        "atLeast": 0.3
+      }
     }
   ],
   "exchangeGroups": [
@@ -1398,6 +1516,16 @@
       "id": "hoods@1",
       "label": "Hoods",
       "types": ["hood-modern@1", "hood-large@1"]
+    },
+    {
+      "id": "hoods@2",
+      "label": "Hoods",
+      "types": [
+        "hood-modern@1",
+        "hood-large@1",
+        "hood-modern@2",
+        "hood-large@2"
+      ]
     }
   ]
 }

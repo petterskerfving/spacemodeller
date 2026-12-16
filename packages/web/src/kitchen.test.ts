@@ -668,6 +668,74 @@ describe("a hood over a stove in the web view", () => {
   });
 });
 
+describe("a hood that needs a stove while there is one", () => {
+  // From the @2s on, a hood's hold on a stove is required while the model has a stove
+  // (the owner, 16 Dec 2026), so it goes only where it is met: see "One move for
+  // everything" in the spec.
+  const y = (s: Session, id: string) =>
+    Number(worldTransform(s.editor.model, id).position[1].toFixed(6));
+  const aim = (along: number, height: number) => ({
+    origin: [along, height, 2] as Vec3,
+    direction: [0, 0, -1] as Vec3,
+  });
+  /** Two stoves 2 m apart on w1, k1 at x 1 and k2 at x 3, and a hood k3 over k1. */
+  function twoStoves(): Session {
+    let s = done(placeOnFloorAt(kitchen(), "stove@3", [1, 0, -1]));
+    s = done(placeOnFloorAt(s, "stove@3", [3, 0, -1]));
+    s = done(placeOnFloorAt(s, "hood-modern@2", [0, 0, 0], 0, aim(1, 2)));
+    expect(hostOf(s.editor.model, "k3")?.host).toBe("k1");
+    return s;
+  }
+
+  it("goes up and down over its stove, and stays over it when moved a little aside", () => {
+    let s = twoStoves();
+    expect(y(s, "k3")).toBe(1.65);
+    s = done(shift(s, "k3", [0, 0.1, 0]));
+    expect(y(s, "k3")).toBe(1.75);
+    // No lower than the stove's line starts.
+    s = done(shift(s, "k3", [0, -0.5, 0]));
+    expect(y(s, "k3")).toBe(1.65);
+    const aside = shift(s, "k3", [-0.6, 0, 0]);
+    expect(aside.ok ? [] : aside.violations.map((v) => v.code)).toEqual([
+      "in-place",
+    ]);
+    expect(incomplete(s.editor.model)).toEqual([]);
+  });
+
+  it("goes over the other stove once moved nearer to it, never onto the wall", () => {
+    let s = twoStoves();
+    s = done(shift(s, "k3", [1.2, 0, 0]));
+    expect(hostOf(s.editor.model, "k3")?.host).toBe("k2");
+    expect(x(s, "k3")).toBe(3);
+    expect(incomplete(s.editor.model)).toEqual([]);
+  });
+
+  it("goes over a stove from the wall, however far", () => {
+    // Placed before there is a stove, it hangs on the wall, and needs nothing more.
+    let s = done(
+      placeOnFloorAt(kitchen(), "hood-modern@2", [0, 0, 0], 0, aim(0.5, 2)),
+    );
+    expect(incomplete(s.editor.model)).toEqual([]);
+    s = done(placeOnFloorAt(s, "stove@3", [3, 0, -1]));
+    // Now there is a stove, so it needs one; moved along the wall, it goes over it.
+    s = done(shift(s, "k1", [0.1, 0, 0]));
+    expect(hostOf(s.editor.model, "k1")?.host).toBe("k2");
+    expect(incomplete(s.editor.model)).toEqual([]);
+  });
+
+  it("stays on the wall while every stove has its hood", () => {
+    let s = done(placeOnFloorAt(kitchen(), "stove@3", [3, 0, -1]));
+    s = done(placeOnFloorAt(s, "hood-modern@2", [0, 0, 0], 0, aim(3, 2)));
+    expect(hostOf(s.editor.model, "k2")?.host).toBe("k1");
+    s = done(placeOnFloorAt(s, "hood-modern@2", [0, 0, 0], 0, aim(0.6, 2)));
+    expect(hostOf(s.editor.model, "k3")).toBeUndefined();
+    const before = x(s, "k3");
+    s = done(shift(s, "k3", [0.2, 0, 0]));
+    expect(hostOf(s.editor.model, "k3")).toBeUndefined();
+    expect(x(s, "k3")).toBeCloseTo(before + 0.2, 6);
+  });
+});
+
 describe("wall cabinets lined up over base sections in the web view", () => {
   const aim = (along: number, height: number) => ({
     origin: [along, height, 2] as Vec3,

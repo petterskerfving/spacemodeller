@@ -146,6 +146,20 @@
       "file": "hood-large.glb",
       "source": "Kenney Furniture Kit 2.0, Models/GLTF format/hoodLarge.glb",
       "licence": "CC0-1.0"
+    },
+    {
+      "type": "hood-modern@2",
+      "purposes": ["proxy", "real-time"],
+      "file": "hood-modern.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/hoodModern.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "hood-large@2",
+      "purposes": ["proxy", "real-time"],
+      "file": "hood-large.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/hoodLarge.glb",
+      "licence": "CC0-1.0"
     }
   ]
 }

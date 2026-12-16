@@ -31,6 +31,7 @@ import {
   neededBy,
   needsALine,
   openConnectors,
+  openNeeds,
   placeArticle,
   placeFree,
   placeInRun,
@@ -908,9 +909,14 @@ export function shift(
     return moveOnTop(session, entity, [by[0], 0, by[2]]);
   }
   if (hostOf(model, entity)) {
-    // Held over another part, such as a hood over a stove: up and down over it, or off it
+    // Held over another part, such as a hood over a stove. One that needs a stove while
+    // there is one goes where it lands (see "One move for everything" in the spec): up
+    // and down over its stove, over another stove it is moved nearer to, onto the wall
+    // only where no stove has room for it. Any other goes up and down over it, or off it
     // once taken more than 30 cm aside.
-    return atTheWall(moveHeld(session, entity, by, WALL_REACH));
+    return neededBy(model, entity).length > 0
+      ? land(session, entity, by, DRAG_FLOOR_STEP)
+      : atTheWall(moveHeld(session, entity, by, WALL_REACH));
   }
   if (isFreeRun(model, entity)) {
     // On the floor: anywhere, joining a row it is moved by, or onto a wall within reach.
@@ -934,6 +940,21 @@ export function shift(
         wall && { line: wall.line, along: wall.along },
       ),
     );
+  }
+  // The back a row hangs by counts as met for all of the row (see "Required when
+  // available" in the spec), so only other needs count here.
+  const back = model.types.get(
+    model.entities.get(entity)?.components.instanceOf ?? "",
+  )?.run?.back;
+  if (
+    isRunPart(model, entity) &&
+    !wholeRun &&
+    openNeeds(model, entity).some((n) => n.def.name !== back)
+  ) {
+    // In a row, with something it needs still open, such as a hood on the wall while a
+    // stove has room for it: where that is met, if anywhere; else on along its row.
+    const landed = land(session, entity, by, DRAG_FLOOR_STEP, true);
+    if (landed.ok) return landed;
   }
   if (isRunPart(model, entity)) {
     // Along its wall, or onto the wall it is moved nearer to, as round a corner.
