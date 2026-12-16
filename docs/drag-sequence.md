@@ -1,0 +1,77 @@
+# Dragging an entity in the scene
+
+How a drag in the web client runs, from pointer press to drop. While the pointer moves, each new snapped offset is tried as a whole move on a fork of the editor and only drawn as ghosts; the model changes once, on drop, through the same command path as any other action.
+
+This diagram is not truth: it is a sketch of the code as it stood on 16 Dec 2026, kept by no one and likely to drift. It decides nothing and is never a source of requirements. `docs/spec.md` is the source of truth, and the code is what actually runs; where either disagrees with this file, this file is wrong.
+
+```mermaid
+sequenceDiagram
+  actor U as User
+  participant V as Viewport<br/>(Part, DragController)
+  participant A as App.tsx
+  participant S as web session.ts
+  participant W as authoring<br/>(act, land, …)
+  participant E as core Editor
+  participant O as Outbox → server
+
+  U->>V: pointerdown on part
+  V->>V: start(from, screen, part)
+  Note over V: not selected → pick() selects first,<br/>drag waits for new drag props
+  V->>V: orbit controls off,<br/>listen to window pointermove/up
+
+  U->>V: pointermove beyond CLICK_SLOP
+  V->>V: build drag plane from drag.along<br/>(floor / wall facing / vertical)
+  V->>A: onStart(part) → dragStart
+  A->>S: dragAxis(model, entity) (already memoised)
+  A->>A: setDrag(base = latest session, offset = 0)
+
+  loop every pointermove
+    U->>V: pointermove
+    V->>V: ray ∩ plane → raw offset from press
+    V->>A: onMove(raw) → dragMove
+    A->>S: snapDrag(axis, raw)
+    alt snapped offset unchanged
+      A-->>A: nothing new to try
+    else new offset
+      A->>S: shift(base, entity, offset)
+      S->>W: land / moveOnTop / moveHeld / row move<br/>(chosen by what is under the entity)
+      W->>E: base.editor.fork()
+      W->>E: dispatch commands on fork
+      E->>E: behaviours adjust → validate → react
+      E-->>W: accepted or violations
+      W-->>S: ActionResult (session + step, or violations)
+      S-->>A: result (base is untouched)
+      A->>A: setDrag(offset, result)
+      A-->>V: ghosts (red if rejected), faded originals,<br/>row closing up live, status text
+    end
+  end
+
+  U->>V: pointerup
+  V->>V: remove listeners, orbit controls on
+  V->>A: onDrop() → dragDrop
+  A->>A: setDrag(undefined)
+  alt no result or rejected
+    A-->>U: status "Not moved: …"
+  else local model
+    A->>A: act(…, done = preview result)
+    A->>A: commit(result.session) → setSession
+    A-->>U: status "Moved …"
+  else shared model
+    A->>O: outbox.submit(intent = shift(s, …))
+    O->>W: work out intent on newest view
+    O-->>A: result shown at once
+    O->>O: POST /api/models/:name/actions<br/>(label, commands)
+    Note over O: stale → rework on others' entries,<br/>give up after 2. Rejected → dropped
+    O-->>A: entries followed, view rebuilt
+  end
+```
+
+## Where it lives
+
+- **Pointer to offset**: `DragController` in `packages/web/src/Viewport.tsx` builds the drag plane from `drag.along` (the floor, a wall's plane, or an upright plane facing the camera) and turns each pointer move into an offset from the press, in world units, before snapping. Pressing a part that is not selected selects it first; the drag starts once the new selection's drag props arrive.
+- **Start, move, drop**: `dragStart`, `dragMove` and `dragDrop` in `packages/web/src/App.tsx`. The drag keeps the session it began from as `base`, and every move is tried against `base`, never against the previous preview.
+- **Snapping and choosing the move**: `snapDrag` and `shift` in `packages/web/src/session.ts`. `snapDrag` rounds to whole steps, so pointer moves within one step try nothing new. `shift` still picks the authoring action by what the entity is, until "One move for everything" in the spec replaces it with one generic move.
+- **Trying the move**: `act` in `packages/authoring/src/session.ts` runs the commands on `editor.fork()`; the core's behaviours adjust, validate and react (`Behaviour` in `packages/core/src/api.ts`).
+- **On drop**: for a local model the preview's result is committed as it is. For a shared one, `submit` in `packages/client/src/outbox.ts` works the move out again on the newest state and sends it to the server, retrying once if others wrote first.
+
+Walls, doors and windows, and a whole slot type have their own start, move and drop handlers in `App.tsx`, following the same pattern.
