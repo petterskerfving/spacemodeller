@@ -71,6 +71,7 @@ import {
   isModelReference,
   isSlotGroup,
   type Model,
+  rowOf,
   type TypeRef,
   type Vec3,
 } from "@space-model/core";
@@ -729,7 +730,7 @@ export function placeOnFloorAt(
       },
     ],
   });
-  if (session.editor.model.types.get(id)?.run) {
+  if (rowOf(session.editor.model, id)) {
     // With no wall to stand against it stands on the floor where it is put, joining a row
     // it is put by; with one, against the nearest wall, where the pointer is along it. A
     // part that hangs on a wall, such as a wall cabinet, needs one (decided with the
@@ -943,9 +944,10 @@ export function shift(
   }
   // The back a row hangs by counts as met for all of the row (see "Required when
   // available" in the spec), so only other needs count here.
-  const back = model.types.get(
-    model.entities.get(entity)?.components.instanceOf ?? "",
-  )?.run?.back;
+  const back = rowOf(
+    model,
+    model.entities.get(entity)?.components.instanceOf,
+  )?.back;
   if (
     isRunPart(model, entity) &&
     !wholeRun &&

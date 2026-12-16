@@ -1,4 +1,5 @@
 import type { ConnectorDef, EntityId, Gap, Mate, Model } from "../api.js";
+import { rowOf } from "../behaviours/row.js";
 import { scope } from "../groups.js";
 import { solve } from "../placement.js";
 
@@ -145,7 +146,7 @@ function available(
 function metByRun(model: Model, id: EntityId, connector: string): boolean {
   const runOf = (e: EntityId) => {
     const type = model.entities.get(e)?.components.instanceOf;
-    return type ? model.types.get(type)?.run : undefined;
+    return rowOf(model, type);
   };
   if (runOf(id)?.back !== connector) return false;
   const seen = new Set<EntityId>([id]);

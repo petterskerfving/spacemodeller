@@ -10,7 +10,7 @@ import type {
   LogEntry,
   Model,
 } from "./api.js";
-import { builtInBehaviours } from "./behaviours/index.js";
+import { builtInBehaviours, row } from "./behaviours/index.js";
 import { checkModules } from "./domains.js";
 import { historyOf, installsTypes, restore } from "./history.js";
 import { applyChanges, emptyModel } from "./model.js";
@@ -39,6 +39,9 @@ export function createEditor(options: {
     }
     registry.set(behaviour.type, behaviour);
   }
+  // Rows are how parts line up (see `row`): always known, even to an editor given
+  // behaviours of its own.
+  if (!registry.has(row.type)) registry.set(row.type, row);
   for (const module of modules) {
     for (const [component, specs] of Object.entries(module.rules ?? {})) {
       for (const spec of specs) {
