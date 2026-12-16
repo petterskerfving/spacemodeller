@@ -12,7 +12,12 @@ import type {
   Violation,
 } from "./api.js";
 import { resolveConnect, resolveDisconnect, resolveSlide } from "./connect.js";
-import { lineProblem, surfaceProblem } from "./connectors.js";
+import {
+  lineProblem,
+  normalizeYaw,
+  rotateY,
+  surfaceProblem,
+} from "./connectors.js";
 import {
   connectorClashes,
   domainPlacement,
@@ -845,47 +850,101 @@ function runConnectorsProblem(type: CatalogType): string | undefined {
  * The transforms that keep standing where they are the parts that only their mates with
  * the deleted `id` placed, such as a chair on a floor or a section on a wall (see "The
  * tree is composition; mates give the place" in the spec): each is given its place in the
- * world as a transform of its own, first those mated with `id` itself, so a lamp on such
- * a chair stays placed by its mate with the chair. `changes` are the deletion's other
- * changes. Pure.
+ * world as a transform of its own. Of the parts that hang together by their other mates,
+ * only one is, preferring one mated with `id` itself, so a lamp on such a chair stays
+ * placed by its mate with the chair and a run stays hung on its first part. Parts that do
+ * not hang together, such as the chairs on a deleted floor, are all given theirs at once,
+ * so a deletion solves the model a few times, not once per part. `changes` are the
+ * deletion's other changes. Pure.
  */
 function keepPlaced(
   model: Model,
   id: EntityId,
   changes: readonly Change[],
 ): Change[] {
+  // Nothing mates with it and it is in no group: deleting it unplaces nothing that its
+  // other changes (its children's transforms) do not already keep.
+  const mated = (e: {
+    components: { mates?: readonly { other: { entity: EntityId } }[] };
+  }) => e.components.mates?.some((m) => m.other.entity === id) ?? false;
+  const entities = [...model.entities.values()];
+  if (
+    !entities.some(
+      (e) => e.id !== id && (mated(e) || e.components.members?.includes(id)),
+    )
+  )
+    return [];
   const before = solve(model).placements;
   const out: Change[] = [];
+  const kept = new Set<EntityId>();
   const removed: Change = { kind: "removed", entity: id };
   for (;;) {
     const after = solve(
       applyChanges(model, [...changes, ...out, removed]),
     ).placements;
-    const lost = [...before.keys()]
-      .filter((e) => {
-        if (e === id || after.has(e)) return false;
+    const lost = new Set(
+      [...before.keys()].filter((e) => {
+        if (e === id || after.has(e) || kept.has(e)) return false;
         const c = model.entities.get(e)?.components;
+        // With no transform of its own, placed by its mates; a child too, such as the
+        // plant in a set's mating slot, while its parent stays placed.
         return (
           c !== undefined &&
-          c.parent === undefined &&
           c.transform === undefined &&
-          !out.some((x) => x.kind === "set" && x.entity === e)
+          (c.parent === undefined || (c.parent !== id && after.has(c.parent)))
         );
-      })
-      .sort();
-    if (lost.length === 0) return out;
-    const next =
-      lost.find((e) =>
-        model.entities
-          .get(e)
-          ?.components.mates?.some((m) => m.other.entity === id),
-      ) ?? (lost[0] as EntityId);
-    const at = before.get(next);
-    if (!at) return out;
-    out.push({
-      kind: "set",
-      entity: next,
-      set: { transform: { position: at.position, yaw: at.yaw } },
-    });
+      }),
+    );
+    if (lost.size === 0) return out;
+    // One part of each set of lost parts that hang together by mates other than with
+    // `id`, through anything left unplaced (a set's child whose set is not placed yet,
+    // say): the first mated with `id`, else the first by id.
+    const order = [...lost].sort();
+    const chosen: EntityId[] = [];
+    const seen = new Set<EntityId>();
+    const firsts = [
+      ...order.filter((e) => {
+        const x = model.entities.get(e);
+        return x !== undefined && mated(x);
+      }),
+      ...order,
+    ];
+    for (const start of firsts) {
+      if (seen.has(start) || !lost.has(start)) continue;
+      chosen.push(start);
+      const queue = [start];
+      seen.add(start);
+      for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+        for (const m of model.entities.get(next)?.components.mates ?? []) {
+          const other = m.other.entity;
+          if (other === id || seen.has(other) || after.has(other)) continue;
+          seen.add(other);
+          queue.push(other);
+        }
+      }
+    }
+    for (const e of chosen) {
+      const at = before.get(e);
+      if (!at) continue;
+      kept.add(e);
+      // Relative to its parent, where that is now.
+      const parent = model.entities.get(e)?.components.parent;
+      const base = parent === undefined ? undefined : after.get(parent);
+      const transform = base
+        ? {
+            position: rotateY(
+              [
+                at.position[0] - base.position[0],
+                at.position[1] - base.position[1],
+                at.position[2] - base.position[2],
+              ],
+              -base.yaw,
+            ),
+            yaw: normalizeYaw(at.yaw - base.yaw),
+          }
+        : { position: at.position, yaw: at.yaw };
+      out.push({ kind: "set", entity: e, set: { transform } });
+    }
+    if (chosen.every((e) => !before.get(e))) return out;
   }
 }

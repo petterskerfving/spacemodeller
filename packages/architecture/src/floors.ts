@@ -117,8 +117,9 @@ export function looseIn(
 /**
  * The commands that stand the loose parts over `space`'s floors on them, each keeping
  * where it is in the world (see `looseIn`): a part mated with the floor, which then
- * places it alone, or a group given the room as its parent with its members mated with
- * the floor (see `adoptCommands`).
+ * places it alone, or a group's members mated with the floor, which then places the
+ * group from its reference member (see `adoptCommands`). Nothing takes the room as its
+ * parent.
  */
 export function adoptLoose(model: Model, space: EntityId): Command[] {
   return looseIn(model, space).flatMap(({ entity }) =>

@@ -271,7 +271,8 @@ describe("mating slots", () => {
     const session = room();
     const model = session.editor.model;
     expect(slots(session)).toEqual({ table: "table-2", vase: "vase-3" });
-    expect(model.entities.get("vase-3")?.components.parent).toBeUndefined();
+    expect(model.entities.get("vase-3")?.components.parent).toBe("set-1");
+    expect(model.entities.get("vase-3")?.components.transform).toBeUndefined();
     expect(topOf(model, "vase-3")).toMatchObject({
       host: "table-2",
       along: 0.5,
@@ -353,7 +354,8 @@ describe("mating slots", () => {
     const small = slots(session).table ?? "";
     expect(model.entities.get(small)?.components.instanceOf).toBe("small@1");
     expect(slots(session).vase).toBe("vase-3");
-    expect(model.entities.get("vase-3")?.components.parent).toBeUndefined();
+    expect(model.entities.get("vase-3")?.components.parent).toBe("set-1");
+    expect(model.entities.get("vase-3")?.components.transform).toBeUndefined();
     // The small top is 0.6 × 0.4 m: the vase, 0.2 m square and turned 0.3 rad, reaches
     // 0.1 × (cos 0.3 + sin 0.3) from its middle each way, so it is kept that far inside
     // the top's ends, along and up.
@@ -414,7 +416,8 @@ describe("mating slots", () => {
       up: 0.1,
       yaw: 0.3,
     });
-    expect(model.entities.get(jar)?.components.parent).toBeUndefined();
+    expect(model.entities.get(jar)?.components.parent).toBe("set-1");
+    expect(model.entities.get(jar)?.components.transform).toBeUndefined();
     expect(templateGroupOf(model, jar)).toBe("set-1");
     // A free one standing on a free table, too.
     const free = ok(
@@ -501,5 +504,58 @@ describe("mating slots", () => {
     expect(model.entities.has("set-1")).toBe(false);
     expect(topOf(model, "vase-3")?.host).toBe("table-2");
     expect(model.entities.get("vase-3")?.components.parent).toBeUndefined();
+  });
+
+  it("is the set's child while in its slot, and none once moved onto another top", () => {
+    let session = ok(moveOnTop(room(), "vase-3", [-0.2, 0, 0]));
+    expect(session.editor.model.entities.get("vase-3")?.components.parent).toBe(
+      "set-1",
+    );
+    session = ok(moveOnTop(session, "vase-3", [2.7, 0, 0]));
+    const c = session.editor.model.entities.get("vase-3")?.components;
+    expect(c?.parent).toBeUndefined();
+    expect(c?.transform).toBeUndefined();
+  });
+
+  it("becomes the set's child when it comes into a slot on its host's top", () => {
+    let session = ok(moveOnTop(room(), "vase-3", [2.5, 0, -0.1]));
+    session = ok(moveOnTop(session, "vase-3", [-3.4, 0, 0]));
+    expect(slots(session).spare).toBe("vase-3");
+    const c = session.editor.model.entities.get("vase-3")?.components;
+    expect(c?.parent).toBe("set-1");
+    expect(c?.transform).toBeUndefined();
+  });
+
+  it("stays on its host, placed by its mate alone, when the set is deleted", () => {
+    const was = worldTransform(room().editor.model, "vase-3");
+    const removed = remove(room(), "set-1");
+    const session = ok(removed);
+    const model = session.editor.model;
+    expect(topOf(model, "vase-3")?.host).toBe("table-2");
+    const c = model.entities.get("vase-3")?.components;
+    expect(c?.parent).toBeUndefined();
+    expect(c?.transform).toBeUndefined();
+    expect(worldTransform(model, "vase-3").position).toEqual(was.position);
+  });
+
+  it("takes no other group it is in as its parent, only its set", () => {
+    // A lamp on the free table, also in a plain group, such as an assembly.
+    let session = ok(
+      placeOnTop(room(), "lamp@1", { top: top("table-4"), along: 0, up: 0 }),
+    );
+    const lamp = session.steps.at(-1)?.entity ?? "";
+    const editor = session.editor.fork();
+    for (const command of [
+      { type: "CreateEntity", id: "bunch", transform: { position: [0, 0, 0] } },
+      { type: "AddToGroup", group: "bunch", member: lamp },
+    ] as const)
+      expect(editor.dispatch(command).ok).toBe(true);
+    session = { ...session, editor };
+    // Onto the set's table, where it fits no slot.
+    session = ok(moveOnTop(session, lamp, [-3, 0, 0]));
+    const c = session.editor.model.entities.get(lamp)?.components;
+    expect(topOf(session.editor.model, lamp)?.host).toBe("table-2");
+    expect(c?.parent).toBeUndefined();
+    expect(c?.transform).toBeUndefined();
   });
 });

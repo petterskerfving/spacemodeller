@@ -27,6 +27,7 @@ import {
 } from "./session.js";
 import {
   matingSlotOf,
+  parentOnTop,
   refuseLooseOnTop,
   reseat,
   ridersOn,
@@ -385,10 +386,14 @@ export function placeTemplate(
       const joined = editor.dispatch(join);
       if (!joined.ok) return joined;
       commands.push(join);
+      // A member of the set, so its child; its mate with the host's top places it.
+      const parented = parentOnTop(editor, commands, part.id);
+      if (parented) return parented;
       created.push(part.id);
     }
-    // The set's parent is the room whose floor is under it, and its members mate with
-    // the floor (see "Parts mate, groups never do" in the spec).
+    // Its members mate with the floor under them, and the set, with no parent, is then
+    // placed from its reference member (see "The tree is composition; mates give the
+    // place" in the spec).
     const stood = standFreeOn(editor, commands, group.id);
     if (stood) return stood;
     return {
@@ -1181,6 +1186,13 @@ export function breakTemplate(session: Session, group: EntityId): ActionResult {
       commands.push(out);
       if (editor.model.entities.get(member)?.components.parent !== group)
         continue;
+      // An article on another's top, such as the plant on the table, stays on it, out of
+      // the set.
+      if (topOf(editor.model, member)) {
+        const left = parentOnTop(editor, commands, member);
+        if (left) return left;
+        continue;
+      }
       // Each stands free where it is, on the floor under it, keeping its floor mate.
       const stood = standFreeOn(editor, commands, member);
       if (stood) return stood;

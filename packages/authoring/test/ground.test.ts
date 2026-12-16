@@ -25,6 +25,7 @@ import {
   ownerOf,
   placeArticle,
   placeTemplate,
+  remove,
   type Session,
   startSession,
   topOf,
@@ -517,5 +518,28 @@ describe("the article a set is placed from", () => {
     expect(turned.editor.model.entities.get(set)?.components.transform).toBe(
       undefined,
     );
+  });
+});
+
+describe("a set deleted on its own", () => {
+  it("leaves its articles where they were, placed by the floor alone", () => {
+    const placedSet = placeTemplate(withRoom(), "set@1", {
+      position: [12, 0, 6.5],
+    });
+    const s = done(placedSet);
+    const set = placedSet.ok ? placedSet.step.entity : "";
+    const members = s.editor.model.entities.get(set)?.components.members ?? [];
+    const was = members.map((m) => at(s, m).position);
+    const removed = remove(s, set);
+    if (!removed.ok) throw new Error("not removed");
+    const t = removed.session;
+    expect(t.editor.model.entities.has(set)).toBe(false);
+    members.forEach((m, i) => {
+      const c = t.editor.model.entities.get(m)?.components;
+      expect(c?.parent).toBeUndefined();
+      expect(c?.transform).toBeUndefined();
+      expect(floorMate(t, m)).toBeDefined();
+      near(at(t, m).position, was[i] ?? []);
+    });
   });
 });

@@ -37,8 +37,8 @@ import {
   supportedAttachments,
   supportsFor,
 } from "./connectors.js";
-import { regroundOn as standAgainOn } from "./ground.js";
-import { standingOn } from "./tops.js";
+import { settleOn, regroundOn as standAgainOn } from "./ground.js";
+import { parentOnTop, standingOn, topOf } from "./tops.js";
 
 /** One action, such as "attach a shelf", and the commands it became. */
 export interface Step {
@@ -695,6 +695,19 @@ export function remove(session: Session, entity: EntityId): RemoveResult {
   for (const command of commands) {
     const result = editor.dispatch(command);
     if (!result.ok) return result;
+  }
+  // The core keeps a deleted group's members where they were, each with a transform in
+  // the world; one standing on a floor gives it up again, so its floor mate alone places
+  // it and it moves with its room (see "The tree is composition; mates give the place").
+  if (!whole) {
+    for (const member of model.entities.get(entity)?.components.members ?? []) {
+      if (!editor.model.entities.has(member)) continue;
+      // One on another's top, such as the plant on the table, is placed by that mate.
+      const failed = topOf(editor.model, member)
+        ? parentOnTop(editor, commands, member)
+        : settleOn(editor, commands, member);
+      if (failed) return failed;
+    }
   }
   const name = session.editor.model.entities.get(entity)?.components.label;
   const step: Step = {
