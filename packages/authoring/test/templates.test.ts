@@ -22,6 +22,8 @@ import {
   pushSlotType,
   remove,
   type Session,
+  SLOT_SNAP,
+  slotNear,
   slotOf,
   slotTypeArticle,
   slotTypeMembers,
@@ -977,5 +979,56 @@ describe("a set with no members left", () => {
   it("stays when placed with nothing in its slots", () => {
     const s = ok(placeTemplate(start(), "bare@1", { position: [0, 0, 0] }));
     expect(s.editor.model.entities.has("bare-1")).toBe(true);
+  });
+});
+
+describe("snapping into a slot", () => {
+  const seat = ["seat"];
+
+  it("finds the empty slot it fits within half a metre, at the slot's place and facing", () => {
+    const model = withNook({ position: [2, 0, 0] }).editor.model;
+    expect(SLOT_SNAP).toBe(0.5);
+    const near = slotNear(model, seat, [3.1, 0, 0.2]);
+    expect(near).toMatchObject({ group: "nook-1", slot: "end" });
+    expect(near?.transform.position).toEqual([3.3, 0, 0]);
+    expect(near?.transform.yaw).toBeCloseTo(-Math.PI / 2, 9);
+    expect(slotNear(model, seat, [4, 0, 0])).toBeUndefined();
+    expect(slotNear(model, ["table"], [3.1, 0, 0.2])).toBeUndefined();
+  });
+
+  it("finds a filled slot only for the article filling it", () => {
+    const model = withNook().editor.model;
+    expect(slotNear(model, seat, [0.1, 0, 0.9])).toBeUndefined();
+    expect(slotNear(model, seat, [0.1, 0, 0.9], "seat-1")?.slot).toBe("front");
+  });
+
+  it("moves an article into another slot of its own set", () => {
+    const s = withNook();
+    const target = slotNear(s.editor.model, seat, [1.2, 0, 0.1], "seat-1");
+    if (!target) throw new Error("no slot");
+    const moved = ok(moveMember(s, "seat-1", target.transform, target));
+    expect(group(moved, "nook-1")?.slots).toEqual({
+      table: "table-1",
+      back: "seat-2",
+      end: "seat-1",
+    });
+    expect(group(moved, "seat-1")?.parent).toBe("nook-1");
+    expectAt(moved, "seat-1", { position: [1.3, 0, 0], yaw: -Math.PI / 2 });
+  });
+
+  it("moves a free article into the slot, and places a new one there", () => {
+    const s = ok(placeArticle(withNook(), "stool@1", { position: [4, 0, 4] }));
+    const stool = s.steps.at(-1)?.entity ?? "";
+    const target = slotNear(s.editor.model, seat, [1.5, 0, 0.3]);
+    if (!target) throw new Error("no slot");
+    const moved = ok(moveMember(s, stool, target.transform, target));
+    expect(slotOf(moved.editor.model, "nook-1", stool)).toBe("end");
+    expectAt(moved, stool, { position: [1.3, 0, 0], yaw: -Math.PI / 2 });
+
+    const placed = ok(
+      placeArticle(withNook(), "stool@1", target.transform, target),
+    );
+    const added = placed.steps.at(-1)?.entity ?? "";
+    expect(slotOf(placed.editor.model, "nook-1", added)).toBe("end");
   });
 });

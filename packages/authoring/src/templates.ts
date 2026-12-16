@@ -320,6 +320,62 @@ export function emptySlotAt(
   return best?.slot;
 }
 
+/** How near (metres, seen from above) a slot's place an article snaps into it. */
+export const SLOT_SNAP = 0.5;
+
+/** A slot an article snaps into: its group, its id, and where it stands in the world. */
+export interface SlotTarget {
+  readonly group: EntityId;
+  readonly slot: string;
+  readonly transform: Transform;
+}
+
+/**
+ * The slot an article of `categories` held at `point` snaps into (decided with the owner
+ * 16 Dec 2026, see "Snapping into a slot" in the spec): of the slots on the floor of
+ * every placed template group that it fits and that are empty, or filled by `own`
+ * itself, the one whose place is nearest `point`, within `SLOT_SNAP` (the lower group
+ * id, then the first in the template, on a tie). None further away.
+ */
+export function slotNear(
+  model: Model,
+  categories: readonly string[],
+  point: Vec3,
+  own?: EntityId,
+): SlotTarget | undefined {
+  let best: (SlotTarget & { d: number }) | undefined;
+  const groups = [...model.entities.values()]
+    .filter((e) => e.components.template !== undefined)
+    .map((e) => e.id)
+    .sort();
+  for (const group of groups) {
+    const template = templateOf(model, group);
+    const frame = placement(model, group);
+    if (!template || !frame) continue;
+    const filled = model.entities.get(group)?.components.slots ?? {};
+    for (const slot of template.slots) {
+      if (!slot.transform || !fits(categories, slot)) continue;
+      const by = filled[slot.id];
+      if (by !== undefined && by !== own) continue;
+      const at = inWorld(frame, slot.transform.position);
+      const d = Math.hypot(at[0] - point[0], at[2] - point[2]);
+      if (d > SLOT_SNAP || (best && d >= best.d)) continue;
+      best = {
+        group,
+        slot: slot.id,
+        transform: {
+          position: at,
+          yaw: normaliseYaw((frame.yaw ?? 0) + (slot.transform.yaw ?? 0)),
+        },
+        d,
+      };
+    }
+  }
+  if (!best) return undefined;
+  const { d: _, ...target } = best;
+  return target;
+}
+
 /**
  * The entity a drag on `entity` moves: the article filling the anchor slot of a template
  * group moves the whole group, so dragging a dining table moves its set; anything else
@@ -508,6 +564,7 @@ export function moveMember(
   session: Session,
   entity: EntityId,
   transform: Transform,
+  into?: { readonly group: EntityId; readonly slot: string },
 ): ActionResult {
   const model = session.editor.model;
   if (!model.entities.has(entity))
@@ -532,7 +589,23 @@ export function moveMember(
       `${label(model, entity)} moves only with ${label(model, holder)}`,
       entity,
     );
-  const to = templateGroupAt(model, entity, transform.position);
+  // Snapped to a slot (see `slotNear`), it goes into that slot of that group.
+  if (
+    into &&
+    !templateOf(model, into.group)?.slots.some((s) => s.id === into.slot)
+  )
+    return refuse(
+      "unknown-slot",
+      `${label(model, into.group)} has no slot ${into.slot}`,
+      into.group,
+    );
+  const to = into?.group ?? templateGroupAt(model, entity, transform.position);
+  // Into another slot of its own group: out of the one it fills, into that one.
+  const switching =
+    into !== undefined &&
+    to === from &&
+    from !== undefined &&
+    slotOf(model, from, entity) !== into.slot;
   const world: Transform = {
     position: transform.position,
     yaw: normaliseYaw(transform.yaw ?? 0),
@@ -561,9 +634,9 @@ export function moveMember(
       // It moves in a group, or into one: off the floor first, then the group's
       // members onto the floor where they stand.
       failed = liftOn(editor, commands, entity);
-      if (!failed && from !== undefined && from !== to)
+      if (!failed && from !== undefined && (from !== to || switching))
         failed = send({ type: "RemoveFromGroup", group: from, member: entity });
-      if (!failed && to === from) {
+      if (!failed && to === from && !switching) {
         // A member not yet its set's child (see `templateGroupOf`) becomes it here.
         failed =
           model.entities.get(entity)?.components.parent === to
@@ -579,7 +652,8 @@ export function moveMember(
                 transform: relativeTo(frame, world),
               });
       } else if (!failed) {
-        const slot = emptySlotAt(model, to, entity, transform.position);
+        const slot =
+          into?.slot ?? emptySlotAt(model, to, entity, transform.position);
         failed =
           send({
             type: "AddToGroup",
@@ -619,6 +693,7 @@ export function placeArticle(
   session: Session,
   type: TypeRef,
   transform: Transform,
+  into?: { readonly group: EntityId; readonly slot: string },
 ): ActionResult {
   if (!session.editor.model.types.has(type))
     return refuse("unknown-type", `Type ${type} is not installed`);
@@ -632,11 +707,14 @@ export function placeArticle(
     const created = editor.dispatch(part);
     if (!created.ok) return created;
     const model = editor.model;
-    const group = templateGroupAt(model, part.id, world.position);
+    // Snapped to a slot (see `slotNear`), it goes into that slot of that group.
+    const group =
+      into?.group ?? templateGroupAt(model, part.id, world.position);
     const frame = group === undefined ? undefined : placement(model, group);
     let text = `Add ${part.label ?? part.id}`;
     if (group !== undefined && frame) {
-      const slot = emptySlotAt(model, group, part.id, world.position);
+      const slot =
+        into?.slot ?? emptySlotAt(model, group, part.id, world.position);
       const join: Command[] = [
         {
           type: "AddToGroup",

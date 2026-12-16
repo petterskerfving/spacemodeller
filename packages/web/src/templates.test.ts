@@ -6,7 +6,7 @@ import {
   remove,
   startSession,
 } from "@space-model/authoring";
-import type { Command } from "@space-model/core";
+import { type Command, worldTransform } from "@space-model/core";
 import { demoShelfCatalog } from "@space-model/storage";
 import { describe, expect, it } from "vitest";
 import {
@@ -746,5 +746,59 @@ describe("breaking up a set", () => {
       before?.position,
     );
     expect(moveTarget(s.editor.model, table)).toBe(table);
+  });
+});
+
+describe("snapping into a slot", () => {
+  /** A dining set at the origin with the chair of its first slot deleted. */
+  function withEmptySpot() {
+    let s = startDemoSession({ seed: [] });
+    const placed = placeOnFloorAt(s, "dining-set@5", [0, 0, 0]);
+    if (!placed.ok) throw new Error("not placed");
+    s = placed.session;
+    const set = placed.step.entity;
+    const chair = s.editor.model.entities.get(set)?.components.slots?.[
+      "chair-1"
+    ] as string;
+    const removed = remove(s, chair);
+    if (!removed.ok) throw new Error("not removed");
+    return { s: removed.session, set };
+  }
+  // The first slot's place: in front of the table, facing it.
+  const spot = { position: [-0.45, 0, 0.7285], yaw: Math.PI };
+  const slotted = (s: Session, set: string) =>
+    s.editor.model.entities.get(set)?.components.slots?.["chair-1"];
+  const expectInSpot = (s: Session, id: string) => {
+    const at = worldTransform(s.editor.model, id);
+    at.position.forEach((c, k) => {
+      expect(c).toBeCloseTo(spot.position[k] ?? 0, 6);
+    });
+    expect(Math.abs(at.yaw)).toBeCloseTo(Math.PI, 6);
+  };
+
+  it("places a chair from the palette into the empty spot it is put near", () => {
+    const { s, set } = withEmptySpot();
+    const placed = placeOnFloorAt(s, "chair@2", [-0.2, 0, 1.0]);
+    expect(placed.ok).toBe(true);
+    if (!placed.ok) return;
+    expect(slotted(placed.session, set)).toBe(placed.step.entity);
+    expectInSpot(placed.session, placed.step.entity);
+  });
+
+  it("drags a chair into the empty spot, but arrow keys move it freely", () => {
+    let { s, set } = withEmptySpot();
+    const placed = placeOnFloorAt(s, "chair@2", [-0.5, 0, 3]);
+    if (!placed.ok) throw new Error("not placed");
+    s = placed.session;
+    const chair = placed.step.entity;
+    expect(slotted(s, set)).toBeUndefined();
+    const dragged = shift(s, chair, [0.2, 0, -2.1], false, true);
+    expect(dragged.ok).toBe(true);
+    if (!dragged.ok) return;
+    expect(slotted(dragged.session, set)).toBe(chair);
+    expectInSpot(dragged.session, chair);
+    // Without snapping it lands where it is put, away from the spot.
+    const keyed = shift(s, chair, [0, 0, -1], false, false);
+    expect(keyed.ok && slotted(keyed.session, set)).toBeUndefined();
   });
 });

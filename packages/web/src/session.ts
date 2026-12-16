@@ -44,6 +44,7 @@ import {
   type Session,
   slideRun,
   slideRunPart,
+  slotNear,
   slotOf,
   slotTypeMembers,
   slotTypeOf,
@@ -764,8 +765,16 @@ export function placeOnFloorAt(
     );
   }
   if (!point) return offTheFloor();
-  return session.editor.model.templates.has(id)
-    ? placeTemplate(session, id, transform)
+  if (session.editor.model.templates.has(id))
+    return placeTemplate(session, id, transform);
+  // Put near an empty slot it fits, it snaps into it (see "Snapping into a slot").
+  const target = slotNear(
+    session.editor.model,
+    session.editor.model.types.get(id)?.categories ?? [],
+    transform.position,
+  );
+  return target
+    ? placeArticle(session, id, target.transform, target)
     : placeArticle(session, id, transform);
 }
 
@@ -906,6 +915,7 @@ export function shift(
   entity: EntityId,
   by: Vec3,
   wholeRun = false,
+  snapToSlot = false,
 ): ActionResult {
   const model = session.editor.model;
   if (topOf(model, entity)) {
@@ -987,6 +997,17 @@ export function shift(
   if (!movesAlone(model, entity)) return nudge(session, entity, by);
   const at = placement(model, entity);
   if (!at) return nudge(session, entity, by);
+  // Dragged near a slot it fits, empty or its own, it snaps into it (see "Snapping into
+  // a slot" in the spec).
+  const target = snapToSlot
+    ? slotNear(
+        model,
+        categoriesOf(model, entity),
+        [at.position[0] + by[0], 0, at.position[2] + by[2]],
+        entity,
+      )
+    : undefined;
+  if (target) return moveMember(session, entity, target.transform, target);
   return moveMember(session, entity, {
     position: [
       at.position[0] + by[0],
