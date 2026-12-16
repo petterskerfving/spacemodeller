@@ -30,6 +30,7 @@ import {
   unit,
   worldOf,
 } from "./hosts.js";
+import { landingsOf, neededBy } from "./landing.js";
 import { type ActionResult, act, type Session } from "./session.js";
 
 /** A place on a top: the top, and where on it, as a mate with it stores. */
@@ -387,7 +388,9 @@ function standingFrame(model: Model, on: OnTop): Frame | undefined {
  * Moves `entity`, standing on a top, by `by` (metres, in the world; only across the
  * floor counts), as one step: along its own top, or onto the highest other top under
  * where it goes, keeping the way it faces in the world. It never leaves the tops: with
- * none there the move is refused (`off-the-tops`, decided with the owner).
+ * none there the move is refused (`off-the-tops`, decided with the owner). One whose
+ * standing connector is required (`neededBy`) goes instead where it lands (`landingsOf`):
+ * the nearest place on a top, never refused for being off the tops.
  */
 export function moveOnTop(
   session: Session,
@@ -403,6 +406,32 @@ export function moveOnTop(
       "not-on-a-top",
       `${nameOf(model, entity)} does not stand on a top`,
       entity,
+    );
+  }
+  if (neededBy(model, entity).length > 0) {
+    // One that must stand on a top wherever it goes, such as an @2 accessory, goes to
+    // the nearest place on a top where it fits, however far (see "One move for
+    // everything" in the spec): kept within the top it is pulled off, and onto another
+    // once nearer to it; where one is refused, as by something in the way, the next.
+    let refused: ActionResult | undefined;
+    for (const landing of landingsOf(model, entity, [by[0], 0, by[2]])) {
+      if (landing.along === undefined || landing.up === undefined) continue;
+      const moved = moveOnTopTo(session, entity, {
+        top: landing.target,
+        along: landing.along,
+        up: landing.up,
+      });
+      if (moved.ok || moved.violations.some((v) => v.code === "in-place"))
+        return moved;
+      refused ??= moved;
+    }
+    return (
+      refused ??
+      refuse(
+        "off-the-tops",
+        `${nameOf(model, entity)} stands on a table or a counter: there is none to go to`,
+        entity,
+      )
     );
   }
   const to: Vec3 = [
