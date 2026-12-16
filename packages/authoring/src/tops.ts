@@ -30,7 +30,7 @@ import {
   unit,
   worldOf,
 } from "./hosts.js";
-import { landingsOf, neededBy } from "./landing.js";
+import { land, neededBy } from "./landing.js";
 import { type ActionResult, act, type Session } from "./session.js";
 
 /** A place on a top: the top, and where on it, as a mate with it stores. */
@@ -409,35 +409,11 @@ export function moveOnTop(
     );
   }
   if (neededBy(model, entity).length > 0) {
-    // One that must stand on a top wherever it goes, such as an @2 accessory, goes to
-    // the nearest place on a top where it fits, however far (see "One move for
-    // everything" in the spec): kept within the top it is pulled off, and onto another
-    // once nearer to it; where one is refused, as by something in the way, the next.
-    let refused: ActionResult | undefined;
-    for (const landing of landingsOf(model, entity, [by[0], 0, by[2]])) {
-      if (
-        landing.target === undefined ||
-        landing.along === undefined ||
-        landing.up === undefined
-      )
-        continue;
-      const moved = moveOnTopTo(session, entity, {
-        top: landing.target,
-        along: landing.along,
-        up: landing.up,
-      });
-      if (moved.ok || moved.violations.some((v) => v.code === "in-place"))
-        return moved;
-      refused ??= moved;
-    }
-    return (
-      refused ??
-      refuse(
-        "off-the-tops",
-        `${nameOf(model, entity)} stands on a table or a counter: there is none to go to`,
-        entity,
-      )
-    );
+    // One that must stand on a top wherever it goes, such as an @2 accessory, lands (see
+    // "One move for everything" in the spec): on the nearest place on a top where it
+    // fits, however far, keeping its facing in the world; where one is refused, as by
+    // something in the way, the next. Its set keeps its mating slots by the host.
+    return land(session, entity, [by[0], 0, by[2]]);
   }
   const to: Vec3 = [
     from.position[0] + by[0],

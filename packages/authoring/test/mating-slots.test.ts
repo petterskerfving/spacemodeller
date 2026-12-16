@@ -7,6 +7,7 @@ import {
   exchange,
   exchangeSlotType,
   followSlotType,
+  land,
   matingSlotOf,
   moveOnTop,
   placeArticle,
@@ -557,5 +558,91 @@ describe("mating slots", () => {
     expect(topOf(session.editor.model, lamp)?.host).toBe("table-2");
     expect(c?.parent).toBeUndefined();
     expect(c?.transform).toBeUndefined();
+  });
+});
+
+describe("mating slots, by the landing", () => {
+  // A vase that must stand on a top, as the @2 accessories must: moved, it lands (see
+  // "One move for everything" in the spec), and the set judges its mating slots after.
+  const required = {
+    ...catalog,
+    types: catalog.types.map((t) =>
+      t.id === "vase@1"
+        ? {
+            ...t,
+            connectors: (t.connectors ?? []).map((c) => ({
+              ...c,
+              required: true,
+            })),
+          }
+        : t,
+    ),
+  } as Catalog;
+  function roomRequired(): Session {
+    let n = 0;
+    const session = startSession(required, [], {
+      actor: "test",
+      newId: (type) => `${type.split("@")[0]}-${++n}`,
+    });
+    const placed = ok(placeTemplate(session, "set@1", { position: [0, 0, 0] }));
+    return ok(placeArticle(placed, "table@1", { position: [3, 0, 0] }));
+  }
+
+  it("slides on its host's top, staying in its slot and keeping its yaw on it", () => {
+    const session = ok(land(roomRequired(), "vase-3", [-0.2, 0, 0]));
+    const model = session.editor.model;
+    expect(slots(session).vase).toBe("vase-3");
+    expect(topOf(model, "vase-3")).toMatchObject({
+      host: "table-2",
+      up: 0.1,
+      yaw: 0.3,
+    });
+    expect(topOf(model, "vase-3")?.along).toBeCloseTo(0.3, 9);
+    expect(model.entities.get("vase-3")?.components.parent).toBe("set-1");
+    expect(session.steps.at(-1)?.commands.map((c) => c.type)).toEqual([
+      "Slide",
+    ]);
+  });
+
+  it("leaves its slot onto another top, keeping its facing in the world", () => {
+    const was = worldTransform(roomRequired().editor.model, "vase-3").yaw;
+    const session = ok(land(roomRequired(), "vase-3", [2.7, 0, 0]));
+    const model = session.editor.model;
+    expect(topOf(model, "vase-3")?.host).toBe("table-4");
+    expect(worldTransform(model, "vase-3").yaw).toBeCloseTo(was, 9);
+    expect(slots(session).vase).toBeUndefined();
+    expect(templateGroupOf(model, "vase-3")).toBeUndefined();
+    const c = model.entities.get("vase-3")?.components;
+    expect(c?.parent).toBeUndefined();
+    expect(c?.transform).toBeUndefined();
+  });
+
+  it("joins the nearest empty slot it fits once back on its host's top", () => {
+    let session = ok(land(roomRequired(), "vase-3", [2.5, 0, -0.1]));
+    session = ok(land(session, "vase-3", [-3.4, 0, 0]));
+    expect(slots(session)).toMatchObject({ spare: "vase-3" });
+    expect(slots(session).vase).toBeUndefined();
+    const c = session.editor.model.entities.get("vase-3")?.components;
+    expect(c?.parent).toBe("set-1");
+    expect(c?.transform).toBeUndefined();
+    // Undone as one step: back on the free table, in no set.
+    session = undo(session);
+    expect(topOf(session.editor.model, "vase-3")?.host).toBe("table-4");
+    expect(slots(session).spare).toBeUndefined();
+  });
+
+  it("goes the same way through moveOnTop", () => {
+    const session = ok(moveOnTop(roomRequired(), "vase-3", [2.7, 0, 0]));
+    expect(topOf(session.editor.model, "vase-3")?.host).toBe("table-4");
+    expect(slots(session).vase).toBeUndefined();
+  });
+
+  it("stays at the edge of its top pulled off it, with nowhere else to go", () => {
+    const session = ok(land(roomRequired(), "vase-3", [0, 0, 3]));
+    expect(topOf(session.editor.model, "vase-3")).toMatchObject({
+      host: "table-2",
+      up: 0.4,
+    });
+    expect(slots(session).vase).toBe("vase-3");
   });
 });

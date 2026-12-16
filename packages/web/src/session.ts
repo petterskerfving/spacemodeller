@@ -879,15 +879,15 @@ function atTheWall(result: ActionResult): ActionResult {
 }
 
 /**
- * Moves `entity` by `by` (metres, in the world), as one step. An article goes through
- * the template move, which keeps it in its group, takes it out, or puts it in another,
- * by where it lands; it keeps its facing. A part that lines up along a wall, such as a
- * kitchen section, moved alone lands (`land`): to another place in its row, out of it
- * into a seam of another or where it is taken, or onto another wall once moved nearer to
- * it (`in-place` where its place does not change); with `wholeRun`, or raised straight
- * up or down a wall, its whole row slides (see "Runs along a line" in the spec). A part
- * held over another, such as a hood over a stove, goes up or down over it, or comes off
- * it once taken more than 30 cm aside (`moveHeld`). Anything else is nudged.
+ * Moves `entity` by `by` (metres, in the world), as one step. Most things land (`land`,
+ * see "One move for everything" in the spec): where all they need mates, such as a shelf
+ * on its pins, an accessory on a top (keeping its facing) or a model placed by reference;
+ * a part in a row to another place in its row, a seam of another or where it is taken;
+ * an article where a set offers it a place, snapping into a slot near it while dragging
+ * (`snapToSlot`), else where asked, joining or leaving sets by the join distance. Still
+ * by mechanisms of their own: an older accessory on a top (`moveOnTop`), an older hood
+ * over a stove (`moveHeld`), a row on the floor (`moveFree`) and, with `wholeRun` or
+ * raised straight up or down a wall, a whole row (`slideRun`).
  */
 export function shift(
   session: Session,
@@ -897,9 +897,10 @@ export function shift(
   snapToSlot = false,
 ): ActionResult {
   const model = session.editor.model;
-  if (topOf(model, entity)) {
-    // On a top, such as a vase on a table: across it, or onto another top under where
-    // it goes; never off the tops.
+  if (topOf(model, entity) && neededBy(model, entity).length === 0) {
+    // On a top, needing nothing, as the older accessories (@1) do: across it, or onto
+    // another top under where it goes; never off the tops. One that needs a top, such as
+    // an @2 accessory, lands as anything does (see "One move for everything").
     return moveOnTop(session, entity, [by[0], 0, by[2]]);
   }
   if (hostOf(model, entity)) {

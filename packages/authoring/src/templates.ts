@@ -34,6 +34,7 @@ import {
   type Session,
 } from "./session.js";
 import {
+  emptyMatingSlotAt,
   matingSlotOf,
   parentOnTop,
   refuseLooseOnTop,
@@ -475,6 +476,48 @@ export const setOffers: PlaceOffers = {
         carry: (editor) => moveMemberOn(editor, entity, asked),
       });
     return out;
+  },
+
+  // Its mating slots go by the host (see "Mating slots" in the spec), judged once a thing
+  // has landed (decided with the owner 16 Dec 2026): the article in one, now standing on
+  // another part's top, leaves it; one come onto the top of the slots' host from anywhere
+  // else joins the nearest empty one it fits. Sliding on the same top changes nothing.
+  after(editor, set, entity, before) {
+    const commands: Command[] = [];
+    const send = (command: Command) => {
+      const result = editor.dispatch(command);
+      if (result.ok) commands.push(command);
+      return result.ok ? undefined : result;
+    };
+    const model = editor.model;
+    const template = templateOf(model, set);
+    const filled = model.entities.get(set)?.components.slots ?? {};
+    if (!template) return { ok: true, commands };
+    const now = topOf(model, entity);
+    const was = topOf(before, entity);
+    const held = template.slots.find(
+      (slot) => slot.on !== undefined && filled[slot.id] === entity,
+    );
+    if (held?.on) {
+      const host = filled[held.on.slot];
+      if (now?.host === host) return { ok: true, commands };
+      const failed =
+        send({ type: "RemoveFromGroup", group: set, member: entity }) ??
+        parentOnTop(editor, commands, entity);
+      return failed ?? { ok: true, commands };
+    }
+    const type = typeOf(model, entity);
+    if (!now || !type || was?.host === now.host) return { ok: true, commands };
+    const slot = emptyMatingSlotAt(model, type, now);
+    if (!slot || slot.group !== set) return { ok: true, commands };
+    const failed =
+      send({
+        type: "AddToGroup",
+        group: set,
+        member: entity,
+        slot: slot.slot.id,
+      }) ?? parentOnTop(editor, commands, entity);
+    return failed ?? { ok: true, commands };
   },
 };
 

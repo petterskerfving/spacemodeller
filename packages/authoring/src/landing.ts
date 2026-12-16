@@ -5,13 +5,17 @@
 // their kinds and `required`, never what the thing is.
 
 import {
+  alongLine,
   type Command,
   type ConnectorDef,
   type ConnectorRef,
+  connectorDefinition,
   connectorsOf,
   type Editor,
   type EntityId,
   hasRoom,
+  isLevel,
+  lineSpan,
   type Model,
   metByRow,
   type Transform,
@@ -96,6 +100,18 @@ export interface PlaceOffers {
     by: Vec3,
     ask: LandingAsk,
   ): Landing[];
+  /**
+   * What `offerer` does once `entity` has landed anywhere, sent to `editor`, given the
+   * model before the move (`before`), such as a set letting go of the article in a
+   * mating slot that now stands on another part's top (decided with the owner 16 Dec
+   * 2026). A refusal passes the landing over.
+   */
+  after?(
+    editor: Editor,
+    offerer: EntityId,
+    entity: EntityId,
+    before: Model,
+  ): Carried;
 }
 
 /** What offers places, by the component the offering entity has. */
@@ -144,6 +160,51 @@ export interface LandingRules {
    * which closes up behind it.
    */
   leave(editor: Editor, entity: EntityId): Commands;
+}
+
+/**
+ * What everything that offers places does once `entity` has landed (see
+ * `PlaceOffers.after`), sent to `editor`; the commands, or the first refusal.
+ */
+function afterLanding(
+  editor: Editor,
+  entity: EntityId,
+  before: Model,
+): Carried {
+  const offerers = Object.entries(offersByComponent());
+  const commands: Command[] = [];
+  for (const [id, e] of before.entities) {
+    if (id === entity) continue;
+    const components = e.components as Readonly<Record<string, unknown>>;
+    for (const [component, offers] of offerers) {
+      if (components[component] === undefined || !offers.after) continue;
+      if (!editor.model.entities.has(id)) continue;
+      const done = offers.after(editor, id, entity, before);
+      if (!done.ok) return done;
+      commands.push(...done.commands);
+    }
+  }
+  return { ok: true, commands };
+}
+
+/**
+ * The yaw relative to `target`, a level surface, that keeps a part facing `world` (radians
+ * in the world); undefined for anything else, on which a part takes the facing of what
+ * it mates with (the core lets a part turn only on a level surface), and for none.
+ */
+function yawKeeping(
+  model: Model,
+  target: ConnectorRef,
+  world: number,
+): number | undefined {
+  const def = connectorDefinition(model, target);
+  const at = placement(model, target.entity);
+  if (!def?.surface || !isLevel(def.surface) || !at) return undefined;
+  const turn = 2 * Math.PI;
+  const yaw = world - at.yaw - (def.frame.yaw ?? 0);
+  const r = (((yaw + Math.PI) % turn) + turn) % turn;
+  const normal = r === 0 ? Math.PI : r - Math.PI;
+  return Math.abs(normal) < 1e-12 ? undefined : normal;
 }
 
 /** The landing rules of each behaviour that has any, by its type. */
@@ -303,9 +364,21 @@ function matedWithin(
     .every((m) => inside.has(m.other.entity));
 }
 
-/** Rounds `value` to whole `step`s counted from `from`. */
-function stepped(value: number, from: number, step: number): number {
-  return from + Math.round((value - from) / step) * step + 0;
+/**
+ * Rounds `value` to whole `step`s counted from `from`, kept within `span`: at an end, as
+ * where the move asks past it, or a whole step past one, it stops at the end, so a part
+ * pulled off a top stays at its very edge.
+ */
+function stepped(
+  value: number,
+  from: number,
+  step: number,
+  span?: readonly [number, number],
+): number {
+  if (span && (value <= span[0] + 1e-9 || value >= span[1] - 1e-9))
+    return value;
+  const v = from + Math.round((value - from) / step) * step + 0;
+  return span ? Math.min(Math.max(v, span[0]), span[1]) : v;
 }
 
 /**
@@ -436,9 +509,20 @@ export function landingsOf(
                 : frameOnLine(model, target, nowAlong, nowUp);
             const lies =
               there !== undefined && gap(there.position, world.position) < 1e-6;
-            along = stepped(along, lies ? (nowAlong ?? 0) : 0, options.step);
+            const line = alongLine(def);
+            along = stepped(
+              along,
+              lies ? (nowAlong ?? 0) : 0,
+              options.step,
+              line && lineSpan(line),
+            );
             if (up !== undefined)
-              up = stepped(up, lies ? (nowUp ?? 0) : 0, options.step);
+              up = stepped(
+                up,
+                lies ? (nowUp ?? 0) : 0,
+                options.step,
+                def.surface?.upEnds,
+              );
           }
           // How near: from where the move asks its middle to be to the line or surface
           // itself, so it turns onto another wall once its middle is nearer that wall.
@@ -591,10 +675,13 @@ export function landOn(
     sent.push(...moved.commands);
     const grounded = regroundOn(editor, sent, entity);
     if (grounded) return grounded;
-    return { ok: true, commands: [...sent, ...fitAll(editor)] };
+    sent.push(...fitAll(editor));
+    const kept = afterLanding(editor, entity, model);
+    if (!kept.ok) return kept;
+    return { ok: true, commands: [...sent, ...kept.commands] };
   }
   let refused: Carried | undefined;
-  const commit = (tried: Command[], landed: Model, label?: string): Carried => {
+  const commit = (tried: Command[], landed: Model, name?: string): Carried => {
     const after = placement(landed, entity);
     if (
       after &&
@@ -611,9 +698,9 @@ export function landOn(
       const r = editor.dispatch(command);
       if (!r.ok) return r;
     }
-    return label === undefined
+    return name === undefined
       ? { ok: true, commands: tried }
-      : { ok: true, commands: tried, label };
+      : { ok: true, commands: tried, label: name };
   };
   let fallback: { tried: Command[]; model: Model } | undefined;
   const rules = rulesOf(model, entity);
@@ -662,8 +749,20 @@ export function landOn(
         tried.push(...left.commands);
       }
       if (!ok) continue;
+      // On the line or surface it already stands on by that connector, it slides there.
+      const target = landing.target;
+      const own = landing.connector;
+      const sameRef = (r: ConnectorRef) =>
+        r.entity === target.entity &&
+        r.connector === target.connector &&
+        r.at?.[0] === target.at?.[0] &&
+        r.at?.[1] === target.at?.[1];
+      const slides = (
+        fork.model.entities.get(entity)?.components.mates ?? []
+      ).some((m) => m.connector === own && sameRef(m.other));
       for (const m of fork.model.entities.get(entity)?.components.mates ?? []) {
         if (inside.has(m.other.entity)) continue;
+        if (slides && m.connector === own && sameRef(m.other)) continue;
         const r = send(
           fork,
           {
@@ -682,16 +781,28 @@ export function landOn(
       if (fork.model.entities.get(entity)?.components.transform) {
         if (!send(fork, { type: "ClearTransform", entity }, tried).ok) continue;
       }
-      const connect: Command = {
-        type: "Connect",
-        from: { entity, connector: landing.connector },
-        to: landing.target,
-        ...(landing.along === undefined ? {} : { along: landing.along }),
+      // On a level surface, such as a table's top, it keeps its facing in the world.
+      const yaw = slides ? undefined : yawKeeping(fork.model, target, at.yaw);
+      const place = {
+        from: { entity, connector: own },
+        to: target,
+        along: landing.along ?? 0,
         ...(landing.up === undefined ? {} : { up: landing.up }),
+        ...(yaw === undefined ? {} : { yaw }),
       };
+      const connect: Command = slides
+        ? { type: "Slide", ...place }
+        : { type: "Connect", ...place };
       if (!send(fork, connect, tried).ok) continue;
     }
     if (!landing.carry) tried.push(...fitAll(fork));
+    // What offers places keeps up with where it landed, such as a set's mating slots.
+    const kept = afterLanding(fork, entity, model);
+    if (!kept.ok) {
+      refused ??= kept;
+      continue;
+    }
+    tried.push(...kept.commands);
     // What it needs where it now is: a hood over a stove needs nothing on the wall.
     const open = openNeeds(fork.model, entity);
     const full = open.length === 0;

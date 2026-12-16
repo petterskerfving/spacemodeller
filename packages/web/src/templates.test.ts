@@ -847,4 +847,32 @@ describe("the centrepiece of the newest dining set", () => {
       ?.components.mates?.find((m) => m.connector === "bottom");
     expect(top?.other.connector).toBe("top");
   });
+  it("leaves its set onto another set's table, keeping its facing, and joins one whose centrepiece is gone", () => {
+    const first = placeOnFloorAt(
+      startDemoSession({ seed: [] }),
+      "dining-set@6",
+      [0, 0, 0],
+    );
+    if (!first.ok) throw new Error("not placed");
+    const second = placeOnFloorAt(first.session, "dining-set@6", [6, 0, 0]);
+    if (!second.ok) throw new Error("not placed");
+    const one = first.step.entity;
+    const two = second.step.entity;
+    const slotsOf = (s: Session, set: string) =>
+      s.editor.model.entities.get(set)?.components.slots ?? {};
+    const plant = slotsOf(second.session, one).centrepiece as string;
+    const other = slotsOf(second.session, two).centrepiece as string;
+    const was = worldTransform(second.session.editor.model, plant).yaw;
+    // Its centrepiece taken: the other set's table has an empty place for a plant.
+    const emptied = remove(second.session, other);
+    if (!emptied.ok) throw new Error("not removed");
+    const moved = shift(emptied.session, plant, [6, 0, 0], false, true);
+    if (!moved.ok) throw new Error(moved.violations[0]?.message);
+    const model = moved.session.editor.model;
+    expect(worldTransform(model, plant).position[0]).toBeCloseTo(6, 6);
+    expect(worldTransform(model, plant).yaw).toBeCloseTo(was, 9);
+    expect(slotsOf(moved.session, one).centrepiece).toBeUndefined();
+    expect(slotsOf(moved.session, two).centrepiece).toBe(plant);
+    expect(model.entities.get(plant)?.components.parent).toBe(two);
+  });
 });
