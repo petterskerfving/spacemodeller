@@ -14,6 +14,7 @@ import {
   followSlotType,
   follows,
   footprintDistance,
+  move,
   moveMember,
   movesAlone,
   placeArticle,
@@ -91,6 +92,7 @@ const catalog: Catalog = {
     {
       id: "nook@1",
       label: "Nook",
+      categories: ["nook"],
       anchor: "table",
       joinDistance: 1,
       slots: [
@@ -119,6 +121,24 @@ const catalog: Catalog = {
           categories: ["seat"],
           transform: { position: [1.3, 0, 0], yaw: -Math.PI / 2 },
           slotType: "seats",
+        },
+      ],
+    },
+    {
+      // A nook in one slot, and room for another nook beside it.
+      id: "corner@1",
+      label: "Corner",
+      slots: [
+        {
+          id: "nook",
+          categories: ["nook"],
+          fill: "nook@1",
+          transform: { position: [2, 0, 0] },
+        },
+        {
+          id: "spare",
+          categories: ["nook"],
+          transform: { position: [6, 0, 0] },
         },
       ],
     },
@@ -833,5 +853,62 @@ describe("a member that is not its set's child", () => {
     );
     expect(templateGroupOf(s.editor.model, "stool-9")).toBeUndefined();
     expect(slotOf(s.editor.model, "nook-1", "stool-9")).toBeUndefined();
+  });
+});
+
+describe("a set nested in a set", () => {
+  const withCorner = () =>
+    ok(
+      placeTemplate(start(), "corner@1", {
+        position: [3, 0, 2],
+        yaw: Math.PI / 2,
+      }),
+    );
+
+  it("places the inner set in its slot, filled, in one step", () => {
+    const result = placeTemplate(start(), "corner@1", {
+      position: [3, 0, 2],
+      yaw: Math.PI / 2,
+    });
+    const s = ok(result);
+    expect(result.ok && result.step).toMatchObject({
+      label: "Add Corner 1",
+      entity: "corner-1",
+      created: ["corner-1", "nook-1", "table-1", "seat-1", "seat-2"],
+    });
+    expect(group(s, "corner-1")?.slots).toEqual({ nook: "nook-1" });
+    expect(group(s, "nook-1")).toMatchObject({
+      parent: "corner-1",
+      template: "nook@1",
+      slots: { table: "table-1", front: "seat-1", back: "seat-2" },
+    });
+    // The nook stands 2 m along the corner's x, turned with it.
+    expectAt(s, "nook-1", { position: [3, 0, 0], yaw: Math.PI / 2 });
+    expectAt(s, "table-1", { position: [3, 0, 0], yaw: Math.PI / 2 });
+    expect(templateGroupOf(s.editor.model, "nook-1")).toBe("corner-1");
+    expect(slotOf(s.editor.model, "corner-1", "nook-1")).toBe("nook");
+  });
+
+  it("is moved by dragging its anchor, and moves alone in the outer set", () => {
+    const s = withCorner();
+    expect(dragTarget(s.editor.model, "table-1")).toBe("nook-1");
+    // Its transform is in the corner's frame: 1 m further along the corner's z.
+    const moved = ok(move(s, "nook-1", { position: [2, 0, 1], yaw: 0 }));
+    expectAt(moved, "nook-1", { position: [4, 0, 0], yaw: Math.PI / 2 });
+    expectAt(moved, "seat-1", { position: [4.8, 0, 0], yaw: -Math.PI / 2 });
+    expectAt(moved, "corner-1", { position: [3, 0, 2], yaw: Math.PI / 2 });
+  });
+
+  it("stands free as a set of its own when the outer set is broken up", () => {
+    const s = withCorner();
+    const broken = ok(breakTemplate(s, "corner-1"));
+    expect(broken.editor.model.entities.has("corner-1")).toBe(false);
+    expect(group(broken, "nook-1")?.parent).toBeUndefined();
+    expect(group(broken, "nook-1")?.slots).toEqual({
+      table: "table-1",
+      front: "seat-1",
+      back: "seat-2",
+    });
+    expectAt(broken, "table-1", { position: [3, 0, 0], yaw: Math.PI / 2 });
   });
 });

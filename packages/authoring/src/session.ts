@@ -37,7 +37,7 @@ import {
   supportedAttachments,
   supportsFor,
 } from "./connectors.js";
-import { settleOn, regroundOn as standAgainOn } from "./ground.js";
+import { pinOn, settleOn, regroundOn as standAgainOn } from "./ground.js";
 import { parentOnTop, standingOn, topOf } from "./tops.js";
 
 /** One action, such as "attach a shelf", and the commands it became. */
@@ -892,10 +892,15 @@ export function move(
   transform: Transform,
 ): ActionResult {
   const editor = session.editor.fork();
-  const moved = moveOn(editor, entity, transform);
+  // A set nested in another that is placed from it keeps the outer one placed.
+  const pinned: Command[] = [];
+  const failed = pinOn(editor, pinned, entity);
+  const moved = failed ?? moveOn(editor, entity, transform);
   return asStep(
     session,
-    moved.ok ? regroundOn(editor, entity, moved.commands) : moved,
+    moved.ok
+      ? regroundOn(editor, entity, [...pinned, ...moved.commands])
+      : moved,
     `Move ${called(editor.model, entity)}`,
     entity,
   );

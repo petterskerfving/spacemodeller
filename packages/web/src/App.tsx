@@ -149,6 +149,7 @@ import {
   undo,
   WALL_REACH,
   WINDOW_ITEM,
+  widerSet,
 } from "./session.js";
 import { type FrameRequest, Viewport } from "./Viewport.js";
 
@@ -1354,6 +1355,15 @@ function Builder({
           tone: "info",
           text: `Selected all ${info.members.length} articles of the slot type ${info.slotType} in ${nameOf(info.group)}. Drag them or press ↑/↓ to push them in or pull them back, ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; Option/Alt + ←/→ turns each 90°, with Shift 15°; Delete removes them all. Pick an article under Furniture to exchange them all; click again to select the whole set; Esc lets go.`,
         });
+        return;
+      }
+      // With a set nested in another chosen, a click on it widens to the outer set.
+      const wider =
+        entity !== undefined && chosen !== undefined && !slotLevel
+          ? widerSet(model, chosen, entity)
+          : undefined;
+      if (wider !== undefined) {
+        choose(wider);
         return;
       }
       if (

@@ -152,7 +152,8 @@ export function referenceMember(
  * parent by its transform, or where a domain module places it when it has none (see
  * `DomainModule.place`), never the other way round, except for a group with no transform
  * and no parent of its own: it is placed from its reference member (see `referenceOf`),
- * where that member is less its transform relative to the group. Mates or parent links
+ * where that member is less its transform relative to the group; a reference member that
+ * is a set itself, nested, is placed from its own reference member the same way. Mates or parent links
  * that reach an already placed entity close a loop; those that disagree beyond the
  * tolerance are reported. Pure.
  */
@@ -164,11 +165,17 @@ export function solve(model: Model): Solution {
   const queue: EntityId[] = [];
   const children = new Map<EntityId, EntityId[]>();
 
-  // Groups placed from a member: by that member's id.
+  // Groups placed from a member: by that member's id. A reference member that is a set
+  // itself, nested, is placed from its own reference member in turn.
   const derived = new Map<EntityId, EntityId>();
   for (const entity of model.entities.values()) {
-    const reference = referenceOf(model, entity.id);
-    if (reference !== undefined) derived.set(reference, entity.id);
+    let group = entity.id;
+    let reference = referenceOf(model, group);
+    while (reference !== undefined && !derived.has(reference)) {
+      derived.set(reference, group);
+      group = reference;
+      reference = referenceMember(model, group);
+    }
   }
 
   for (const entity of model.entities.values()) {

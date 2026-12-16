@@ -117,13 +117,47 @@ export function floorMatesOf(model: Model, entity: EntityId) {
 }
 
 /**
+ * The part a group is placed from: its reference member, or with a set nested as its
+ * reference member, that set's own, and so on (see `referenceOf` in the core). The
+ * entity itself for a part.
+ */
+export function referencePart(
+  model: Model,
+  entity: EntityId,
+): EntityId | undefined {
+  let at: EntityId | undefined = entity;
+  const seen = new Set<EntityId>();
+  while (at !== undefined && isGroup(model, at) && !seen.has(at)) {
+    seen.add(at);
+    at = referenceMember(model, at);
+  }
+  return at;
+}
+
+/**
+ * The outermost set `entity` is nested in through parents that are groups holding it as
+ * a member, or `entity` itself when it is in none.
+ */
+function outermostGroup(model: Model, entity: EntityId): EntityId {
+  let at = entity;
+  for (;;) {
+    const parent = model.entities.get(at)?.components.parent;
+    if (
+      parent === undefined ||
+      !isGroup(model, parent) ||
+      !(model.entities.get(parent)?.components.members ?? []).includes(at)
+    )
+      return at;
+    at = parent;
+  }
+}
+
+/**
  * True when the floor places `entity`: a part by its floor mate, or a group by its
- * reference member's.
+ * reference part's.
  */
 function standsOnFloor(model: Model, entity: EntityId): boolean {
-  const reference = isGroup(model, entity)
-    ? referenceMember(model, entity)
-    : entity;
+  const reference = referencePart(model, entity);
   return reference !== undefined && floorMatesOf(model, reference).length > 0;
 }
 
@@ -192,9 +226,11 @@ function floorHeight(model: Model, ground: EntityId): number | undefined {
  */
 function standersOf(model: Model, entity: EntityId): EntityId[] {
   if (!isGroup(model, entity)) return [entity];
-  return (model.entities.get(entity)?.components.members ?? []).filter((m) => {
+  return (model.entities.get(entity)?.components.members ?? []).flatMap((m) => {
     const c = model.entities.get(m)?.components;
-    return c?.parent === entity && c.transform !== undefined;
+    if (c?.parent !== entity || c.transform === undefined) return [];
+    // A set nested in it stands on the floor by its own members.
+    return isGroup(model, m) ? standersOf(model, m) : [m];
   });
 }
 
@@ -233,7 +269,7 @@ export function adoptCommands(model: Model, entity: EntityId): Command[] {
       mated.add(part);
     }
   }
-  const reference = referenceMember(model, entity);
+  const reference = referencePart(model, entity);
   const c = model.entities.get(entity)?.components;
   if (
     reference !== undefined &&
@@ -261,6 +297,35 @@ function refuse(code: string, message: string, entity: EntityId): Failure {
 }
 
 /**
+ * Before `entity` moves: when the set it is in, perhaps through sets nested in each other,
+ * is placed from `entity` or a part in it (see `referencePart`), gives that set its place
+ * in the world as a transform of its own, so it and its other members stay placed while
+ * `entity` is lifted. `lowerOn` takes it away again once the part stands on the floor.
+ */
+export function pinOn(
+  editor: Editor,
+  commands: Command[],
+  entity: EntityId,
+): Failure | undefined {
+  const model = editor.model;
+  const outer = outermostGroup(model, entity);
+  if (outer === entity || referenceOf(model, outer) === undefined)
+    return undefined;
+  // Whether the part the set is placed from is `entity` or in it.
+  let at = referencePart(model, outer);
+  while (at !== undefined && at !== entity)
+    at = model.entities.get(at)?.components.parent;
+  if (at === undefined) return undefined;
+  const where = frameAt(model, outer);
+  if (!where) return refuse("not-placed", `${outer} is not placed`, outer);
+  return send(editor, commands, {
+    type: "MoveEntity",
+    entity: outer,
+    transform: { position: where.position, yaw: where.yaw ?? 0 },
+  });
+}
+
+/**
  * Takes apart the floor mates of `entity` and of what stands on the floor for it, before a
  * move. When `entity` is the member its set is placed from (see `referenceOf` in the
  * core), the set is first given its place in the world as a transform of its own, so it
@@ -272,17 +337,8 @@ export function liftOn(
   commands: Command[],
   entity: EntityId,
 ): Failure | undefined {
-  const parent = editor.model.entities.get(entity)?.components.parent;
-  if (parent !== undefined && referenceOf(editor.model, parent) === entity) {
-    const at = frameAt(editor.model, parent);
-    if (!at) return refuse("not-placed", `${parent} is not placed`, parent);
-    const pinned = send(editor, commands, {
-      type: "MoveEntity",
-      entity: parent,
-      transform: { position: at.position, yaw: at.yaw ?? 0 },
-    });
-    if (pinned) return pinned;
-  }
+  const pinned = pinOn(editor, commands, entity);
+  if (pinned) return pinned;
   for (const part of [entity, ...standersOf(editor.model, entity)]) {
     for (const mate of floorMatesOf(editor.model, part)) {
       const failed = send(editor, commands, {
@@ -330,8 +386,9 @@ export function lowerOn(
     const settled = settleOn(editor, commands, part);
     if (settled) return settled;
   }
+  // The set placed from it, perhaps through sets nested in it, settles too.
   return isGroup(editor.model, entity)
-    ? settleOn(editor, commands, entity)
+    ? settleOn(editor, commands, outermostGroup(editor.model, entity))
     : undefined;
 }
 
@@ -422,12 +479,15 @@ export function regroundOn(
 ): Failure | undefined {
   const model = editor.model;
   if (standsFree(model, entity)) return standFreeOn(editor, commands, entity);
-  // A member of a group standing free mates with the floor where it now is.
-  const parent = model.entities.get(entity)?.components.parent;
+  // A member of a group standing free, or of a set nested in one, mates with the floor
+  // where it now is.
+  const c = model.entities.get(entity)?.components;
+  const parent = c?.parent;
   return parent !== undefined &&
     isGroup(model, parent) &&
-    standersOf(model, parent).includes(entity)
-    ? lowerOn(editor, commands, parent)
+    c?.transform !== undefined &&
+    (model.entities.get(parent)?.components.members ?? []).includes(entity)
+    ? lowerOn(editor, commands, outermostGroup(model, entity))
     : undefined;
 }
 

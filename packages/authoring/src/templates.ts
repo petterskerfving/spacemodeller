@@ -334,6 +334,13 @@ export function dragTarget(model: Model, entity: EntityId): EntityId {
  * True if the slot's fill is installed and has a category the slot allows. A fill from
  * another catalog is checked only here, when placing (see "Mating slots" in the spec).
  */
+/** Whether the template filling `slot` is installed and fits it by its categories. */
+function nestedFits(model: Model, slot: TemplateSlot): boolean {
+  const nested =
+    slot.fill === undefined ? undefined : model.templates.get(slot.fill);
+  return nested !== undefined && fits(nested.categories ?? [], slot);
+}
+
 function fillFits(model: Model, slot: TemplateSlot): boolean {
   const type = slot.fill === undefined ? undefined : model.types.get(slot.fill);
   return type !== undefined && fits(type.categories ?? [], slot);
@@ -361,87 +368,131 @@ export function placeTemplate(
     );
   const name = template.label ?? templateId;
   return act(session, (editor, make) => {
-    const group = make.group(templateId.split("@")[0] ?? templateId, name, {
+    const commands: Command[] = [];
+    const created: EntityId[] = [];
+    const group = fillTemplate(editor, make, commands, created, templateId, {
       transform,
-      template: templateId,
     });
-    const commands: Command[] = [group];
-    const created = [group.id];
-    for (const slot of template.slots) {
-      // A fill from a catalog the model lacks leaves its slot empty.
-      if (slot.fill === undefined || !slot.transform) continue;
-      if (!fillFits(session.editor.model, slot)) continue;
-      const part = make.part(slot.fill, {
-        parent: group.id,
-        transform: {
-          position: slot.transform.position,
-          yaw: slot.transform.yaw ?? 0,
-        },
-      });
-      commands.push(part, {
-        type: "AddToGroup",
-        group: group.id,
-        member: part.id,
-        slot: slot.id,
-      });
-      created.push(part.id);
-    }
-    for (const command of commands) {
-      const result = editor.dispatch(command);
-      if (!result.ok) return result;
-    }
-    // Then each filled mating slot's article, standing on its host slot's article. One
-    // whose host slot is empty, or has no top for it, starts empty.
-    for (const slot of template.slots) {
-      const on = slot.on;
-      if (slot.fill === undefined || !on) continue;
-      if (!fillFits(editor.model, slot)) continue;
-      const host = editor.model.entities.get(group.id)?.components.slots?.[
-        on.slot
-      ];
-      const top = host ? topFor(editor.model, host, slot.fill) : undefined;
-      const own = standingConnectorOf(editor.model, slot.fill);
-      if (!top || !own) continue;
-      const part = make.part(slot.fill);
-      const made = editor.dispatch(part);
-      if (!made.ok) return made;
-      commands.push(part);
-      const failed = standOn(
-        editor,
-        commands,
-        part.id,
-        own.name,
-        { top, along: on.along, up: on.up },
-        on.yaw ?? 0,
-      );
-      if (failed) return failed;
-      const join: Command = {
-        type: "AddToGroup",
-        group: group.id,
-        member: part.id,
-        slot: slot.id,
-      };
-      const joined = editor.dispatch(join);
-      if (!joined.ok) return joined;
-      commands.push(join);
-      // A member of the set, so its child; its mate with the host's top places it.
-      const parented = parentOnTop(editor, commands, part.id);
-      if (parented) return parented;
-      created.push(part.id);
-    }
+    if (typeof group !== "string") return group;
     // Its members mate with the floor under them, and the set, with no parent, is then
     // placed from its reference member (see "The tree is composition; mates give the
     // place" in the spec).
-    const stood = standFreeOn(editor, commands, group.id);
+    const stood = standFreeOn(editor, commands, group);
     if (stood) return stood;
+    const label = editor.model.entities.get(group)?.components.label ?? name;
     return {
       ok: true,
       commands,
-      label: `Add ${group.label ?? name}`,
-      entity: group.id,
+      label: `Add ${label}`,
+      entity: group,
       created,
     };
   });
+}
+
+/**
+ * Creates a set of `templateId` with `links` and fills it as `placeTemplate` says,
+ * sending each command to `editor` and adding it to `commands` and what it creates to
+ * `created`: an article in each filled slot, and in a slot filled by a template, a set of
+ * that template, nested, filled the same way. Its id, or the failure.
+ */
+function fillTemplate(
+  editor: Editor,
+  make: Maker,
+  commands: Command[],
+  created: EntityId[],
+  templateId: TypeRef,
+  links: { transform: Transform; parent?: EntityId },
+): EntityId | { ok: false; violations: readonly Violation[] } {
+  const template = editor.model.templates.get(templateId);
+  if (!template)
+    return refuse(
+      "unknown-template",
+      `Template ${templateId} is not installed`,
+    );
+  const name = template.label ?? templateId;
+  const send = (command: Command) => {
+    const result = editor.dispatch(command);
+    if (result.ok) commands.push(command);
+    return result.ok ? undefined : result;
+  };
+  const group = make.group(templateId.split("@")[0] ?? templateId, name, {
+    ...links,
+    template: templateId,
+  });
+  const made = send(group);
+  if (made) return made;
+  created.push(group.id);
+  for (const slot of template.slots) {
+    if (slot.fill === undefined || !slot.transform) continue;
+    const at = {
+      position: slot.transform.position,
+      yaw: slot.transform.yaw ?? 0,
+    };
+    let member: EntityId;
+    if (editor.model.templates.has(slot.fill)) {
+      // A set nested in the slot, a child and member of this one.
+      if (!nestedFits(editor.model, slot)) continue;
+      const inner = fillTemplate(editor, make, commands, created, slot.fill, {
+        parent: group.id,
+        transform: at,
+      });
+      if (typeof inner !== "string") return inner;
+      member = inner;
+    } else {
+      // A fill from a catalog the model lacks leaves its slot empty.
+      if (!fillFits(editor.model, slot)) continue;
+      const part = make.part(slot.fill, { parent: group.id, transform: at });
+      const failed = send(part);
+      if (failed) return failed;
+      created.push(part.id);
+      member = part.id;
+    }
+    const joined = send({
+      type: "AddToGroup",
+      group: group.id,
+      member,
+      slot: slot.id,
+    });
+    if (joined) return joined;
+  }
+  // Then each filled mating slot's article, standing on its host slot's article. One
+  // whose host slot is empty, or has no top for it, starts empty.
+  for (const slot of template.slots) {
+    const on = slot.on;
+    if (slot.fill === undefined || !on) continue;
+    if (!fillFits(editor.model, slot)) continue;
+    const host = editor.model.entities.get(group.id)?.components.slots?.[
+      on.slot
+    ];
+    const top = host ? topFor(editor.model, host, slot.fill) : undefined;
+    const own = standingConnectorOf(editor.model, slot.fill);
+    if (!top || !own) continue;
+    const part = make.part(slot.fill);
+    const madePart = send(part);
+    if (madePart) return madePart;
+    const failed = standOn(
+      editor,
+      commands,
+      part.id,
+      own.name,
+      { top, along: on.along, up: on.up },
+      on.yaw ?? 0,
+    );
+    if (failed) return failed;
+    const joined = send({
+      type: "AddToGroup",
+      group: group.id,
+      member: part.id,
+      slot: slot.id,
+    });
+    if (joined) return joined;
+    // A member of the set, so its child; its mate with the host's top places it.
+    const parented = parentOnTop(editor, commands, part.id);
+    if (parented) return parented;
+    created.push(part.id);
+  }
+  return group.id;
 }
 
 /**

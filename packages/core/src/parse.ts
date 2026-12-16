@@ -359,6 +359,7 @@ function catalogTemplate(value: unknown, path: string): CatalogTemplate {
   const rec = record(value, path, [
     "id",
     "label",
+    "categories",
     "slots",
     "anchor",
     "joinDistance",
@@ -367,6 +368,7 @@ function catalogTemplate(value: unknown, path: string): CatalogTemplate {
   return {
     id: versionedId(rec.id, `${path}.id`),
     ...maybe("label", optional(rec, "label", path, string)),
+    ...maybe("categories", optional(rec, "categories", path, strings)),
     slots: array(rec.slots, `${path}.slots`).map((v, i) => {
       const p = `${path}.slots[${i}]`;
       const slot = record(v, p, [

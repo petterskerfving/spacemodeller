@@ -836,6 +836,24 @@ export function moveTarget(model: Model, entity: EntityId): EntityId {
   return dragTarget(model, entity);
 }
 
+/**
+ * The set a click on `clicked` widens the selection to while the set `chosen` is
+ * selected: with `clicked` in `chosen`, the set `chosen` is nested in, if any (see "The
+ * last slices of the card" in the spec). Undefined otherwise.
+ */
+export function widerSet(
+  model: Model,
+  chosen: EntityId,
+  clicked: EntityId,
+): EntityId | undefined {
+  let at: EntityId | undefined = clicked;
+  while (at !== undefined && at !== chosen)
+    at = model.entities.get(at)?.components.parent;
+  if (at === undefined || !model.entities.get(chosen)?.components.template)
+    return undefined;
+  return templateGroupOf(model, chosen);
+}
+
 /** True for an article: a part whose type has categories, such as a chair or a sofa. */
 export function isArticle(model: Model, entity: EntityId): boolean {
   return categoriesOf(model, entity).length > 0;

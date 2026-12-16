@@ -6,6 +6,7 @@ import {
   startSession,
 } from "@space-model/authoring";
 import { createEditor } from "@space-model/core";
+import { diningCatalog } from "@space-model/dining";
 // The GLB reader is the dining package's tooling, used here by tests only.
 import { bounds, readGlb } from "@space-model/dining/glb";
 import { describe, expect, it } from "vitest";
@@ -166,6 +167,48 @@ describe("the rug", () => {
     expect(!moved.ok && moved.violations.map((v) => v.code)).toEqual([
       "parts-overlap",
     ]);
+  });
+});
+
+describe("living and dining", () => {
+  it("nests the fourth lounge and the fifth dining set, which fit their slots by category", () => {
+    expect(
+      livingCatalog.templates?.find((t) => t.id === "lounge@4")?.categories,
+    ).toEqual(["lounge"]);
+    const session = startSession(
+      livingCatalog,
+      [{ type: "InstallCatalog", catalog: diningCatalog }],
+      { actor: "test" },
+    );
+    const result = placeTemplate(session, "living-dining@1", {
+      position: [0, 0, 0],
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const model = result.session.editor.model;
+    const slots = model.entities.get(result.step.entity)?.components.slots;
+    expect(model.entities.get(slots?.lounge ?? "")?.components.template).toBe(
+      "lounge@4",
+    );
+    expect(model.entities.get(slots?.dining ?? "")?.components.template).toBe(
+      "dining-set@5",
+    );
+  });
+
+  it("leaves the dining set's slot empty without the dining catalog", () => {
+    const result = placeTemplate(
+      startSession(livingCatalog, [], { actor: "test" }),
+      "living-dining@1",
+      { position: [0, 0, 0] },
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(
+      Object.keys(
+        result.session.editor.model.entities.get(result.step.entity)?.components
+          .slots ?? {},
+      ),
+    ).toEqual(["lounge"]);
   });
 });
 

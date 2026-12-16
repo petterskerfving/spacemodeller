@@ -6,6 +6,7 @@ import {
   referenceOf,
   worldTransform,
 } from "./index.js";
+import { solve } from "./placement.js";
 
 // A set placed from its reference member (see "The tree is composition; mates give the
 // place" in the spec): a board stands in for a room's floor, and two stools are the
@@ -244,5 +245,33 @@ describe("parts placed by their mates alone", () => {
       expect(t).toBeDefined();
       near(t?.position ?? [], was[i]?.position ?? []);
     });
+  });
+});
+
+describe("a set nested in a set", () => {
+  it("places the outer set from the inner set's reference member, through the inner set", () => {
+    const editor = setOnBoard();
+    // An outer set around the set, which is now a child of it at (1, 0, 0) in it.
+    ok(editor, {
+      type: "CreateEntity",
+      id: "outer",
+      transform: { position: [0, 0, 1] },
+    });
+    ok(editor, {
+      type: "SetParent",
+      entity: "set",
+      parent: "outer",
+      transform: { position: [1, 0, 0], yaw: Math.PI / 2 },
+    });
+    ok(editor, { type: "AddToGroup", group: "outer", member: "set" });
+    const was = ["outer", "set", "a", "b"].map((id) =>
+      worldTransform(editor.model, id),
+    );
+    ok(editor, { type: "ClearTransform", entity: "outer" });
+    expect(referenceOf(editor.model, "outer")).toBe("set");
+    ["outer", "set", "a", "b"].forEach((id, i) => {
+      near(worldTransform(editor.model, id).position, was[i]?.position ?? []);
+    });
+    expect(solve(editor.model).inconsistencies).toEqual([]);
   });
 });

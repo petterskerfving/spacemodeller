@@ -100,6 +100,11 @@ export interface CatalogTemplate {
   /** Versioned id, such as "dining-set@1". */
   readonly id: TypeRef;
   readonly label?: string;
+  /**
+   * Flat tags, as on a type, by which a placed template fits another template's slot
+   * when nested in it, such as ["lounge"] (see "The last slices of the card" in the spec).
+   */
+  readonly categories?: readonly string[];
   readonly slots: readonly TemplateSlot[];
   /** The slot whose article anchors the arrangement: dragging it moves the whole group. */
   readonly anchor?: string;
@@ -121,7 +126,10 @@ export interface TemplateSlot {
   readonly id: string;
   /** An article fits the slot when its type has any of these categories. */
   readonly categories: readonly string[];
-  /** The article that fills the slot when the template is placed; without one it starts empty. */
+  /**
+   * The article that fills the slot when the template is placed, or a template whose set
+   * fills it, nested (a slot with a `transform` only); without one it starts empty.
+   */
   readonly fill?: TypeRef;
   /**
    * Where the slot's article stands, relative to the template's origin. A slot has

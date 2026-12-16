@@ -595,3 +595,152 @@ describe("the follows flag belongs to the article in the slot", () => {
     expect(detachedOf(editor)).toEqual([]);
   });
 });
+
+describe("nested templates", () => {
+  // A corner holding a pair, which fits its slot by the pair's categories.
+  const pairs: CatalogTemplate = {
+    ...pair,
+    id: "pairs@1",
+    categories: ["pair"],
+  };
+  const corner: CatalogTemplate = {
+    id: "corner@1",
+    slots: [
+      {
+        id: "pair",
+        categories: ["pair"],
+        fill: "pairs@1",
+        transform: { position: [0, 0, 0] },
+      },
+      {
+        id: "other",
+        categories: ["pair"],
+        transform: { position: [3, 0, 0] },
+      },
+    ],
+  };
+  const install = (templates: CatalogTemplate[]) => {
+    const editor = createEditor({ actor: "test" });
+    return {
+      editor,
+      result: editor.install({ ...catalog, templates: [pair, ...templates] }),
+    };
+  };
+
+  it("parses a template's categories", () => {
+    const parsed = parseCatalog(
+      JSON.parse(JSON.stringify({ ...catalog, templates: [pairs, corner] })),
+    );
+    expect(parsed.templates?.[0]?.categories).toEqual(["pair"]);
+    expect(() =>
+      parseCatalog({
+        ...catalog,
+        templates: [{ ...pairs, categories: "pair" }],
+      }),
+    ).toThrow(ParseError);
+  });
+
+  it("installs a slot filled by a template its categories fit", () => {
+    const { editor, result } = install([pairs, corner]);
+    expect(result.ok).toBe(true);
+    expect(editor.model.templates.get("pairs@1")?.categories).toEqual(["pair"]);
+  });
+
+  it("refuses a nested template that does not fit, stands on a slot, or holds itself", () => {
+    const misfit: CatalogTemplate = {
+      id: "a@1",
+      slots: [
+        {
+          id: "pair",
+          categories: ["desk"],
+          fill: "pairs@1",
+          transform: { position: [0, 0, 0] },
+        },
+      ],
+    };
+    const onTop: CatalogTemplate = {
+      id: "b@1",
+      slots: [
+        {
+          id: "desk",
+          categories: ["desk"],
+          fill: "desk@1",
+          transform: { position: [0, 0, 0] },
+        },
+        {
+          id: "pair",
+          categories: ["pair"],
+          fill: "pairs@1",
+          on: { slot: "desk", along: 0, up: 0 },
+        },
+      ],
+    };
+    // c holds d, which holds c.
+    const c: CatalogTemplate = {
+      id: "c@1",
+      categories: ["pair"],
+      slots: [
+        {
+          id: "x",
+          categories: ["pair"],
+          fill: "d@1",
+          transform: { position: [0, 0, 0] },
+        },
+      ],
+    };
+    const d: CatalogTemplate = {
+      ...c,
+      id: "d@1",
+      slots: [{ ...c.slots[0], fill: "c@1" } as never],
+    };
+    for (const bad of [[misfit], [onTop], [c, d]]) {
+      const { result } = install([pairs, ...bad]);
+      expect(result.ok, bad[0]?.id).toBe(false);
+      expect(codes(result)).toContain("invalid-template");
+    }
+  });
+
+  it("takes a placed set into a slot by its template's categories", () => {
+    const { editor } = install([pairs, corner]);
+    const result = editor.dispatchAction({
+      label: "Place",
+      commands: [
+        {
+          type: "CreateEntity",
+          id: "outer",
+          template: "corner@1",
+          transform: { position: [0, 0, 0] },
+        },
+        {
+          type: "CreateEntity",
+          id: "inner",
+          template: "pairs@1",
+          parent: "outer",
+          transform: { position: [0, 0, 0] },
+        },
+        { type: "AddToGroup", group: "outer", member: "inner", slot: "pair" },
+        {
+          type: "CreateEntity",
+          id: "plain",
+          template: "pair@1",
+          transform: { position: [5, 0, 0] },
+        },
+      ],
+    });
+    expect(result.ok).toBe(true);
+    expect(editor.model.entities.get("outer")?.components.slots).toEqual({
+      pair: "inner",
+    });
+    // A set of a template without the slot's categories does not fit.
+    expect(
+      codes(
+        editor.dispatch({
+          type: "AddToGroup",
+          group: "outer",
+          member: "plain",
+          slot: "other",
+        }),
+      ),
+    ).toEqual(["slot-category"]);
+  });
+});
