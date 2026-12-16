@@ -125,7 +125,17 @@ export function templateGroupOf(
     const members = model.entities.get(parent)?.components.members ?? [];
     if (members.includes(entity)) return parent;
   }
-  return matingSlotOf(model, entity)?.group;
+  const onTop = matingSlotOf(model, entity)?.group;
+  if (onTop !== undefined) return onTop;
+  // A member never made the set's child, as `sm apply` allows: still in its set, and
+  // made its child by the next action on it (see "The last slices of the card").
+  for (const e of model.entities.values())
+    if (
+      e.components.template !== undefined &&
+      e.components.members?.includes(entity)
+    )
+      return e.id;
+  return undefined;
 }
 
 /**
@@ -475,11 +485,20 @@ export function moveMember(
       if (!failed && from !== undefined && from !== to)
         failed = send({ type: "RemoveFromGroup", group: from, member: entity });
       if (!failed && to === from) {
-        failed = send({
-          type: "MoveEntity",
-          entity,
-          transform: relativeTo(frame, world),
-        });
+        // A member not yet its set's child (see `templateGroupOf`) becomes it here.
+        failed =
+          model.entities.get(entity)?.components.parent === to
+            ? send({
+                type: "MoveEntity",
+                entity,
+                transform: relativeTo(frame, world),
+              })
+            : send({
+                type: "SetParent",
+                entity,
+                parent: to,
+                transform: relativeTo(frame, world),
+              });
       } else if (!failed) {
         const slot = emptySlotAt(model, to, entity, transform.position);
         failed =
@@ -665,12 +684,20 @@ function swapAll(
         entity,
       );
     const group = templateGroupOf(model, entity);
+    // A member not yet its set's child (see `templateGroupOf`): the new one is.
+    const frame = group === undefined ? undefined : placement(model, group);
+    const world = placement(model, entity);
+    const intoSet =
+      group !== undefined && current.parent !== group && !!frame && !!world;
     places.push({
       entity,
       group,
       slot: group ? slotOf(model, group, entity) : undefined,
-      transform: current.transform ?? placement(model, entity),
-      parent: current.parent,
+      transform:
+        intoSet && frame && world
+          ? relativeTo(frame, world)
+          : (current.transform ?? world),
+      parent: intoSet ? group : current.parent,
       // An article standing on a top, such as a plant on a table, is placed by its mate:
       // the new one stands at the same place on the same top.
       on: topOf(model, entity),

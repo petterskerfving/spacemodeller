@@ -718,3 +718,67 @@ describe("breaking a template", () => {
     expect(codes(breakTemplate(s, "nope"))).toEqual(["unknown-entity"]);
   });
 });
+
+describe("a member that is not its set's child", () => {
+  const near: Transform = { position: [1.3, 0, 0.3], yaw: -Math.PI / 2 };
+
+  /** The nook, and a stool by its end added to its end slot by AddToGroup alone. */
+  function withLooseMember(): Session {
+    const s = withNook();
+    const editor = s.editor.fork();
+    for (const command of [
+      {
+        type: "CreateEntity",
+        id: "stool-9",
+        instanceOf: "stool@1",
+        transform: near,
+      },
+      { type: "AddToGroup", group: "nook-1", member: "stool-9", slot: "end" },
+    ] as const)
+      expect(editor.dispatch(command).ok).toBe(true);
+    const out = { ...s, editor };
+    expect(group(out, "stool-9")?.parent).toBeUndefined();
+    return out;
+  }
+
+  it("is in its set", () => {
+    expect(templateGroupOf(withLooseMember().editor.model, "stool-9")).toBe(
+      "nook-1",
+    );
+  });
+
+  it("becomes its child where it is dropped when moved within the set", () => {
+    const s = ok(
+      moveMember(withLooseMember(), "stool-9", {
+        position: [1.3, 0, 0.2],
+        yaw: -Math.PI / 2,
+      }),
+    );
+    expect(group(s, "stool-9")?.parent).toBe("nook-1");
+    expect(slotOf(s.editor.model, "nook-1", "stool-9")).toBe("end");
+    expectAt(s, "stool-9", { position: [1.3, 0, 0.2], yaw: -Math.PI / 2 });
+  });
+
+  it("becomes its child where it stands when turned", () => {
+    const s = ok(turn(withLooseMember(), "stool-9", Math.PI / 2));
+    expect(group(s, "stool-9")?.parent).toBe("nook-1");
+    expect(slotOf(s.editor.model, "nook-1", "stool-9")).toBe("end");
+    expectAt(s, "stool-9", { position: [1.3, 0, 0.3], yaw: 0 });
+  });
+
+  it("is exchanged for an article that is the set's child, in its slot", () => {
+    const s = ok(exchange(withLooseMember(), ["stool-9"], "seat@1"));
+    const added = s.editor.model.entities.get("nook-1")?.components.slots?.end;
+    expect(added).toBeDefined();
+    expect(group(s, added ?? "")?.parent).toBe("nook-1");
+    expectAt(s, added ?? "", near);
+  });
+
+  it("leaves its set when moved beyond the join distance, as any member does", () => {
+    const s = ok(
+      moveMember(withLooseMember(), "stool-9", { position: [5, 0, 5] }),
+    );
+    expect(templateGroupOf(s.editor.model, "stool-9")).toBeUndefined();
+    expect(slotOf(s.editor.model, "nook-1", "stool-9")).toBeUndefined();
+  });
+});
