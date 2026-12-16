@@ -10,12 +10,11 @@ import { describe, expect, it } from "vitest";
 import {
   type ActionResult,
   copyOn,
+  land,
   offeredConnectors,
   placeInRun,
-  primaryMateOf,
   replaceWithReference,
   type Session,
-  slideReference,
   startSession,
   updateReference,
 } from "../src/index.js";
@@ -176,11 +175,11 @@ describe("a reference in place of the selection", () => {
     expect(session.steps.at(-1)?.label).toBe("Place kitchen-1 by reference");
   });
 
-  it("slides along its wall and fits again there", () => {
+  it("moves along its wall, wherever the move asks, and fits again there", () => {
     let session = placed();
     const ref = session.steps.at(-1)?.entity as string;
-    const along = primaryMateOf(session.editor.model, ref)?.along as number;
-    session = ok(slideReference(session, ref, along + 0.5));
+    // Asked half a metre along and most of a metre out, it stays on its wall.
+    session = ok(land(session, ref, [0.5, 0, 0.8], 0.01));
     const model = session.editor.model;
     expect(worldTransform(model, ref).position[0]).toBeCloseTo(0.5);
     expect(model.entities.get(ref)?.components.mates).toHaveLength(3);

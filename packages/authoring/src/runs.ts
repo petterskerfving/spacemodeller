@@ -36,6 +36,7 @@ import {
   hostsNear,
   isHost,
 } from "./hosts.js";
+import { landingsOf } from "./landing.js";
 import { lineMatesOf, nearestAlong, nearestUp, surfaceHit } from "./lines.js";
 import type { ActionResult, Maker, Session } from "./session.js";
 import { act } from "./session.js";
@@ -2064,8 +2065,8 @@ export interface RunTarget {
 /**
  * Where moving `entity` by `by` in the world takes it: along its own line, or onto
  * another line it can stand on within `reach` metres, such as the junction of the wall
- * round a corner, once the part's middle is nearer that line than its own. The back's
- * place along the line is the part's middle, square to the line.
+ * round a corner, once the part's middle, moved by `by`, is nearer that line than its own
+ * (see `landingsOf`), with its middle square to where the move asks for it.
  */
 export function runMoveTarget(
   model: Model,
@@ -2077,12 +2078,18 @@ export function runMoveTarget(
   const type = model.entities.get(entity)?.components.instanceOf;
   const at = placement(model, entity);
   if (!root || !type || !at) return undefined;
-  const middle: Vec3 = [
-    at.position[0] + by[0],
-    at.position[1] + by[1],
-    at.position[2] + by[2],
-  ];
-  const lines = linesNear(model, type, middle);
+  // Which line or surface: the nearest where its back would mate, as for anything moved
+  // (see `landingsOf`); how far along its own is worked out for the run below.
+  const run0 = runConnectorsOf(model, entity);
+  const lines = run0
+    ? landingsOf(model, entity, by, { connectors: [run0.back] })
+        .filter((l) => l.along !== undefined)
+        .map((l) => ({
+          line: l.target,
+          along: l.along as number,
+          distance: l.distance,
+        }))
+    : [];
   const own = lines.find((l) => sameRef(l.line, root.line));
   const nearest = lines[0];
   // On a surface the part keeps its height, raised or lowered by the move.

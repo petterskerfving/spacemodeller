@@ -2,10 +2,8 @@ import {
   type ActionResult,
   copyOn,
   offeredConnectors,
-  primaryMateOf,
   replaceWithReference,
   type Session,
-  slideReference,
   startSession,
 } from "@space-model/authoring";
 import { incomplete, worldTransform } from "@space-model/core";
@@ -17,13 +15,7 @@ import {
 } from "@space-model/products/modules";
 import { describe, expect, it } from "vitest";
 import { referencedParts } from "./scene.js";
-import {
-  dragAxis,
-  placeOnFloorAt,
-  referenceStep,
-  runOf,
-  shift,
-} from "./session.js";
+import { dragAxis, placeOnFloorAt, runOf, shift } from "./session.js";
 
 function done(result: ActionResult): Session {
   if (!result.ok)
@@ -96,23 +88,20 @@ describe("a kitchen made a model of its own and placed by reference", () => {
     ).toEqual(["k1.back", "k2.back", "k3.back", "k4.back"]);
     expect(incomplete(model)).toEqual([]);
 
-    // Moved along the wall, it takes all of it, the wall cabinet too.
-    const along = primaryMateOf(model, ref)?.along as number;
-    s = done(slideReference(s, ref, along + 1));
+    // Dragged in the view, it lands where its backs mate: along its wall, in whole steps,
+    // the wall cabinet too, wherever the pointer is off the wall.
+    expect(dragAxis(model, ref)?.along).toBe("floor");
+    s = done(shift(s, ref, [1, 0, 0.7]));
     expect(worldTransform(s.editor.model, ref).position[0]).toBeCloseTo(1);
+    expect(worldTransform(s.editor.model, ref).position[2]).toBeCloseTo(0);
     expect(s.editor.model.entities.get(ref)?.components.mates).toHaveLength(4);
     expect(incomplete(s.editor.model)).toEqual([]);
-
-    // Dragged in the view: along its wall only, in whole steps.
-    expect(dragAxis(s.editor.model, ref)?.along).toBe("floor");
     s = done(shift(s, ref, [-0.5, 0, 0.7]));
     expect(worldTransform(s.editor.model, ref).position[0]).toBeCloseTo(0.5);
     expect(worldTransform(s.editor.model, ref).position[2]).toBeCloseTo(0);
 
     // While dragged off the wall, the parts are drawn where the drop puts them: still on
     // the wall, moved along it only.
-    // How far that is along the wall, as the view reports it: the drag's part along it.
-    expect(referenceStep(s.editor.model, ref, [0.5, 0, 0.9])).toBeCloseTo(0.5);
     const before = referencedParts(s.editor.model, () => kitchen.model);
     const preview = done(shift(s, ref, [0.5, 0, 0.9], undefined, true));
     const after = referencedParts(preview.editor.model, () => kitchen.model);
@@ -122,5 +111,76 @@ describe("a kitchen made a model of its own and placed by reference", () => {
       expect(p.position[0] - was[0]).toBeCloseTo(0.5);
       expect(p.position[2]).toBeCloseTo(was[2]);
     });
+  });
+
+  it("goes over to the opposite wall once dragged past the middle", () => {
+    let s = room();
+    const selection = ["k1", "k2", "k3", "k4"];
+    const kitchen = startSession(kitchenCatalog, [], {
+      actor: "test",
+      modules: domainModules,
+    }).editor.fork();
+    const copied = copyOn(
+      kitchen,
+      s.editor.model,
+      selection,
+      "kitchen",
+      "Kitchen",
+    );
+    if (!copied.ok) throw new Error(copied.violations[0]?.message);
+    s = done(
+      replaceWithReference(s, selection, "kitchen-1", {
+        model: "kitchen-1",
+        version: 2,
+        connectors: offeredConnectors(kitchen.model),
+      }),
+    );
+    const ref = s.steps.at(-1)?.entity as string;
+    // A wall facing w1 across the room, 4 m away.
+    s = done(
+      addWall(s, { space: "room", id: "w2", through: [0, 2], facing: [0, -1] }),
+    );
+    const yaw = worldTransform(s.editor.model, ref).yaw ?? 0;
+    // Short of the middle it stays on w1; past it, it turns round onto w2.
+    const near = shift(s, ref, [0, 0, 1.9]);
+    expect(near.ok).toBe(false);
+    s = done(shift(s, ref, [0, 0, 2.3]));
+    const mates = s.editor.model.entities.get(ref)?.components.mates ?? [];
+    expect(mates.every((m) => !m.other.entity.startsWith("w1"))).toBe(true);
+    expect(mates.filter((m) => m.connector.endsWith(".back")).length).toBe(4);
+    expect(mates.some((m) => m.other.entity.startsWith("w2"))).toBe(true);
+    expect(
+      Math.abs(Math.cos((worldTransform(s.editor.model, ref).yaw ?? 0) - yaw)),
+    ).toBeCloseTo(1);
+    expect(incomplete(s.editor.model)).toEqual([]);
+  });
+
+  it("moves a lone base cabinet the same way: across the room past the middle", () => {
+    let n = 0;
+    let s = startSession(kitchenCatalog, [], {
+      actor: "test",
+      modules: domainModules,
+      newId: () => `k${++n}`,
+    });
+    s = done(addSpace(s, { id: "room" }));
+    s = done(
+      addWall(s, { space: "room", id: "w1", through: [0, -2], facing: [0, 1] }),
+    );
+    s = done(
+      addWall(s, { space: "room", id: "w2", through: [0, 2], facing: [0, -1] }),
+    );
+    s = done(placeOnFloorAt(s, "base-cabinet@1", [0, 0, -1]));
+    const on = () =>
+      s.editor.model.entities
+        .get("k1")
+        ?.components.mates?.find((m) => m.along !== undefined)?.other.entity;
+    expect(on()).toBe("w1~room-floor");
+    // Pulled 1.5 m straight out, further than walls were once reached: still on w1.
+    s = done(shift(s, "k1", [0.2, 0, 1.5]));
+    expect(on()).toBe("w1~room-floor");
+    // Past the middle of the room, it goes over to w2.
+    s = done(shift(s, "k1", [0, 0, 2.6]));
+    expect(on()).toBe("w2~room-floor");
+    expect(incomplete(s.editor.model)).toEqual([]);
   });
 });

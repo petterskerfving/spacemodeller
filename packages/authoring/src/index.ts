@@ -65,6 +65,13 @@ export {
   worldOf,
 } from "./hosts.js";
 export {
+  type Landing,
+  land,
+  landingsOf,
+  landOn,
+  requiredOf,
+} from "./landing.js";
+export {
   type LineMate,
   lineMatesOf,
   nearestAlong,
@@ -84,7 +91,6 @@ export {
   primaryMateOf,
   replaceOn,
   replaceWithReference,
-  slideReference,
   updateReference,
 } from "./references.js";
 export {
