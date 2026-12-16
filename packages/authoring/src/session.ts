@@ -38,7 +38,7 @@ import {
   supportsFor,
 } from "./connectors.js";
 import { settleOn, regroundOn as standAgainOn } from "./ground.js";
-import { standingOn } from "./tops.js";
+import { parentOnTop, standingOn, topOf } from "./tops.js";
 
 /** One action, such as "attach a shelf", and the commands it became. */
 export interface Step {
@@ -702,7 +702,10 @@ export function remove(session: Session, entity: EntityId): RemoveResult {
   if (!whole) {
     for (const member of model.entities.get(entity)?.components.members ?? []) {
       if (!editor.model.entities.has(member)) continue;
-      const failed = settleOn(editor, commands, member);
+      // One on another's top, such as the plant on the table, is placed by that mate.
+      const failed = topOf(editor.model, member)
+        ? parentOnTop(editor, commands, member)
+        : settleOn(editor, commands, member);
       if (failed) return failed;
     }
   }

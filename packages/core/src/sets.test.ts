@@ -132,6 +132,30 @@ describe("a set placed from its reference member", () => {
   });
 });
 
+describe("a set's child placed by its mate alone", () => {
+  it("keeps its place, relative to the set, when what it stands on is deleted", () => {
+    const editor = setOnBoard();
+    ok(editor, { type: "CreateEntity", id: "c", instanceOf: "stool@1" });
+    ok(editor, {
+      type: "Connect",
+      from: { entity: "c", connector: "bottom" },
+      to: { entity: "board", connector: "floor" },
+      along: 3,
+      up: 2,
+    });
+    ok(editor, { type: "AddToGroup", group: "set", member: "c" });
+    ok(editor, { type: "SetParent", entity: "c", parent: "set" });
+    ok(editor, { type: "ClearTransform", entity: "c" });
+    const was = worldTransform(editor.model, "c");
+    ok(editor, { type: "DeleteEntity", entity: "board" });
+    const c = editor.model.entities.get("c")?.components;
+    expect(c?.parent).toBe("set");
+    expect(c?.transform).toBeDefined();
+    near(worldTransform(editor.model, "c").position, was.position);
+    near(worldTransform(editor.model, "set").position, [1, 0, 1]);
+  });
+});
+
 describe("parts placed by their mates alone", () => {
   it("each keep their place when what they stand on is deleted", () => {
     const editor = createEditor({ actor: "test" });

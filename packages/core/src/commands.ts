@@ -12,7 +12,12 @@ import type {
   Violation,
 } from "./api.js";
 import { resolveConnect, resolveDisconnect, resolveSlide } from "./connect.js";
-import { lineProblem, surfaceProblem } from "./connectors.js";
+import {
+  lineProblem,
+  normalizeYaw,
+  rotateY,
+  surfaceProblem,
+} from "./connectors.js";
 import {
   connectorClashes,
   domainPlacement,
@@ -881,8 +886,12 @@ function keepPlaced(
       [...before.keys()].filter((e) => {
         if (e === id || after.has(e) || kept.has(e)) return false;
         const c = model.entities.get(e)?.components;
+        // With no transform of its own, placed by its mates; a child too, such as the
+        // plant in a set's mating slot, while its parent stays placed.
         return (
-          c !== undefined && c.parent === undefined && c.transform === undefined
+          c !== undefined &&
+          c.transform === undefined &&
+          (c.parent === undefined || (c.parent !== id && after.has(c.parent)))
         );
       }),
     );
@@ -917,11 +926,23 @@ function keepPlaced(
       const at = before.get(e);
       if (!at) continue;
       kept.add(e);
-      out.push({
-        kind: "set",
-        entity: e,
-        set: { transform: { position: at.position, yaw: at.yaw } },
-      });
+      // Relative to its parent, where that is now.
+      const parent = model.entities.get(e)?.components.parent;
+      const base = parent === undefined ? undefined : after.get(parent);
+      const transform = base
+        ? {
+            position: rotateY(
+              [
+                at.position[0] - base.position[0],
+                at.position[1] - base.position[1],
+                at.position[2] - base.position[2],
+              ],
+              -base.yaw,
+            ),
+            yaw: normalizeYaw(at.yaw - base.yaw),
+          }
+        : { position: at.position, yaw: at.yaw };
+      out.push({ kind: "set", entity: e, set: { transform } });
     }
     if (chosen.every((e) => !before.get(e))) return out;
   }

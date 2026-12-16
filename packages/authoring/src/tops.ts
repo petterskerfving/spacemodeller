@@ -255,8 +255,8 @@ function yawOn(model: Model, top: ConnectorRef, world: number): number {
 /**
  * The commands, sent to `editor` as they go, that stand `entity`, standing on no top, on
  * `place` by its connector `connector`, at the yaw `yaw` relative to the top: the mate,
- * then no parent and no transform of its own, so the mate alone places it (see "The tree
- * is composition; mates give the place" in the spec).
+ * then no transform of its own, so the mate alone places it, and as its parent only the
+ * set it is a member of, if any (see `parentOnTop`).
  */
 export function standOn(
   editor: {
@@ -278,10 +278,46 @@ export function standOn(
       up: place.up,
       ...(Math.abs(yaw) > 1e-12 ? { yaw } : {}),
     }),
+  ];
+  for (const step of steps) {
+    const command = step();
+    if (!command) continue;
+    const result = editor.dispatch(command);
+    if (!result.ok) return result as Exclude<ActionResult, { ok: true }>;
+    commands.push(command);
+  }
+  return parentOnTop(editor, commands, entity);
+}
+
+/**
+ * Gives `entity`, standing on a top by its mate, the parent the tree as composition asks
+ * for (see "The tree is composition; mates give the place" in the spec): the set it is a
+ * member of, as the plant in a dining set's mating slot is, or none; and no transform of
+ * its own, so its mate alone places it. Sent to `editor` as they go. Returns the failure,
+ * if any.
+ */
+export function parentOnTop(
+  editor: {
+    dispatch(command: Command): { ok: boolean };
+    readonly model: Model;
+  },
+  commands: Command[],
+  entity: EntityId,
+) {
+  const model = editor.model;
+  let set: EntityId | undefined;
+  for (const e of model.entities.values())
+    if (e.components.members?.includes(entity)) {
+      set = e.id;
+      break;
+    }
+  const steps: (() => Command | undefined)[] = [
     () =>
-      editor.model.entities.get(entity)?.components.parent === undefined
+      editor.model.entities.get(entity)?.components.parent === set
         ? undefined
-        : { type: "SetParent", entity },
+        : set === undefined
+          ? { type: "SetParent", entity }
+          : { type: "SetParent", entity, parent: set },
     () =>
       editor.model.entities.get(entity)?.components.transform === undefined
         ? undefined
@@ -648,7 +684,10 @@ export function emptyMatingSlotAt(
  * any, sent to `editor`. Returns the failure, if any.
  */
 function joinMatingSlot(
-  editor: { model: Model; dispatch(command: Command): { ok: boolean } },
+  editor: {
+    readonly model: Model;
+    dispatch(command: Command): { ok: boolean };
+  },
   commands: Command[],
   entity: EntityId,
   place: TopPlace,
@@ -665,7 +704,7 @@ function joinMatingSlot(
   const result = editor.dispatch(join);
   if (!result.ok) return result as Exclude<ActionResult, { ok: true }>;
   commands.push(join);
-  return undefined;
+  return parentOnTop(editor, commands, entity);
 }
 
 /**

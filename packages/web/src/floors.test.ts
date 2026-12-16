@@ -343,7 +343,9 @@ describe("a set standing in a room", () => {
   /** The set's articles that stand on the floor: its children with a transform. */
   const standing = (s: Session, set: EntityId) =>
     (s.editor.model.entities.get(set)?.components.members ?? []).filter(
-      (m) => parentOf(s, m) === set,
+      (m) =>
+        parentOf(s, m) === set &&
+        s.editor.model.entities.get(m)?.components.transform !== undefined,
     );
 
   it("stands on the floor, its articles under it", () => {
@@ -355,9 +357,9 @@ describe("a set standing in a room", () => {
       expect(floorOf(s, m)).toBe("living-floor");
     const members = s.editor.model.entities.get(set)?.components.members ?? [];
     expect(members.length).toBeGreaterThan(0);
-    // Each is under the set, or stands on another article of it, such as a plant on
-    // the table, placed by that mate alone.
-    for (const m of members) expect([set, undefined]).toContain(parentOf(s, m));
+    // Each is under the set, a plant on the table too, which its mate with the table's
+    // top places.
+    for (const m of members) expect(parentOf(s, m)).toBe(set);
     expect(
       members.filter((m) => parentOf(s, m) === set).length,
     ).toBeGreaterThan(0);
@@ -379,9 +381,7 @@ describe("a set standing in a room", () => {
 
   it("leaves its articles on the floor when broken up", () => {
     let { s, set } = withSet();
-    const members = (
-      s.editor.model.entities.get(set)?.components.members ?? []
-    ).filter((m) => parentOf(s, m) === set);
+    const members = standing(s, set);
     const where = members.map((m) => at(s, m));
     s = done(breakTemplate(s, set));
     members.forEach((m, i) => {
