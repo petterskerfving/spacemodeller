@@ -154,7 +154,17 @@ export function redo(session: Session): Session {
  * action works out its commands on a fork one at a time, so this is one more pipeline
  * run, of the commands kept only.
  */
-function record(session: Session, step: Step): Session {
+/** `step` recorded in `session`: the session after it, and the step as recorded. */
+function recorded(
+  session: Session,
+  step: Step,
+): { session: Session; step: Step } {
+  const after = record(session, step);
+  return { session: after, step: after.steps.at(-1) as Step };
+}
+
+function record(session: Session, given: Step): Session {
+  const step = withoutEmptySets(session.editor, given);
   const editor = session.editor.fork();
   const result = editor.dispatchAction({
     label: step.label,
@@ -167,6 +177,46 @@ function record(session: Session, step: Step): Session {
     );
   }
   return { ...session, steps: [...session.steps, step], editor };
+}
+
+/**
+ * `step` with a `DeleteEntity` added for each set it leaves with no members: a group
+ * placed from a template that had members before the step and has none after it, as
+ * when its last article is deleted or moved out (decided with the owner 16 Dec 2026, see
+ * "A set with no members left is deleted" in the spec). A set emptied that way in
+ * another set empties that one in turn. A set placed empty stays.
+ */
+function withoutEmptySets(before: Editor, step: Step): Step {
+  const had = new Set(
+    [...before.model.entities.values()]
+      .filter(
+        (e) =>
+          e.components.template !== undefined &&
+          (e.components.members?.length ?? 0) > 0,
+      )
+      .map((e) => e.id),
+  );
+  if (had.size === 0) return step;
+  const editor = before.fork();
+  for (const command of step.commands)
+    if (!editor.dispatch(command).ok) return step; // record reports it
+  const added: Command[] = [];
+  for (;;) {
+    const empty = [...had].filter((id) => {
+      const c = editor.model.entities.get(id)?.components;
+      return c !== undefined && (c.members?.length ?? 0) === 0;
+    });
+    if (empty.length === 0) break;
+    for (const id of empty) {
+      const command: Command = { type: "DeleteEntity", entity: id };
+      if (!editor.dispatch(command).ok)
+        return { ...step, commands: [...step.commands, ...added] };
+      added.push(command);
+    }
+  }
+  return added.length === 0
+    ? step
+    : { ...step, commands: [...step.commands, ...added] };
 }
 
 /** How people know an entity: its label, or its id. */
@@ -518,8 +568,7 @@ export function attach(
   };
   return {
     ok: true,
-    session: record(session, step),
-    step,
+    ...recorded(session, step),
     mates: matesOf(best.editor, id),
   };
 }
@@ -719,7 +768,7 @@ export function remove(session: Session, entity: EntityId): RemoveResult {
     created: [],
     commands,
   };
-  return { ok: true, session: record(session, step), step };
+  return { ok: true, ...recorded(session, step) };
 }
 
 export type ActionResult =
@@ -756,7 +805,7 @@ function asStep(
     created: [],
     commands: result.commands,
   };
-  return { ok: true, session: record(session, step), step };
+  return { ok: true, ...recorded(session, step) };
 }
 
 /** Makes the commands that create new entities, with ids and labels as `attach` gives them. */
@@ -867,7 +916,7 @@ export function act(
     created: result.created ?? [],
     commands: result.commands,
   };
-  return { ok: true, session: record(session, step), step };
+  return { ok: true, ...recorded(session, step) };
 }
 
 /** Puts `member` in the assembly `group`, as one step (see `addToAssemblyOn`). */

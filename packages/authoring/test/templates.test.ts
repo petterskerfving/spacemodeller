@@ -20,6 +20,7 @@ import {
   placeArticle,
   placeTemplate,
   pushSlotType,
+  remove,
   type Session,
   slotOf,
   slotTypeArticle,
@@ -121,6 +122,18 @@ const catalog: Catalog = {
           categories: ["seat"],
           transform: { position: [1.3, 0, 0], yaw: -Math.PI / 2 },
           slotType: "seats",
+        },
+      ],
+    },
+    {
+      // Slots that all start empty.
+      id: "bare@1",
+      label: "Bare",
+      slots: [
+        {
+          id: "seat",
+          categories: ["seat"],
+          transform: { position: [0, 0, 0] },
         },
       ],
     },
@@ -910,5 +923,59 @@ describe("a set nested in a set", () => {
       back: "seat-2",
     });
     expectAt(broken, "table-1", { position: [3, 0, 0], yaw: Math.PI / 2 });
+  });
+});
+
+describe("a set with no members left", () => {
+  const gone = (s: Session, id: string) =>
+    expect(s.editor.model.entities.has(id), id).toBe(false);
+
+  /** The nook with its table and back seat deleted: only seat-1 is left in it. */
+  const lastSeat = () => {
+    let s = withNook();
+    for (const id of ["table-1", "seat-2"]) {
+      const r = remove(s, id);
+      if (!r.ok) throw new Error(r.violations[0]?.message);
+      s = r.session;
+    }
+    expect(group(s, "nook-1")?.members).toEqual(["seat-1"]);
+    return s;
+  };
+
+  it("is deleted with its last article, in the same step, and undo brings both back", () => {
+    const s = lastSeat();
+    const r = remove(s, "seat-1");
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    gone(r.session, "nook-1");
+    expect(r.step.commands.at(-1)).toEqual({
+      type: "DeleteEntity",
+      entity: "nook-1",
+    });
+    const back = undo(r.session);
+    expect(group(back, "nook-1")?.members).toEqual(["seat-1"]);
+  });
+
+  it("is deleted when its last article is moved out", () => {
+    const s = ok(moveMember(lastSeat(), "seat-1", { position: [6, 0, 6] }));
+    gone(s, "nook-1");
+    expect(templateGroupOf(s.editor.model, "seat-1")).toBeUndefined();
+    expectAt(s, "seat-1", { position: [6, 0, 6] });
+  });
+
+  it("takes the set it is nested in along when that one is left empty too", () => {
+    let s = ok(placeTemplate(start(), "corner@1", { position: [0, 0, 0] }));
+    for (const id of ["table-1", "seat-1", "seat-2"]) {
+      const r = remove(s, id);
+      if (!r.ok) throw new Error(r.violations[0]?.message);
+      s = r.session;
+    }
+    gone(s, "nook-1");
+    gone(s, "corner-1");
+  });
+
+  it("stays when placed with nothing in its slots", () => {
+    const s = ok(placeTemplate(start(), "bare@1", { position: [0, 0, 0] }));
+    expect(s.editor.model.entities.has("bare-1")).toBe(true);
   });
 });
