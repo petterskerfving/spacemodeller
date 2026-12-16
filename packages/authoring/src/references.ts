@@ -126,6 +126,15 @@ export function fitOn(
     const mine = { entity: ref, connector: offered.name };
     const at = placement(model, ref);
     if (!at || isMated(model, mine)) continue;
+    // Met already by a stand-in, as a hood's back is by its hold on a stove's line.
+    if (
+      connectorsOf(model, ref).some(
+        (d) =>
+          d.instead === offered.name &&
+          isMated(model, { entity: ref, connector: d.name }),
+      )
+    )
+      continue;
     const world = worldOf(at, frameOf(offered));
     const kinds = compatibleKinds(model, offered.kind);
     for (const [id] of model.entities) {

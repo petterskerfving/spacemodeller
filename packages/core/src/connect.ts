@@ -117,6 +117,28 @@ export function resolveConnect(
     };
   }
 
+  for (const [ref, found, mates] of [
+    [from, fromFound, fromMates],
+    [to, toFound, toMates],
+  ] as const) {
+    const holds = found.ok ? found.def.holds : undefined;
+    if (
+      holds !== undefined &&
+      mates.filter((m) => m.connector === ref.connector).length >= holds
+    ) {
+      return {
+        ok: false,
+        violations: [
+          {
+            code: "connector-full",
+            message: `${refLabel(ref)} holds ${holds} and has no room for another`,
+            entity: ref.entity,
+          },
+        ],
+      };
+    }
+  }
+
   const changes = [
     { kind: "set", entity: from.entity, set: { mates: [...fromMates, mate] } },
     {

@@ -71,6 +71,7 @@ export {
   landOn,
   type Needed,
   neededBy,
+  openNeeds,
   requiredOf,
 } from "./landing.js";
 export {

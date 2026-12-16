@@ -5,9 +5,12 @@ import {
   builtInBehaviours,
   type Catalog,
   type Command,
+  type ConnectorDef,
   createEditor,
   type DispatchResult,
+  type Editor,
   emptyModel,
+  hasRoom,
   incomplete,
   parseCommand,
   worldTransform,
@@ -713,6 +716,138 @@ describe("a connector required when available", () => {
     expect(() =>
       parseCommand({ type: "InstallCatalog", catalog: bad }),
     ).toThrow(/when-available/);
+  });
+});
+
+describe("how many a connector holds", () => {
+  // A stove's line holds one hood; a hood needs a stove while one has room for it.
+  const stoveCatalog = (holds: unknown = 1): Catalog =>
+    ({
+      name: "stoves",
+      connectorKinds: {
+        line: { matesWith: ["hook"] },
+        hook: { matesWith: ["line"] },
+      },
+      types: [
+        {
+          id: "stove@1",
+          connectors: [
+            {
+              name: "hood",
+              kind: "line",
+              frame: { position: [0, 0, 0] },
+              line: { direction: [0, 1, 0], ends: [1, 2] },
+              holds,
+            },
+          ],
+        },
+        {
+          id: "hood@1",
+          connectors: [
+            {
+              name: "stove",
+              kind: "hook",
+              frame: { position: [0, 0, 0] },
+              required: "when-available",
+            },
+          ],
+        },
+      ],
+    }) as Catalog;
+  function kitchen(): Editor {
+    const editor = createEditor({ actor: "test" });
+    expect(editor.install(stoveCatalog()).ok).toBe(true);
+    for (const command of [
+      {
+        type: "CreateEntity",
+        id: "stove",
+        instanceOf: "stove@1",
+        transform: { position: [0, 0, 0] },
+      },
+      { type: "CreateEntity", id: "a", instanceOf: "hood@1" },
+      {
+        type: "CreateEntity",
+        id: "b",
+        instanceOf: "hood@1",
+        transform: { position: [3, 1, 0] },
+      },
+    ] as Command[]) {
+      expect(editor.dispatch(command).ok).toBe(true);
+    }
+    return editor;
+  }
+
+  it("refuses a mate past what it holds", () => {
+    const editor = kitchen();
+    expect(
+      editor.dispatch({
+        type: "Connect",
+        from: { entity: "a", connector: "stove" },
+        to: { entity: "stove", connector: "hood" },
+        along: 1,
+      }).ok,
+    ).toBe(true);
+    expect(
+      codes(
+        editor.dispatch({
+          type: "Connect",
+          from: { entity: "b", connector: "stove" },
+          to: { entity: "stove", connector: "hood" },
+          along: 1.5,
+        }),
+      ),
+    ).toEqual(["connector-full"]);
+  });
+
+  it("counts a connector required when available only while something has room for it", () => {
+    const editor = kitchen();
+    expect(incomplete(editor.model)).toEqual([
+      { entity: "a", kind: "unplaced" },
+      { entity: "a", kind: "unconnected", connector: "stove" },
+      { entity: "b", kind: "unconnected", connector: "stove" },
+    ]);
+    editor.dispatch({
+      type: "Connect",
+      from: { entity: "a", connector: "stove" },
+      to: { entity: "stove", connector: "hood" },
+      along: 1,
+    });
+    // The stove has its hood: the other needs none.
+    expect(incomplete(editor.model)).toEqual([]);
+    expect(
+      hasRoom(
+        stoveCatalog().types[0]?.connectors?.[0] as ConnectorDef,
+        editor.model.entities.get("stove")?.components.mates ?? [],
+      ),
+    ).toBe(false);
+  });
+
+  it("parses a whole number from 1, and is refused on a lattice", () => {
+    expect(editorWithCatalog(stoveCatalog(2))).toBe(true);
+    for (const bad of [0, 1.5, "one"]) {
+      expect(() =>
+        parseCommand({ type: "InstallCatalog", catalog: stoveCatalog(bad) }),
+      ).toThrow(/holds: expected (a whole number from 1|a number)/);
+    }
+    const lattice = {
+      ...stoveCatalog(),
+      types: [
+        {
+          id: "panel@1",
+          connectors: [
+            {
+              name: "holes",
+              kind: "line",
+              frame: { position: [0, 0, 0] },
+              grid: { pitch: 0.1, columns: 2, rows: 2 },
+              holds: 1,
+            },
+          ],
+        },
+      ],
+    } as Catalog;
+    const editor = createEditor({ actor: "test" });
+    expect(codes(editor.install(lattice))).toEqual(["invalid-connector"]);
   });
 });
 

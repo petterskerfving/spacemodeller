@@ -649,6 +649,20 @@ export function resolve(model: Model, command: Command): DispatchResult {
               );
             }
           }
+          if (
+            def.holds !== undefined &&
+            (!Number.isInteger(def.holds) ||
+              def.holds < 1 ||
+              def.grid ||
+              def.snap)
+          ) {
+            violations.push(
+              violation(
+                "invalid-connector",
+                `${type.id}: connector ${def.name} holds ${def.holds}, but it must be a whole number from 1 and not on a lattice or a guide`,
+              ),
+            );
+          }
           if (def.required && def.grid) {
             violations.push(
               violation(

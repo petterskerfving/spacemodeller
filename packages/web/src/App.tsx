@@ -1,5 +1,6 @@
 import {
   copyOn,
+  neededBy,
   offeredConnectors,
   placement,
   replaceWithReference,
@@ -232,6 +233,16 @@ function whereTo(stepLabel: string, label: string): string {
   return stepLabel.startsWith(prefix)
     ? ` ${stepLabel.slice(prefix.length)}`
     : "";
+}
+
+/**
+ * How a held part comes off its host: one that needs a host while there is one (see
+ * `neededBy`) only goes over another, any other comes off once dragged 30 cm aside.
+ */
+function offHost(model: Model, entity: string): string {
+  return neededBy(model, entity).length > 0
+    ? "drag it towards another to move it over that one"
+    : "drag it more than 30 cm aside to take it off";
 }
 
 /** How far `entity` went between `before` and `after`, in the world. */
@@ -1176,7 +1187,7 @@ function Builder({
             text: topOf(result.session.editor.model, result.step.entity)
               ? `${result.step.label}, which it moves and turns with. Drag it, or use the arrow keys, to move it across the top or onto another; Option/Alt + ←/→ turns it on the top.${redone ? REDONE : ""}`
               : hostOf(result.session.editor.model, result.step.entity)
-                ? `${result.step.label}, over ${nameIn(result.session.editor.model, hostOf(result.session.editor.model, result.step.entity)?.host)}, which it follows wherever it goes. Drag it, or use ↑/↓, to raise or lower it; drag it more than 30 cm aside to take it off.${redone ? REDONE : ""}`
+                ? `${result.step.label}, over ${nameIn(result.session.editor.model, hostOf(result.session.editor.model, result.step.entity)?.host)}, which it follows wherever it goes. Drag it, or use ↑/↓, to raise or lower it; ${offHost(result.session.editor.model, result.step.entity)}.${redone ? REDONE : ""}`
                 : isFreeRun(result.session.editor.model, result.step.entity)
                   ? `${result.step.label}, on the floor${runOf(result.session.editor.model, result.step.entity).length > 1 ? `, in a row of ${runOf(result.session.editor.model, result.step.entity).length}` : ""}. Drag it to move it; click it twice to select its whole row, which turns with Option/Alt + ←/→.${redone ? REDONE : ""}`
                   : isRunPart(result.session.editor.model, result.step.entity)
@@ -1315,7 +1326,7 @@ function Builder({
       if (host !== undefined) {
         setStatus({
           tone: "info",
-          text: `${nameIn(model, entity)} hangs over ${nameIn(model, host)} and follows it. Drag it, or use ↑/↓, to raise or lower it; drag it more than 30 cm aside to take it off.`,
+          text: `${nameIn(model, entity)} hangs over ${nameIn(model, host)} and follows it. Drag it, or use ↑/↓, to raise or lower it; ${offHost(model, entity)}.`,
         });
         return;
       }
