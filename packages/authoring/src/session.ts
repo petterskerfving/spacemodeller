@@ -38,6 +38,7 @@ import {
   supportsFor,
 } from "./connectors.js";
 import { pinOn, settleOn, regroundOn as standAgainOn } from "./ground.js";
+import { articlesOf } from "./templates.js";
 import { parentOnTop, standingOn, topOf } from "./tops.js";
 
 /** One action, such as "attach a shelf", and the commands it became. */
@@ -192,7 +193,7 @@ function withoutEmptySets(before: Editor, step: Step): Step {
       .filter(
         (e) =>
           e.components.template !== undefined &&
-          (e.components.members?.length ?? 0) > 0,
+          articlesOf(before.model, e.id).length > 0,
       )
       .map((e) => e.id),
   );
@@ -203,8 +204,12 @@ function withoutEmptySets(before: Editor, step: Step): Step {
   const added: Command[] = [];
   for (;;) {
     const empty = [...had].filter((id) => {
-      const c = editor.model.entities.get(id)?.components;
-      return c !== undefined && (c.members?.length ?? 0) === 0;
+      // Its slot groups count for the articles they hold, so one holding only empty
+      // slot groups is empty.
+      return (
+        editor.model.entities.has(id) &&
+        articlesOf(editor.model, id).length === 0
+      );
     });
     if (empty.length === 0) break;
     for (const id of empty) {

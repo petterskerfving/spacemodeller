@@ -1,6 +1,7 @@
 import {
   addCatalogs,
   anchorOf,
+  articlesOf,
   attach,
   placement,
   remove,
@@ -65,7 +66,7 @@ function withSet() {
     (id) => model.entities.get(id)?.components.label === "Dining set 1",
   );
   if (!set) throw new Error("no set");
-  const members = model.entities.get(set)?.components.members ?? [];
+  const members = articlesOf(model, set);
   const table = anchorOf(model, set);
   const chair = members.find((m) => m !== table);
   if (!table || !chair) throw new Error("no table or chair");
@@ -477,7 +478,7 @@ describe("moving the articles of a template", () => {
     const before = placement(session.editor.model, chair);
     const moved = ok(shift(session, chair, [0, 0, 0.1]));
     const model = moved.editor.model;
-    expect(model.entities.get(chair)?.components.parent).toBe(set);
+    expect(model.entities.get(chair)?.components.parent).toBe(`${set}.chair`);
     const after = placement(model, chair);
     expect(after?.position[2]).toBeCloseTo((before?.position[2] ?? 0) + 0.1, 9);
     expect(after?.yaw).toBeCloseTo(before?.yaw ?? 0, 9);
@@ -630,7 +631,7 @@ describe("turning", () => {
       chairAt.position[1],
       tableAt.position[2] - dx,
     ]);
-    expect(turned.entities.get(set)?.components.members).toContain(chair);
+    expect(articlesOf(turned, set)).toContain(chair);
   });
 
   it("turns an article where it stands, keeping its set, one step a press", () => {
@@ -642,7 +643,7 @@ describe("turning", () => {
     const after = placement(turned, chair);
     near(after?.position ?? [], before.position);
     expect(after?.yaw).toBeCloseTo(before.yaw - Math.PI / 12, 6);
-    expect(turned.entities.get(set)?.components.members).toContain(chair);
+    expect(articlesOf(turned, set)).toContain(chair);
     // One step, made of commands for that chair alone.
     if (!result.ok) throw new Error("refused");
     expect(

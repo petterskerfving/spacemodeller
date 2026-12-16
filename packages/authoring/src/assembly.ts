@@ -7,7 +7,9 @@ import {
   connectorDefinition,
   type Editor,
   type EntityId,
+  holderIn,
   type Model,
+  setOfSlotGroup,
   type Transform,
   type Violation,
 } from "@space-model/core";
@@ -40,17 +42,24 @@ export function heldBy(model: Model, entity: EntityId): EntityId | undefined {
   const type = e?.components.instanceOf;
   if (!type || (model.types.get(type)?.categories?.length ?? 0) === 0)
     return undefined;
+  // Its parent, or, for an article in a slot group, the set the slot group is in.
   const parent = e?.components.parent;
-  const group = parent === undefined ? undefined : model.entities.get(parent);
-  const template = group?.components.template;
+  const set =
+    parent === undefined
+      ? undefined
+      : (setOfSlotGroup(model, parent) ?? parent);
+  const template =
+    set === undefined
+      ? undefined
+      : model.entities.get(set)?.components.template;
   if (
-    parent === undefined ||
+    set === undefined ||
     template === undefined ||
     model.templates.get(template)?.membersMoveAlone !== false ||
-    !(group?.components.members ?? []).includes(entity)
+    holderIn(model, set, entity) === undefined
   )
     return undefined;
-  return parent;
+  return set;
 }
 
 const called = (model: Model, id: EntityId) =>

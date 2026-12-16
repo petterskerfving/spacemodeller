@@ -5,8 +5,10 @@
 
 import {
   type ActionResult,
+  articlesOf,
   breakTemplate,
   exchange,
+  isChildOf,
   move,
   moveFree,
   moveMember,
@@ -350,9 +352,9 @@ describe("a set standing in a room", () => {
 
   /** The set's articles that stand on the floor: its children with a transform. */
   const standing = (s: Session, set: EntityId) =>
-    (s.editor.model.entities.get(set)?.components.members ?? []).filter(
+    articlesOf(s.editor.model, set).filter(
       (m) =>
-        parentOf(s, m) === set &&
+        isChildOf(s.editor.model, m, set) &&
         s.editor.model.entities.get(m)?.components.transform !== undefined,
     );
 
@@ -363,14 +365,12 @@ describe("a set standing in a room", () => {
     expect(s.editor.model.entities.get(set)?.components.mates).toBeUndefined();
     for (const m of standing(s, set))
       expect(floorOf(s, m)).toBe("living-floor");
-    const members = s.editor.model.entities.get(set)?.components.members ?? [];
+    const members = articlesOf(s.editor.model, set);
     expect(members.length).toBeGreaterThan(0);
-    // Each is under the set, a plant on the table too, which its mate with the table's
-    // top places.
-    for (const m of members) expect(parentOf(s, m)).toBe(set);
-    expect(
-      members.filter((m) => parentOf(s, m) === set).length,
-    ).toBeGreaterThan(0);
+    // Each is under the set, the chairs through its slot group, a plant on the table
+    // too, which its mate with the table's top places.
+    for (const m of members)
+      expect(isChildOf(s.editor.model, m, set)).toBe(true);
   });
 
   it("moves onto another room's floor, and turns where it stands", () => {
@@ -406,7 +406,7 @@ describe("a set standing in a room", () => {
     ) as EntityId;
     const was = at(s, chair);
     s = done(moveMember(s, chair, { position: [was[0], 0, was[2] + 0.1] }));
-    expect(parentOf(s, chair)).toBe(set);
+    expect(isChildOf(s.editor.model, chair, set)).toBe(true);
     expect(floorOf(s, chair)).toBe("living-floor");
     near(at(s, chair), [was[0], 0, was[2] + 0.1]);
   });
@@ -445,8 +445,7 @@ describe("a room drawn around furniture", () => {
     expect(parentOf(s, setId)).toBeUndefined();
     expect(parentOf(s, chairId)).toBeUndefined();
     expect(floorOf(s, chairId)).toBe("living-floor");
-    const members =
-      s.editor.model.entities.get(setId)?.components.members ?? [];
+    const members = articlesOf(s.editor.model, setId);
     const table = members.find((m) => m.startsWith("table")) as EntityId;
     const seat = members.find((m) => m.startsWith("chair")) as EntityId;
     expect(floorOf(s, table)).toBe("living-floor");
@@ -662,7 +661,7 @@ describe("a set nested in a set, standing in a room", () => {
 
   /** Every part in `set`, through the sets nested in it. */
   const partsIn = (s: Session, set: EntityId): EntityId[] =>
-    (s.editor.model.entities.get(set)?.components.members ?? []).flatMap((m) =>
+    articlesOf(s.editor.model, set).flatMap((m) =>
       s.editor.model.entities.get(m)?.components.template ? partsIn(s, m) : [m],
     );
 

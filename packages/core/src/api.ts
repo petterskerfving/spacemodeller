@@ -413,14 +413,20 @@ export type Command =
    * is unplaced. Such as a loose part that comes to hang on another by a mate.
    */
   | { type: "ClearTransform"; entity: EntityId }
-  /** Sets the article of a slot type of a group placed from a template. */
+  /**
+   * Sets the article of a slot type of a group placed from a template: its slot group's
+   * article; accepted, recording nothing, for a slot type alone in its slot.
+   */
   | {
       type: "SetSlotTypeArticle";
       group: EntityId;
       slotType: string;
       article: TypeRef;
     }
-  /** Turns a slot's follows flag on or off: whether it takes its slot type's replacements. */
+  /**
+   * Whether the article in a slot follows its slot type: moves it into the type's slot
+   * group, or out of it into the set. Nothing for an empty slot or a lone slot type.
+   */
   | { type: "SetSlotFollows"; group: EntityId; slot: string; follows: boolean }
   /** Makes a catalog's types and connector kinds available to the model. */
   | { type: "InstallCatalog"; catalog: Catalog }
@@ -456,10 +462,13 @@ export interface Components {
   template?: TypeRef;
   /** On a group with a template: the member filling each slot. A slot not here is empty. */
   slots?: Readonly<Record<string, EntityId>>;
-  /** On a group with a template: the article of each slot type that has been replaced. */
-  slotArticles?: Readonly<Record<string, TypeRef>>;
-  /** On a group with a template: the slots whose follows flag is off. */
-  detached?: readonly string[];
+  /**
+   * On a slot group (see "A slot type is a group in the model" in the spec): the slot
+   * type whose following articles it holds, in the set that is its parent.
+   */
+  slotType?: string;
+  /** On a slot group: its slot type's current article, the one its articles follow. */
+  article?: TypeRef;
   /** Mates this entity takes part in, recorded on both sides. */
   mates?: readonly Mate[];
   /** Behaviours attached to this entity itself, after those of its type. */

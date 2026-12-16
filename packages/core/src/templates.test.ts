@@ -171,7 +171,11 @@ describe("a group placed from a template", () => {
     const g = placed().model.entities.get("g")?.components;
     expect(g?.template).toBe("pair@1");
     expect(g?.slots).toEqual({ desk: "desk", seat: "stool" });
-    expect(g?.members).toEqual(["desk", "stool"]);
+    // The seats, two slots of one slot type, form a slot group holding the stool.
+    expect(g?.members).toEqual(["g.seats", "desk"]);
+    expect(placed().model.entities.get("g.seats")?.components.members).toEqual([
+      "stool",
+    ]);
   });
 
   it("refuses an unknown template, or one on a part", () => {
@@ -438,9 +442,9 @@ describe("slot types and follows flags", () => {
         article,
       });
     expect(set("bench@1").ok).toBe(true);
-    expect(editor.model.entities.get("g")?.components.slotArticles).toEqual({
-      seats: "bench@1",
-    });
+    expect(editor.model.entities.get("g.seats")?.components.article).toBe(
+      "bench@1",
+    );
     expect(codes(set("box@1"))).toEqual(["slot-category"]);
     expect(codes(set("ghost@1"))).toEqual(["unknown-type"]);
     expect(codes(set("bench@1", "roof"))).toEqual(["unknown-slot-type"]);
@@ -453,16 +457,16 @@ describe("slot types and follows flags", () => {
     const editor = placed();
     const follow = (slot: string, follows: boolean) =>
       editor.dispatch({ type: "SetSlotFollows", group: "g", slot, follows });
+    const members = (id: string) =>
+      editor.model.entities.get(id)?.components.members;
+    // Off, the stool leaves the slot group for the set; an empty slot changes nothing.
     expect(follow("seat", false).ok).toBe(true);
     expect(follow("spare", false).ok).toBe(true);
-    expect(editor.model.entities.get("g")?.components.detached).toEqual([
-      "seat",
-      "spare",
-    ]);
+    expect(members("g.seats")).toEqual([]);
+    expect(members("g")).toEqual(["g.seats", "desk", "stool"]);
     expect(follow("seat", true).ok).toBe(true);
-    expect(editor.model.entities.get("g")?.components.detached).toEqual([
-      "spare",
-    ]);
+    expect(members("g.seats")).toEqual(["stool"]);
+    expect(members("g")).toEqual(["g.seats", "desk"]);
     expect(codes(follow("roof", false))).toEqual(["unknown-slot"]);
   });
 
@@ -531,8 +535,15 @@ describe("slot types and follows flags", () => {
 });
 
 describe("the follows flag belongs to the article in the slot", () => {
-  const detachedOf = (editor: ReturnType<typeof placed>) =>
-    editor.model.entities.get("g")?.components.detached ?? [];
+  /** The slots whose article is separated: in the set, not in its slot group. */
+  const detachedOf = (editor: ReturnType<typeof placed>) => {
+    const g = editor.model.entities.get("g")?.components;
+    const inGroup =
+      editor.model.entities.get("g.seats")?.components.members ?? [];
+    return Object.entries(g?.slots ?? {})
+      .filter(([slot, m]) => slot !== "desk" && !inGroup.includes(m))
+      .map(([slot]) => slot);
+  };
 
   it("is off for an article of another type joining, and on for the type's own", () => {
     const editor = placed();
@@ -742,5 +753,177 @@ describe("nested templates", () => {
         }),
       ),
     ).toEqual(["slot-category"]);
+  });
+});
+
+describe("slot groups", () => {
+  const c = (editor: ReturnType<typeof placed>, id: string) =>
+    editor.model.entities.get(id)?.components;
+
+  it("forms one for each slot type of two or more slots, at the set's origin", () => {
+    const editor = placed();
+    expect(c(editor, "g.seats")).toEqual({
+      label: "seats",
+      parent: "g",
+      transform: { position: [0, 0, 0], yaw: 0 },
+      members: ["stool"],
+      slotType: "seats",
+      article: "stool@1",
+    });
+    // The desk, alone in its slot type, gets none.
+    expect(editor.model.entities.has("g.desk")).toBe(false);
+  });
+
+  it("makes a following article the slot group's child, a separated one the set's", () => {
+    const editor = placed();
+    const at = { position: [0, 0, 1] as const };
+    editor.dispatch({
+      type: "SetParent",
+      entity: "stool",
+      parent: "g",
+      transform: { position: [0, 0, 1] },
+    });
+    expect(c(editor, "stool")?.parent).toBe("g.seats");
+    expect(c(editor, "stool")?.transform).toEqual(at);
+    editor.dispatch({
+      type: "SetSlotFollows",
+      group: "g",
+      slot: "seat",
+      follows: false,
+    });
+    expect(c(editor, "stool")?.parent).toBe("g");
+    editor.dispatch({
+      type: "SetSlotFollows",
+      group: "g",
+      slot: "seat",
+      follows: true,
+    });
+    expect(c(editor, "stool")?.parent).toBe("g.seats");
+    editor.dispatch({ type: "RemoveFromGroup", group: "g", member: "stool" });
+    expect(c(editor, "stool")?.parent).toBe("g");
+    expect(c(editor, "g.seats")?.members).toEqual([]);
+  });
+
+  it("puts an article of the slot type's article in it, and any other in the set", () => {
+    const editor = placed();
+    editor.dispatch({
+      type: "CreateEntity",
+      id: "bench",
+      instanceOf: "bench@1",
+    });
+    editor.dispatch({
+      type: "AddToGroup",
+      group: "g",
+      member: "bench",
+      slot: "spare",
+    });
+    editor.dispatch({
+      type: "AddToGroup",
+      group: "g",
+      member: "stool-2",
+    });
+    expect(c(editor, "g.seats")?.members).toEqual(["stool"]);
+    expect(c(editor, "g")?.members).toEqual([
+      "g.seats",
+      "desk",
+      "bench",
+      "stool-2",
+    ]);
+  });
+
+  it("refuses commands naming a slot group itself", () => {
+    const editor = placed();
+    const refusal = (command: Parameters<typeof editor.dispatch>[0]) =>
+      codes(editor.dispatch(command));
+    expect(
+      refusal({ type: "AddToGroup", group: "g.seats", member: "stool-2" }),
+    ).toEqual(["slot-group"]);
+    expect(
+      refusal({ type: "AddToGroup", group: "g", member: "g.seats" }),
+    ).toEqual(["slot-group"]);
+    expect(
+      refusal({ type: "RemoveFromGroup", group: "g.seats", member: "stool" }),
+    ).toEqual(["slot-group"]);
+    expect(refusal({ type: "DeleteEntity", entity: "g.seats" })).toEqual([
+      "slot-group",
+    ]);
+    expect(
+      refusal({
+        type: "MoveEntity",
+        entity: "g.seats",
+        transform: { position: [1, 0, 0] },
+      }),
+    ).toEqual(["slot-group"]);
+    expect(
+      refusal({
+        type: "SetParent",
+        entity: "box",
+        parent: "g.seats",
+        transform: { position: [0, 0, 0] },
+      }),
+    ).toEqual(["slot-group"]);
+    expect(
+      refusal({
+        type: "CreateEntity",
+        id: "x",
+        instanceOf: "box@1",
+        parent: "g.seats",
+        transform: { position: [0, 0, 0] },
+      }),
+    ).toEqual(["slot-group"]);
+  });
+
+  it("goes with its set, and comes back with it on undo", () => {
+    const editor = placed();
+    editor.dispatch({ type: "DeleteEntity", entity: "stool" });
+    expect(editor.dispatch({ type: "DeleteEntity", entity: "g" }).ok).toBe(
+      true,
+    );
+    expect(editor.model.entities.has("g.seats")).toBe(false);
+    expect(editor.undo().ok).toBe(true);
+    expect(c(editor, "g.seats")?.parent).toBe("g");
+  });
+
+  it("records nothing for a lone slot type's article", () => {
+    const editor = placed();
+    const before = editor.model;
+    expect(
+      editor.dispatch({
+        type: "SetSlotTypeArticle",
+        group: "g",
+        slotType: "desk",
+        article: "desk@1",
+      }).ok,
+    ).toBe(true);
+    expect(c(editor, "g")).toEqual(before.entities.get("g")?.components);
+  });
+
+  it("replays a log from before slot groups into the new shape", () => {
+    // The commands a client sent before: a set, chairs joining slots, one exchanged.
+    const editor = placed();
+    editor.dispatch({
+      type: "CreateEntity",
+      id: "bench",
+      instanceOf: "bench@1",
+    });
+    editor.dispatch({
+      type: "AddToGroup",
+      group: "g",
+      member: "bench",
+      slot: "spare",
+    });
+    editor.dispatch({
+      type: "SetSlotFollows",
+      group: "g",
+      slot: "spare",
+      follows: false,
+    });
+    expect(c(editor, "g.seats")?.members).toEqual(["stool"]);
+    expect(c(editor, "g")?.members).toContain("bench");
+    expect(c(editor, "g")?.slots).toEqual({
+      desk: "desk",
+      seat: "stool",
+      spare: "bench",
+    });
   });
 });

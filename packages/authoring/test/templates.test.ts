@@ -6,6 +6,7 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   type ActionResult,
+  articlesOf,
   breakTemplate,
   deleteSlotType,
   dragTarget,
@@ -204,10 +205,16 @@ describe("placeTemplate", () => {
     });
     expect(group(s, "nook-1")).toMatchObject({
       template: "nook@1",
-      members: ["table-1", "seat-1", "seat-2"],
+      members: ["nook-1.seats", "table-1"],
       slots: { table: "table-1", front: "seat-1", back: "seat-2" },
     });
-    expect(group(s, "seat-1")?.parent).toBe("nook-1");
+    // The seats, one slot type of three slots, are in its slot group, as its children.
+    expect(group(s, "nook-1.seats")).toMatchObject({
+      parent: "nook-1",
+      members: ["seat-1", "seat-2"],
+      article: "seat@1",
+    });
+    expect(group(s, "seat-1")?.parent).toBe("nook-1.seats");
     // The front seat, turned with the group: +z becomes +x.
     expectAt(s, "seat-1", { position: [3.8, 0, 2], yaw: -Math.PI / 2 });
     expect(undo(s).editor.model.entities.size).toBe(0);
@@ -858,7 +865,7 @@ describe("a member that is not its set's child", () => {
     const s = ok(exchange(withLooseMember(), ["stool-9"], "seat@1"));
     const added = s.editor.model.entities.get("nook-1")?.components.slots?.end;
     expect(added).toBeDefined();
-    expect(group(s, added ?? "")?.parent).toBe("nook-1");
+    expect(group(s, added ?? "")?.parent).toBe("nook-1.seats");
     expectAt(s, added ?? "", near);
   });
 
@@ -940,7 +947,7 @@ describe("a set with no members left", () => {
       if (!r.ok) throw new Error(r.violations[0]?.message);
       s = r.session;
     }
-    expect(group(s, "nook-1")?.members).toEqual(["seat-1"]);
+    expect(articlesOf(s.editor.model, "nook-1")).toEqual(["seat-1"]);
     return s;
   };
 
@@ -955,7 +962,7 @@ describe("a set with no members left", () => {
       entity: "nook-1",
     });
     const back = undo(r.session);
-    expect(group(back, "nook-1")?.members).toEqual(["seat-1"]);
+    expect(articlesOf(back.editor.model, "nook-1")).toEqual(["seat-1"]);
   });
 
   it("is deleted when its last article is moved out", () => {
@@ -1012,7 +1019,7 @@ describe("snapping into a slot", () => {
       back: "seat-2",
       end: "seat-1",
     });
-    expect(group(moved, "seat-1")?.parent).toBe("nook-1");
+    expect(group(moved, "seat-1")?.parent).toBe("nook-1.seats");
     expectAt(moved, "seat-1", { position: [1.3, 0, 0], yaw: -Math.PI / 2 });
   });
 
@@ -1030,5 +1037,46 @@ describe("snapping into a slot", () => {
     );
     const added = placed.steps.at(-1)?.entity ?? "";
     expect(slotOf(placed.editor.model, "nook-1", added)).toBe("end");
+  });
+});
+
+describe("slot groups in a placed set", () => {
+  const held = (s: Session) => group(s, "nook-1.seats")?.members ?? [];
+
+  it("separates an article exchanged for another type, still in its set and slot, and puts it back when it follows again", () => {
+    const s = ok(exchange(withNook(), ["seat-1"], "stool@1"));
+    const stool = group(s, "nook-1")?.slots?.front ?? "";
+    expect(held(s)).toEqual(["seat-2"]);
+    expect(group(s, stool)?.parent).toBe("nook-1");
+    expect(templateGroupOf(s.editor.model, stool)).toBe("nook-1");
+    const back = ok(followSlotType(s, stool));
+    const seat = group(back, "nook-1")?.slots?.front ?? "";
+    expect(held(back)).toContain(seat);
+    expect(group(back, seat)?.parent).toBe("nook-1.seats");
+  });
+
+  it("records an exchanged slot type's article on its slot group", () => {
+    const s = ok(exchangeSlotType(withNook(), "nook-1", "seats", "stool@1"));
+    expect(group(s, "nook-1.seats")?.article).toBe("stool@1");
+    expect(held(s)).toHaveLength(2);
+  });
+
+  it("keeps an emptied slot group, with its article, while its set has other articles", () => {
+    const s = ok(deleteSlotType(withNook(), "nook-1", "seats"));
+    expect(group(s, "nook-1.seats")).toMatchObject({
+      members: [],
+      article: "seat@1",
+    });
+    expect(articlesOf(s.editor.model, "nook-1")).toEqual(["table-1"]);
+    // An article dropped by an empty slot joins the slot group.
+    const placed = ok(placeArticle(s, "seat@1", { position: [0, 0, 0.9] }));
+    expect(held(placed)).toEqual([placed.steps.at(-1)?.entity]);
+  });
+
+  it("deletes the set and its slot group once only empty slot groups are left", () => {
+    let s = ok(deleteSlotType(withNook(), "nook-1", "seats"));
+    s = ok(remove(s, "table-1"));
+    expect(s.editor.model.entities.has("nook-1")).toBe(false);
+    expect(s.editor.model.entities.has("nook-1.seats")).toBe(false);
   });
 });
