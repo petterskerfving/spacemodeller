@@ -36,11 +36,13 @@ import {
   placement,
   placeOnTop,
   placeTemplate,
+  primaryMateOf,
   runMoveTarget,
   runPartAlongAfter,
   runPartUp,
   runRootOf,
   type Session,
+  slideReference,
   slideRun,
   slideRunPart,
   slotNear,
@@ -59,12 +61,15 @@ import {
   turn as turnAction,
 } from "@space-model/authoring";
 import {
+  alongLine,
   type Catalog,
   type Command,
+  connectorDefinition,
   type Editor,
   type EntityId,
   type Gap,
   incomplete,
+  isModelReference,
   isSlotGroup,
   type Model,
   type TypeRef,
@@ -894,6 +899,8 @@ export function shift(
   snapToSlot = false,
 ): ActionResult {
   const model = session.editor.model;
+  if (isModelReference(model, entity))
+    return shiftReference(session, entity, by);
   if (topOf(model, entity)) {
     // On a top, such as a vase on a table: across it, or onto another top under where
     // it goes; never off the tops.
@@ -1067,6 +1074,11 @@ export type DragAxis =
 export function dragAxis(model: Model, entity: EntityId): DragAxis | undefined {
   const e = model.entities.get(entity);
   if (e === undefined) return undefined;
+  // A model placed by reference: dragged on the floor, along the line it stands on.
+  if (isModelReference(model, entity))
+    return primaryMateOf(model, entity)
+      ? { along: "floor", step: DRAG_FLOOR_STEP }
+      : undefined;
   // On a top: dragged across it, on the level of the point pressed.
   if (topOf(model, entity)) return { along: "floor", step: DRAG_FLOOR_STEP };
   if (isRunPart(model, entity)) {
@@ -1186,3 +1198,45 @@ export function exchangeWith(
 }
 
 export { followSlotType };
+
+/**
+ * Moves a model placed by reference along the line its first mate with one is on, by
+ * the part of `by` along that line, in whole drag steps (see "Placing a model by
+ * reference" in the spec). Refused for one on no line (`no-line`).
+ */
+export function shiftReference(
+  session: Session,
+  ref: EntityId,
+  by: Vec3,
+): ActionResult {
+  const model = session.editor.model;
+  const primary = primaryMateOf(model, ref);
+  const def = primary && connectorDefinition(model, primary.other);
+  const line = def && alongLine(def);
+  const at = primary && placement(model, primary.other.entity);
+  if (!primary || primary.along === undefined || !line || !at) {
+    return {
+      ok: false,
+      violations: [
+        {
+          code: "no-line",
+          message: `${ref} stands on no wall to move along`,
+          entity: ref,
+        },
+      ],
+    };
+  }
+  const d = turn(line.direction, at.yaw);
+  const size = Math.hypot(d[0], d[1], d[2]);
+  const moved = (by[0] * d[0] + by[1] * d[1] + by[2] * d[2]) / size;
+  const step = Math.round(moved / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP;
+  if (step === 0) {
+    return {
+      ok: false,
+      violations: [
+        { code: "in-place", message: `${ref} stays where it is`, entity: ref },
+      ],
+    };
+  }
+  return slideReference(session, ref, primary.along + step, primary.up);
+}

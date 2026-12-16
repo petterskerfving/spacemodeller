@@ -29,6 +29,15 @@ export { billOfMaterials } from "./projections/bill-of-materials.js";
 export { incomplete } from "./projections/incomplete.js";
 export { renderText } from "./projections/text.js";
 export {
+  isModelReference,
+  type ModelReference,
+  modelReferenceOf,
+  type OfferedConnector,
+  parseReference,
+  REFERENCE,
+  referenceModule,
+} from "./references.js";
+export {
   holderIn,
   isSlotGroup,
   setOfSlotGroup,

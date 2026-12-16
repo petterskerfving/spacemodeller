@@ -62,6 +62,7 @@ export {
   hostOf,
   hostsNear,
   isHost,
+  worldOf,
 } from "./hosts.js";
 export {
   type LineMate,
@@ -73,6 +74,19 @@ export {
   slideOn,
   surfaceHit,
 } from "./lines.js";
+export {
+  copyOn,
+  FIT,
+  fitOn,
+  offeredConnectors,
+  partsOf,
+  placedParts,
+  primaryMateOf,
+  replaceOn,
+  replaceWithReference,
+  slideReference,
+  updateReference,
+} from "./references.js";
 export {
   changeKeepingRuns,
   isFreeRun,

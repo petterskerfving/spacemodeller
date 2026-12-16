@@ -4,9 +4,12 @@
 // the spec.
 
 import { architectureModule } from "@space-model/architecture";
-import type { DomainModule } from "@space-model/core";
+import { type DomainModule, referenceModule } from "@space-model/core";
 
 export * from "@space-model/architecture";
 
 /** Every domain module, for each editor a client or the server creates. */
-export const domainModules: readonly DomainModule[] = [architectureModule];
+export const domainModules: readonly DomainModule[] = [
+  architectureModule,
+  referenceModule,
+];

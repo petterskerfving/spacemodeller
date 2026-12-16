@@ -493,6 +493,8 @@ export interface DerivedConnector {
   readonly line?: ConnectorLine;
   /** Makes it a surface connector, as on a catalog connector. */
   readonly surface?: ConnectorSurface;
+  /** As on a catalog connector: a gap in the incomplete status until it has a mate. */
+  readonly required?: boolean | "when-available";
 }
 
 /**
