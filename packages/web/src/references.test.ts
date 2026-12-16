@@ -16,7 +16,14 @@ import {
   domainModules,
 } from "@space-model/products/modules";
 import { describe, expect, it } from "vitest";
-import { dragAxis, placeOnFloorAt, runOf, shift } from "./session.js";
+import { referencedParts } from "./scene.js";
+import {
+  dragAxis,
+  placeOnFloorAt,
+  referenceStep,
+  runOf,
+  shift,
+} from "./session.js";
 
 function done(result: ActionResult): Session {
   if (!result.ok)
@@ -101,5 +108,19 @@ describe("a kitchen made a model of its own and placed by reference", () => {
     s = done(shift(s, ref, [-0.5, 0, 0.7]));
     expect(worldTransform(s.editor.model, ref).position[0]).toBeCloseTo(0.5);
     expect(worldTransform(s.editor.model, ref).position[2]).toBeCloseTo(0);
+
+    // While dragged off the wall, the parts are drawn where the drop puts them: still on
+    // the wall, moved along it only.
+    // How far that is along the wall, as the view reports it: the drag's part along it.
+    expect(referenceStep(s.editor.model, ref, [0.5, 0, 0.9])).toBeCloseTo(0.5);
+    const before = referencedParts(s.editor.model, () => kitchen.model);
+    const preview = done(shift(s, ref, [0.5, 0, 0.9], undefined, true));
+    const after = referencedParts(preview.editor.model, () => kitchen.model);
+    expect(after.map((p) => p.key)).toEqual(before.map((p) => p.key));
+    after.forEach((p, i) => {
+      const was = before[i]?.position ?? [0, 0, 0];
+      expect(p.position[0] - was[0]).toBeCloseTo(0.5);
+      expect(p.position[2]).toBeCloseTo(was[2]);
+    });
   });
 });

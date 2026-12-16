@@ -138,6 +138,7 @@ import {
   type Ray,
   RUN_SNAP,
   redo,
+  referenceStep,
   remove,
   removeFreeRunPart,
   removeRun,
@@ -249,6 +250,17 @@ function movedStatus(
     return {
       tone: "ok",
       text: `${result.step.label} ${total[0] === 0 && total[2] === 0 && total[1] !== 0 ? (total[1] > 0 ? "up over" : "down over") : "onto"} ${over}; it stays over it wherever ${over} goes.`,
+    };
+  }
+  const alongWall = isModelReference(model, entity)
+    ? referenceStep(model, entity, total)
+    : undefined;
+  if (alongWall !== undefined) {
+    // A model placed by reference moves along its wall only, by the part of the drag
+    // along it.
+    return {
+      tone: "ok",
+      text: `Moved ${label} ${Math.round(Math.abs(alongWall) * 100)} cm along its wall.`,
     };
   }
   if (isRunPart(model, entity)) {
@@ -825,7 +837,8 @@ function Builder({
   const runDrag =
     drag?.result?.ok === true &&
     !isZero(drag.offset) &&
-    isRunPart(drag.base.editor.model, drag.entity)
+    (isRunPart(drag.base.editor.model, drag.entity) ||
+      isModelReference(drag.base.editor.model, drag.entity))
       ? drag.result.session.editor.model
       : undefined;
   // Placing a section that lines up in rows: the model as the core would leave it, so a
@@ -992,6 +1005,17 @@ function Builder({
           faded.has(p.id),
         );
       }
+      if (
+        drag.result?.ok &&
+        isModelReference(drag.base.editor.model, drag.entity)
+      ) {
+        // A model placed by reference slides along its wall: drawn where the core puts
+        // it, not where the pointer is.
+        return referencedParts(
+          drag.result.session.editor.model,
+          referenced,
+        ).filter((p) => p.id === drag.entity);
+      }
       return shifted(
         drawn.filter((p) => faded.has(p.id)),
         drag.offset,
@@ -1013,7 +1037,17 @@ function Builder({
     // The part and the supporting parts it brings.
     const created = new Set(preview.step.created);
     return parts(preview.session.editor.model).filter((p) => created.has(p.id));
-  }, [preview, drag, drawn, faded, placement, placing, floorAt, placingYaw]);
+  }, [
+    preview,
+    drag,
+    drawn,
+    faded,
+    placement,
+    placing,
+    floorAt,
+    placingYaw,
+    referenced,
+  ]);
 
   // While a spot is hovered, the status says what the core would make of it.
   const hoverStatus: Status | undefined =
@@ -1039,7 +1073,7 @@ function Builder({
         : drag.result.ok
           ? {
               tone: "info",
-              text: `Drop to move ${nameOf(drag.entity)} ${distanceMoved(drag.axis, drag.offset)}${whereTo(drag.result.step.label, nameOf(drag.entity))}. Esc cancels.`,
+              text: `Drop to move ${nameOf(drag.entity)} ${isModelReference(drag.base.editor.model, drag.entity) ? `${Math.round(Math.abs(referenceStep(drag.base.editor.model, drag.entity, drag.offset) ?? 0) * 100)} cm along its wall` : distanceMoved(drag.axis, drag.offset)}${whereTo(drag.result.step.label, nameOf(drag.entity))}. Esc cancels.`,
             }
           : {
               tone: "error",

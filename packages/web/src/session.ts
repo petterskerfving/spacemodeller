@@ -1200,6 +1200,26 @@ export function exchangeWith(
 export { followSlotType };
 
 /**
+ * How far `by` takes a model placed by reference along the line its first mate with one
+ * is on, in whole drag steps (negative backwards), or undefined for one on no line.
+ */
+export function referenceStep(
+  model: Model,
+  ref: EntityId,
+  by: Vec3,
+): number | undefined {
+  const primary = primaryMateOf(model, ref);
+  const def = primary && connectorDefinition(model, primary.other);
+  const line = def && alongLine(def);
+  const at = primary && placement(model, primary.other.entity);
+  if (!primary || primary.along === undefined || !line || !at) return undefined;
+  const d = turn(line.direction, at.yaw);
+  const size = Math.hypot(d[0], d[1], d[2]);
+  const moved = (by[0] * d[0] + by[1] * d[1] + by[2] * d[2]) / size;
+  return Math.round(moved / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP + 0;
+}
+
+/**
  * Moves a model placed by reference along the line its first mate with one is on, by
  * the part of `by` along that line, in whole drag steps (see "Placing a model by
  * reference" in the spec). Refused for one on no line (`no-line`).
@@ -1211,10 +1231,8 @@ export function shiftReference(
 ): ActionResult {
   const model = session.editor.model;
   const primary = primaryMateOf(model, ref);
-  const def = primary && connectorDefinition(model, primary.other);
-  const line = def && alongLine(def);
-  const at = primary && placement(model, primary.other.entity);
-  if (!primary || primary.along === undefined || !line || !at) {
+  const step = referenceStep(model, ref, by);
+  if (!primary || primary.along === undefined || step === undefined) {
     return {
       ok: false,
       violations: [
@@ -1226,10 +1244,6 @@ export function shiftReference(
       ],
     };
   }
-  const d = turn(line.direction, at.yaw);
-  const size = Math.hypot(d[0], d[1], d[2]);
-  const moved = (by[0] * d[0] + by[1] * d[1] + by[2] * d[2]) / size;
-  const step = Math.round(moved / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP;
   if (step === 0) {
     return {
       ok: false,
