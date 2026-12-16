@@ -132,6 +132,7 @@ export {
 } from "./session.js";
 export {
   anchorOf,
+  articlesOf,
   breakTemplate,
   categoriesOf,
   deleteSlotType,
@@ -141,6 +142,7 @@ export {
   followSlotType,
   follows,
   footprintDistance,
+  isChildOf,
   moveMember,
   movesAlone,
   placeArticle,

@@ -15,6 +15,13 @@ import type {
   Vec3,
   Violation,
 } from "@space-model/core";
+import {
+  holderIn,
+  isSlotGroup,
+  setOfSlotGroup,
+  slotGroupForSlot,
+  slotGroupOf,
+} from "@space-model/core";
 import { heldBy } from "./assembly.js";
 import { placement } from "./connectors.js";
 import { liftOn, lowerOn, regroundOn, standFreeOn } from "./ground.js";
@@ -120,11 +127,18 @@ export function templateGroupOf(
   model: Model,
   entity: EntityId,
 ): EntityId | undefined {
+  // Its parent, or, for an article in a slot group, the set the slot group is in.
   const parent = model.entities.get(entity)?.components.parent;
-  if (parent !== undefined && templateOf(model, parent)) {
-    const members = model.entities.get(parent)?.components.members ?? [];
-    if (members.includes(entity)) return parent;
-  }
+  const set =
+    parent === undefined
+      ? undefined
+      : (setOfSlotGroup(model, parent) ?? parent);
+  if (
+    set !== undefined &&
+    templateOf(model, set) &&
+    holderIn(model, set, entity) !== undefined
+  )
+    return set;
   const onTop = matingSlotOf(model, entity)?.group;
   if (onTop !== undefined) return onTop;
   // A member never made the set's child, as `sm apply` allows: still in its set, and
@@ -132,7 +146,7 @@ export function templateGroupOf(
   for (const e of model.entities.values())
     if (
       e.components.template !== undefined &&
-      e.components.members?.includes(entity)
+      holderIn(model, e.id, entity) !== undefined
     )
       return e.id;
   return undefined;
@@ -638,19 +652,18 @@ export function moveMember(
         failed = send({ type: "RemoveFromGroup", group: from, member: entity });
       if (!failed && to === from && !switching) {
         // A member not yet its set's child (see `templateGroupOf`) becomes it here.
-        failed =
-          model.entities.get(entity)?.components.parent === to
-            ? send({
-                type: "MoveEntity",
-                entity,
-                transform: relativeTo(frame, world),
-              })
-            : send({
-                type: "SetParent",
-                entity,
-                parent: to,
-                transform: relativeTo(frame, world),
-              });
+        failed = isChildOf(model, entity, to)
+          ? send({
+              type: "MoveEntity",
+              entity,
+              transform: relativeTo(frame, world),
+            })
+          : send({
+              type: "SetParent",
+              entity,
+              parent: to,
+              transform: relativeTo(frame, world),
+            });
       } else if (!failed) {
         const slot =
           into?.slot ?? emptySlotAt(model, to, entity, transform.position);
@@ -766,18 +779,63 @@ export function slotTypeArticle(
   group: EntityId,
   slotType: string,
 ): TypeRef | undefined {
-  const replaced =
-    model.entities.get(group)?.components.slotArticles?.[slotType];
-  if (replaced) return replaced;
+  // A slot type with a slot group: the group's article.
+  const slotGroup = slotGroupOf(model, group, slotType);
+  if (slotGroup !== undefined)
+    return model.entities.get(slotGroup)?.components.article;
   const template = templateOf(model, group);
+  // A slot alone in its slot type: the article in it, or, empty, the template's.
+  const lone = template?.slots.filter((s) => (s.slotType ?? s.id) === slotType);
+  const filler =
+    lone?.length === 1 && lone[0]
+      ? model.entities.get(group)?.components.slots?.[lone[0].id]
+      : undefined;
+  const c =
+    filler === undefined ? undefined : model.entities.get(filler)?.components;
+  const own = c?.instanceOf ?? c?.template;
+  if (own !== undefined) return own;
   return template?.slots.find(
     (s) => (s.slotType ?? s.id) === slotType && s.fill !== undefined,
   )?.fill;
 }
 
-/** True if `slot` of `group` takes its slot type's replacements (its flag is on). */
+/**
+ * True if `slot` of `group` takes its slot type's replacements: its article is in the
+ * slot type's slot group. An empty slot, or one alone in its slot type, follows.
+ */
 export function follows(model: Model, group: EntityId, slot: string): boolean {
-  return !(model.entities.get(group)?.components.detached ?? []).includes(slot);
+  const member = model.entities.get(group)?.components.slots?.[slot];
+  const slotGroup = slotGroupForSlot(model, group, slot);
+  return (
+    member === undefined ||
+    slotGroup === undefined ||
+    holderIn(model, group, member) === slotGroup
+  );
+}
+
+/** True if `entity` is `set`'s child, directly or in one of its slot groups. */
+export function isChildOf(
+  model: Model,
+  entity: EntityId,
+  set: EntityId,
+): boolean {
+  const parent = model.entities.get(entity)?.components.parent;
+  return (
+    parent !== undefined &&
+    (parent === set || setOfSlotGroup(model, parent) === set)
+  );
+}
+
+/**
+ * The articles of `set`, and the sets nested in it: its members, with each slot group in
+ * it given as the articles it holds.
+ */
+export function articlesOf(model: Model, set: EntityId): EntityId[] {
+  return (model.entities.get(set)?.components.members ?? []).flatMap((m) =>
+    isSlotGroup(model, m)
+      ? (model.entities.get(m)?.components.members ?? [])
+      : [m],
+  );
 }
 
 /** The articles filling the slots of `slotType` in `group` whose flag is on. */
@@ -845,7 +903,10 @@ function swapAll(
     const frame = group === undefined ? undefined : placement(model, group);
     const world = placement(model, entity);
     const intoSet =
-      group !== undefined && current.parent !== group && !!frame && !!world;
+      group !== undefined &&
+      !isChildOf(model, entity, group) &&
+      !!frame &&
+      !!world;
     places.push({
       entity,
       group,
@@ -854,7 +915,12 @@ function swapAll(
         intoSet && frame && world
           ? relativeTo(frame, world)
           : (current.transform ?? world),
-      parent: intoSet ? group : current.parent,
+      // An article in a slot group is given its set, which puts it where it is held.
+      parent: intoSet
+        ? group
+        : current.parent === undefined
+          ? undefined
+          : (setOfSlotGroup(model, current.parent) ?? current.parent),
       // An article standing on a top, such as a plant on a table, is placed by its mate:
       // the new one stands at the same place on the same top.
       on: topOf(model, entity),
@@ -1349,12 +1415,9 @@ export function breakTemplate(session: Session, group: EntityId): ActionResult {
       `${label(model, group)} is not placed from a template`,
       group,
     );
-  const members = model.entities.get(group)?.components.members ?? [];
+  const members = articlesOf(model, group);
   for (const member of members) {
-    if (
-      model.entities.get(member)?.components.parent === group &&
-      !placement(model, member)
-    )
+    if (isChildOf(model, member, group) && !placement(model, member))
       return refuse(
         "not-placed",
         `${label(model, member)} is not placed`,

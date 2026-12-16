@@ -33,6 +33,17 @@ import {
 } from "./hierarchies.js";
 import { applyChanges } from "./model.js";
 import { solve } from "./placement.js";
+import {
+  formSlotGroups,
+  holderIn,
+  isSlotGroup,
+  moveHolder,
+  parentFor,
+  slotGroupForSlot,
+  slotGroupsOf,
+  slotTypeIn,
+  templateArticle,
+} from "./slot-groups.js";
 
 function violation(
   code: string,
@@ -50,11 +61,9 @@ function refused(code: string, message: string, entity: EntityId) {
   return { ok: false as const, violations: [violation(code, message, entity)] };
 }
 
-/** The slots of a group without `member`, or undefined if it filled none of them. */
 /**
- * The changes to a group's slots when `member` leaves it: the slot it filled empties, and
- * its follows flag, which belongs to the article in it, turns back on. Empty if it filled
- * no slot.
+ * The changes to a set's slots when `member` leaves it, wherever in it it was held: the
+ * slot it filled empties. Empty if it filled no slot.
  */
 function withoutMember(
   group: Readonly<Components>,
@@ -62,39 +71,36 @@ function withoutMember(
 ): Components {
   const slots = group.slots;
   if (!slots || !Object.values(slots).includes(member)) return {};
-  const left = Object.entries(slots).filter(([, filler]) => filler === member);
-  const set: Components = {
+  return {
     slots: Object.fromEntries(
       Object.entries(slots).filter(([, filler]) => filler !== member),
     ),
   };
-  const detached = group.detached;
-  if (detached?.some((s) => left.some(([slot]) => slot === s))) {
-    set.detached = detached.filter((s) => !left.some(([slot]) => slot === s));
-  }
-  return set;
 }
 
 /**
- * The article of the slot type `slot` belongs to, in a group with these components: the
- * one it was replaced with, or the fill of the type's first slot that has one.
+ * The article of the slot type `slot` belongs to, in `set`: its slot group's article, or,
+ * for a lone slot type, the template's (the fill of the type's first slot that has one).
  */
 function slotTypeArticle(
   model: Model,
-  group: Readonly<Components>,
+  set: EntityId,
   slot: string,
 ): TypeRef | undefined {
-  const template = group.template
-    ? model.templates.get(group.template)
-    : undefined;
+  const c = model.entities.get(set)?.components;
+  const template = c?.template ? model.templates.get(c.template) : undefined;
   if (!template) return undefined;
-  const slotType = template.slots.find((s) => s.id === slot)?.slotType ?? slot;
-  return (
-    group.slotArticles?.[slotType] ??
-    template.slots.find(
-      (s) => (s.slotType ?? s.id) === slotType && s.fill !== undefined,
-    )?.fill
-  );
+  const group = slotGroupForSlot(model, set, slot);
+  if (group !== undefined) return model.entities.get(group)?.components.article;
+  const slotType = slotTypeIn(template, slot);
+  return slotType === undefined
+    ? undefined
+    : templateArticle(template, slotType);
+}
+
+/** A refusal for a command naming a slot group where only its set may be named. */
+function slotGroupRefusal(id: EntityId, what: string) {
+  return refused("slot-group", `${id} is a slot group: ${what}`, id);
 }
 
 /** Why `member` cannot fill `slot` of the group with these components, if it cannot. */
@@ -293,6 +299,33 @@ export function resolve(model: Model, command: Command): DispatchResult {
       if (command.container !== undefined) set.container = command.container;
       if (command.parent !== undefined) set.parent = command.parent;
       if (command.template !== undefined) set.template = command.template;
+      if (command.parent !== undefined && isSlotGroup(model, command.parent))
+        violations.push(
+          violation(
+            "slot-group",
+            `${command.parent} is a slot group: an article joins it through its set's slot`,
+            command.id,
+          ),
+        );
+      // A set gets its slot groups with it, one for each slot type of two or more slots.
+      const template =
+        command.template === undefined || command.instanceOf !== undefined
+          ? undefined
+          : model.templates.get(command.template);
+      const formed = template
+        ? formSlotGroups(command.id, template)
+        : { changes: [], members: [] };
+      for (const c of formed.changes) {
+        if (model.entities.has(c.entity))
+          violations.push(
+            violation(
+              "entity-exists",
+              `Entity ${c.entity} already exists`,
+              command.id,
+            ),
+          );
+      }
+      if (formed.members.length > 0) set.members = formed.members;
       const change: Change = { kind: "set", entity: command.id, set };
       const domainPlaced =
         violations.length === 0 &&
@@ -309,7 +342,7 @@ export function resolve(model: Model, command: Command): DispatchResult {
         );
       }
       if (violations.length > 0) return { ok: false, violations };
-      return { ok: true, changes: [change] };
+      return { ok: true, changes: [change, ...formed.changes] };
     }
 
     case "SetDomainComponent": {
@@ -354,6 +387,10 @@ export function resolve(model: Model, command: Command): DispatchResult {
 
     case "AddToGroup": {
       const { group, member } = command;
+      if (isSlotGroup(model, group))
+        return slotGroupRefusal(group, "add to its set, with a slot");
+      if (isSlotGroup(model, member))
+        return slotGroupRefusal(member, "it is always in its set");
       const violations: Violation[] = [];
       const groupEntity = model.entities.get(group);
       if (!groupEntity) {
@@ -388,7 +425,7 @@ export function resolve(model: Model, command: Command): DispatchResult {
         );
       }
       const members = groupEntity?.components.members ?? [];
-      if (members.includes(member)) {
+      if (holderIn(model, group, member) !== undefined) {
         violations.push(
           violation(
             "already-member",
@@ -412,39 +449,56 @@ export function resolve(model: Model, command: Command): DispatchResult {
         );
       }
       if (violations.length > 0) return { ok: false, violations };
-      const set: Components = { members: [...members, member] };
+      // In a slot of a slot type with a slot group, an article of the group's article (or
+      // any, if it has none) follows it, in the slot group; any other stays in the set.
+      const slotGroup =
+        command.slot === undefined
+          ? undefined
+          : slotGroupForSlot(model, group, command.slot);
+      const m = model.entities.get(member)?.components;
+      const own =
+        command.slot === undefined
+          ? undefined
+          : slotTypeArticle(model, group, command.slot);
+      // A nested set is of its template, as an article is of its type.
+      const follows =
+        slotGroup !== undefined &&
+        (own === undefined || (m?.instanceOf ?? m?.template) === own);
+      const changes: Change[] = [];
+      const set: Components = {};
+      if (follows) {
+        const inGroup = model.entities.get(slotGroup)?.components.members ?? [];
+        changes.push({
+          kind: "set",
+          entity: slotGroup,
+          set: { members: [...inGroup, member] },
+        });
+        // Its parent follows where it is held.
+        if (m?.parent === group)
+          changes.push({
+            kind: "set",
+            entity: member,
+            set: { parent: slotGroup },
+          });
+      } else {
+        set.members = [...members, member];
+      }
       if (command.slot !== undefined && groupEntity) {
         set.slots = {
           ...groupEntity.components.slots,
           [command.slot]: member,
         };
-        // The slot follows its slot type while it holds the type's article (or the type
-        // has none); an article of another type joins with its flag off.
-        const own = slotTypeArticle(
-          model,
-          groupEntity.components,
-          command.slot,
-        );
-        // A nested set is of its template, as an article is of its type.
-        const m = model.entities.get(member)?.components;
-        const type = m?.instanceOf ?? m?.template;
-        const off = own !== undefined && type !== own;
-        const detached = (groupEntity.components.detached ?? []).filter(
-          (s) => s !== command.slot,
-        );
-        if (off) detached.push(command.slot);
-        if (
-          off ||
-          (groupEntity.components.detached ?? []).includes(command.slot)
-        ) {
-          set.detached = detached;
-        }
       }
-      return { ok: true, changes: [{ kind: "set", entity: group, set }] };
+      return {
+        ok: true,
+        changes: [{ kind: "set", entity: group, set }, ...changes],
+      };
     }
 
     case "RemoveFromGroup": {
       const { group, member } = command;
+      if (isSlotGroup(model, group))
+        return slotGroupRefusal(group, "remove from its set");
       const violations: Violation[] = [];
       const groupEntity = model.entities.get(group);
       if (!groupEntity) {
@@ -470,15 +524,37 @@ export function resolve(model: Model, command: Command): DispatchResult {
         );
       }
       const members = groupEntity?.components.members ?? [];
-      if (violations.length === 0 && !members.includes(member)) {
+      const holder =
+        violations.length === 0 ? holderIn(model, group, member) : undefined;
+      if (violations.length === 0 && holder === undefined) {
         violations.push(
           violation("not-a-member", `${member} is not in ${group}`, member),
         );
       }
-      if (violations.length > 0) return { ok: false, violations };
-      const set: Components = { members: members.filter((m) => m !== member) };
-      Object.assign(set, withoutMember(groupEntity?.components ?? {}, member));
-      return { ok: true, changes: [{ kind: "set", entity: group, set }] };
+      if (violations.length > 0 || holder === undefined)
+        return { ok: false, violations };
+      const set: Components = withoutMember(
+        groupEntity?.components ?? {},
+        member,
+      );
+      const changes: Change[] = [];
+      if (holder === group) {
+        set.members = members.filter((m) => m !== member);
+      } else {
+        // Out of its slot group, it is the set's child again, as when it was separated.
+        const inGroup = model.entities.get(holder)?.components.members ?? [];
+        changes.push({
+          kind: "set",
+          entity: holder,
+          set: { members: inGroup.filter((m) => m !== member) },
+        });
+        if (model.entities.get(member)?.components.parent === holder)
+          changes.push({ kind: "set", entity: member, set: { parent: group } });
+      }
+      return {
+        ok: true,
+        changes: [{ kind: "set", entity: group, set }, ...changes],
+      };
     }
 
     case "InstallCatalog": {
@@ -701,20 +777,14 @@ export function resolve(model: Model, command: Command): DispatchResult {
           group,
         );
       }
+      // Its slot group records it; a lone slot type records nothing.
+      const slotGroup = slots[0] && slotGroupForSlot(model, group, slots[0].id);
       return {
         ok: true,
-        changes: [
-          {
-            kind: "set",
-            entity: group,
-            set: {
-              slotArticles: {
-                ...entity.components.slotArticles,
-                [slotType]: article,
-              },
-            },
-          },
-        ],
+        changes:
+          slotGroup === undefined
+            ? []
+            : [{ kind: "set", entity: slotGroup, set: { article } }],
       };
     }
 
@@ -738,13 +808,15 @@ export function resolve(model: Model, command: Command): DispatchResult {
           group,
         );
       }
-      const detached = (entity.components.detached ?? []).filter(
-        (s) => s !== slot,
-      );
-      if (!follows) detached.push(slot);
+      // The article in the slot moves into its slot group, or out of it into the set.
+      const member = entity.components.slots?.[slot];
+      const slotGroup = slotGroupForSlot(model, group, slot);
       return {
         ok: true,
-        changes: [{ kind: "set", entity: group, set: { detached } }],
+        changes:
+          member === undefined || slotGroup === undefined
+            ? []
+            : moveHolder(model, group, member, follows ? slotGroup : group),
       };
     }
 
@@ -758,16 +830,37 @@ export function resolve(model: Model, command: Command): DispatchResult {
       return resolveSlide(model, command);
 
     case "MoveEntity":
+      if (isSlotGroup(model, command.entity))
+        return slotGroupRefusal(command.entity, "it stands where its set does");
       return resolveMoveEntity(model, command);
 
     case "ClearTransform":
+      if (isSlotGroup(model, command.entity))
+        return slotGroupRefusal(command.entity, "it stands where its set does");
       return resolveClearTransform(model, command);
 
     case "SetContainer":
       return resolveSetContainer(model, command);
 
-    case "SetParent":
-      return resolveSetParent(model, command);
+    case "SetParent": {
+      if (isSlotGroup(model, command.entity))
+        return slotGroupRefusal(command.entity, "it is always in its set");
+      // An article of a set, given the set or one of its slot groups, gets whichever
+      // holds it; nothing else may be put in a slot group.
+      if (command.parent === undefined) return resolveSetParent(model, command);
+      const parent = parentFor(model, command.entity, command.parent);
+      if (
+        isSlotGroup(model, parent) &&
+        !model.entities
+          .get(parent)
+          ?.components.members?.includes(command.entity)
+      )
+        return slotGroupRefusal(
+          parent,
+          "an article joins it through its set's slot",
+        );
+      return resolveSetParent(model, { ...command, parent });
+    }
 
     case "DeleteEntity": {
       const id = command.entity;
@@ -779,27 +872,17 @@ export function resolve(model: Model, command: Command): DispatchResult {
           ],
         };
       }
-      // Other entities stop referring to it: their mates with it, group membership,
-      // containment and transform parenting.
-      const changes: Change[] = releaseLinks(model, id);
-      for (const [otherId, other] of model.entities) {
-        if (otherId === id) continue;
-        const set: Components = {};
-        const mates = other.components.mates;
-        if (mates?.some((m) => m.other.entity === id)) {
-          set.mates = mates.filter((m) => m.other.entity !== id);
-        }
-        const members = other.components.members;
-        if (members?.includes(id)) {
-          set.members = members.filter((m) => m !== id);
-          Object.assign(set, withoutMember(other.components, id));
-        }
-        if (Object.keys(set).length > 0) {
-          changes.push({ kind: "set", entity: otherId, set });
-        }
+      if (isSlotGroup(model, id))
+        return slotGroupRefusal(id, "it goes when its set is deleted");
+      // A set's slot groups go first, with it.
+      let at = model;
+      const changes: Change[] = [];
+      for (const group of slotGroupsOf(model, id)) {
+        const gone = deleteEntity(at, group);
+        changes.push(...gone);
+        at = applyChanges(at, gone);
       }
-      changes.push(...keepPlaced(model, id, changes));
-      changes.push({ kind: "removed", entity: id });
+      changes.push(...deleteEntity(at, id));
       return { ok: true, changes };
     }
 
@@ -997,4 +1080,31 @@ function keepPlaced(
     }
     if (chosen.every((e) => !before.get(e))) return out;
   }
+}
+
+/**
+ * The changes deleting `id`: other entities stop referring to it (their mates with it,
+ * group membership and the slot it filled, containment and transform parenting), and
+ * what it placed stays placed where its changes allow.
+ */
+function deleteEntity(model: Model, id: EntityId): Change[] {
+  const changes: Change[] = releaseLinks(model, id);
+  for (const [otherId, other] of model.entities) {
+    if (otherId === id) continue;
+    const set: Components = {};
+    const mates = other.components.mates;
+    if (mates?.some((m) => m.other.entity === id)) {
+      set.mates = mates.filter((m) => m.other.entity !== id);
+    }
+    const members = other.components.members;
+    if (members?.includes(id)) set.members = members.filter((m) => m !== id);
+    // The slot it filled empties, whether it was held in the set or a slot group of it.
+    Object.assign(set, withoutMember(other.components, id));
+    if (Object.keys(set).length > 0) {
+      changes.push({ kind: "set", entity: otherId, set });
+    }
+  }
+  changes.push(...keepPlaced(model, id, changes));
+  changes.push({ kind: "removed", entity: id });
+  return changes;
 }

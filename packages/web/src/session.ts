@@ -66,6 +66,7 @@ import {
   type EntityId,
   type Gap,
   incomplete,
+  isSlotGroup,
   type Model,
   type TypeRef,
   type Vec3,
@@ -525,7 +526,9 @@ export function assemblyOf(
   let at = model.entities.get(entity)?.components.parent;
   while (at !== undefined) {
     const e = model.entities.get(at);
-    if (e?.components.members !== undefined) return at;
+    // A slot group is a level within its set, not an assembly of its own.
+    if (e?.components.members !== undefined && !isSlotGroup(model, at))
+      return at;
     at = e?.components.parent;
   }
   return undefined;

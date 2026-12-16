@@ -28,3 +28,12 @@ export { previewCommand } from "./preview.js";
 export { billOfMaterials } from "./projections/bill-of-materials.js";
 export { incomplete } from "./projections/incomplete.js";
 export { renderText } from "./projections/text.js";
+export {
+  holderIn,
+  isSlotGroup,
+  setOfSlotGroup,
+  slotGroupForSlot,
+  slotGroupId,
+  slotGroupOf,
+  slotGroupsOf,
+} from "./slot-groups.js";

@@ -137,7 +137,15 @@ describe("the inspector's tree", () => {
     const group = find(tree, set);
     expect(group?.type).toMatch(/^dining-set@/);
     expect(group?.children.length).toBeGreaterThan(0);
-    expect(group?.children.every((c) => c.type !== undefined)).toBe(true);
+    // Its chairs are in its slot group, a level of their own: set → chair → each chair.
+    const chairs = group?.children.find((c) => c.id === `${set}.chair`);
+    expect(chairs?.children).toHaveLength(6);
+    expect(chairs?.children.every((c) => c.type?.startsWith("chair@"))).toBe(
+      true,
+    );
+    expect(
+      group?.children.every((c) => c === chairs || c.type !== undefined),
+    ).toBe(true);
   });
 
   it("puts an entity whose parent is not in the model at the top", () => {
