@@ -239,7 +239,8 @@ export interface Behaviour<P = unknown> {
   /**
    * Follow-on commands after the command applied; `model` includes its effect, and
    * `before` is the model the command applied to, such as to know where parts stood
-   * before a mate that placed them was cut.
+   * before a mate that placed them was cut. Or a refusal of the command, where the
+   * behaviour cannot follow it through.
    */
   react?(
     command: Command,
@@ -247,8 +248,16 @@ export interface Behaviour<P = unknown> {
     model: Model,
     params: P,
     before: Model,
-  ): Command[];
+  ): Reaction;
 }
+
+/**
+ * What a behaviour does after a command (see `Behaviour.react`): follow-on commands, or
+ * the command refused, as where a row cannot close up behind a part leaving it.
+ */
+export type Reaction =
+  | readonly Command[]
+  | { readonly refuse: readonly Violation[] };
 
 /**
  * A named connector on a part type. Two connected connectors have coinciding frames,

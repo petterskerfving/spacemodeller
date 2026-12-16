@@ -14,6 +14,8 @@ const catalog = parseCatalog({
   connectorKinds: {
     back: { matesWith: ["line"] },
     line: { matesWith: ["back"] },
+    perch: { matesWith: ["rail"] },
+    rail: { matesWith: ["perch"] },
     side: { matesWith: ["side"] },
   },
   types: [
@@ -25,6 +27,35 @@ const catalog = parseCatalog({
         { name: "right", kind: "side", frame: { position: [0.3, 0, 0] } },
       ],
       run: { back: "back", left: "left", right: "right" },
+    },
+    {
+      // A section that can also hold its row by a perch on a rail, which the others lack.
+      id: "perched@1",
+      connectors: [
+        { name: "back", kind: "back", frame: { position: [0, 0, -0.3] } },
+        { name: "perch", kind: "perch", frame: { position: [0, 0, -0.3] } },
+        { name: "left", kind: "side", frame: { position: [-0.3, 0, 0] } },
+        { name: "right", kind: "side", frame: { position: [0.3, 0, 0] } },
+      ],
+      run: { back: "back", left: "left", right: "right" },
+    },
+    {
+      id: "rail@1",
+      connectors: [
+        {
+          name: "line",
+          kind: "rail",
+          frame: { position: [0, 0, 0] },
+          line: { direction: [1, 0, 0], ends: [0, 4] },
+        },
+      ],
+    },
+    {
+      // Something that mates with a section's side without lining up in its row.
+      id: "cap@1",
+      connectors: [
+        { name: "side", kind: "side", frame: { position: [0, 0, 0] } },
+      ],
     },
     {
       id: "wall@1",
@@ -110,6 +141,23 @@ describe("the row's reactions", () => {
       ]);
       expect(neighbours(editor, "b")).toEqual([]);
       expect(neighbours(editor, "c")).toContain("left>a.right");
+    });
+
+    it("leaves the row alone when the part's side is still mated with something", () => {
+      const editor = rowOn(["a", "b", "c"], "a");
+      ok(editor, { type: "CreateEntity", id: "cap", instanceOf: "cap@1" });
+      ok(editor, {
+        type: "Connect",
+        from: { entity: "cap", connector: "side" },
+        to: right("a"),
+      });
+      ok(editor, { type: "Disconnect", from: right("a"), to: left("b") });
+      // Nothing left: the row is only cut there, c staying on b.
+      expect(neighbours(editor, "a")).toEqual([
+        "back>wall.base",
+        "right>cap.side",
+      ]);
+      expect(neighbours(editor, "c")).toEqual(["left>b.right"]);
     });
 
     it("closes up the same when the part's right side is the one cut", () => {
@@ -256,6 +304,109 @@ describe("the row's reactions", () => {
       expect(result.ok).toBe(false);
       if (!result.ok)
         expect(result.violations.map((v) => v.code)).toEqual(["past-line-end"]);
+    });
+  });
+
+  describe("refusing where it cannot close up or open", () => {
+    /**
+     * A row of `ids` from 1 m along the wall, `perched` among them on a rail lying
+     * along the wall's line, and `onWall` (if any) on the wall by its back.
+     */
+    function perchedRow(ids: EntityId[], perched: EntityId, onWall?: EntityId) {
+      const editor = createEditor({ actor: "test" });
+      ok(editor, { type: "InstallCatalog", catalog });
+      for (const [id, type] of [
+        ["wall", "wall@1"],
+        ["rail", "rail@1"],
+      ] as const)
+        ok(editor, {
+          type: "CreateEntity",
+          id,
+          instanceOf: type,
+          transform: { position: [0, 0, 0] },
+        });
+      for (const id of [...ids, "x"])
+        ok(editor, {
+          type: "CreateEntity",
+          id,
+          instanceOf: id === perched ? "perched@1" : "section@1",
+        });
+      ok(editor, {
+        type: "Connect",
+        from: { entity: perched, connector: "perch" },
+        to: { entity: "rail", connector: "line" },
+        along: 1 + 0.6 * ids.indexOf(perched),
+      });
+      for (let k = 1; k < ids.length; k++)
+        ok(editor, {
+          type: "Connect",
+          from: left(ids[k] as EntityId),
+          to: right(ids[k - 1] as EntityId),
+        });
+      if (onWall)
+        ok(editor, {
+          type: "Connect",
+          from: back(onWall),
+          to: line,
+          along: 1 + 0.6 * ids.indexOf(onWall),
+        });
+      return editor;
+    }
+
+    function refused(editor: Editor, command: Command) {
+      const was = editor.model;
+      const result = editor.dispatch(command);
+      expect(result.ok).toBe(false);
+      if (!result.ok)
+        expect(result.violations.map((v) => v.code)).toEqual([
+          "row-cannot-close",
+        ]);
+      expect(editor.model).toBe(was);
+    }
+
+    it("refuses an end part leaving whose hold the rest cannot take", () => {
+      const editor = perchedRow(["h", "a", "b"], "h");
+      refused(editor, { type: "Disconnect", from: right("h"), to: left("a") });
+    });
+
+    it("refuses a part leaving when the parts before it cannot take the hold of those after", () => {
+      const editor = perchedRow(["a", "b", "h"], "h");
+      refused(editor, { type: "Disconnect", from: left("b"), to: right("a") });
+    });
+
+    it("refuses a part leaving a row held in more than one place between its holds", () => {
+      const editor = perchedRow(["a", "b", "h", "c"], "h", "a");
+      refused(editor, { type: "Disconnect", from: left("b"), to: right("a") });
+      // Past both holds, a part leaves as ever.
+      ok(editor, { type: "Disconnect", from: left("c"), to: right("h") });
+      expect(neighbours(editor, "h").sort()).toEqual([
+        "left>b.right",
+        "perch>rail.line",
+      ]);
+    });
+
+    it("lets the part holding the row in a place of its own leave it", () => {
+      // The leaving part keeps its own hold; only the rest needs to close up.
+      const editor = perchedRow(["a", "h", "c"], "h", "a");
+      ok(editor, { type: "Disconnect", from: left("h"), to: right("a") });
+      expect(along(editor, "a", "c")).toEqual([1, 1.6]);
+      expect(neighbours(editor, "h")).toEqual(["perch>rail.line"]);
+    });
+
+    it("lets an end part holding its row leave it where the rest is held besides", () => {
+      const editor = perchedRow(["h", "a", "b"], "h", "b");
+      ok(editor, { type: "Disconnect", from: right("h"), to: left("a") });
+      expect(along(editor, "a", "b")).toEqual([1.6, 2.2]);
+    });
+
+    it("refuses opening a row held in more than one place before a hold", () => {
+      const editor = perchedRow(["a", "b", "h"], "h", "a");
+      refused(editor, { type: "Connect", from: left("x"), to: right("a") });
+    });
+
+    it("refuses opening a row whose hold beyond the seam its part cannot take", () => {
+      const editor = perchedRow(["a", "h"], "h");
+      refused(editor, { type: "Connect", from: left("x"), to: right("a") });
     });
   });
 });

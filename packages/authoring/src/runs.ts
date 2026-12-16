@@ -22,6 +22,7 @@ import {
   type RunConnectors,
   releaseHold,
   rowOf,
+  rowParts,
   type TypeRef,
   typeRowOf,
   type Vec3,
@@ -707,12 +708,21 @@ function leaveRow(
   if (!next) return undefined;
   const steps: Command[] = [];
   let stand: Command | undefined;
-  if (holdOf(m, entity)) {
+  // Only a part holding the row alone hands its hold over; any other hold it has, such
+  // as a hood's on its stove, it keeps, and a row held besides needs none.
+  const holds = rowParts(m, entity).filter((p) => holdOf(m, p) !== undefined);
+  if (holds.length === 1 && holds[0] === entity) {
     // Worked out where the neighbour stands now, and sent once the row is cut.
     stand = holdLike(m, entity, next.other.entity);
     const letGo = releaseHold(m, entity, entity);
-    if (!stand || !letGo)
-      return refuse("not-placed", "The row is not placed", entity);
+    if (!stand || !letGo) {
+      const name = m.entities.get(entity)?.components.label ?? entity;
+      return refuse(
+        "row-cannot-close",
+        `${name}: the rest of its row cannot be held where it stands once it leaves`,
+        entity,
+      );
+    }
     steps.push(letGo);
   }
   steps.push({
