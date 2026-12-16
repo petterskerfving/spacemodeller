@@ -25,6 +25,7 @@ import {
   remove,
   rowPitch,
   type Session,
+  shift,
   snapDrag,
   snugSpots,
   startDemoSession as startSession,
@@ -220,15 +221,13 @@ describe("dragging in the web view", () => {
     expect(dragAxis(model, "nothing")).toBeUndefined();
   });
 
-  it("snaps the pointer's offset to whole rows, or whole floor steps", () => {
+  it("snaps the pointer's offset to whole centimetres, or whole floor steps", () => {
+    // Along holes the offset goes as it is, in whole centimetres: where the shelf lands
+    // is the landing's (see "One move for everything" in the spec).
     const rows = { along: "rows", pitch: 0.032, down: -6, up: 20 } as const;
-    expect(snapDrag(rows, [0.3, 0.05, -0.2])).toEqual([0, 0.064, 0]);
-    expect(snapDrag(rows, [0, -0.047, 0])).toEqual([0, -0.032, 0]);
-    // Within half a row of where it began, nothing moves, and no -0 sneaks in.
-    expect(snapDrag(rows, [0, -0.01, 0])).toEqual([0, 0, 0]);
-    // Past the ends of the panel the shelf stays at the last row it can reach.
-    expect(snapDrag(rows, [0, 5, 0])[1]).toBeCloseTo(20 * 0.032, 9);
-    expect(snapDrag(rows, [0, -5, 0])[1]).toBeCloseTo(-6 * 0.032, 9);
+    expect(snapDrag(rows, [0.3, 0.05, -0.2])).toEqual([0.3, 0.05, -0.2]);
+    // Within half a centimetre of where it began, nothing moves, and no -0 sneaks in.
+    expect(snapDrag(rows, [0, -0.004, 0])).toEqual([0, 0, 0]);
     const floor = { along: "floor", step: 0.01 } as const;
     const [x, y, z] = snapDrag(floor, [0.123, 0.4, -0.0449]);
     expect(x).toBeCloseTo(0.12, 9);
@@ -237,21 +236,19 @@ describe("dragging in the web view", () => {
     expect(snapDrag(floor, [0.004, 0, -0.004])).toEqual([0, 0, 0]);
   });
 
-  it("drops a shelf three rows up in one step, stops at the panel's ends, and refuses another shelf's place", () => {
+  it("drops a shelf three rows up in one step, stops at the panel's ends, and passes another shelf by", () => {
     const s = withShelf(6);
-    const axis = dragAxis(s.editor.model, "shelf-1");
-    if (!axis) throw new Error("shelf not draggable");
-    const up = ok(nudge(s, "shelf-1", snapDrag(axis, [0, 0.1, 0])));
+    const up = ok(shift(s, "shelf-1", [0, 0.1, 0]));
     expect(rows(up, "shelf-1")).toEqual([9, 9, 9, 9]);
     expect(up.steps.length).toBe(s.steps.length + 1);
     // Dragged far below the panel, it lands on the lowest row and is accepted.
-    const low = ok(nudge(s, "shelf-1", snapDrag(axis, [0, -1, 0])));
+    const low = ok(shift(s, "shelf-1", [0, -1, 0]));
     expect(rows(low, "shelf-1")).toEqual([0, 0, 0, 0]);
-    // Another shelf in the way is still refused, and shows red.
+    // Where another shelf has the holes, it goes to the nearest row that is free
+    // instead (the owner, 16 Dec 2026: never red, the nearest place where it fits).
     const two = ok(attach(s, "shelf@1", hole("panel-left", 2, 9)));
-    expect(codes(nudge(two, "shelf-1", snapDrag(axis, [0, 0.1, 0])))).toContain(
-      "parts-overlap",
-    );
+    const past = ok(shift(two, "shelf-1", [0, 0.1, 0]));
+    expect(rows(past, "shelf-1")).toEqual([10, 10, 10, 10]);
   });
 
   it("draws the dragged parts where the core puts them", () => {
@@ -307,10 +304,8 @@ describe("dragging reads the catalog, not the demo's numbers", () => {
     const axis = dragAxis(s.editor.model, "shelf-1");
     expect(axis).toEqual({ along: "rows", pitch: 0.1, down: -3, up: 4 });
     if (!axis) return;
-    // Half a metre up would be five rows; four are left, and the core accepts them.
-    const offset = snapDrag(axis, [0, 0.5, 0]);
-    expect(offset[1]).toBeCloseTo(0.4, 9);
-    const moved = ok(nudge(s, "shelf-1", offset));
+    // Half a metre up would be five rows; four are left, and it stops at the top one.
+    const moved = ok(shift(s, "shelf-1", snapDrag(axis, [0, 0.5, 0])));
     expect(rows(moved, "shelf-1")).toEqual([7, 7, 7, 7]);
     expect(incomplete(moved.editor.model)).toEqual([]);
   });

@@ -234,6 +234,18 @@ function whereTo(stepLabel: string, label: string): string {
     : "";
 }
 
+/** How far `entity` went between `before` and `after`, in the world. */
+function movedBy(before: Model, after: Model, entity: string): Vec3 {
+  const was = placement(before, entity);
+  const now = placement(after, entity);
+  if (!was || !now) return [0, 0, 0];
+  return [
+    now.position[0] - was.position[0],
+    now.position[1] - was.position[1],
+    now.position[2] - was.position[2],
+  ];
+}
+
 /** How far `entity` goes between `before` and `after`, and whether onto another wall. */
 function movedTo(before: Model, after: Model, entity: string): string {
   const was = placement(before, entity);
@@ -306,7 +318,7 @@ function movedStatus(
   const commands = result.step.commands.length;
   return {
     tone: "ok",
-    text: `Moved ${label} ${distanceMoved(axis, total)}${whereTo(result.step.label, label)}${followed > 0 ? `, with the ${followed} part${followed === 1 ? "" : "s"} under it` : ""} (${commands} command${commands === 1 ? "" : "s"}).`,
+    text: `Moved ${label} ${distanceMoved(axis, before ? movedBy(before, model, entity) : total)}${whereTo(result.step.label, label)}${followed > 0 ? `, with the ${followed} part${followed === 1 ? "" : "s"} under it` : ""} (${commands} command${commands === 1 ? "" : "s"}).`,
   };
 }
 
@@ -1013,23 +1025,13 @@ function Builder({
           ),
         );
       }
-      if (drag.result?.ok && isRunPart(drag.base.editor.model, drag.entity)) {
-        // Where the core puts it: snapped to a row if it joins one, in the gap the row
-        // opens for it if it goes in between two parts.
-        return parts(drag.result.session.editor.model).filter((p) =>
-          faded.has(p.id),
+      if (drag.result?.ok) {
+        // Where the move puts them, whatever moves them: on the holes, on a wall, in the
+        // gap a row opens; never simply where the pointer is.
+        const after = drag.result.session.editor.model;
+        return [...parts(after), ...referencedParts(after, referenced)].filter(
+          (p) => faded.has(p.id),
         );
-      }
-      if (
-        drag.result?.ok &&
-        isModelReference(drag.base.editor.model, drag.entity)
-      ) {
-        // A model placed by reference slides along its wall: drawn where the core puts
-        // it, not where the pointer is.
-        return referencedParts(
-          drag.result.session.editor.model,
-          referenced,
-        ).filter((p) => p.id === drag.entity);
       }
       return shifted(
         drawn.filter((p) => faded.has(p.id)),
@@ -1088,7 +1090,7 @@ function Builder({
         : drag.result.ok
           ? {
               tone: "info",
-              text: `Drop to move ${nameOf(drag.entity)} ${isModelReference(drag.base.editor.model, drag.entity) ? movedTo(drag.base.editor.model, drag.result.session.editor.model, drag.entity) : distanceMoved(drag.axis, drag.offset)}${whereTo(drag.result.step.label, nameOf(drag.entity))}. Esc cancels.`,
+              text: `Drop to move ${nameOf(drag.entity)} ${isModelReference(drag.base.editor.model, drag.entity) ? movedTo(drag.base.editor.model, drag.result.session.editor.model, drag.entity) : distanceMoved(drag.axis, movedBy(drag.base.editor.model, drag.result.session.editor.model, drag.entity))}${whereTo(drag.result.step.label, nameOf(drag.entity))}. Esc cancels.`,
             }
           : {
               tone: "error",

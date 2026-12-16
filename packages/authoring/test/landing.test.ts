@@ -3,12 +3,15 @@ import { incomplete, worldTransform } from "@space-model/core";
 import { describe, expect, it } from "vitest";
 import {
   type ActionResult,
+  attach,
   land,
   landingsOf,
+  neededBy,
   requiredOf,
   type Session,
   startSession,
 } from "../src/index.js";
+import { shelfCatalog } from "./catalogs.js";
 
 // A square room 4 m by 4 m: four walls whose feet are lines 4 m long, each facing into
 // the room, and a unit 0.6 m deep that stands against a wall by its back. Nothing here is
@@ -141,5 +144,100 @@ describe("where a moved thing lands", () => {
   it("moves freely with nothing it needs to mate with", () => {
     const s = ok(land(room(false), "u", [1, 0, 1]));
     expect(where(s)).toEqual([3, 1.3]);
+  });
+});
+
+describe("a shelf with its pins lands on the holes", () => {
+  const PITCH = 0.032;
+  // Two bookcases of two panels each, 1 m apart: the shelf's four pins need four holes.
+  const unit = (id: string, x: number): Command[] => [
+    {
+      type: "CreateEntity",
+      id,
+      label: "Bookcase",
+      transform: { position: [x, 0, 0] },
+    },
+    {
+      type: "CreateEntity",
+      id: `${id}-left`,
+      instanceOf: "side-panel@1",
+      parent: id,
+      transform: { position: [0, 0, 0] },
+    },
+    {
+      type: "CreateEntity",
+      id: `${id}-right`,
+      instanceOf: "side-panel@1",
+      parent: id,
+      transform: { position: [0.636, 0, 0.288], yaw: Math.PI },
+    },
+    { type: "AddToGroup", group: id, member: `${id}-left` },
+    { type: "AddToGroup", group: id, member: `${id}-right` },
+  ];
+  function shelved(): { session: Session; shelf: string } {
+    const session = startSession(
+      shelfCatalog,
+      [...unit("unit", 0), ...unit("other", 1)],
+      { actor: "test", group: "unit" },
+    );
+    const result = attach(session, "shelf@1", {
+      entity: "unit-left",
+      connector: "hole",
+      at: [2, 6],
+    });
+    if (!result.ok) throw new Error(result.violations[0]?.message);
+    return { session: result.session, shelf: result.step.entity };
+  }
+  /** The panels and rows the shelf's pins stand in. */
+  const holes = (s: Session, shelf: string) =>
+    [...s.editor.model.entities.values()]
+      .filter((e) => e.components.parent === shelf)
+      .flatMap((e) => e.components.mates ?? [])
+      .filter((m) => m.connector === "peg")
+      .map((m) => `${m.other.entity}:${m.other.at?.[1]}`)
+      .sort();
+
+  it("needs its pins' pegs, not the seats its pins hold", () => {
+    const { session, shelf } = shelved();
+    expect(
+      neededBy(session.editor.model, shelf).map((n) => n.def.name),
+    ).toEqual(["peg", "peg", "peg", "peg"]);
+  });
+
+  it("goes up or down to the nearest row, and stays within its row otherwise", () => {
+    const { session, shelf } = shelved();
+    const up = ok(land(session, shelf, [0, 2.4 * PITCH, 0]));
+    expect(holes(up, shelf)).toEqual([
+      "unit-left:8",
+      "unit-left:8",
+      "unit-right:8",
+      "unit-right:8",
+    ]);
+    expect(incomplete(up.editor.model)).toEqual([]);
+    const aside = land(session, shelf, [0.05, 0.01, 0]);
+    expect(aside.ok ? "" : aside.violations[0]?.code).toBe("in-place");
+  });
+
+  it("stops at the last row it can reach", () => {
+    const { session, shelf } = shelved();
+    const top = ok(land(session, shelf, [0, 2, 0]));
+    expect(holes(top, shelf)).toEqual([
+      "unit-left:24",
+      "unit-left:24",
+      "unit-right:24",
+      "unit-right:24",
+    ]);
+  });
+
+  it("goes into the other bookcase once nearer to its holes", () => {
+    const { session, shelf } = shelved();
+    const moved = ok(land(session, shelf, [1, 0, 0]));
+    expect(holes(moved, shelf)).toEqual([
+      "other-left:6",
+      "other-left:6",
+      "other-right:6",
+      "other-right:6",
+    ]);
+    expect(incomplete(moved.editor.model)).toEqual([]);
   });
 });

@@ -1,6 +1,7 @@
 // Where a moved thing lands (see "One move for everything, by its connectors and
 // behaviours" in the spec): the place nearest to where the move asks for, at any distance,
-// where all of its required connectors mate at once. Generic: it reads only connectors,
+// where all of its required connectors mate at once. What moves is the thing with
+// everything in it, such as a shelf with its pins. Generic: it reads only connectors,
 // their kinds and `required`, never what the thing is.
 
 import {
@@ -11,11 +12,18 @@ import {
   type Editor,
   type EntityId,
   type Model,
+  type Transform,
   type Vec3,
   type Violation,
 } from "@space-model/core";
-import type { Commands } from "./assembly.js";
-import { compatibleKinds, isMated, placement } from "./connectors.js";
+import { type Commands, moveOn } from "./assembly.js";
+import {
+  addresses,
+  compatibleKinds,
+  connectorPosition,
+  isMated,
+  placement,
+} from "./connectors.js";
 import { type Frame, frameOf, frameOnLine, partFor, worldOf } from "./hosts.js";
 import { nearestAlong, nearestUp } from "./lines.js";
 import { fitOn, partsOf } from "./references.js";
@@ -23,28 +31,49 @@ import { type ActionResult, act, type Session } from "./session.js";
 
 /** One place a required connector of the moving thing could mate, and how far off it is. */
 export interface Landing {
-  /** The moving thing's connector that mates there. */
+  /** The part of the moving thing whose connector mates there, such as a shelf's pin. */
+  readonly part: EntityId;
+  /** That part's connector. */
   readonly connector: string;
-  /** What it mates with: a line, a surface or a point of another part. */
+  /** What it mates with: a line, a surface, or a point (one point of a lattice). */
   readonly target: ConnectorRef;
   /** On a line or surface, where along it. */
   readonly along?: number;
   /** On a surface, how far up it. */
   readonly up?: number;
-  /** From where the move asks the connector to be to where it would be (metres). */
+  /** On a point, where the moving thing would be in the world: moved, not turned. */
+  readonly pose?: Frame;
+  /** From where the move asks its middle to be (metres): see `landingsOf`. */
   readonly distance: number;
 }
 
-function _rotateY(v: Vec3, yaw: number): Vec3 {
+/** A connector of a part of the moving thing that must be mated wherever it goes. */
+export interface Needed {
+  readonly part: EntityId;
+  readonly def: ConnectorDef;
+}
+
+function rotateY(v: Vec3, yaw: number): Vec3 {
   const c = Math.cos(yaw);
   const s = Math.sin(yaw);
   return [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c];
 }
 
-function _unit(v: Vec3): Vec3 {
-  const n = Math.hypot(v[0], v[1], v[2]);
-  return [v[0] / n, v[1] / n, v[2] / n];
+function add(a: Vec3, b: Vec3): Vec3 {
+  return [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 }
+
+function sub(a: Vec3, b: Vec3): Vec3 {
+  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+}
+
+/** A point in the world, in the axes of `at`. */
+function toLocal(at: Frame, point: Vec3): Vec3 {
+  return rotateY(sub(point, at.position), -at.yaw);
+}
+
+const gap = (a: Vec3, b: Vec3) =>
+  Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
 /** True when a connector of `kind` is offered by some entity other than those in `except`. */
 function offeredElsewhere(
@@ -61,31 +90,62 @@ function offeredElsewhere(
 }
 
 /**
- * The point connectors of `entity` that must be mated wherever it goes: `required: true`,
- * or required when available while something outside it offers a kind it mates with.
- * A connector whose stand-in (`instead`) is mated is met already and left out.
+ * The point connectors of `entity` and everything in it (its members and children, such
+ * as a shelf's pins) that must be mated wherever it goes, and are not mated within it:
+ * `required: true`, or required when available while something outside it offers a kind
+ * it mates with. A connector whose stand-in (`instead`) is mated is met already.
  */
-export function requiredOf(model: Model, entity: EntityId): ConnectorDef[] {
-  const defs = connectorsOf(model, entity);
-  const mates = model.entities.get(entity)?.components.mates ?? [];
+export function neededBy(model: Model, entity: EntityId): Needed[] {
   const inside = partsOf(model, entity);
-  return defs.filter((def) => {
-    if (def.line || def.surface || def.grid || def.snap) return false;
-    const stoodInFor = defs.some(
-      (d) =>
-        d.instead === def.name && mates.some((m) => m.connector === d.name),
-    );
-    if (stoodInFor) return false;
-    if (def.required === true) return true;
-    return (
-      def.required === "when-available" &&
-      offeredElsewhere(model, def.kind, inside)
-    );
-  });
+  const out: Needed[] = [];
+  for (const part of inside) {
+    const defs = connectorsOf(model, part);
+    const mates = model.entities.get(part)?.components.mates ?? [];
+    for (const def of defs) {
+      if (def.line || def.surface || def.grid || def.snap) continue;
+      if (
+        mates.some(
+          (m) => m.connector === def.name && inside.has(m.other.entity),
+        )
+      )
+        continue;
+      const stoodInFor = defs.some(
+        (d) =>
+          d.instead === def.name && mates.some((m) => m.connector === d.name),
+      );
+      if (stoodInFor) continue;
+      if (
+        def.required === true ||
+        (def.required === "when-available" &&
+          offeredElsewhere(model, def.kind, inside))
+      )
+        out.push({ part, def });
+    }
+  }
+  return out;
 }
 
-function sub(a: Vec3, b: Vec3): Vec3 {
-  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+/** The connectors of `entity` itself among those it needs (see `neededBy`). */
+export function requiredOf(model: Model, entity: EntityId): ConnectorDef[] {
+  return neededBy(model, entity)
+    .filter((n) => n.part === entity)
+    .map((n) => n.def);
+}
+
+/** True when `ref` is mated only with parts in `inside`. */
+function matedWithin(
+  model: Model,
+  ref: ConnectorRef,
+  inside: ReadonlySet<EntityId>,
+): boolean {
+  return (model.entities.get(ref.entity)?.components.mates ?? [])
+    .filter(
+      (m) =>
+        m.connector === ref.connector &&
+        m.at?.[0] === ref.at?.[0] &&
+        m.at?.[1] === ref.at?.[1],
+    )
+    .every((m) => inside.has(m.other.entity));
 }
 
 /** Rounds `value` to whole `step`s counted from `from`. */
@@ -94,45 +154,47 @@ function stepped(value: number, from: number, step: number): number {
 }
 
 /**
- * The point of `entity`, in its own axes, that a move is measured by: the middle of its
- * envelope, or, with none (such as a model placed by reference), the middle of
- * `connectors`. A part dragged round a corner turns onto the wall its middle is nearer.
+ * The point a move is measured by, in the world: the middle of the thing's envelope, or,
+ * with none (such as a model placed by reference), the middle of the connectors it needs.
+ * A part dragged round a corner turns onto the wall its middle is nearer.
  */
-function anchorOf(
+function middleOf(
   model: Model,
   entity: EntityId,
-  connectors: readonly ConnectorDef[],
+  at: Frame,
+  needed: readonly Vec3[],
 ): Vec3 {
   const type = model.entities.get(entity)?.components.instanceOf;
   const envelope = type ? model.types.get(type)?.envelope : undefined;
   if (envelope) {
     const min = envelope.min ?? [0, 0, 0];
-    return [
-      min[0] + envelope.size[0] / 2,
-      min[1] + envelope.size[1] / 2,
-      min[2] + envelope.size[2] / 2,
-    ];
+    return worldOf(at, {
+      position: [
+        min[0] + envelope.size[0] / 2,
+        min[1] + envelope.size[1] / 2,
+        min[2] + envelope.size[2] / 2,
+      ],
+      yaw: 0,
+    }).position;
   }
-  if (connectors.length === 0) return [0, 0, 0];
-  const n = connectors.length;
+  if (needed.length === 0) return at.position;
   const mean = (i: 0 | 1 | 2) =>
-    connectors.reduce((total, c) => total + c.frame.position[i], 0) / n;
+    needed.reduce((total, p) => total + p[i], 0) / needed.length;
   return [mean(0), mean(1), mean(2)];
 }
 
-const gap = (a: Vec3, b: Vec3) =>
-  Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-
 /**
- * Every place where one of `connectors` of `entity` (by default its required ones) could
- * mate once `entity` is moved by `by` in the world, nearest first: on each compatible
- * line or surface of a placed part outside it, or on a free compatible point. Measured by
- * its middle (`anchorOf`): the nearest line or surface to where the move asks its middle
- * to be comes first, and on each, turned as it would stand there, the place that puts its
- * middle square to where it is asked, kept within the line's ends. With `step`,
- * places along a line or surface go in whole steps: from where the connector is now on
- * the one it is mated with, from the start on any other. Whether all of its required
- * connectors mate there too is for `landOn` to find out.
+ * Every place where one of the connectors `entity` needs (`neededBy`, or `connectors` of
+ * its own when given) could mate once it is moved by `by` in the world, nearest first: on
+ * each compatible line or surface of a placed part outside it, on a free compatible
+ * point, or on each free point of a compatible lattice, such as a hole for a pin's peg.
+ * Measured by its middle (`middleOf`): the nearest line or surface to where the move asks
+ * its middle to be comes first, and on each, turned as it would stand there, the place
+ * that puts its middle square to where it is asked, kept within the line's ends; on a
+ * point it is moved there without turning, and ranked by where its middle would be. With
+ * `step`, places along a line or surface go in whole steps: from where the connector is
+ * now on the one it is mated with, from the start on any other. Whether all of what it
+ * needs mates there too is for `landOn` to find out.
  */
 export function landingsOf(
   model: Model,
@@ -143,29 +205,45 @@ export function landingsOf(
   const at = placement(model, entity);
   if (!at) return [];
   const inside = partsOf(model, entity);
-  const wanted = options.connectors
-    ? connectorsOf(model, entity).filter((d) =>
-        options.connectors?.includes(d.name),
-      )
-    : requiredOf(model, entity);
-  const anchor = anchorOf(model, entity, wanted);
+  const needed: Needed[] = options.connectors
+    ? connectorsOf(model, entity)
+        .filter((d) => options.connectors?.includes(d.name))
+        .map((def) => ({ part: entity, def }))
+    : neededBy(model, entity);
+  // Each connector's frame in the world now, and in the moving thing's own axes.
+  const frames = needed.flatMap((n) => {
+    const partAt = placement(model, n.part);
+    if (!partAt) return [];
+    const world = worldOf(partAt, frameOf(n.def));
+    const local: Frame = {
+      position: toLocal(at, world.position),
+      yaw: world.yaw - at.yaw,
+    };
+    return [{ ...n, world, local }];
+  });
+  const middleNow = middleOf(
+    model,
+    entity,
+    at,
+    frames.map((f) => f.world.position),
+  );
+  const anchor = toLocal(at, middleNow);
   const middle = (pose: Frame) =>
     worldOf(pose, { position: anchor, yaw: 0 }).position;
-  const now = middle(at);
-  const asked: Vec3 = [now[0] + by[0], now[1] + by[1], now[2] + by[2]];
-  const mates = model.entities.get(entity)?.components.mates ?? [];
+  const asked = add(middleNow, by);
   const out: Landing[] = [];
-  for (const own of wanted) {
-    const local = frameOf(own);
+  for (const { part, def: own, world, local } of frames) {
     const kinds = compatibleKinds(model, own.kind);
-    const mine = { entity, connector: own.name };
-    const current = mates.find((m) => m.connector === own.name);
+    const mine = { entity: part, connector: own.name };
+    const current = (model.entities.get(part)?.components.mates ?? []).find(
+      (m) => m.connector === own.name,
+    );
     for (const [id] of model.entities) {
       if (inside.has(id) || !placement(model, id)) continue;
       for (const def of connectorsOf(model, id)) {
-        if (!kinds.has(def.kind) || def.grid || def.snap) continue;
-        const target = { entity: id, connector: def.name };
+        if (!kinds.has(def.kind) || def.snap) continue;
         if (def.line || def.surface) {
+          const target = { entity: id, connector: def.name };
           // Turned as it would stand on this line, where its connector must be for its
           // middle to be where the move asks.
           const start = frameOnLine(model, target, 0);
@@ -209,27 +287,56 @@ export function landingsOf(
               : frameOnLine(model, target, nearAlong, nearUp);
           if (!near) continue;
           out.push({
+            part,
             connector: own.name,
             target,
             along,
             ...(up === undefined ? {} : { up }),
             distance: gap(near.position, asked),
           });
-        } else {
-          if (isMated(model, target)) continue;
-          const there = placement(model, id);
-          if (!there) continue;
-          const pose = partFor(worldOf(there, frameOf(def)), local);
+          continue;
+        }
+        // A point, or each point of a lattice: moved so its connector is on it.
+        const there = placement(model, id);
+        if (!there) continue;
+        for (const point of addresses(def)) {
+          const target: ConnectorRef =
+            point === undefined
+              ? { entity: id, connector: def.name }
+              : { entity: id, connector: def.name, at: point };
+          // Taken by something that stays, not by the moving thing itself.
+          if (isMated(model, target) && !matedWithin(model, target, inside))
+            continue;
+          const p =
+            point === undefined
+              ? worldOf(there, frameOf(def)).position
+              : connectorPosition(model, target);
+          if (!p) continue;
+          const pose: Frame = {
+            position: add(at.position, sub(p, world.position)),
+            yaw: at.yaw,
+          };
           out.push({
+            part,
             connector: own.name,
             target,
+            pose,
             distance: gap(middle(pose), asked),
           });
         }
       }
     }
   }
-  return out.sort((a, b) => a.distance - b.distance);
+  out.sort((a, b) => a.distance - b.distance);
+  // Several connectors landing on points put it in the same place: try each place once.
+  const seen = new Set<string>();
+  return out.filter((l) => {
+    if (!l.pose) return true;
+    const key = l.pose.position.map((v) => Math.round(v * 1e4)).join(",");
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 function fail(code: string, message: string, entity: EntityId) {
@@ -239,13 +346,24 @@ function fail(code: string, message: string, entity: EntityId) {
   };
 }
 
+/** `pose`, a frame in the world, as the transform `entity` stores: relative to its parent. */
+function transformFor(model: Model, entity: EntityId, pose: Frame): Transform {
+  const parent = model.entities.get(entity)?.components.parent;
+  const p = parent === undefined ? undefined : placement(model, parent);
+  if (!p) return { position: pose.position, yaw: pose.yaw };
+  return { position: toLocal(p, pose.position), yaw: pose.yaw - p.yaw };
+}
+
 /**
- * Moves `entity` by `by`, to the nearest place where all of its required connectors mate
- * (see `landingsOf`), dispatching on `editor`: every mate it has with the rest is let go,
- * the nearest landing is mated, and its other open connectors are fitted where they meet
- * something they mate with. A landing where a required connector is left open is passed
- * over for the next. With no required connectors it is moved by `by` as asked. Refused as
- * `nowhere-to-mate` when no landing holds it, and as `in-place` when it would not move.
+ * Moves `entity` by `by`, with everything in it, to the nearest place where all it needs
+ * mates (see `landingsOf`), dispatching on `editor`. On a line or surface every mate it
+ * has with the rest is let go and the landing is mated; on a point it is moved there by
+ * the move action, which takes its mates apart and plugs its required connectors into
+ * what they land on, as a shelf's pins into holes. Then the open connectors of its parts
+ * are fitted where they meet something they mate with. A landing where something it
+ * needs is left open is passed over for the next. With nothing it needs, it is moved by
+ * `by` as asked. Refused as `nowhere-to-mate` when no landing holds it, and as
+ * `in-place` when it would not move.
  */
 export function landOn(
   editor: Editor,
@@ -256,87 +374,95 @@ export function landOn(
   const model = editor.model;
   const at = placement(model, entity);
   if (!at) return fail("not-placed", `${entity} is not placed`, entity);
-  const required = requiredOf(model, entity);
-  const sent: Command[] = [];
+  const label = model.entities.get(entity)?.components.label ?? entity;
+  const needed = neededBy(model, entity);
+  const inside = partsOf(model, entity);
   const send = (e: Editor, command: Command, out: Command[]) => {
     const r = e.dispatch(command);
     if (r.ok) out.push(command);
     return r;
   };
-  if (required.length === 0) {
+  const fitAll = (e: Editor): Command[] =>
+    [...inside].flatMap((part) => fitOn(e, part, inside));
+  if (needed.length === 0) {
+    const sent: Command[] = [];
     const r = send(
       editor,
       {
         type: "MoveEntity",
         entity,
-        transform: {
-          position: [
-            at.position[0] + by[0],
-            at.position[1] + by[1],
-            at.position[2] + by[2],
-          ],
+        transform: transformFor(model, entity, {
+          position: add(at.position, by),
           yaw: at.yaw,
-        },
+        }),
       },
       sent,
     );
     if (!r.ok) return r;
-    return { ok: true, commands: [...sent, ...fitOn(editor, entity)] };
+    return { ok: true, commands: [...sent, ...fitAll(editor)] };
   }
   const landings = landingsOf(model, entity, by, step ? { step } : {});
-  const names = required.map((d) => d.name);
   // Tried in turn on a fork, so a landing passed over leaves nothing behind.
   for (const landing of landings) {
     const fork = editor.fork();
     const tried: Command[] = [];
-    let ok = true;
-    for (const m of fork.model.entities.get(entity)?.components.mates ?? []) {
-      const r = send(
+    if (landing.pose) {
+      const moved = moveOn(
         fork,
-        {
-          type: "Disconnect",
-          from: { entity, connector: m.connector },
-          to: m.other,
-        },
-        tried,
+        entity,
+        transformFor(fork.model, entity, landing.pose),
       );
-      if (!r.ok) {
-        ok = false;
-        break;
+      if (!moved.ok) continue;
+      tried.push(...moved.commands);
+    } else {
+      // On a line or surface: only a connector of the thing itself, for now.
+      if (landing.part !== entity) continue;
+      let ok = true;
+      for (const m of fork.model.entities.get(entity)?.components.mates ?? []) {
+        if (inside.has(m.other.entity)) continue;
+        const r = send(
+          fork,
+          {
+            type: "Disconnect",
+            from: { entity, connector: m.connector },
+            to: m.other,
+          },
+          tried,
+        );
+        if (!r.ok) {
+          ok = false;
+          break;
+        }
       }
+      if (!ok) continue;
+      if (fork.model.entities.get(entity)?.components.transform) {
+        if (!send(fork, { type: "ClearTransform", entity }, tried).ok) continue;
+      }
+      const connect: Command = {
+        type: "Connect",
+        from: { entity, connector: landing.connector },
+        to: landing.target,
+        ...(landing.along === undefined ? {} : { along: landing.along }),
+        ...(landing.up === undefined ? {} : { up: landing.up }),
+      };
+      if (!send(fork, connect, tried).ok) continue;
     }
-    if (!ok) continue;
-    if (fork.model.entities.get(entity)?.components.transform) {
-      if (!send(fork, { type: "ClearTransform", entity }, tried).ok) continue;
-    }
-    const connect: Command = {
-      type: "Connect",
-      from: { entity, connector: landing.connector },
-      to: landing.target,
-      ...(landing.along === undefined ? {} : { along: landing.along }),
-      ...(landing.up === undefined ? {} : { up: landing.up }),
-    };
-    if (!send(fork, connect, tried).ok) continue;
-    tried.push(...fitOn(fork, entity));
-    const mated = new Set(
-      (fork.model.entities.get(entity)?.components.mates ?? []).map(
-        (m) => m.connector,
+    tried.push(...fitAll(fork));
+    const allMet = needed.every(({ part, def }) =>
+      (fork.model.entities.get(part)?.components.mates ?? []).some(
+        (m) => m.connector === def.name && !inside.has(m.other.entity),
       ),
     );
-    if (!names.every((n) => mated.has(n))) continue;
+    if (!allMet) continue;
     const after = placement(fork.model, entity);
     if (
       after &&
-      Math.hypot(
-        after.position[0] - at.position[0],
-        after.position[1] - at.position[1],
-        after.position[2] - at.position[2],
-      ) < 1e-9 &&
+      gap(after.position, at.position) < 1e-9 &&
       Math.abs(after.yaw - at.yaw) < 1e-9
     ) {
       return fail(
         "in-place",
-        `${model.entities.get(entity)?.components.label ?? entity} stays where it is: nowhere nearer has what it needs`,
+        `${label} stays where it is: nowhere nearer has what it needs`,
         entity,
       );
     }
@@ -348,7 +474,7 @@ export function landOn(
   }
   return fail(
     "nowhere-to-mate",
-    `${model.entities.get(entity)?.components.label ?? entity} has nowhere to stand where all it needs is met`,
+    `${label} has nowhere to stand where all it needs is met`,
     entity,
   );
 }

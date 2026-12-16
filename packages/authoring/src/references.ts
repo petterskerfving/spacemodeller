@@ -109,11 +109,16 @@ const close = (a: Vec3, b: Vec3) =>
  * Mates each open point connector of `ref` (its type's, or those a domain module derives,
  * such as a model reference's) that lies where a connector it mates with is, within
  * `FIT`, dispatching each on `editor` as it goes. Guides and parts within it are left
- * out. What does not fit stays open. The commands sent, in order.
+ * out, or those in `except` when given. What does not fit stays open. The commands sent,
+ * in order.
  */
-export function fitOn(editor: Editor, ref: EntityId): Command[] {
+export function fitOn(
+  editor: Editor,
+  ref: EntityId,
+  except?: ReadonlySet<EntityId>,
+): Command[] {
   const sent: Command[] = [];
-  const inside = partsOf(editor.model, ref);
+  const inside = except ?? partsOf(editor.model, ref);
   for (const offered of connectorsOf(editor.model, ref)) {
     if (offered.line || offered.surface || offered.grid || offered.snap)
       continue;
