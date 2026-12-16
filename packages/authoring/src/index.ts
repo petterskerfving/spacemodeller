@@ -136,7 +136,6 @@ export {
   breakTemplate,
   categoriesOf,
   deleteSlotType,
-  dragTarget,
   emptySlotAt,
   fits,
   followSlotType,

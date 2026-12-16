@@ -28,7 +28,6 @@ import {
   isAttachable,
   isTemplateGroup,
   movesOnFloor,
-  moveTarget,
   newestVersions,
   onEmptyFloor,
   openingHint,
@@ -308,7 +307,6 @@ describe("the bookcase template", () => {
   it("moves and turns as a whole, never a panel alone", () => {
     const { session, bookcase, panel } = withSecond();
     const model = session.editor.model;
-    expect(moveTarget(model, panel)).toBe(panel);
     expect(movesOnFloor(model, panel)).toBe(false);
     expect(dragAxis(model, panel)).toBeUndefined();
     expect(rotate(session, panel, TURN_STEP_LARGE).ok).toBe(false);
@@ -469,8 +467,6 @@ describe("moving the articles of a template", () => {
       along: "floor",
       step: DRAG_FLOOR_STEP,
     });
-    expect(moveTarget(model, table)).toBe(set);
-    expect(moveTarget(model, chair)).toBe(chair);
   });
 
   it("keeps a chair moved a little in its set, with its facing", () => {
@@ -612,13 +608,13 @@ describe("turning", () => {
     };
   }
 
-  it("turns a whole set about its table when the table is turned", () => {
+  it("turns a whole set about its table when the set is turned", () => {
     const { session, set, table, chair } = withSet();
     const model = session.editor.model;
     const tableAt = placement(model, table);
     const chairAt = placement(model, chair);
     if (!tableAt || !chairAt) throw new Error("not placed");
-    const turned = ok(rotate(session, table, TURN_STEP_LARGE)).editor.model;
+    const turned = ok(rotate(session, set, TURN_STEP_LARGE)).editor.model;
     expect(turned.entities.get(set)?.components.transform?.yaw).toBeCloseTo(
       Math.PI / 2,
     );
@@ -652,10 +648,10 @@ describe("turning", () => {
   });
 
   it("adds to the facing it has, wrapping round", () => {
-    const { session, set, table } = withSet();
+    const { session, set } = withSet();
     let s = session;
-    for (let i = 0; i < 3; i++) s = ok(rotate(s, table, TURN_STEP_LARGE));
-    s = ok(rotate(s, table, TURN_STEP));
+    for (let i = 0; i < 3; i++) s = ok(rotate(s, set, TURN_STEP_LARGE));
+    s = ok(rotate(s, set, TURN_STEP));
     expect(
       s.editor.model.entities.get(set)?.components.transform?.yaw,
     ).toBeCloseTo(-Math.PI / 2 + Math.PI / 12);
@@ -746,7 +742,6 @@ describe("breaking up a set", () => {
     expect(placement(s.editor.model, chair)?.position).toEqual(
       before?.position,
     );
-    expect(moveTarget(s.editor.model, table)).toBe(table);
   });
 });
 

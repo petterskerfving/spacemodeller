@@ -11,7 +11,6 @@ import {
   categoriesOf,
   checkFindings,
   distance,
-  dragTarget,
   exchange,
   exchangeSlotType,
   followSlotType,
@@ -838,32 +837,6 @@ export function onEmptyFloor(id: string, point: Vec3, yaw = 0): PartView[] {
   emptyFloor ??= startSession(demoCatalog(), [], { actor: "web" });
   const result = placeOnFloorAt(emptyFloor, id, point, yaw);
   return result.ok ? parts(result.session.editor.model) : [];
-}
-
-/**
- * What moving `entity` moves: the anchor of a template group, such as a dining table,
- * moves its whole group (see "Templates" in the spec); anything else itself.
- */
-export function moveTarget(model: Model, entity: EntityId): EntityId {
-  return dragTarget(model, entity);
-}
-
-/**
- * The set a click on `clicked` widens the selection to while the set `chosen` is
- * selected: with `clicked` in `chosen`, the set `chosen` is nested in, if any (see "The
- * last slices of the card" in the spec). Undefined otherwise.
- */
-export function widerSet(
-  model: Model,
-  chosen: EntityId,
-  clicked: EntityId,
-): EntityId | undefined {
-  let at: EntityId | undefined = clicked;
-  while (at !== undefined && at !== chosen)
-    at = model.entities.get(at)?.components.parent;
-  if (at === undefined || !model.entities.get(chosen)?.components.template)
-    return undefined;
-  return templateGroupOf(model, chosen);
 }
 
 /** True for an article: a part whose type has categories, such as a chair or a sofa. */

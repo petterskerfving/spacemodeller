@@ -127,6 +127,12 @@ interface Props {
         onDrop: () => void;
       }
     | undefined;
+  /**
+   * When given, pressing a part that is not selected and moving the pointer selects what
+   * a click on it would (its outermost group first) and drags that, as one gesture (see
+   * "Select a group first, then drill down" in the spec).
+   */
+  onPressUnselected?: ((part: string) => void) | undefined;
   /** Parts drawn faded, such as those being dragged away from where they are. */
   faded: ReadonlySet<string>;
   /** Ghosts in red: where a part would go but the core says it cannot. */
@@ -154,6 +160,11 @@ type StartDrag = (
   from: Vector3,
   screen: [number, number],
   part: string,
+  /**
+   * For a part not yet selected: selects what the drag will move, once the pointer has
+   * moved far enough to be a drag; the drag begins with the props that selection brings.
+   */
+  pick?: (part: string) => void,
 ) => void;
 
 /**
@@ -176,61 +187,108 @@ function DragController({
   // The latest callbacks, so a drag that began under older props reports to the new ones.
   const latest = useRef(drag);
   latest.current = drag;
+  // A drag waiting for the props of a selection its press made (see `pick`).
+  const waiting = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
-    start.current = (from, [x0, y0], part) => {
-      const along = latest.current?.along;
-      if (along === undefined) return;
-      const plane = new Plane();
-      const given = latest.current?.facing;
-      const facing = typeof given === "function" ? given(part) : given;
-      if (along === "floor") {
-        plane.setFromNormalAndCoplanarPoint(new Vector3(0, 1, 0), from);
-      } else if (along === "wall" && facing) {
-        plane.setFromNormalAndCoplanarPoint(
-          new Vector3(facing[0], facing[1], facing[2]).normalize(),
-          from,
-        );
-      } else {
-        // Vertical and square to the floor direction the camera faces.
-        const normal = camera.getWorldDirection(new Vector3());
-        normal.y = 0;
-        if (normal.lengthSq() < 1e-6) normal.set(0, 0, 1);
-        plane.setFromNormalAndCoplanarPoint(normal.normalize(), from);
-      }
+    if (drag?.along === undefined) return;
+    const go = waiting.current;
+    waiting.current = undefined;
+    go?.();
+  }, [drag]);
+  useEffect(() => {
+    start.current = (from, [x0, y0], part, pick) => {
+      // The plane the drag runs on, found from the drag props when it begins: at once
+      // for a selected part, after the pick has selected it for one that was not.
+      let plane: Plane | undefined;
+      const begin = (): boolean => {
+        const along = latest.current?.along;
+        if (along === undefined) return false;
+        plane = new Plane();
+        const given = latest.current?.facing;
+        const facing = typeof given === "function" ? given(part) : given;
+        if (along === "floor") {
+          plane.setFromNormalAndCoplanarPoint(new Vector3(0, 1, 0), from);
+        } else if (along === "wall" && facing) {
+          plane.setFromNormalAndCoplanarPoint(
+            new Vector3(facing[0], facing[1], facing[2]).normalize(),
+            from,
+          );
+        } else {
+          // Vertical and square to the floor direction the camera faces.
+          const normal = camera.getWorldDirection(new Vector3());
+          normal.y = 0;
+          if (normal.lengthSq() < 1e-6) normal.set(0, 0, 1);
+          plane.setFromNormalAndCoplanarPoint(normal.normalize(), from);
+        }
+        return true;
+      };
+      if (!pick && !begin()) return;
       if (controls) controls.enabled = false;
       const ray = new Raycaster();
       const ndc = new Vector2();
       const hit = new Vector3();
       let moving = false;
-      const onMove = (e: PointerEvent) => {
-        if (!moving) {
-          if (Math.hypot(e.clientX - x0, e.clientY - y0) <= CLICK_SLOP) return;
-          moving = true;
-          document.body.style.cursor = "grabbing";
-          latest.current?.onStart(part);
-        }
+      let picked = false;
+      let last: [number, number] = [x0, y0];
+      // Where the pointer at `x`, `y` is on the drag plane, from the press.
+      const offsetAt = (x: number, y: number): Vec3 | undefined => {
         const rect = canvas.getBoundingClientRect();
         ndc.set(
-          ((e.clientX - rect.left) / rect.width) * 2 - 1,
-          -((e.clientY - rect.top) / rect.height) * 2 + 1,
+          ((x - rect.left) / rect.width) * 2 - 1,
+          -((y - rect.top) / rect.height) * 2 + 1,
         );
         ray.setFromCamera(ndc, camera);
-        if (ray.ray.intersectPlane(plane, hit) === null) return;
-        latest.current?.onMove([
-          hit.x - from.x,
-          hit.y - from.y,
-          hit.z - from.z,
-        ]);
+        if (!plane || ray.ray.intersectPlane(plane, hit) === null)
+          return undefined;
+        return [hit.x - from.x, hit.y - from.y, hit.z - from.z];
+      };
+      // Begins the drag once its props are there, from where the pointer is now.
+      const tryBegin = (): boolean => {
+        if (moving) return true;
+        if (!plane && !begin()) return false;
+        moving = true;
+        waiting.current = undefined;
+        document.body.style.cursor = "grabbing";
+        latest.current?.onStart(part);
+        const offset = offsetAt(last[0], last[1]);
+        if (offset) latest.current?.onMove(offset);
+        return true;
+      };
+      const onMove = (e: PointerEvent) => {
+        last = [e.clientX, e.clientY];
+        if (!moving) {
+          if (Math.hypot(e.clientX - x0, e.clientY - y0) <= CLICK_SLOP) return;
+          if (pick && !picked) {
+            // Select it first; the drag begins once the selection's props are there.
+            picked = true;
+            waiting.current = () => {
+              tryBegin();
+            };
+            pick(part);
+            return;
+          }
+          tryBegin();
+          return;
+        }
+        const offset = offsetAt(e.clientX, e.clientY);
+        if (offset) latest.current?.onMove(offset);
       };
       const onUp = () => {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
         window.removeEventListener("pointercancel", onUp);
         if (controls) controls.enabled = true;
-        if (moving) {
+        const drop = () => {
           document.body.style.cursor = "";
           latest.current?.onDrop();
-        }
+        };
+        if (moving) drop();
+        else if (picked)
+          // Let go before the selection's props came: the drag is begun and dropped
+          // where the pointer was let go, once they do.
+          waiting.current = () => {
+            if (tryBegin()) drop();
+          };
       };
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
@@ -980,6 +1038,10 @@ export function Viewport(props: Props) {
   const startDrag = useRef<StartDrag | undefined>(undefined);
   const press: StartDrag = (from, screen, part) =>
     startDrag.current?.(from, screen, part);
+  const pick = props.onPressUnselected;
+  const pressUnselected: StartDrag | undefined = pick
+    ? (from, screen, part) => startDrag.current?.(from, screen, part, pick)
+    : undefined;
   // The floor grid fades out at this distance, further when the camera frames from afar.
   const [fade, setFade] = useState(4);
   return (
@@ -1045,7 +1107,13 @@ export function Viewport(props: Props) {
           blocking={surfaces.has(p.id)}
           onSelect={props.onSelect}
           onSelectAssembly={props.onSelectAssembly}
-          onPress={props.drag && props.selected.has(p.id) ? press : undefined}
+          onPress={
+            props.selected.has(p.id)
+              ? props.drag
+                ? press
+                : undefined
+              : pressUnselected
+          }
         />
       ))}
       {props.ghosts.map((p) => (
