@@ -25,6 +25,7 @@ import {
 import { heldBy } from "./assembly.js";
 import { placement } from "./connectors.js";
 import { liftOn, lowerOn, regroundOn, standFreeOn } from "./ground.js";
+import type { Landing, PlaceOffers } from "./landing.js";
 import {
   type ActionResult,
   act,
@@ -357,38 +358,125 @@ export function slotNear(
   point: Vec3,
   own?: EntityId,
 ): SlotTarget | undefined {
-  let best: (SlotTarget & { d: number }) | undefined;
   const groups = [...model.entities.values()]
     .filter((e) => e.components.template !== undefined)
     .map((e) => e.id)
     .sort();
-  for (const group of groups) {
-    const template = templateOf(model, group);
-    const frame = placement(model, group);
-    if (!template || !frame) continue;
-    const filled = model.entities.get(group)?.components.slots ?? {};
-    for (const slot of template.slots) {
-      if (!slot.transform || !fits(categories, slot)) continue;
-      const by = filled[slot.id];
-      if (by !== undefined && by !== own) continue;
-      const at = inWorld(frame, slot.transform.position);
-      const d = Math.hypot(at[0] - point[0], at[2] - point[2]);
-      if (d > SLOT_SNAP || (best && d >= best.d)) continue;
-      best = {
-        group,
-        slot: slot.id,
-        transform: {
-          position: at,
-          yaw: normaliseYaw((frame.yaw ?? 0) + (slot.transform.yaw ?? 0)),
-        },
-        d,
-      };
-    }
-  }
+  let best: (SlotTarget & { readonly d: number }) | undefined;
+  for (const group of groups)
+    for (const slot of slotsNear(model, group, categories, point, own))
+      if (!best || slot.d < best.d) best = slot;
   if (!best) return undefined;
   const { d: _, ...target } = best;
   return target;
 }
+
+/**
+ * The slots of `group` an article of `categories` held at `point` snaps into (see
+ * `slotNear`), nearest first (the first in the template on a tie), each with how far
+ * its place is from `point` seen from above (`d`).
+ */
+export function slotsNear(
+  model: Model,
+  group: EntityId,
+  categories: readonly string[],
+  point: Vec3,
+  own?: EntityId,
+): (SlotTarget & { readonly d: number })[] {
+  const template = templateOf(model, group);
+  const frame = placement(model, group);
+  if (!template || !frame) return [];
+  const filled = model.entities.get(group)?.components.slots ?? {};
+  const out: (SlotTarget & { readonly d: number })[] = [];
+  for (const slot of template.slots) {
+    if (!slot.transform || !fits(categories, slot)) continue;
+    const by = filled[slot.id];
+    if (by !== undefined && by !== own) continue;
+    const at = inWorld(frame, slot.transform.position);
+    const d = Math.hypot(at[0] - point[0], at[2] - point[2]);
+    if (d > SLOT_SNAP) continue;
+    out.push({
+      group,
+      slot: slot.id,
+      transform: {
+        position: at,
+        yaw: normaliseYaw((frame.yaw ?? 0) + (slot.transform.yaw ?? 0)),
+      },
+      d,
+    });
+  }
+  // A stable sort keeps the template's order on a tie.
+  return out.sort((a, b) => a.d - b.d);
+}
+
+/**
+ * The places a set offers an article moved by `by` (decided with the owner 16 Dec 2026,
+ * see "One move for everything" in the spec), as the landing asks of anything placed
+ * from a template (see `PlaceOffers`): while dragging, each of its slots on the floor
+ * the article fits, empty or its own, within `SLOT_SNAP` of where its origin is asked to
+ * be, nearest first (see "Snapping into a slot"); then that place itself, keeping its
+ * facing, where the set holds the article or would take it there (see
+ * `templateGroupAt`): within the join distance it stays in the set or joins it, and
+ * beyond it, it leaves its set and stands free or joins another. Each is carried out by
+ * the template move (`moveMemberOn`). As near as where it is asked, slots first. None to
+ * an article its set holds (`membersMoveAlone: false`), nor to a set itself.
+ */
+export const setOffers: PlaceOffers = {
+  offers(model, set, entity, by, ask) {
+    const categories = categoriesOf(model, entity);
+    const at = placement(model, entity);
+    if (
+      categories.length === 0 ||
+      !at ||
+      !templateOf(model, set) ||
+      heldBy(model, entity) !== undefined
+    )
+      return [];
+    const asked: Transform = {
+      position: [
+        at.position[0] + by[0],
+        at.position[1] + by[1],
+        at.position[2] + by[2],
+      ],
+      yaw: at.yaw ?? 0,
+    };
+    const out: Landing[] = [];
+    if (ask.snap)
+      for (const slot of slotsNear(
+        model,
+        set,
+        categories,
+        asked.position,
+        entity,
+      ))
+        out.push({
+          part: entity,
+          pose: {
+            position: slot.transform.position,
+            yaw: slot.transform.yaw ?? 0,
+          },
+          distance: 0,
+          rank: [0, slot.d],
+          carry: (editor) =>
+            moveMemberOn(editor, entity, slot.transform, {
+              group: set,
+              slot: slot.slot,
+            }),
+        });
+    const takes =
+      templateGroupOf(model, entity) === set ||
+      templateGroupAt(model, entity, asked.position) === set;
+    if (takes)
+      out.push({
+        part: entity,
+        pose: { position: asked.position, yaw: asked.yaw ?? 0 },
+        distance: 0,
+        rank: [1],
+        carry: (editor) => moveMemberOn(editor, entity, asked),
+      });
+    return out;
+  },
+};
 
 /**
  * True if the slot's fill is installed and has a category the slot allows. A fill from
@@ -570,7 +658,31 @@ export function moveMember(
   transform: Transform,
   into?: { readonly group: EntityId; readonly slot: string },
 ): ActionResult {
-  const model = session.editor.model;
+  return act(session, (editor) => {
+    const moved = moveMemberOn(editor, entity, transform, into);
+    if (!moved.ok) return moved;
+    return {
+      ok: true,
+      commands: moved.commands,
+      label: moved.label,
+      entity,
+    };
+  });
+}
+
+/**
+ * `moveMember` on `editor`: sends the commands and returns them with the step's name,
+ * such as "Move Chair 1 out of Dining set 1". The editor is left part-way on failure.
+ */
+export function moveMemberOn(
+  editor: Editor,
+  entity: EntityId,
+  transform: Transform,
+  into?: { readonly group: EntityId; readonly slot: string },
+):
+  | { ok: true; commands: Command[]; label: string }
+  | { ok: false; violations: readonly Violation[] } {
+  const model = editor.model;
   if (!model.entities.has(entity))
     return refuse("unknown-entity", `Entity ${entity} does not exist`, entity);
   if (typeOf(model, entity) === undefined)
@@ -626,65 +738,63 @@ export function moveMember(
       text = `Move ${label(model, entity)} out of ${label(model, from)}`;
   }
 
-  return act(session, (editor) => {
-    const commands: Command[] = [];
-    const send = (command: Command) => {
-      const result = editor.dispatch(command);
-      if (result.ok) commands.push(command);
-      return result.ok ? undefined : result;
-    };
-    let failed: ReturnType<typeof send>;
-    if (to !== undefined && frame) {
-      // It moves in a group, or into one: off the floor first, then the group's
-      // members onto the floor where they stand.
-      failed = liftOn(editor, commands, entity);
-      if (!failed && from !== undefined && (from !== to || switching))
-        failed = send({ type: "RemoveFromGroup", group: from, member: entity });
-      if (!failed && to === from && !switching) {
-        // A member not yet its set's child (see `templateGroupOf`) becomes it here.
-        failed = isChildOf(model, entity, to)
-          ? send({
-              type: "MoveEntity",
-              entity,
-              transform: relativeTo(frame, world),
-            })
-          : send({
-              type: "SetParent",
-              entity,
-              parent: to,
-              transform: relativeTo(frame, world),
-            });
-      } else if (!failed) {
-        const slot =
-          into?.slot ?? emptySlotAt(model, to, entity, transform.position);
-        failed =
-          send({
-            type: "AddToGroup",
-            group: to,
-            member: entity,
-            ...(slot === undefined ? {} : { slot }),
-          }) ??
-          send({
+  const commands: Command[] = [];
+  const send = (command: Command) => {
+    const result = editor.dispatch(command);
+    if (result.ok) commands.push(command);
+    return result.ok ? undefined : result;
+  };
+  let failed: ReturnType<typeof send>;
+  if (to !== undefined && frame) {
+    // It moves in a group, or into one: off the floor first, then the group's
+    // members onto the floor where they stand.
+    failed = liftOn(editor, commands, entity);
+    if (!failed && from !== undefined && (from !== to || switching))
+      failed = send({ type: "RemoveFromGroup", group: from, member: entity });
+    if (!failed && to === from && !switching) {
+      // A member not yet its set's child (see `templateGroupOf`) becomes it here.
+      failed = isChildOf(model, entity, to)
+        ? send({
+            type: "MoveEntity",
+            entity,
+            transform: relativeTo(frame, world),
+          })
+        : send({
             type: "SetParent",
             entity,
             parent: to,
             transform: relativeTo(frame, world),
           });
-      }
-      if (!failed) failed = lowerOn(editor, commands, to);
-      // The group it left stands on the floor by its members again (lifting the member
-      // it was placed from gave it a place of its own; see `liftOn`).
-      if (!failed && from !== undefined && from !== to)
-        failed = lowerOn(editor, commands, from);
-    } else {
-      if (from !== undefined)
-        failed = send({ type: "RemoveFromGroup", group: from, member: entity });
-      // It stands free, on the floor under where it is dropped.
-      if (!failed) failed = standFreeOn(editor, commands, entity, world);
+    } else if (!failed) {
+      const slot =
+        into?.slot ?? emptySlotAt(model, to, entity, transform.position);
+      failed =
+        send({
+          type: "AddToGroup",
+          group: to,
+          member: entity,
+          ...(slot === undefined ? {} : { slot }),
+        }) ??
+        send({
+          type: "SetParent",
+          entity,
+          parent: to,
+          transform: relativeTo(frame, world),
+        });
     }
-    if (failed) return failed;
-    return { ok: true, commands, label: text, entity };
-  });
+    if (!failed) failed = lowerOn(editor, commands, to);
+    // The group it left stands on the floor by its members again (lifting the member
+    // it was placed from gave it a place of its own; see `liftOn`).
+    if (!failed && from !== undefined && from !== to)
+      failed = lowerOn(editor, commands, from);
+  } else {
+    if (from !== undefined)
+      failed = send({ type: "RemoveFromGroup", group: from, member: entity });
+    // It stands free, on the floor under where it is dropped.
+    if (!failed) failed = standFreeOn(editor, commands, entity, world);
+  }
+  if (failed) return failed;
+  return { ok: true, commands, label: text };
 }
 
 /**

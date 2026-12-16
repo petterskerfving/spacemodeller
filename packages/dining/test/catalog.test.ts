@@ -334,6 +334,33 @@ describe("standing on the floor", () => {
     }
   });
 
+  it("has newer sets whose centrepiece is the plant that must stand on a top, the slots otherwise as before", () => {
+    // So the centrepiece moves by the landing too (see "One move for everything").
+    const templates = diningCatalog.templates ?? [];
+    for (const [name, version] of [
+      ["dining-set", 6],
+      ["dining-set-round", 5],
+      ["dining-set-glass", 5],
+      ["dining-set-benches", 5],
+    ] as const) {
+      const before = templates.find((t) => t.id === `${name}@${version - 1}`);
+      const now = templates.find((t) => t.id === `${name}@${version}`);
+      expect(now, name).toBeDefined();
+      expect({ ...now, id: "", slots: [] }).toEqual({
+        ...before,
+        id: "",
+        slots: [],
+      });
+      expect(now?.slots.length).toBe(before?.slots.length);
+      before?.slots.forEach((slot, i) => {
+        const fill =
+          slot.fill === "plant-small-1@1" ? "plant-small-1@2" : slot.fill;
+        expect(now?.slots[i], `${name} ${slot.id}`).toEqual({ ...slot, fill });
+      });
+      expect(now?.slots.some((s) => s.fill === "plant-small-1@2")).toBe(true);
+    }
+  });
+
   it("offers them in new versions of the exchange groups, beside the earlier ones", () => {
     for (const [group, version] of [
       ["dining-chairs", 2],

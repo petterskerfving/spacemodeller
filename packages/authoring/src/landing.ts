@@ -27,20 +27,26 @@ import {
   isMated,
   placement,
 } from "./connectors.js";
+import { pinOn, regroundOn } from "./ground.js";
 import { type Frame, frameOf, frameOnLine, partFor, worldOf } from "./hosts.js";
 import { nearestAlong, nearestUp } from "./lines.js";
 import { fitOn, partsOf } from "./references.js";
 import { rowLanding } from "./runs.js";
 import { type ActionResult, act, type Session } from "./session.js";
+import { setOffers } from "./templates.js";
 
-/** One place a required connector of the moving thing could mate, and how far off it is. */
+/**
+ * One place the moving thing could land, and how far off it is: where a required
+ * connector of it could mate, or a place something in the model offers it (see
+ * `PlaceOffers`), such as a slot of a set.
+ */
 export interface Landing {
   /** The part of the moving thing whose connector mates there, such as a shelf's pin. */
   readonly part: EntityId;
-  /** That part's connector. */
-  readonly connector: string;
+  /** That part's connector; none for a place offered that mates nothing. */
+  readonly connector?: string;
   /** What it mates with: a line, a surface, or a point (one point of a lattice). */
-  readonly target: ConnectorRef;
+  readonly target?: ConnectorRef;
   /** On a line or surface, where along it. */
   readonly along?: number;
   /** On a surface, how far up it. */
@@ -59,8 +65,61 @@ export interface Landing {
    * the commands, sent to `editor`, that let go of its mates and mate it here, such as
    * taking a section out of its row and into a seam of another. Without it the landing
    * lets go of every mate it has with the rest and mates `connector` with `target`.
+   * It may name the step, such as "Move Chair 1 to Dining set 2".
    */
-  readonly carry?: (editor: Editor) => Commands;
+  readonly carry?: (editor: Editor) => Carried;
+}
+
+/** Commands that carry out a landing, perhaps with a name for the step. */
+export type Carried =
+  | { ok: true; commands: Command[]; label?: string }
+  | { ok: false; violations: readonly Violation[] };
+
+/** How the move is asked for: by a drag, which snaps into places near it, or not. */
+export interface LandingAsk {
+  /** Whether places near where it is asked to go draw it in, as slots do while dragging. */
+  readonly snap?: boolean;
+}
+
+/**
+ * What an entity in the model offers a moving thing besides its connectors (decided with
+ * the owner 16 Dec 2026, see "One move for everything" in the spec): places to land, the
+ * way a line or a top offers its connectors, such as a set offering its slots. Keyed by
+ * a component the offering entity has, so nothing asks what the moving thing is.
+ */
+export interface PlaceOffers {
+  /** The places `offerer` offers `entity`, moved by `by` in the world, as asked. */
+  offers(
+    model: Model,
+    offerer: EntityId,
+    entity: EntityId,
+    by: Vec3,
+    ask: LandingAsk,
+  ): Landing[];
+}
+
+/** What offers places, by the component the offering entity has. */
+function offersByComponent(): Readonly<Record<string, PlaceOffers>> {
+  return { template: setOffers };
+}
+
+/** The places every entity in the model offers `entity`, moved by `by` (see `PlaceOffers`). */
+function offeredTo(
+  model: Model,
+  entity: EntityId,
+  by: Vec3,
+  ask: LandingAsk,
+): Landing[] {
+  const offerers = Object.entries(offersByComponent());
+  const out: Landing[] = [];
+  for (const [id, e] of model.entities) {
+    if (id === entity) continue;
+    const components = e.components as Readonly<Record<string, unknown>>;
+    for (const [component, offers] of offerers)
+      if (components[component] !== undefined)
+        out.push(...offers.offers(model, id, entity, by, ask));
+  }
+  return out;
 }
 
 /**
@@ -292,14 +351,20 @@ function middleOf(
  * now on the one it lies on, such as a section's back on its wall's junction, mated with
  * it or not; from the start on any other. Then the landing rules of the behaviours it
  * carries refine the places (see `LandingRules`), such as a row's offering its seams;
- * not when only some `connectors` are asked for. Whether all of what it needs mates
- * there too is for `landOn` to find out.
+ * not when only some `connectors` are asked for. The places others offer it are listed
+ * too (see `PlaceOffers`), such as the slots of a set, whether it needs anything or not;
+ * `snap` says the move is a drag, which slots near it draw in. Whether all of what it
+ * needs mates there too is for `landOn` to find out.
  */
 export function landingsOf(
   model: Model,
   entity: EntityId,
   by: Vec3,
-  options: { connectors?: readonly string[]; step?: number } = {},
+  options: {
+    connectors?: readonly string[];
+    step?: number;
+    snap?: boolean;
+  } = {},
 ): Landing[] {
   const at = placement(model, entity);
   if (!at) return [];
@@ -431,6 +496,8 @@ export function landingsOf(
       }
     }
   }
+  if (!options.connectors)
+    out.push(...offeredTo(model, entity, by, { snap: options.snap === true }));
   out.sort(nearestFirst);
   // Several connectors landing on points put it in the same place: try each place once.
   const seen = new Set<string>();
@@ -472,11 +539,14 @@ function transformFor(model: Model, entity: EntityId, pose: Frame): Transform {
  * mates apart and plugs its required connectors into what they land on, as a shelf's
  * pins into holes. Then the open connectors of its parts are fitted where they meet
  * something they mate with. A landing refused, or where something it
- * needs is left open is passed over for the next. With nothing it needs, it is moved by
- * `by` as asked. A landing where all it needs there mates comes first; where none
- * has it all, the nearest that leaves open only what is required when available, such
- * as a hood on the wall while every stove has its hood, unless `strict`. Refused as
- * `nowhere-to-mate` when no landing holds it, and as `in-place` when it would not move.
+ * needs is left open is passed over for the next. With nothing it needs, it goes to the
+ * places others offer it (see `PlaceOffers`), such as a set's, and with none of those
+ * it is moved by `by` as asked, by the authoring move. A landing where all it needs
+ * there mates comes first; where none has it all, the nearest that leaves open only
+ * what is required when available, such as a hood on the wall while every stove has its
+ * hood, unless `strict`. Refused as `nowhere-to-mate` when no landing holds it (with
+ * nothing it needs, as the first place offered was refused), and as `in-place` when it
+ * would not move. `ask.snap` says the move is a drag (see `LandingAsk`).
  */
 export function landOn(
   editor: Editor,
@@ -484,7 +554,8 @@ export function landOn(
   by: Vec3,
   step?: number,
   strict = false,
-): Commands {
+  ask: LandingAsk = {},
+): Carried {
   const model = editor.model;
   const at = placement(model, entity);
   if (!at) return fail("not-placed", `${entity} is not placed`, entity);
@@ -498,25 +569,32 @@ export function landOn(
   };
   const fitAll = (e: Editor): Command[] =>
     [...inside].flatMap((part) => fitOn(e, part, inside));
-  if (needed.length === 0) {
+  const landings = landingsOf(model, entity, by, {
+    ...(step ? { step } : {}),
+    snap: ask.snap === true,
+  });
+  if (needed.length === 0 && landings.length === 0) {
+    // Moved as asked, by the authoring move: off what it stood on, and onto the floor
+    // where it comes, the set placed from it staying where it is.
     const sent: Command[] = [];
-    const r = send(
+    const pinned = pinOn(editor, sent, entity);
+    if (pinned) return pinned;
+    const moved = moveOn(
       editor,
-      {
-        type: "MoveEntity",
-        entity,
-        transform: transformFor(model, entity, {
-          position: add(at.position, by),
-          yaw: at.yaw,
-        }),
-      },
-      sent,
+      entity,
+      transformFor(editor.model, entity, {
+        position: add(at.position, by),
+        yaw: at.yaw,
+      }),
     );
-    if (!r.ok) return r;
+    if (!moved.ok) return moved;
+    sent.push(...moved.commands);
+    const grounded = regroundOn(editor, sent, entity);
+    if (grounded) return grounded;
     return { ok: true, commands: [...sent, ...fitAll(editor)] };
   }
-  const landings = landingsOf(model, entity, by, step ? { step } : {});
-  const commit = (tried: Command[], landed: Model): Commands => {
+  let refused: Carried | undefined;
+  const commit = (tried: Command[], landed: Model, label?: string): Carried => {
     const after = placement(landed, entity);
     if (
       after &&
@@ -533,7 +611,9 @@ export function landOn(
       const r = editor.dispatch(command);
       if (!r.ok) return r;
     }
-    return { ok: true, commands: tried };
+    return label === undefined
+      ? { ok: true, commands: tried }
+      : { ok: true, commands: tried, label };
   };
   let fallback: { tried: Command[]; model: Model } | undefined;
   const rules = rulesOf(model, entity);
@@ -541,22 +621,36 @@ export function landOn(
   for (const landing of landings) {
     const fork = editor.fork();
     const tried: Command[] = [];
+    let named: string | undefined;
     if (landing.carry) {
-      // Carried out as a behaviour it carries says, which mates all it needs to itself.
+      // Carried out as a behaviour it carries, or what offers the place, says, which
+      // mates all it needs to itself.
       const carried = landing.carry(fork);
-      if (!carried.ok) continue;
+      if (!carried.ok) {
+        refused ??= carried;
+        continue;
+      }
       tried.push(...carried.commands);
+      named = carried.label;
     } else if (landing.pose) {
       const moved = moveOn(
         fork,
         entity,
         transformFor(fork.model, entity, landing.pose),
       );
-      if (!moved.ok) continue;
+      if (!moved.ok) {
+        refused ??= moved;
+        continue;
+      }
       tried.push(...moved.commands);
     } else {
       // On a line or surface: only a connector of the thing itself, for now.
-      if (landing.part !== entity) continue;
+      if (
+        landing.part !== entity ||
+        landing.connector === undefined ||
+        landing.target === undefined
+      )
+        continue;
       let ok = true;
       // What its behaviours tie it to first, such as its row, which closes up.
       for (const r of rules) {
@@ -612,9 +706,11 @@ export function landOn(
         fallback = { tried, model: fork.model };
       continue;
     }
-    return commit(tried, fork.model);
+    return commit(tried, fork.model, named);
   }
   if (fallback) return commit(fallback.tried, fallback.model);
+  // With nothing it needs, only places offered were tried: the first refusal says why.
+  if (needed.length === 0 && refused) return refused;
   return fail(
     "nowhere-to-mate",
     `${label} has nowhere to stand where all it needs is met`,
@@ -622,22 +718,26 @@ export function landOn(
   );
 }
 
-/** Moves `entity` by `by` as one step, "Move <label>" (see `landOn`). */
+/**
+ * Moves `entity` by `by` as one step, "Move <label>", or as the place it lands names it,
+ * such as "Move Chair 1 to Dining set 2" (see `landOn`).
+ */
 export function land(
   session: Session,
   entity: EntityId,
   by: Vec3,
   step?: number,
   strict = false,
+  ask: LandingAsk = {},
 ): ActionResult {
   return act(session, (editor) => {
-    const result = landOn(editor, entity, by, step, strict);
-    if (!result.ok) return result;
     const label = editor.model.entities.get(entity)?.components.label ?? entity;
+    const result = landOn(editor, entity, by, step, strict, ask);
+    if (!result.ok) return result;
     return {
       ok: true,
       commands: result.commands,
-      label: `Move ${label}`,
+      label: result.label ?? `Move ${label}`,
       entity,
     };
   });

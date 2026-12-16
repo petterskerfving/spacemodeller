@@ -20,11 +20,11 @@ import {
   isRunPart,
   kindsMatingWith,
   land,
+  landingsOf,
   linesNear,
   move,
   moveFree,
   moveHeld,
-  moveMember,
   moveOnTop,
   movesAlone,
   type NewId,
@@ -66,7 +66,6 @@ import {
   type EntityId,
   type Gap,
   incomplete,
-  isModelReference,
   isSlotGroup,
   type Model,
   rowOf,
@@ -898,11 +897,6 @@ export function shift(
   snapToSlot = false,
 ): ActionResult {
   const model = session.editor.model;
-  // Still by what it is, until the other moves become the generic one too (see "One move
-  // for everything" in the spec): a model placed by reference lands where its required
-  // connectors mate.
-  if (isModelReference(model, entity))
-    return land(session, entity, by, DRAG_FLOOR_STEP);
   if (topOf(model, entity)) {
     // On a top, such as a vase on a table: across it, or onto another top under where
     // it goes; never off the tops.
@@ -988,32 +982,12 @@ export function shift(
     // something else it needs is met, such as a hood over a stove with room for it.
     return atTheWall(land(session, entity, by, DRAG_FLOOR_STEP));
   }
-  // Something that needs to mate wherever it goes, such as a shelf on its pins, lands
-  // where all it needs mates (see "One move for everything" in the spec).
-  if (!movesAlone(model, entity))
-    return neededBy(model, entity).length > 0
-      ? land(session, entity, by)
-      : nudge(session, entity, by);
-  const at = placement(model, entity);
-  if (!at) return nudge(session, entity, by);
-  // Dragged near a slot it fits, empty or its own, it snaps into it (see "Snapping into
-  // a slot" in the spec).
-  const target = snapToSlot
-    ? slotNear(
-        model,
-        categoriesOf(model, entity),
-        [at.position[0] + by[0], 0, at.position[2] + by[2]],
-        entity,
-      )
-    : undefined;
-  if (target) return moveMember(session, entity, target.transform, target);
-  return moveMember(session, entity, {
-    position: [
-      at.position[0] + by[0],
-      at.position[1] + by[1],
-      at.position[2] + by[2],
-    ],
-    yaw: at.yaw,
+  // Anything else lands (see "One move for everything" in the spec): where all it needs
+  // mates, such as a shelf on its pins or a model placed by reference; else where a set
+  // offers it a place, such as a chair in or near a set, which while dragging (`snapToSlot`)
+  // snaps into a slot near it (see "Snapping into a slot"); else as asked.
+  return land(session, entity, by, DRAG_FLOOR_STEP, false, {
+    snap: snapToSlot,
   });
 }
 
@@ -1090,9 +1064,6 @@ export type DragAxis =
 export function dragAxis(model: Model, entity: EntityId): DragAxis | undefined {
   const e = model.entities.get(entity);
   if (e === undefined) return undefined;
-  // A model placed by reference: dragged on the floor, landing where it can (`land`).
-  if (isModelReference(model, entity))
-    return { along: "floor", step: DRAG_FLOOR_STEP };
   // On a top: dragged across it, on the level of the point pressed.
   if (topOf(model, entity)) return { along: "floor", step: DRAG_FLOOR_STEP };
   if (isRunPart(model, entity)) {
@@ -1118,7 +1089,14 @@ export function dragAxis(model: Model, entity: EntityId): DragAxis | undefined {
       : { along: "floor", step: DRAG_FLOOR_STEP };
   }
   const range = rowRange(model, entity);
-  return range === undefined ? undefined : { along: "rows", ...range };
+  if (range !== undefined) return { along: "rows", ...range };
+  // Anything else that lands where what it needs mates on a line or surface, such as a
+  // model placed by reference on its walls' junctions, is dragged on the floor; one that
+  // lands only on points, such as a lone pin, is not dragged.
+  return neededBy(model, entity).length > 0 &&
+    landingsOf(model, entity, [0, 0, 0]).some((l) => l.along !== undefined)
+    ? { along: "floor", step: DRAG_FLOOR_STEP }
+    : undefined;
 }
 
 /**

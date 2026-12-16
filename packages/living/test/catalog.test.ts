@@ -195,6 +195,37 @@ describe("living and dining", () => {
     );
   });
 
+  it("has a second version nesting the sixth dining set, whose plant must stand on a top", () => {
+    const first = livingCatalog.templates?.find(
+      (t) => t.id === "living-dining@1",
+    );
+    const second = livingCatalog.templates?.find(
+      (t) => t.id === "living-dining@2",
+    );
+    expect(second).toEqual({
+      ...first,
+      id: "living-dining@2",
+      slots: first?.slots.map((s) =>
+        s.fill === "dining-set@5" ? { ...s, fill: "dining-set@6" } : s,
+      ),
+    });
+    const session = startSession(
+      livingCatalog,
+      [{ type: "InstallCatalog", catalog: diningCatalog }],
+      { actor: "test" },
+    );
+    const result = placeTemplate(session, "living-dining@2", {
+      position: [0, 0, 0],
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const model = result.session.editor.model;
+    const slots = model.entities.get(result.step.entity)?.components.slots;
+    expect(model.entities.get(slots?.dining ?? "")?.components.template).toBe(
+      "dining-set@6",
+    );
+  });
+
   it("leaves the dining set's slot empty without the dining catalog", () => {
     const result = placeTemplate(
       startSession(livingCatalog, [], { actor: "test" }),

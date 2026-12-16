@@ -415,7 +415,12 @@ export function moveOnTop(
     // once nearer to it; where one is refused, as by something in the way, the next.
     let refused: ActionResult | undefined;
     for (const landing of landingsOf(model, entity, [by[0], 0, by[2]])) {
-      if (landing.along === undefined || landing.up === undefined) continue;
+      if (
+        landing.target === undefined ||
+        landing.along === undefined ||
+        landing.up === undefined
+      )
+        continue;
       const moved = moveOnTopTo(session, entity, {
         top: landing.target,
         along: landing.along,
