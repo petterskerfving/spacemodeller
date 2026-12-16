@@ -18,7 +18,9 @@ import {
   type Model,
   previewCommand,
   type RunConnectors,
+  rowOf,
   type TypeRef,
+  typeRowOf,
   type Vec3,
   type Violation,
 } from "@space-model/core";
@@ -211,7 +213,7 @@ export function runConnectorsOf(
   entity: EntityId,
 ): RunConnectors | undefined {
   const type = model.entities.get(entity)?.components.instanceOf;
-  return type ? model.types.get(type)?.run : undefined;
+  return type ? rowOf(model, type) : undefined;
 }
 
 /** True for a part that lines up in runs along a line, such as a kitchen section. */
@@ -342,7 +344,7 @@ function sideOffsets(
   type: TypeRef,
   line: ConnectorRef,
 ): { left: number; right: number } | undefined {
-  const run = model.types.get(type)?.run;
+  const run = rowOf(model, type);
   const left = run && alongOffset(model, type, line, run.left);
   const right = run && alongOffset(model, type, line, run.right);
   if (left === undefined || right === undefined) return undefined;
@@ -360,7 +362,7 @@ function alongOffset(
   name: string,
 ): number | undefined {
   const t = model.types.get(type);
-  const run = t?.run;
+  const run = t && typeRowOf(t);
   const lineDef = connectorDefinition(model, line);
   const along = lineDef && alongLine(lineDef);
   const lineAt = placement(model, line.entity);
@@ -518,7 +520,9 @@ function depthOf(model: Model, types: readonly (TypeRef | undefined)[]) {
   let far = Number.NEGATIVE_INFINITY;
   for (const ref of types) {
     const t = ref === undefined ? undefined : model.types.get(ref);
-    const back = t?.connectors?.find((c) => c.name === t.run?.back);
+    const back = t?.connectors?.find(
+      (c) => c.name === (t && typeRowOf(t))?.back,
+    );
     if (!t?.envelope || !back) continue;
     const min = t.envelope.min?.[2] ?? 0;
     near = Math.min(near, min - back.frame.position[2]);
@@ -536,7 +540,9 @@ function heightOf(model: Model, types: readonly (TypeRef | undefined)[]) {
   let high = Number.NEGATIVE_INFINITY;
   for (const ref of types) {
     const t = ref === undefined ? undefined : model.types.get(ref);
-    const back = t?.connectors?.find((c) => c.name === t.run?.back);
+    const back = t?.connectors?.find(
+      (c) => c.name === (t && typeRowOf(t))?.back,
+    );
     if (!t?.envelope || !back) continue;
     const min = t.envelope.min?.[1] ?? 0;
     low = Math.min(low, min - back.frame.position[1]);
@@ -1352,7 +1358,7 @@ export function placeInRun(
   up?: number,
 ): ActionResult {
   const model = session.editor.model;
-  const run = model.types.get(type)?.run;
+  const run = rowOf(model, type);
   if (!run) {
     return refuse(
       model.types.has(type) ? "not-a-run-part" : "unknown-type",
@@ -1820,7 +1826,10 @@ export function linesNear(
   point: Vec3,
 ): LineNear[] {
   const t = model.types.get(type);
-  const back = t?.run && t.connectors?.find((c) => c.name === t.run?.back);
+  const back =
+    t &&
+    typeRowOf(t) &&
+    t.connectors?.find((c) => c.name === (t && typeRowOf(t))?.back);
   if (!back) return [];
   const fits = (kind: string) =>
     (model.connectorKinds.get(back.kind)?.matesWith.includes(kind) ?? false) ||
@@ -2557,7 +2566,7 @@ const across = (v: Vec3, axis: Vec3) =>
  */
 export function needsALine(model: Model, type: TypeRef): boolean {
   const t = model.types.get(type);
-  const back = t?.connectors?.find((c) => c.name === t.run?.back);
+  const back = t?.connectors?.find((c) => c.name === (t && typeRowOf(t))?.back);
   return back?.required === true;
 }
 
@@ -2573,7 +2582,7 @@ export function isFreeRun(model: Model, entity: EntityId): boolean {
 /** Where a type's run connectors are in its own axes, and its width between its sides. */
 function runShape(model: Model, type: TypeRef) {
   const t = model.types.get(type);
-  const run = t?.run;
+  const run = t && typeRowOf(t);
   const find = (name: string | undefined) =>
     t?.connectors?.find((c) => c.name === name)?.frame.position;
   const back = find(run?.back);
@@ -3424,7 +3433,7 @@ export function exchangeRunPart(
 ): { ok: true; commands: Command[]; id: EntityId } | Failure {
   const before = editor.model;
   const commands: Command[] = [];
-  const run = before.types.get(type)?.run;
+  const run = rowOf(before, type);
   if (!run) {
     return refuse(
       "not-a-run-part",

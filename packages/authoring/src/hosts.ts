@@ -15,6 +15,7 @@ import {
   lineSpan,
   type Model,
   type TypeRef,
+  typeRowOf,
   type Vec3,
 } from "@space-model/core";
 import { compatibleKinds, placement } from "./connectors.js";
@@ -315,7 +316,9 @@ export function heldAt(
   back: Frame,
 ): Frame | undefined {
   const t = model.types.get(type);
-  const backDef = t?.connectors?.find((c) => c.name === t.run?.back);
+  const backDef = t?.connectors?.find(
+    (c) => c.name === (t && typeRowOf(t))?.back,
+  );
   const held = heldConnectorOf(model, type);
   if (!backDef || !held) return undefined;
   return worldOf(partFor(back, frameOf(backDef)), frameOf(held));

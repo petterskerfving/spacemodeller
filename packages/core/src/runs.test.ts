@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { type CatalogType, createEditor, parseCatalog } from "./index.js";
+import {
+  type CatalogType,
+  createEditor,
+  parseCatalog,
+  rowOf,
+  typeBehaviours,
+} from "./index.js";
 
 // A section of a run: its back mates with a line, and neighbours mate at its sides.
 const section = (run?: unknown, extra: object = {}) => ({
@@ -77,5 +83,85 @@ describe("run connectors on a catalog type", () => {
         expect(result.violations.map((v) => v.code)).toEqual(["invalid-run"]);
       }
     }
+  });
+});
+
+describe("the row behaviour", () => {
+  const run = { back: "back", left: "left", right: "right" };
+  const catalog = (type: unknown) =>
+    parseCatalog({
+      name: "runs",
+      connectorKinds: {
+        back: { matesWith: [] },
+        side: { matesWith: ["side"] },
+      },
+      types: [type],
+    });
+  function installed(type: unknown) {
+    const editor = createEditor({ actor: "test" });
+    const result = editor.dispatch({
+      type: "InstallCatalog",
+      catalog: catalog(type),
+    });
+    return { editor, result };
+  }
+
+  it("is what a type's run stands for, so the type carries it", () => {
+    const type = catalog(section(run)).types[0] as CatalogType;
+    expect(typeBehaviours(type)).toEqual([{ type: "row", ...run }]);
+    const { editor, result } = installed(section(run));
+    expect(result.ok).toBe(true);
+    expect(rowOf(editor.model, "section@1")).toEqual(run);
+  });
+
+  it("can be attached as a behaviour instead, with the same parameters", () => {
+    const { editor, result } = installed(
+      section(undefined, {
+        behaviours: [{ type: "row", ...run, up: 2.23 }],
+      }),
+    );
+    expect(result.ok).toBe(true);
+    expect(rowOf(editor.model, "section@1")).toEqual({ ...run, up: 2.23 });
+  });
+
+  it("is checked as a run is, and refused with both or without its connectors", () => {
+    expect(
+      installed(
+        section(undefined, {
+          behaviours: [
+            { type: "row", back: "back", left: "left", right: "nope" },
+          ],
+        }),
+      ).result.ok,
+    ).toBe(false);
+    expect(
+      installed(
+        section(undefined, {
+          behaviours: [{ type: "row", back: "back", left: "left" }],
+        }),
+      ).result.ok,
+    ).toBe(false);
+    expect(
+      installed(section(run, { behaviours: [{ type: "row", ...run }] })).result
+        .ok,
+    ).toBe(false);
+  });
+
+  it("is known to an editor given behaviours of its own", () => {
+    const editor = createEditor({ actor: "test", behaviours: [] });
+    expect(
+      editor.dispatch({
+        type: "InstallCatalog",
+        catalog: catalog(section(run)),
+      }).ok,
+    ).toBe(true);
+    expect(
+      editor.dispatch({
+        type: "CreateEntity",
+        id: "s",
+        instanceOf: "section@1",
+        transform: { position: [0, 0, 0] },
+      }).ok,
+    ).toBe(true);
   });
 });

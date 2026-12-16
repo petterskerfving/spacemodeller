@@ -11,6 +11,7 @@ import type {
   TypeRef,
   Violation,
 } from "./api.js";
+import { typeRowOf } from "./behaviours/row.js";
 import { resolveConnect, resolveDisconnect, resolveSlide } from "./connect.js";
 import {
   lineProblem,
@@ -672,7 +673,7 @@ export function resolve(model: Model, command: Command): DispatchResult {
             );
           }
         }
-        const runProblem = type.run && runConnectorsProblem(type);
+        const runProblem = runConnectorsProblem(type);
         if (runProblem) {
           violations.push(
             violation("invalid-run", `${type.id}: ${runProblem}`),
@@ -977,7 +978,10 @@ export function resolve(model: Model, command: Command): DispatchResult {
  * connector of the type (not a line or a lattice), and the three must differ.
  */
 function runConnectorsProblem(type: CatalogType): string | undefined {
-  const run = type.run;
+  if (type.run && (type.behaviours ?? []).some((b) => b.type === "row")) {
+    return "it has both a run and a row behaviour: give one";
+  }
+  const run = typeRowOf(type);
   if (!run) return undefined;
   const names = [run.back, run.left, run.right];
   if (new Set(names).size !== 3) {

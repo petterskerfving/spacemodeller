@@ -3,7 +3,11 @@ export {
   builtInBehaviours,
   connectorCompatibility,
   noOverlap,
+  row,
+  rowOf,
   snapToGrid,
+  typeBehaviours,
+  typeRowOf,
 } from "./behaviours/index.js";
 export {
   alongLine,

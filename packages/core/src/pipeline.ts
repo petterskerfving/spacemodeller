@@ -8,6 +8,7 @@ import type {
   Transform,
   Violation,
 } from "./api.js";
+import { typeBehaviours } from "./behaviours/row.js";
 import { resolve } from "./commands.js";
 import { rulesFor } from "./domains.js";
 import { descendants } from "./hierarchies.js";
@@ -196,9 +197,10 @@ function behavioursOf(
   entity: Entity,
   adding: readonly string[] = [],
 ): Attached[] | Violation[] {
-  const typeSpecs = entity.components.instanceOf
-    ? (model.types.get(entity.components.instanceOf)?.behaviours ?? [])
-    : [];
+  const type = entity.components.instanceOf
+    ? model.types.get(entity.components.instanceOf)
+    : undefined;
+  const typeSpecs = type ? typeBehaviours(type) : [];
   const components = new Set([
     ...Object.keys(entity.components.ext ?? {}),
     ...adding,
@@ -217,7 +219,7 @@ function specProblems(registry: Registry, command: Command): Violation[] {
   const specs: [string, BehaviourSpec][] =
     command.type === "InstallCatalog"
       ? command.catalog.types.flatMap((t) =>
-          (t.behaviours ?? []).map((s): [string, BehaviourSpec] => [t.id, s]),
+          typeBehaviours(t).map((s): [string, BehaviourSpec] => [t.id, s]),
         )
       : command.type === "AttachBehaviour"
         ? [[command.entity, command.behaviour]]
