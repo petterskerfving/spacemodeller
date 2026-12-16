@@ -11,9 +11,9 @@ import {
   runOf,
   type Session,
   slideRun,
-  slideRunPart,
   startSession,
 } from "../src/index.js";
+import { landAlong } from "./land-along.js";
 
 // A wall along x, facing +z: its foot (a line) and its face above it (a surface).
 // Sections 0.6 m wide stand on the foot, with a guide line up the wall from the middle
@@ -200,7 +200,7 @@ describe("a wall cabinet lined up over a base section by guides", () => {
   it("snaps when dragged along, but not when only raised", () => {
     let session = ok(placeInRun(start(), "section@1", foot, 2));
     session = ok(placeInRun(session, "cabinet@1", face, 5));
-    session = ok(slideRunPart(session, "p2", 2.2));
+    session = ok(landAlong(session, "p2", 2.2));
     expect(at(session, "p2")).toEqual([2, 1.5, 0.2]);
     // Raised straight up, it keeps the height asked for, though a row hangs 20 cm lower.
     session = ok(placeInRun(session, "cabinet@1", face, 6));

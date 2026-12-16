@@ -14,11 +14,11 @@ import {
   exchange,
   exchangesFor,
   hostOf,
+  land,
   placeInRun,
   runOf,
   type Session,
   slideRun,
-  slideRunPart,
   startSession,
 } from "@space-model/authoring";
 import {
@@ -594,7 +594,8 @@ describe("kitchen sections in a room", () => {
     session = ok(slideRun(session, "k3", 2.72));
     expect(["k1", "k2", "k3"].map(x)).toEqual([1, 1.86, 2.72]);
 
-    session = ok(slideRunPart(session, "k3", 4));
+    // Dragged 1.28 m along the wall, 4 m along its junction.
+    session = ok(land(session, "k3", [4 - 2.72, 0, 0]));
     expect(runOf(session.editor.model, "k1")).toEqual(["k1", "k2"]);
     expect(["k1", "k2", "k3"].map(x)).toEqual([1, 1.86, 4]);
     expect(worldTransform(session.editor.model, "k3").position[2]).toBeCloseTo(

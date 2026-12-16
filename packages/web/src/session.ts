@@ -31,7 +31,6 @@ import {
   neededBy,
   needsALine,
   openConnectors,
-  openNeeds,
   placeArticle,
   placeFree,
   placeInRun,
@@ -45,7 +44,6 @@ import {
   runRootOf,
   type Session,
   slideRun,
-  slideRunPart,
   slotNear,
   slotOf,
   slotTypeMembers,
@@ -885,11 +883,12 @@ function atTheWall(result: ActionResult): ActionResult {
  * Moves `entity` by `by` (metres, in the world), as one step. An article goes through
  * the template move, which keeps it in its group, takes it out, or puts it in another,
  * by where it lands; it keeps its facing. A part that lines up along a wall, such as a
- * kitchen section, slides along its wall by the part of `by` along it, or turns onto
- * another wall once moved nearer to it: alone, to another place in its row or out of it
- * (`in-place` where its place does not change), or with `wholeRun` its whole row (see "Runs along a line" in the spec). A part held over
- * another, such as a hood over a stove, goes up or down over it, or comes off it once
- * taken more than 30 cm aside (`moveHeld`). Anything else is nudged.
+ * kitchen section, moved alone lands (`land`): to another place in its row, out of it
+ * into a seam of another or where it is taken, or onto another wall once moved nearer to
+ * it (`in-place` where its place does not change); with `wholeRun`, or raised straight
+ * up or down a wall, its whole row slides (see "Runs along a line" in the spec). A part
+ * held over another, such as a hood over a stove, goes up or down over it, or comes off
+ * it once taken more than 30 cm aside (`moveHeld`). Anything else is nudged.
  */
 export function shift(
   session: Session,
@@ -942,65 +941,52 @@ export function shift(
       ),
     );
   }
-  // The back a row hangs by counts as met for all of the row (see "Required when
-  // available" in the spec), so only other needs count here.
-  const back = rowOf(
-    model,
-    model.entities.get(entity)?.components.instanceOf,
-  )?.back;
-  if (
-    isRunPart(model, entity) &&
-    !wholeRun &&
-    openNeeds(model, entity).some((n) => n.def.name !== back)
-  ) {
-    // In a row, with something it needs still open, such as a hood on the wall while a
-    // stove has room for it: where that is met, if anywhere; else on along its row.
-    const landed = land(session, entity, by, DRAG_FLOOR_STEP, true);
-    if (landed.ok) return landed;
-  }
   if (isRunPart(model, entity)) {
-    // Along its wall, or onto the wall it is moved nearer to, as round a corner.
-    // Onto the nearest line its back mates with, at any distance (see "Where it lands").
-    const target = runMoveTarget(model, entity, by, Number.POSITIVE_INFINITY);
-    const root = runRootOf(model, entity);
-    const now = runPartAlongAfter(model, entity, [0, 0, 0]);
-    if (!target || !root || now === undefined) {
-      return {
-        ok: false,
-        violations: [
-          {
-            code: "not-in-a-run",
-            message: `${entity} does not stand against a wall`,
-            entity,
-          },
-        ],
-      };
-    }
-    // Whole drag steps: from where it is on its own wall, from the line's start on another.
-    const same =
-      target.line.entity === root.line.entity &&
-      target.line.connector === root.line.connector;
-    const from = same ? now : 0;
-    const to =
-      from +
-      Math.round((target.along - from) / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP;
-    // On a wall, the height in whole drag steps too, from where it is.
-    const upNow = runPartUp(model, entity);
-    const up =
-      target.up === undefined
-        ? undefined
-        : upNow === undefined
-          ? target.up
-          : upNow +
-            Math.round((target.up - upNow) / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP;
-    // A row on a wall has one top line: raised or lowered straight up or down, the whole
-    // row goes, whichever part of it is selected.
+    // A row raised or lowered straight up or down goes as a whole, whichever part of it
+    // is selected, as does a row selected whole: along its wall, or onto the wall it is
+    // moved nearer to, as round a corner, at any distance (see "Where it lands").
     const raise = by[0] === 0 && by[2] === 0 && by[1] !== 0;
-    return atTheWall(
-      wholeRun || (raise && up !== undefined)
-        ? slideRun(session, entity, to, target.line, up)
-        : slideRunPart(session, entity, to, target.line, up),
-    );
+    const upNow = runPartUp(model, entity);
+    if (wholeRun || (raise && upNow !== undefined)) {
+      const target = runMoveTarget(model, entity, by, Number.POSITIVE_INFINITY);
+      const root = runRootOf(model, entity);
+      const now = runPartAlongAfter(model, entity, [0, 0, 0]);
+      if (!target || !root || now === undefined) {
+        return {
+          ok: false,
+          violations: [
+            {
+              code: "not-in-a-run",
+              message: `${entity} does not stand against a wall`,
+              entity,
+            },
+          ],
+        };
+      }
+      // Whole drag steps: from where it is on its own wall, from the line's start on
+      // another; on a wall, the height in whole drag steps too, from where it is.
+      const same =
+        target.line.entity === root.line.entity &&
+        target.line.connector === root.line.connector;
+      const from = same ? now : 0;
+      const to =
+        from +
+        Math.round((target.along - from) / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP;
+      const up =
+        target.up === undefined
+          ? undefined
+          : upNow === undefined
+            ? target.up
+            : upNow +
+              Math.round((target.up - upNow) / DRAG_FLOOR_STEP) *
+                DRAG_FLOOR_STEP;
+      return atTheWall(slideRun(session, entity, to, target.line, up));
+    }
+    // Alone, it lands (see "One move for everything" in the spec): out of its row, which
+    // closes up, into its new place in its row, a seam of another row, which opens, or
+    // where it is taken, snapping to a row's end and lined up by guides; or where
+    // something else it needs is met, such as a hood over a stove with room for it.
+    return atTheWall(land(session, entity, by, DRAG_FLOOR_STEP));
   }
   // Something that needs to mate wherever it goes, such as a shelf on its pins, lands
   // where all it needs mates (see "One move for everything" in the spec).

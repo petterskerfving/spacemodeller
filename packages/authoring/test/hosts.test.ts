@@ -18,10 +18,10 @@ import {
   runOf,
   type Session,
   slideRun,
-  slideRunPart,
   startSession,
   undo,
 } from "../src/index.js";
+import { landAlong } from "./land-along.js";
 
 // A wall along x, facing +z: its foot (a line) and its face above it (a surface). Sections
 // and stoves 0.6 m wide stand on the foot; a stove offers a line up the wall from the
@@ -342,7 +342,7 @@ describe("a hood held over a stove", () => {
     session = ok(placeInRun(session, "hood@1", face, 1.6));
     expect(hostOf(session.editor.model, "p3")?.host).toBe("p2");
     expect(parentOf(session.editor.model, "p3")).toBeUndefined();
-    session = ok(slideRunPart(session, "p2", 5));
+    session = ok(landAlong(session, "p2", 5));
     expect(at(session, "p3")).toEqual([5, 1.5, 0.2]);
   });
 
@@ -451,7 +451,7 @@ describe("moving a held hood", () => {
   it("is taken onto a stove when dragged over it alone along the wall", () => {
     let session = ok(placeInRun(start(), "stove@1", foot, 2));
     session = ok(placeInRun(session, "hood@1", face, 4));
-    session = ok(slideRunPart(session, "p2", 2.2));
+    session = ok(landAlong(session, "p2", 2.2));
     expect(hostOf(session.editor.model, "p2")?.host).toBe("p1");
     expect(parentOf(session.editor.model, "p2")).toBeUndefined();
     expect(at(session, "p2")).toEqual([2, 1.5, 0.2]);
@@ -460,7 +460,7 @@ describe("moving a held hood", () => {
   it("is taken onto a stove by the wall's end when dragged past it", () => {
     let session = ok(placeInRun(start(), "stove@1", foot, 7.5));
     session = ok(placeInRun(session, "hood@1", face, 4));
-    session = ok(slideRunPart(session, "p2", 7.9));
+    session = ok(landAlong(session, "p2", 7.9));
     expect(hostOf(session.editor.model, "p2")?.host).toBe("p1");
     expect(parentOf(session.editor.model, "p2")).toBeUndefined();
     expect(at(session, "p2")).toEqual([7.5, 1.5, 0.2]);

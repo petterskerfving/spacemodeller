@@ -5,6 +5,7 @@ export {
   type Hold,
   holdLike,
   holdOf,
+  metByRow,
   noOverlap,
   releaseHold,
   row,

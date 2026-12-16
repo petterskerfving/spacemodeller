@@ -13,7 +13,9 @@ import {
   type EntityId,
   hasRoom,
   type Model,
+  metByRow,
   type Transform,
+  typeBehaviours,
   type Vec3,
   type Violation,
 } from "@space-model/core";
@@ -28,6 +30,7 @@ import {
 import { type Frame, frameOf, frameOnLine, partFor, worldOf } from "./hosts.js";
 import { nearestAlong, nearestUp } from "./lines.js";
 import { fitOn, partsOf } from "./references.js";
+import { rowLanding } from "./runs.js";
 import { type ActionResult, act, type Session } from "./session.js";
 
 /** One place a required connector of the moving thing could mate, and how far off it is. */
@@ -46,6 +49,72 @@ export interface Landing {
   readonly pose?: Frame;
   /** From where the move asks its middle to be (metres): see `landingsOf`. */
   readonly distance: number;
+  /**
+   * Among landings as far off, which first: compared number by number, lowest first,
+   * after those with none. Set by a behaviour's landing rules (see `LandingRules`).
+   */
+  readonly rank?: readonly number[];
+  /**
+   * How to land here, where a behaviour the thing carries says (see `LandingRules`):
+   * the commands, sent to `editor`, that let go of its mates and mate it here, such as
+   * taking a section out of its row and into a seam of another. Without it the landing
+   * lets go of every mate it has with the rest and mates `connector` with `target`.
+   */
+  readonly carry?: (editor: Editor) => Commands;
+}
+
+/**
+ * What a behaviour adds to the landing (see "Principles for structuring the code" in the
+ * spec): the landing runs the rules of every behaviour the moving thing carries, and
+ * never asks what the thing is.
+ */
+export interface LandingRules {
+  /**
+   * The landings of `entity`, moved by `by`, given those found for its connectors
+   * (`found`, nearest first): the rules may keep, change, replace or add to them.
+   */
+  landings(
+    model: Model,
+    entity: EntityId,
+    by: Vec3,
+    found: readonly Landing[],
+  ): Landing[];
+  /**
+   * Lets `entity` go of what the behaviour ties it to, before a landing that carries
+   * nothing of its own lets go of its other mates, such as a section leaving its row,
+   * which closes up behind it.
+   */
+  leave(editor: Editor, entity: EntityId): Commands;
+}
+
+/** The landing rules of each behaviour that has any, by its type. */
+function rulesByBehaviour(): Readonly<Record<string, LandingRules>> {
+  return { row: rowLanding };
+}
+
+/** The landing rules of the behaviours `entity` carries. */
+function rulesOf(model: Model, entity: EntityId): LandingRules[] {
+  const ref = model.entities.get(entity)?.components.instanceOf;
+  const type = ref === undefined ? undefined : model.types.get(ref);
+  if (!type) return [];
+  const rules = rulesByBehaviour();
+  return typeBehaviours(type).flatMap((b) => {
+    const r = rules[b.type];
+    return r ? [r] : [];
+  });
+}
+
+/** Lowest first by distance, then by rank (see `Landing`). */
+function nearestFirst(a: Landing, b: Landing): number {
+  if (a.distance !== b.distance) return a.distance - b.distance;
+  const ra = a.rank ?? [];
+  const rb = b.rank ?? [];
+  for (let i = 0; i < Math.max(ra.length, rb.length); i++) {
+    const x = ra[i] ?? Number.NEGATIVE_INFINITY;
+    const y = rb[i] ?? Number.NEGATIVE_INFINITY;
+    if (x !== y) return x - y;
+  }
+  return 0;
 }
 
 /** A connector of a part of the moving thing that must be mated wherever it goes. */
@@ -138,14 +207,17 @@ export function neededBy(model: Model, entity: EntityId): Needed[] {
   return out;
 }
 
-/** What `entity` needs (see `neededBy`) that is not mated with anything outside it. */
+/**
+ * What `entity` needs (see `neededBy`) that is not mated with anything outside it, nor
+ * met by its row, as a section's back is while its row stands on a line by another part.
+ */
 export function openNeeds(model: Model, entity: EntityId): Needed[] {
   const inside = partsOf(model, entity);
   return neededBy(model, entity).filter(
     ({ part, def }) =>
       !(model.entities.get(part)?.components.mates ?? []).some(
         (m) => m.connector === def.name && !inside.has(m.other.entity),
-      ),
+      ) && !metByRow(model, part, def.name),
   );
 }
 
@@ -217,8 +289,11 @@ function middleOf(
  * that puts its middle square to where it is asked, kept within the line's ends; on a
  * point it is moved there without turning, and ranked by where its middle would be. With
  * `step`, places along a line or surface go in whole steps: from where the connector is
- * now on the one it is mated with, from the start on any other. Whether all of what it
- * needs mates there too is for `landOn` to find out.
+ * now on the one it lies on, such as a section's back on its wall's junction, mated with
+ * it or not; from the start on any other. Then the landing rules of the behaviours it
+ * carries refine the places (see `LandingRules`), such as a row's offering its seams;
+ * not when only some `connectors` are asked for. Whether all of what it needs mates
+ * there too is for `landOn` to find out.
  */
 export function landingsOf(
   model: Model,
@@ -259,9 +334,6 @@ export function landingsOf(
   for (const { part, def: own, world, local } of frames) {
     const kinds = compatibleKinds(model, own.kind);
     const mine = { entity: part, connector: own.name };
-    const current = (model.entities.get(part)?.components.mates ?? []).find(
-      (m) => m.connector === own.name,
-    );
     for (const [id] of model.entities) {
       if (inside.has(id) || !placement(model, id)) continue;
       for (const def of connectorsOf(model, id)) {
@@ -283,17 +355,25 @@ export function landingsOf(
           let up = def.surface ? nearestUp(model, target, aim) : undefined;
           if (along === undefined || (def.surface && up === undefined))
             continue;
-          const same =
-            current?.other.entity === id &&
-            current.other.connector === def.name;
           if (options.step) {
-            along = stepped(
-              along,
-              same ? (current?.along ?? 0) : 0,
-              options.step,
+            // Where the connector lies on it now, if it does.
+            const nowAlong = nearestAlong(
+              model,
+              { part: mine, line: target, along: 0 },
+              world.position,
             );
+            const nowUp = def.surface
+              ? nearestUp(model, target, world.position)
+              : undefined;
+            const there =
+              nowAlong === undefined
+                ? undefined
+                : frameOnLine(model, target, nowAlong, nowUp);
+            const lies =
+              there !== undefined && gap(there.position, world.position) < 1e-6;
+            along = stepped(along, lies ? (nowAlong ?? 0) : 0, options.step);
             if (up !== undefined)
-              up = stepped(up, same ? (current?.up ?? 0) : 0, options.step);
+              up = stepped(up, lies ? (nowUp ?? 0) : 0, options.step);
           }
           // How near: from where the move asks its middle to be to the line or surface
           // itself, so it turns onto another wall once its middle is nearer that wall.
@@ -351,16 +431,20 @@ export function landingsOf(
       }
     }
   }
-  out.sort((a, b) => a.distance - b.distance);
+  out.sort(nearestFirst);
   // Several connectors landing on points put it in the same place: try each place once.
   const seen = new Set<string>();
-  return out.filter((l) => {
+  let found = out.filter((l) => {
     if (!l.pose) return true;
     const key = l.pose.position.map((v) => Math.round(v * 1e4)).join(",");
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
   });
+  if (options.connectors) return found;
+  for (const rules of rulesOf(model, entity))
+    found = rules.landings(model, entity, by, found);
+  return [...found].sort(nearestFirst);
 }
 
 function fail(code: string, message: string, entity: EntityId) {
@@ -380,11 +464,14 @@ function transformFor(model: Model, entity: EntityId, pose: Frame): Transform {
 
 /**
  * Moves `entity` by `by`, with everything in it, to the nearest place where all it needs
- * mates (see `landingsOf`), dispatching on `editor`. On a line or surface every mate it
- * has with the rest is let go and the landing is mated; on a point it is moved there by
- * the move action, which takes its mates apart and plugs its required connectors into
- * what they land on, as a shelf's pins into holes. Then the open connectors of its parts
- * are fitted where they meet something they mate with. A landing where something it
+ * mates (see `landingsOf`), dispatching on `editor`. A landing a behaviour carries out
+ * (`carry`, such as a seam of a row) is carried out so, and fits nothing more. On a line
+ * or surface the thing first leaves what its behaviours tie it to (`LandingRules`, such
+ * as its row, which closes up), then every other mate it has with the rest is let go and
+ * the landing is mated; on a point it is moved there by the move action, which takes its
+ * mates apart and plugs its required connectors into what they land on, as a shelf's
+ * pins into holes. Then the open connectors of its parts are fitted where they meet
+ * something they mate with. A landing refused, or where something it
  * needs is left open is passed over for the next. With nothing it needs, it is moved by
  * `by` as asked. A landing where all it needs there mates comes first; where none
  * has it all, the nearest that leaves open only what is required when available, such
@@ -449,11 +536,17 @@ export function landOn(
     return { ok: true, commands: tried };
   };
   let fallback: { tried: Command[]; model: Model } | undefined;
+  const rules = rulesOf(model, entity);
   // Tried in turn on a fork, so a landing passed over leaves nothing behind.
   for (const landing of landings) {
     const fork = editor.fork();
     const tried: Command[] = [];
-    if (landing.pose) {
+    if (landing.carry) {
+      // Carried out as a behaviour it carries says, which mates all it needs to itself.
+      const carried = landing.carry(fork);
+      if (!carried.ok) continue;
+      tried.push(...carried.commands);
+    } else if (landing.pose) {
       const moved = moveOn(
         fork,
         entity,
@@ -465,6 +558,16 @@ export function landOn(
       // On a line or surface: only a connector of the thing itself, for now.
       if (landing.part !== entity) continue;
       let ok = true;
+      // What its behaviours tie it to first, such as its row, which closes up.
+      for (const r of rules) {
+        const left = r.leave(fork, entity);
+        if (!left.ok) {
+          ok = false;
+          break;
+        }
+        tried.push(...left.commands);
+      }
+      if (!ok) continue;
       for (const m of fork.model.entities.get(entity)?.components.mates ?? []) {
         if (inside.has(m.other.entity)) continue;
         const r = send(
@@ -494,7 +597,7 @@ export function landOn(
       };
       if (!send(fork, connect, tried).ok) continue;
     }
-    tried.push(...fitAll(fork));
+    if (!landing.carry) tried.push(...fitAll(fork));
     // What it needs where it now is: a hood over a stove needs nothing on the wall.
     const open = openNeeds(fork.model, entity);
     const full = open.length === 0;

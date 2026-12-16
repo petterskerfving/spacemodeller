@@ -66,6 +66,7 @@ export {
 } from "./hosts.js";
 export {
   type Landing,
+  type LandingRules,
   land,
   landingsOf,
   landOn,
@@ -127,7 +128,6 @@ export {
   type Side,
   type SurfaceAim,
   slideRun,
-  slideRunPart,
   surfaceAimedAt,
   turnFree,
 } from "./runs.js";

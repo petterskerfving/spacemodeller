@@ -13,6 +13,7 @@ Packages: `core`, `authoring` (actions turned into commands, shared by clients),
 6. Ask before choosing anything the spec does not cover. Do not decide silently; record the answer in the spec.
 7. Follow "Principles for structuring the code" in the spec's Architecture section: never branch on what a thing is (its type, domain, or whether it is a reference) to decide what it does; it follows from its connectors, components and behaviours. If a change seems to need such a branch, stop and raise it instead of adding it.
 8. `docs/external-reference/` holds other systems' specs (e.g. OFML) for study only. It never describes this system and is never a source of requirements.
+9. Sketches of how the code runs, such as `docs/drag-sequence.md`, are not truth: the spec and the code are. A change that makes the code deviate from a sketch says so in its pull request, naming the deviation, and either updates the sketch in the same change or raises it with the owner. A sketch never stops a change.
 
 ## Commands
 

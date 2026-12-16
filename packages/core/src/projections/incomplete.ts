@@ -1,5 +1,5 @@
 import type { ConnectorDef, EntityId, Gap, Mate, Model } from "../api.js";
-import { rowOf } from "../behaviours/row.js";
+import { metByRow } from "../behaviours/row.js";
 import { scope } from "../groups.js";
 import { solve } from "../placement.js";
 
@@ -49,7 +49,7 @@ export function incomplete(
         def.required === "when-available"
           ? available(model, offersNow(), id, def.kind)
           : def.required === true;
-      if (required && !mated && !metByRun(model, id, def.name)) {
+      if (required && !mated && !metByRow(model, id, def.name)) {
         gaps.push({ entity: id, kind: "unconnected", connector: def.name });
       }
     }
@@ -134,36 +134,6 @@ function available(
   for (const [offeredKind, ids] of offers) {
     if (!matesWith(model, kind, offeredKind)) continue;
     if (ids.size > 1 || !ids.has(self)) return true;
-  }
-  return false;
-}
-
-/**
- * True if `connector` is the back of a run part whose run has a part with its back mated:
- * a run stands on its line by one part, and the others hang on it by their sides (see
- * "Runs along a line" in the spec), so the run's back is met for all of them.
- */
-function metByRun(model: Model, id: EntityId, connector: string): boolean {
-  const runOf = (e: EntityId) => {
-    const type = model.entities.get(e)?.components.instanceOf;
-    return rowOf(model, type);
-  };
-  if (runOf(id)?.back !== connector) return false;
-  const seen = new Set<EntityId>([id]);
-  const queue = [id];
-  while (queue.length > 0) {
-    const at = queue.pop() as EntityId;
-    const run = runOf(at);
-    if (!run) continue;
-    for (const m of model.entities.get(at)?.components.mates ?? []) {
-      if (m.connector === run.back) return true;
-      if (m.connector !== run.left && m.connector !== run.right) continue;
-      const other = m.other.entity;
-      if (!seen.has(other) && runOf(other)) {
-        seen.add(other);
-        queue.push(other);
-      }
-    }
   }
   return false;
 }

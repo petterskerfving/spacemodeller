@@ -115,6 +115,36 @@ function partRow(model: Model, entity: EntityId): RunConnectors | undefined {
   return rowOf(model, model.entities.get(entity)?.components.instanceOf);
 }
 
+/**
+ * True if `connector` is the back of a part in a row that has a part with its back mated:
+ * a row stands on its line by one part, and the others hang on it by their sides (see
+ * "Runs along a line" in the spec), so the row's back is met for all of them.
+ */
+export function metByRow(
+  model: Model,
+  entity: EntityId,
+  connector: string,
+): boolean {
+  if (partRow(model, entity)?.back !== connector) return false;
+  const seen = new Set<EntityId>([entity]);
+  const queue = [entity];
+  while (queue.length > 0) {
+    const at = queue.pop() as EntityId;
+    const run = partRow(model, at);
+    if (!run) continue;
+    for (const m of model.entities.get(at)?.components.mates ?? []) {
+      if (m.connector === run.back) return true;
+      if (m.connector !== run.left && m.connector !== run.right) continue;
+      const other = m.other.entity;
+      if (!seen.has(other) && partRow(model, other)) {
+        seen.add(other);
+        queue.push(other);
+      }
+    }
+  }
+  return false;
+}
+
 /** Which side of its row `connector` is, if it is one. */
 function sideOf(row: RunConnectors, connector: string): Side | undefined {
   if (connector === row.left) return "left";
