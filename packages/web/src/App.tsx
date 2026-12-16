@@ -1,6 +1,7 @@
 import {
   billOfMaterials,
   type Gap,
+  isSlotGroup,
   type Model,
   type TypeRef,
   type Vec3,
@@ -82,6 +83,7 @@ import {
   toggled,
   writeClosed,
 } from "./sections.js";
+import { addSelects, clickSelects, levelUp } from "./selection.js";
 import {
   type ActionResult,
   type AttachResult,
@@ -113,7 +115,6 @@ import {
   isTemplateGroup,
   linesNear,
   movesOnFloor,
-  moveTarget,
   needsALine,
   onEmptyFloor,
   openingHint,
@@ -149,7 +150,6 @@ import {
   undo,
   WALL_REACH,
   WINDOW_ITEM,
-  widerSet,
 } from "./session.js";
 import { type FrameRequest, Viewport } from "./Viewport.js";
 
@@ -255,7 +255,13 @@ function movedStatus(
       text: `${result.step.label} ${line === undefined ? "on the floor" : turned ? "onto another wall" : total[0] === 0 && total[2] === 0 && total[1] !== 0 ? (total[1] > 0 ? "up the wall" : "down the wall") : "along the wall"}${row > 1 ? `; it is in a row of ${row}` : "; it stands on its own"}.`,
     };
   }
-  const followed = subtree(model, entity).size - 1;
+  // The parts that went with it: groups under it, such as a set's slot group, are not
+  // parts of their own.
+  const followed = [...subtree(model, entity)].filter(
+    (id) =>
+      id !== entity &&
+      model.entities.get(id)?.components.instanceOf !== undefined,
+  ).length;
   const commands = result.step.commands.length;
   return {
     tone: "ok",
@@ -1211,21 +1217,14 @@ function Builder({
       if (e?.components.members !== undefined) {
         setStatus({
           tone: "info",
-          text: `Selected ${e.components.label ?? entity} and all its parts. Drag it along the floor, or use the arrow keys: ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; Option/Alt + ←/→ turns it 90°, with Shift 15°.${holdsMembers(model, entity) ? " Backspace deletes it with all its parts." : ""} Esc lets go.`,
-        });
-        return;
-      }
-      if (moveTarget(model, entity) !== entity) {
-        setStatus({
-          tone: "info",
-          text: `Selected ${e?.components.label ?? entity}. Dragging it, or the arrow keys, move its whole group; Option/Alt + ←/→ turns it 90°, with Shift 15°. ${EXCHANGE_HINT} Esc lets go.`,
+          text: `Selected ${e.components.label ?? entity} and all its parts. Drag it along the floor, or use the arrow keys: ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; Option/Alt + ←/→ turns it 90°, with Shift 15°.${holdsMembers(model, entity) ? " Backspace deletes it with all its parts." : ""} Click one of its parts to go a level down; ${levelUp(model, entity) === undefined ? "Esc lets go." : "Esc goes up a level."}`,
         });
         return;
       }
       if (movesOnFloor(model, entity)) {
         setStatus({
           tone: "info",
-          text: `Selected ${e?.components.label ?? entity}. Drag it along the floor, or use the arrow keys; dropped too far from its group it stands on its own, and near a group with a place for it, it joins that group. Option/Alt + ←/→ turns it 90°, with Shift 15°. ${EXCHANGE_HINT} Double-click selects its group; Esc lets go.`,
+          text: `Selected ${e?.components.label ?? entity}. Drag it along the floor, or use the arrow keys; dropped too far from its group it stands on its own, and near a group with a place for it, it joins that group. Option/Alt + ←/→ turns it 90°, with Shift 15°. ${EXCHANGE_HINT} ${levelUp(model, entity) === undefined ? "Esc lets go." : "Esc goes up to its group."}`,
         });
         return;
       }
@@ -1236,7 +1235,7 @@ function Builder({
           : ` Drag it, or press ↑/↓, to move it along the hole rows (${Math.round(pitch * 1000)} mm each).`;
       setStatus({
         tone: "info",
-        text: `Selected ${e?.components.label ?? entity}${type ? ` (${labelOf(type)})` : ""}.${moves} ${heldBy(model, entity) === undefined ? "Backspace deletes it" : "It moves and is deleted only with its unit"}; double-click selects its unit; Esc lets go.`,
+        text: `Selected ${e?.components.label ?? entity}${type ? ` (${labelOf(type)})` : ""}.${moves} ${heldBy(model, entity) === undefined ? "Backspace deletes it" : "It moves and is deleted only with its unit"}; ${levelUp(model, entity) === undefined ? "Esc lets go." : "Esc goes up to its unit."}`,
       });
     },
     [model, labelOf],
@@ -1262,6 +1261,37 @@ function Builder({
     [model, choose],
   );
 
+  // Selects a level a click or Esc reached: a slot group as all the articles it holds,
+  // the one clicked among them leading; anything else itself.
+  const selectLevel = useCallback(
+    (level: string | undefined, clicked?: string) => {
+      const members =
+        level !== undefined && isSlotGroup(model, level)
+          ? (model.entities.get(level)?.components.members ?? [])
+          : undefined;
+      if (!members) {
+        choose(level);
+        return;
+      }
+      const lead =
+        clicked !== undefined && members.includes(clicked)
+          ? clicked
+          : members[0];
+      if (lead === undefined) {
+        choose(undefined);
+        return;
+      }
+      choose(lead);
+      setSlotLevelFor(lead);
+      const info = slotInfo(model, lead);
+      setStatus({
+        tone: "info",
+        text: `Selected all ${members.length} articles of the slot type ${info?.slotType ?? ""} in ${nameOf(info?.group ?? level ?? "")}. Drag them or press ↑/↓ to push them in or pull them back, ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; Option/Alt + ←/→ turns each 90°, with Shift 15°; Delete removes them all. Pick an article under Furniture to exchange them all; click one to select just it; Esc goes up to the set.`,
+      });
+    },
+    [model, choose, nameOf],
+  );
+
   // A first click remembers what was selected, for a double-click that may follow.
   // Clicking an article in a template group again steps up a level: to all the articles
   // of its slot type, then to the whole group (see "Replacing articles" in the spec).
@@ -1282,21 +1312,33 @@ function Builder({
         choose(windowClicked(model, entity, chosen));
         return;
       }
-      // Shift- or ⌘-click adds an article to the chosen articles, or takes it out.
-      if (
-        adding &&
-        entity !== undefined &&
-        chosen !== undefined &&
-        model.entities.has(chosen) &&
-        !slotLevel &&
-        !runLevel &&
-        isArticle(model, chosen) &&
-        isArticle(model, entity)
-      ) {
-        const now = [chosen, ...others];
-        const next = now.includes(entity)
-          ? now.filter((id) => id !== entity)
-          : [...now, entity];
+      // What is selected now, as a level: a slot group stands for its selected articles.
+      const current =
+        chosen === undefined || !model.entities.has(chosen)
+          ? undefined
+          : slotLevel
+            ? (model.entities.get(chosen)?.components.parent ?? chosen)
+            : chosen;
+      // Shift- or ⌘-click adds what a plain click would select there, at the depth of
+      // the selection, or takes it out; only articles are selected together so far.
+      if (adding && entity !== undefined && current !== undefined) {
+        const add = addSelects(model, current, entity);
+        if (
+          slotLevel ||
+          runLevel ||
+          !isArticle(model, current) ||
+          !isArticle(model, add)
+        ) {
+          setStatus({
+            tone: "info",
+            text: "Only articles are selected together so far: drill down to an article first, then Shift- or ⌘-click another.",
+          });
+          return;
+        }
+        const now = [current, ...others];
+        const next = now.includes(add)
+          ? now.filter((id) => id !== add)
+          : [...now, add];
         const [first, ...rest] = next;
         if (first === undefined) {
           choose(undefined);
@@ -1339,44 +1381,14 @@ function Builder({
           return;
         }
       }
-      const info =
-        entity !== undefined && chosen !== undefined
-          ? slotInfo(model, chosen)
-          : undefined;
-      if (
-        info &&
-        entity === chosen &&
-        !slotLevel &&
-        info.follows &&
-        info.members.length > 1
-      ) {
-        setSlotLevelFor(chosen);
-        setStatus({
-          tone: "info",
-          text: `Selected all ${info.members.length} articles of the slot type ${info.slotType} in ${nameOf(info.group)}. Drag them or press ↑/↓ to push them in or pull them back, ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; Option/Alt + ←/→ turns each 90°, with Shift 15°; Delete removes them all. Pick an article under Furniture to exchange them all; click again to select the whole set; Esc lets go.`,
-        });
-        return;
-      }
-      // With a set nested in another chosen, a click on it widens to the outer set.
-      const wider =
-        entity !== undefined && chosen !== undefined && !slotLevel
-          ? widerSet(model, chosen, entity)
-          : undefined;
-      if (wider !== undefined) {
-        choose(wider);
-        return;
-      }
-      if (
-        info &&
-        entity !== undefined &&
-        (entity === chosen || (slotLevel && info.members.includes(entity)))
-      ) {
-        choose(info.group);
-        return;
-      }
-      choose(entity);
+      // The outermost group first, then a level down each click (see "Select a group
+      // first, then drill down" in the spec).
+      selectLevel(
+        entity === undefined ? undefined : clickSelects(model, current, entity),
+        entity,
+      );
     },
-    [chosen, choose, model, slotLevel, runLevel, nameOf, others],
+    [chosen, choose, selectLevel, model, slotLevel, runLevel, nameOf, others],
   );
 
   // The status line told for the picked plane, so it can be told again when the model
@@ -1953,8 +1965,8 @@ function Builder({
       if (!chosen) return;
       const current = latest.current;
       const model = current.editor.model;
-      // The anchor of a template group, such as a table, moves its group.
-      const target = moveTarget(model, chosen);
+      // What is selected moves: a set's table alone, once drilled down to it.
+      const target = chosen;
       let by: Vec3;
       if (
         dragAxis(model, target)?.along === "wall" &&
@@ -2086,7 +2098,7 @@ function Builder({
       !slotLevel &&
       !multi &&
       model.entities.has(chosen)
-        ? moveTarget(model, chosen)
+        ? chosen
         : undefined,
     [model, chosen, selected, placing, slotLevel, multi],
   );
@@ -2571,6 +2583,29 @@ function Builder({
       } else if (e.key === "Escape" && dragRef.current) {
         setDrag(undefined);
         setStatus({ tone: "info", text: "Drag cancelled; nothing moved." });
+      } else if (
+        e.key === "Escape" &&
+        chosen !== undefined &&
+        model.entities.has(chosen) &&
+        !runLevel &&
+        others.length === 0 &&
+        !placing &&
+        levelUp(
+          model,
+          slotLevel
+            ? (model.entities.get(chosen)?.components.parent ?? chosen)
+            : chosen,
+        ) !== undefined
+      ) {
+        // Up one level, as far as the outermost group; from there Esc lets go.
+        selectLevel(
+          levelUp(
+            model,
+            slotLevel
+              ? (model.entities.get(chosen)?.components.parent ?? chosen)
+              : chosen,
+          ),
+        );
       } else if (e.key === "Escape") {
         setPlacing(undefined);
         setFloorAt(undefined);
@@ -2618,6 +2653,9 @@ function Builder({
     setWallDrag,
     model,
     connecting,
+    runLevel,
+    others,
+    selectLevel,
   ]);
 
   // The palette's buttons, one function per kind, so each domain's section lists its own.
@@ -2947,13 +2985,15 @@ function Builder({
         })}
         <p className="muted small">
           Orange spots also complete something already there. With no part
-          picked, click a part in the scene: drag it or press ↑/↓ to move a
-          shelf a hole row, Backspace deletes it. Double-click selects the whole
-          unit; drag it or use the arrow keys to move it along the floor.
-          Option/Alt + ←/→ turns a set or a piece of furniture 90°, with Shift
-          15°. Drag elsewhere to orbit, scroll to zoom, F frames the selection
-          or everything. Esc lets go, ⌘Z / Ctrl+Z undoes. H hides the panels to
-          show only the scene, and brings them back.
+          picked, click a part in the scene: the first click selects the set or
+          unit it is in, and each further click goes a level down to the part;
+          Esc goes back up. Drag what is selected, or press a part and drag to
+          move its whole set or unit; on a shelf, ↑/↓ moves it a hole row, and
+          Backspace deletes it. Option/Alt + ←/→ turns a set or a piece of
+          furniture 90°, with Shift 15°. Drag elsewhere to orbit, scroll to
+          zoom, F frames the selection or everything. Esc lets go, ⌘Z / Ctrl+Z
+          undoes. H hides the panels to show only the scene, and brings them
+          back.
         </p>
       </aside>
 
@@ -2980,6 +3020,11 @@ function Builder({
           camera={camera}
           frame={frame}
           drag={dragProps}
+          onPressUnselected={
+            selected || placing || drawing || connecting !== undefined
+              ? undefined
+              : (part: string) => selectPart(part, 1, false)
+          }
           faded={faded}
           ghostsRejected={drag?.result?.ok === false || placement?.ok === false}
           floor={

@@ -9,7 +9,6 @@ import {
   articlesOf,
   breakTemplate,
   deleteSlotType,
-  dragTarget,
   exchange,
   exchangeSlotType,
   followSlotType,
@@ -390,15 +389,6 @@ describe("footprintDistance", () => {
   });
 });
 
-describe("dragTarget", () => {
-  it("moves the group for the anchor, and any other article on its own", () => {
-    const model = withNook().editor.model;
-    expect(dragTarget(model, "table-1")).toBe("nook-1");
-    expect(dragTarget(model, "seat-1")).toBe("seat-1");
-    expect(dragTarget(model, "nook-1")).toBe("nook-1");
-  });
-});
-
 describe("a group whose anchor is gone", () => {
   // The table's footprint, 2 by 1 m at the nook's origin, is measured from where the
   // table stood, and the join distance is 1 m.
@@ -442,7 +432,6 @@ describe("a group whose anchor is gone", () => {
     const table = s.steps.at(-1)?.entity ?? "";
     expect(slotOf(s.editor.model, "nook-1", table)).toBe("table");
     expect(group(s, table)?.parent).toBe("nook-1");
-    expect(dragTarget(s.editor.model, table)).toBe("nook-1");
     expectAt(s, table, { position: [0.3, 0, 0] });
   });
 
@@ -653,16 +642,17 @@ describe("membersMoveAlone", () => {
     expect(
       codes(moveMember(s, "seat-1", { position: [0, 0, 1.2], yaw: Math.PI })),
     ).toEqual(["held-by-template"]);
-    // The table is the anchor, so turning it turns the whole nook.
-    expect(turn(s, "table-1", Math.PI / 2).ok).toBe(true);
+    // The table is held too; the nook turns as a whole when it is turned itself.
+    expect(codes(turn(s, "table-1", Math.PI / 2))).toEqual(["not-turnable"]);
+    expect(turn(s, "nook-1", Math.PI / 2).ok).toBe(true);
   });
 });
 
 describe("turn", () => {
-  it("turns a group about its origin for its anchor, carrying its members, as one step", () => {
+  it("turns a group about its origin, carrying its members, as one step", () => {
     const result = turn(
       withNook({ position: [2, 0, 0] }),
-      "table-1",
+      "nook-1",
       Math.PI / 2,
     );
     const s = ok(result);
@@ -911,9 +901,8 @@ describe("a set nested in a set", () => {
     expect(slotOf(s.editor.model, "corner-1", "nook-1")).toBe("nook");
   });
 
-  it("is moved by dragging its anchor, and moves alone in the outer set", () => {
+  it("moves alone in the outer set", () => {
     const s = withCorner();
-    expect(dragTarget(s.editor.model, "table-1")).toBe("nook-1");
     // Its transform is in the corner's frame: 1 m further along the corner's z.
     const moved = ok(move(s, "nook-1", { position: [2, 0, 1], yaw: 0 }));
     expectAt(moved, "nook-1", { position: [4, 0, 0], yaw: Math.PI / 2 });
@@ -1078,5 +1067,16 @@ describe("slot groups in a placed set", () => {
     s = ok(remove(s, "table-1"));
     expect(s.editor.model.entities.has("nook-1")).toBe(false);
     expect(s.editor.model.entities.has("nook-1.seats")).toBe(false);
+  });
+});
+
+describe("the anchor's article moves alone", () => {
+  it("moves the table on its own, the set and its seats staying where they were", () => {
+    const s = withNook({ position: [2, 0, 0] });
+    const seat = worldTransform(s.editor.model, "seat-1");
+    const moved = ok(moveMember(s, "table-1", { position: [2.05, 0, 0] }));
+    expectAt(moved, "table-1", { position: [2.05, 0, 0] });
+    expectAt(moved, "seat-1", seat);
+    expect(templateGroupOf(moved.editor.model, "table-1")).toBe("nook-1");
   });
 });

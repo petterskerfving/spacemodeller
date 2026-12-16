@@ -391,16 +391,6 @@ export function slotNear(
 }
 
 /**
- * The entity a drag on `entity` moves: the article filling the anchor slot of a template
- * group moves the whole group, so dragging a dining table moves its set; anything else
- * moves itself.
- */
-export function dragTarget(model: Model, entity: EntityId): EntityId {
-  const group = templateGroupOf(model, entity);
-  return group && anchorOf(model, group) === entity ? group : entity;
-}
-
-/**
  * True if the slot's fill is installed and has a category the slot allows. A fill from
  * another catalog is checked only here, when placing (see "Mating slots" in the spec).
  */
@@ -1169,7 +1159,9 @@ export function turn(
     return refuse("unknown-entity", `Entity ${entity} does not exist`, entity);
   // A part standing on a top, such as a vase on a table, turns on it.
   if (topOf(model, entity)) return turnOnTop(session, entity, by);
-  const target = dragTarget(model, entity);
+  // What is selected turns, a set's anchor alone too (see "Select a group first, then
+  // drill down" in the spec).
+  const target = entity;
   const e = model.entities.get(target);
   let moved: ActionResult;
   if (movesAlone(model, target)) {

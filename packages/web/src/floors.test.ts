@@ -36,15 +36,7 @@ import {
   removeSpace,
 } from "@space-model/products/modules";
 import { describe, expect, it } from "vitest";
-import {
-  dragAxis,
-  moveTarget,
-  nudge,
-  rotate,
-  shift,
-  startDemoSession,
-  widerSet,
-} from "./session.js";
+import { dragAxis, nudge, rotate, shift, startDemoSession } from "./session.js";
 
 function done(result: ActionResult): Session {
   if (!result.ok)
@@ -679,17 +671,6 @@ describe("a set nested in a set, standing in a room", () => {
     expect(floorOf(s, table)).toBe("big-floor");
     expect(floorOf(s, slot(lounge, "sofa"))).toBe("big-floor");
     expect(partsIn(s, outer).length).toBeGreaterThan(10);
-  });
-
-  it("drags the inner set by its anchor, and widens a click on it to the outer set", () => {
-    const { s, outer, dining, slot } = withBoth();
-    expect(moveTarget(s.editor.model, slot(dining, "table"))).toBe(dining);
-    expect(widerSet(s.editor.model, dining, slot(dining, "chair-1"))).toBe(
-      outer,
-    );
-    expect(widerSet(s.editor.model, outer, slot(dining, "chair-1"))).toBe(
-      undefined,
-    );
   });
 
   it("nudges the inner set within the outer one, which stays where it is", () => {
