@@ -1736,8 +1736,16 @@ export const rowLanding: LandingRules = {
     const run = runConnectorsOf(model, entity);
     const type = model.entities.get(entity)?.components.instanceOf;
     if (!run || !type) return [...found];
-    const mine = (l: Landing) =>
-      l.part === entity && l.connector === run.back && l.along !== undefined;
+    const mine = (
+      l: Landing,
+    ): l is Landing & {
+      readonly target: ConnectorRef;
+      readonly along: number;
+    } =>
+      l.part === entity &&
+      l.connector === run.back &&
+      l.target !== undefined &&
+      l.along !== undefined;
     const out: Landing[] = found.filter((l) => !mine(l));
     const root = runRootOf(model, entity);
     const parts = root ? laidOut(model, entity, root.line) : undefined;
@@ -2293,6 +2301,9 @@ export function runMoveTarget(
   const run0 = runConnectorsOf(model, entity);
   const lines = run0
     ? landingsOf(model, entity, by, { connectors: [run0.back] })
+        .flatMap((l) =>
+          l.target === undefined ? [] : [{ ...l, target: l.target }],
+        )
         .filter((l) => l.along !== undefined)
         .map((l) => ({
           line: l.target,

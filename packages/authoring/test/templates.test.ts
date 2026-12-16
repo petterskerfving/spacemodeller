@@ -14,6 +14,7 @@ import {
   followSlotType,
   follows,
   footprintDistance,
+  land,
   move,
   moveMember,
   movesAlone,
@@ -1026,6 +1027,90 @@ describe("snapping into a slot", () => {
     );
     const added = placed.steps.at(-1)?.entity ?? "";
     expect(slotOf(placed.editor.model, "nook-1", added)).toBe("end");
+  });
+});
+
+describe("moving an article by the landing", () => {
+  // Its set offers it places (see "One move for everything" in the spec): its slots near
+  // where it is dragged, then where it is asked, carried out by the template move.
+  const label = (result: ActionResult) =>
+    result.ok ? result.step.label : result.violations[0]?.code;
+  const drag = { snap: true };
+
+  it("stays in its set and slot while within the join distance", () => {
+    const result = land(withNook(), "seat-1", [0.2, 0, 0]);
+    const s = ok(result);
+    expect(label(result)).toBe("Move seat-1");
+    expect(slotOf(s.editor.model, "nook-1", "seat-1")).toBe("front");
+    expectAt(s, "seat-1", { position: [0.2, 0, 0.8], yaw: Math.PI });
+  });
+
+  it("leaves its set beyond the join distance, standing free where it is asked", () => {
+    const result = land(withNook(), "seat-1", [0, 0, 2]);
+    const s = ok(result);
+    expect(label(result)).toBe("Move seat-1 out of Nook 1");
+    expect(templateGroupOf(s.editor.model, "seat-1")).toBeUndefined();
+    expect(group(s, "nook-1")?.slots?.front).toBeUndefined();
+    expectAt(s, "seat-1", { position: [0, 0, 2.8], yaw: Math.PI });
+  });
+
+  it("snaps into a slot near it only while dragging", () => {
+    // Asked to stand at [1.3, 0, 0.3], 0.3 m from the empty end slot.
+    const dragged = ok(
+      land(withNook(), "seat-1", [1.3, 0, -0.5], undefined, false, drag),
+    );
+    expect(slotOf(dragged.editor.model, "nook-1", "seat-1")).toBe("end");
+    expectAt(dragged, "seat-1", { position: [1.3, 0, 0], yaw: -Math.PI / 2 });
+    // The arrow keys never snap: it stays in its own slot where it is asked.
+    const nudged = ok(land(withNook(), "seat-1", [1.3, 0, -0.5]));
+    expect(slotOf(nudged.editor.model, "nook-1", "seat-1")).toBe("front");
+    expectAt(nudged, "seat-1", { position: [1.3, 0, 0.3], yaw: Math.PI });
+  });
+
+  it("goes back into its own slot when dragged a little out of it, which moves nothing", () => {
+    expect(
+      codes(land(withNook(), "seat-1", [0.2, 0, 0.1], undefined, false, drag)),
+    ).toEqual(["in-place"]);
+  });
+
+  it("joins another set in the slot it is dragged near", () => {
+    const s = ok(placeArticle(withNook(), "stool@1", { position: [4, 0, 4] }));
+    const stool = s.steps.at(-1)?.entity ?? "";
+    const result = land(s, stool, [-2.6, 0, -3.8], undefined, false, drag);
+    const moved = ok(result);
+    expect(label(result)).toBe(`Move ${stool} to Nook 1`);
+    expect(slotOf(moved.editor.model, "nook-1", stool)).toBe("end");
+    expectAt(moved, stool, { position: [1.3, 0, 0], yaw: -Math.PI / 2 });
+  });
+
+  it("passes over a slot something is in the way of, for where it is asked", () => {
+    const s = ok(
+      placeArticle(
+        ok(placeArticle(withNook(), "crate@1", { position: [1.45, 0, -0.25] })),
+        "stool@1",
+        { position: [4, 0, 4] },
+      ),
+    );
+    const stool = s.steps.at(-1)?.entity ?? "";
+    // Asked to stand at [1.4, 0, 0.3]: the end slot is 0.32 m off, but the crate
+    // stands over it, so the stool stands where asked, joining the nook there.
+    const moved = ok(land(s, stool, [-2.6, 0, -3.7], undefined, false, drag));
+    expectAt(moved, stool, { position: [1.4, 0, 0.3], yaw: 0 });
+    expect(templateGroupOf(moved.editor.model, stool)).toBe("nook-1");
+  });
+
+  it("moves an article no set offers anything as asked", () => {
+    const s = ok(placeArticle(start(), "stool@1", { position: [4, 0, 4] }));
+    const stool = s.steps.at(-1)?.entity ?? "";
+    const moved = ok(land(s, stool, [1, 0, 0], undefined, false, drag));
+    expectAt(moved, stool, { position: [5, 0, 4], yaw: 0 });
+  });
+
+  it("says why when where it is asked is refused", () => {
+    // Into the table: overlapping, as the template move says, not "nowhere to mate".
+    expect(codes(land(withNook(), "seat-1", [0, 0, -0.5]))).toEqual([
+      "parts-overlap",
+    ]);
   });
 });
 

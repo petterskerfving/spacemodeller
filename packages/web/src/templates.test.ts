@@ -89,12 +89,12 @@ describe("the demo's catalog", () => {
     );
     expect(items.filter((f) => f.kind === "set").map((f) => f.id)).toEqual([
       "bookcase@3",
-      "dining-set@5",
-      "dining-set-round@4",
-      "dining-set-glass@4",
-      "dining-set-benches@4",
+      "dining-set@6",
+      "dining-set-round@5",
+      "dining-set-glass@5",
+      "dining-set-benches@5",
       "lounge@4",
-      "living-dining@1",
+      "living-dining@2",
     ]);
     const articles = items.filter((f) => f.kind === "article");
     expect(articles.map((f) => f.id)).toEqual(
@@ -796,5 +796,55 @@ describe("snapping into a slot", () => {
     // Without snapping it lands where it is put, away from the spot.
     const keyed = shift(s, chair, [0, 0, -1], false, false);
     expect(keyed.ok && slotted(keyed.session, set)).toBeUndefined();
+  });
+
+  it("drags a chair out of its set and into another set's empty spot", () => {
+    const { s: base, set } = withEmptySpot();
+    const other = placeOnFloorAt(base, "dining-set@6", [4, 0, 0]);
+    if (!other.ok) throw new Error("not placed");
+    const s = other.session;
+    const from = other.step.entity;
+    const chair = s.editor.model.entities.get(from)?.components.slots?.[
+      "chair-1"
+    ] as string;
+    // From [3.55, 0, 0.7285] to the empty spot of the first set, 4 m along.
+    const dragged = shift(s, chair, [-4, 0, 0.1], false, true);
+    expect(dragged.ok).toBe(true);
+    if (!dragged.ok) return;
+    expect(slotted(dragged.session, set)).toBe(chair);
+    expect(slotted(dragged.session, from)).toBeUndefined();
+    expectInSpot(dragged.session, chair);
+  });
+});
+
+describe("the centrepiece of the newest dining set", () => {
+  it("is the plant that must stand on a top, moved across its table by the landing, keeping its slot", () => {
+    const placed = placeOnFloorAt(
+      startDemoSession({ seed: [] }),
+      "dining-set@6",
+      [0, 0, 0],
+    );
+    if (!placed.ok) throw new Error("not placed");
+    const set = placed.step.entity;
+    const model = placed.session.editor.model;
+    const plant = model.entities.get(set)?.components.slots
+      ?.centrepiece as string;
+    expect(model.entities.get(plant)?.components.instanceOf).toBe(
+      "plant-small-1@2",
+    );
+    const moved = shift(placed.session, plant, [0.3, 0, 0.1], false, true);
+    expect(moved.ok).toBe(true);
+    if (!moved.ok) return;
+    const after = moved.session.editor.model;
+    expect(after.entities.get(set)?.components.slots?.centrepiece).toBe(plant);
+    expect(worldTransform(after, plant).position[0]).toBeCloseTo(0.3, 6);
+    // Pulled far off the table it stays at its edge, never on the floor.
+    const pulled = shift(placed.session, plant, [0, 0, 3], false, true);
+    expect(pulled.ok).toBe(true);
+    if (!pulled.ok) return;
+    const top = pulled.session.editor.model.entities
+      .get(plant)
+      ?.components.mates?.find((m) => m.connector === "bottom");
+    expect(top?.other.connector).toBe("top");
   });
 });

@@ -609,8 +609,8 @@ function short(...alongs: number[]): Session {
 describe("moving a part by the landing", () => {
   const sides = (landings: readonly Landing[]) =>
     landings
-      .filter((l) => l.target.connector !== "foot")
-      .map((l) => `${l.connector}>${l.target.entity}.${l.target.connector}`);
+      .filter((l) => l.target?.connector !== "foot")
+      .map((l) => `${l.connector}>${l.target?.entity}.${l.target?.connector}`);
 
   it("offers the seams of the rows on its line as landings, after the place asked for", () => {
     // A row of three at 1, 1.6 and 2.2, and s4 alone at 4, moved to stand at 1.5.
