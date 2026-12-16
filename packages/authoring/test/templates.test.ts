@@ -358,13 +358,66 @@ describe("dragTarget", () => {
 });
 
 describe("a group whose anchor is gone", () => {
-  it("lets a member dropped anywhere leave, since nothing anchors it", () => {
-    const s = withNook();
-    s.editor.dispatch({ type: "DeleteEntity", entity: "table-1" });
-    const result = moveMember(s, "seat-1", { position: [0, 0, 1.2] });
+  // The table's footprint, 2 by 1 m at the nook's origin, is measured from where the
+  // table stood, and the join distance is 1 m.
+  const withoutTable = (transform?: Transform) => {
+    const s = withNook(transform);
+    expect(
+      s.editor.dispatch({ type: "DeleteEntity", entity: "table-1" }).ok,
+    ).toBe(true);
+    return s;
+  };
+
+  it("keeps a member dropped near where its anchor's article would stand", () => {
+    const moved = ok(
+      moveMember(withoutTable(), "seat-1", { position: [0, 0, 1.2] }),
+    );
+    expect(templateGroupOf(moved.editor.model, "seat-1")).toBe("nook-1");
+    expectAt(moved, "seat-1", { position: [0, 0, 1.2] });
+  });
+
+  it("lets a member dropped beyond the join distance leave", () => {
+    const result = moveMember(withoutTable(), "seat-1", {
+      position: [0, 0, 2],
+    });
     const moved = ok(result);
     expect(result.ok && result.step.label).toBe("Move seat-1 out of Nook 1");
     expect(templateGroupOf(moved.editor.model, "seat-1")).toBeUndefined();
+  });
+
+  it("measures from where the set stands, turned", () => {
+    // Turned a quarter, the table's long side runs along z: 1.9 m along z is 0.9 m off
+    // its end, within; unturned it would be 1.4 m off its side, beyond.
+    const s = withoutTable({ position: [3, 0, 0], yaw: Math.PI / 2 });
+    const moved = ok(moveMember(s, "seat-1", { position: [3, 0, 1.9] }));
+    expect(templateGroupOf(moved.editor.model, "seat-1")).toBe("nook-1");
+  });
+
+  it("is filled again by a table dropped within the join distance", () => {
+    const s = ok(
+      placeArticle(withoutTable(), "round-table@1", { position: [0.3, 0, 0] }),
+    );
+    const table = s.steps.at(-1)?.entity ?? "";
+    expect(slotOf(s.editor.model, "nook-1", table)).toBe("table");
+    expect(group(s, table)?.parent).toBe("nook-1");
+    expect(dragTarget(s.editor.model, table)).toBe("nook-1");
+    expectAt(s, table, { position: [0.3, 0, 0] });
+  });
+
+  it("takes a free article into a slot it fits, measured the same way", () => {
+    const s = ok(
+      placeArticle(withoutTable(), "stool@1", { position: [1.4, 0, 0] }),
+    );
+    const stool = s.steps.at(-1)?.entity ?? "";
+    expect(slotOf(s.editor.model, "nook-1", stool)).toBe("end");
+  });
+
+  it("takes no second table while its anchor slot is filled", () => {
+    const s = ok(
+      placeArticle(withNook(), "round-table@1", { position: [0, 0, 2.2] }),
+    );
+    const table = s.steps.at(-1)?.entity ?? "";
+    expect(templateGroupOf(s.editor.model, table)).toBeUndefined();
   });
 });
 

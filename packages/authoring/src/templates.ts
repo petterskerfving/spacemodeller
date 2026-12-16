@@ -202,9 +202,20 @@ export function footprintDistance(
   entity: EntityId,
   point: Vec3,
 ): number {
-  const at = placement(model, entity);
   const type = typeOf(model, entity);
-  const envelope = type ? model.types.get(type)?.envelope : undefined;
+  return envelopeDistance(
+    placement(model, entity),
+    type ? model.types.get(type)?.envelope : undefined,
+    point,
+  );
+}
+
+/** How far `point` is from `envelope` standing at `at`, seen from above. */
+function envelopeDistance(
+  at: Transform | undefined,
+  envelope: { readonly size: Vec3; readonly min?: Vec3 } | undefined,
+  point: Vec3,
+): number {
   if (!at || !envelope) return Number.POSITIVE_INFINITY;
   const local = relativeTo(at, { position: point }).position;
   const min = envelope.min ?? [0, 0, 0];
@@ -213,12 +224,29 @@ export function footprintDistance(
   return Math.hypot(outside(0), outside(2));
 }
 
-/** How far `point` is from `group`'s anchor, or infinity where it has no anchor or distance. */
+/**
+ * How far `point` is from `group`'s anchor: from its article's footprint, or with the
+ * anchor slot empty, from the footprint the slot's article would have where the set
+ * stands (see "The last slices of the card" in the spec). Infinity where the template
+ * has no anchor or the set is not placed.
+ */
 function anchorDistance(model: Model, group: EntityId, point: Vec3) {
   const anchor = anchorOf(model, group);
-  return anchor === undefined
-    ? Number.POSITIVE_INFINITY
-    : footprintDistance(model, anchor, point);
+  if (anchor !== undefined) return footprintDistance(model, anchor, point);
+  const template = templateOf(model, group);
+  const frame = placement(model, group);
+  const slot = template?.slots.find((s) => s.id === template.anchor);
+  if (!template || !frame || !slot?.transform) return Number.POSITIVE_INFINITY;
+  const at: Transform = {
+    position: inWorld(frame, slot.transform.position),
+    yaw: (frame.yaw ?? 0) + (slot.transform.yaw ?? 0),
+  };
+  const type = slotTypeArticle(model, group, slotTypeOf(template, slot.id));
+  const envelope = type ? model.types.get(type)?.envelope : undefined;
+  // Without an article to measure, the slot's own place.
+  return envelope
+    ? envelopeDistance(at, envelope, point)
+    : Math.hypot(at.position[0] - point[0], at.position[2] - point[2]);
 }
 
 /**
@@ -238,7 +266,7 @@ export function templateGroupAt(
   if (own) {
     // Without an anchor slot or a join distance, a member never leaves by distance. With
     // them but the anchor slot empty (its article deleted or gone), the distance is
-    // infinite, so a member dropped anywhere leaves.
+    // measured from where the anchor's article would stand.
     const template = templateOf(model, own);
     if (template?.joinDistance === undefined || template.anchor === undefined)
       return own;
@@ -250,12 +278,12 @@ export function templateGroupAt(
     if (id === own || id === entity || !group.components.template) continue;
     const template = model.templates.get(group.components.template);
     if (!template?.joinDistance) continue;
-    // The anchor slot takes no extra members. (A group whose anchor slot is empty has
-    // nothing to measure from, so nothing joins it by distance anyway.)
+    // The anchor slot takes no extra members, but an empty one is filled again.
     // Nor do mating slots: an article joins one by standing on its host's top.
+    const anchorEmpty = anchorOf(model, id) === undefined;
     const takes = (slot: TemplateSlot) =>
       fits(categories, slot) &&
-      slot.id !== template.anchor &&
+      (slot.id !== template.anchor || anchorEmpty) &&
       slot.on === undefined;
     if (!template.slots.some(takes)) continue;
     const d = anchorDistance(model, id, point);
