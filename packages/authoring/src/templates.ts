@@ -391,8 +391,9 @@ export function placeTemplate(
       if (parented) return parented;
       created.push(part.id);
     }
-    // The set's parent is the room whose floor is under it, and its members mate with
-    // the floor (see "Parts mate, groups never do" in the spec).
+    // Its members mate with the floor under them, and the set, with no parent, is then
+    // placed from its reference member (see "The tree is composition; mates give the
+    // place" in the spec).
     const stood = standFreeOn(editor, commands, group.id);
     if (stood) return stood;
     return {

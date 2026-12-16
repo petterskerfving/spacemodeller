@@ -34,6 +34,19 @@ const catalog: Catalog = {
         { name: "bottom", kind: "foot", frame: { position: [0, 0, 0] } },
       ],
     },
+    {
+      // Stands on the board and has a top of its own to stand stools on.
+      id: "crate@1",
+      connectors: [
+        { name: "bottom", kind: "foot", frame: { position: [0, 0, 0] } },
+        {
+          name: "top",
+          kind: "floor",
+          frame: { position: [0, 0.5, 0] },
+          surface: { direction: [1, 0, 0], up: [0, 0, 1] },
+        },
+      ],
+    },
   ],
 };
 
@@ -153,6 +166,51 @@ describe("a set's child placed by its mate alone", () => {
     expect(c?.transform).toBeDefined();
     near(worldTransform(editor.model, "c").position, was.position);
     near(worldTransform(editor.model, "set").position, [1, 0, 1]);
+  });
+});
+
+describe("parts that hang together through a set's child", () => {
+  it("are given one transform between them when what they all stand on is deleted", () => {
+    const editor = setOnBoard();
+    // A crate in the set, on the board by its mate alone, with two stools on its top.
+    ok(editor, { type: "CreateEntity", id: "c", instanceOf: "crate@1" });
+    ok(editor, {
+      type: "Connect",
+      from: { entity: "c", connector: "bottom" },
+      to: { entity: "board", connector: "floor" },
+      along: 3,
+      up: 2,
+    });
+    ok(editor, { type: "AddToGroup", group: "set", member: "c" });
+    ok(editor, { type: "SetParent", entity: "c", parent: "set" });
+    ok(editor, { type: "ClearTransform", entity: "c" });
+    for (const [id, along] of [
+      ["d1", -0.2],
+      ["d2", 0.2],
+    ] as const) {
+      ok(editor, { type: "CreateEntity", id, instanceOf: "stool@1" });
+      ok(editor, {
+        type: "Connect",
+        from: { entity: id, connector: "bottom" },
+        to: { entity: "c", connector: "top" },
+        along,
+        up: 0,
+      });
+    }
+    const was = ["c", "d1", "d2"].map((id) => worldTransform(editor.model, id));
+    ok(editor, { type: "DeleteEntity", entity: "board" });
+    // d1 keeps its place by a transform; the crate stands under it by their mate, and
+    // d2 on the crate, so the three still move together.
+    expect(editor.model.entities.get("d1")?.components.transform).toBeDefined();
+    expect(
+      editor.model.entities.get("c")?.components.transform,
+    ).toBeUndefined();
+    expect(
+      editor.model.entities.get("d2")?.components.transform,
+    ).toBeUndefined();
+    ["c", "d1", "d2"].forEach((id, i) => {
+      near(worldTransform(editor.model, id).position, was[i]?.position ?? []);
+    });
   });
 });
 

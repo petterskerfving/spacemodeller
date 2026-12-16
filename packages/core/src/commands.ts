@@ -897,7 +897,8 @@ function keepPlaced(
     );
     if (lost.size === 0) return out;
     // One part of each set of lost parts that hang together by mates other than with
-    // `id`: the first mated with `id`, else the first by id.
+    // `id`, through anything left unplaced (a set's child whose set is not placed yet,
+    // say): the first mated with `id`, else the first by id.
     const order = [...lost].sort();
     const chosen: EntityId[] = [];
     const seen = new Set<EntityId>();
@@ -909,14 +910,14 @@ function keepPlaced(
       ...order,
     ];
     for (const start of firsts) {
-      if (seen.has(start)) continue;
+      if (seen.has(start) || !lost.has(start)) continue;
       chosen.push(start);
       const queue = [start];
       seen.add(start);
       for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
         for (const m of model.entities.get(next)?.components.mates ?? []) {
           const other = m.other.entity;
-          if (other === id || seen.has(other) || !lost.has(other)) continue;
+          if (other === id || seen.has(other) || after.has(other)) continue;
           seen.add(other);
           queue.push(other);
         }

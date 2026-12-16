@@ -355,8 +355,9 @@ export function settleOn(
  * Stands `entity`, a part or a group standing free or about to, at `world` (or where it
  * is, without `world`) on the floor under it: at the height of the floor, with no
  * parent, its parts mated with the floor, which then places it with no transform of its
- * own. In the world outside every room it keeps a transform in the world and no mate. Sends the commands to
- * `editor` and adds them to `commands`; the editor is left part-way on failure.
+ * own. In the world outside every room it keeps a transform in the world and no mate.
+ * Sends the commands to `editor` and adds them to `commands`; the editor is left
+ * part-way on failure.
  */
 export function standFreeOn(
   editor: Editor,

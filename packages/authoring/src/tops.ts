@@ -304,13 +304,16 @@ export function parentOnTop(
   commands: Command[],
   entity: EntityId,
 ) {
+  // Its set: the one whose mating slot it fills, or the set it is already the child and
+  // a member of. Not any other group it may be in, such as an assembly.
   const model = editor.model;
-  let set: EntityId | undefined;
-  for (const e of model.entities.values())
-    if (e.components.members?.includes(entity)) {
-      set = e.id;
-      break;
-    }
+  const parent = model.entities.get(entity)?.components.parent;
+  const parentIsItsSet =
+    parent !== undefined &&
+    model.entities.get(parent)?.components.template !== undefined &&
+    (model.entities.get(parent)?.components.members ?? []).includes(entity);
+  const set =
+    matingSlotOf(model, entity)?.group ?? (parentIsItsSet ? parent : undefined);
   const steps: (() => Command | undefined)[] = [
     () =>
       editor.model.entities.get(entity)?.components.parent === set

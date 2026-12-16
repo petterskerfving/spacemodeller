@@ -537,4 +537,25 @@ describe("mating slots", () => {
     expect(c?.transform).toBeUndefined();
     expect(worldTransform(model, "vase-3").position).toEqual(was.position);
   });
+
+  it("takes no other group it is in as its parent, only its set", () => {
+    // A lamp on the free table, also in a plain group, such as an assembly.
+    let session = ok(
+      placeOnTop(room(), "lamp@1", { top: top("table-4"), along: 0, up: 0 }),
+    );
+    const lamp = session.steps.at(-1)?.entity ?? "";
+    const editor = session.editor.fork();
+    for (const command of [
+      { type: "CreateEntity", id: "bunch", transform: { position: [0, 0, 0] } },
+      { type: "AddToGroup", group: "bunch", member: lamp },
+    ] as const)
+      expect(editor.dispatch(command).ok).toBe(true);
+    session = { ...session, editor };
+    // Onto the set's table, where it fits no slot.
+    session = ok(moveOnTop(session, lamp, [-3, 0, 0]));
+    const c = session.editor.model.entities.get(lamp)?.components;
+    expect(topOf(session.editor.model, lamp)?.host).toBe("table-2");
+    expect(c?.parent).toBeUndefined();
+    expect(c?.transform).toBeUndefined();
+  });
 });
