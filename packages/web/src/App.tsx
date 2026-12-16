@@ -149,6 +149,7 @@ import {
   undo,
   WALL_REACH,
   WINDOW_ITEM,
+  widerSet,
 } from "./session.js";
 import { type FrameRequest, Viewport } from "./Viewport.js";
 
@@ -1356,6 +1357,15 @@ function Builder({
         });
         return;
       }
+      // With a set nested in another chosen, a click on it widens to the outer set.
+      const wider =
+        entity !== undefined && chosen !== undefined && !slotLevel
+          ? widerSet(model, chosen, entity)
+          : undefined;
+      if (wider !== undefined) {
+        choose(wider);
+        return;
+      }
       if (
         info &&
         entity !== undefined &&
@@ -2104,7 +2114,7 @@ function Builder({
       if (offset.every((v, i) => v === d.offset[i])) return;
       const tried = isZero(offset)
         ? undefined
-        : shift(d.base, d.entity, offset, d.whole);
+        : shift(d.base, d.entity, offset, d.whole, true);
       // Still in its own place in its row: nothing to show or do.
       const result =
         tried && !tried.ok && tried.violations[0]?.code === "in-place"
@@ -2129,7 +2139,7 @@ function Builder({
     // Locally the session changed under the drag only by its own previews, so the base
     // is still the latest one committed. Shared, the move is sent from the newest state.
     void act(
-      (s) => shift(s, d.entity, d.offset, d.whole),
+      (s) => shift(s, d.entity, d.offset, d.whole, true),
       remote ? undefined : d.result,
       "Not moved",
       (result, redone) => {

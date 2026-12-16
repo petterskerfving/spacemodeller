@@ -34,7 +34,15 @@ import {
   removeSpace,
 } from "@space-model/products/modules";
 import { describe, expect, it } from "vitest";
-import { dragAxis, nudge, rotate, shift, startDemoSession } from "./session.js";
+import {
+  dragAxis,
+  moveTarget,
+  nudge,
+  rotate,
+  shift,
+  startDemoSession,
+  widerSet,
+} from "./session.js";
 
 function done(result: ActionResult): Session {
   if (!result.ok)
@@ -632,5 +640,94 @@ describe("a set nudged in its room", () => {
       undefined,
     );
     near(at(s, set), [0.3, 0, 1.5]);
+  });
+});
+
+describe("a set nested in a set, standing in a room", () => {
+  function withBoth() {
+    let s = startDemoSession({ seed: [] });
+    s = box(s, "big", 9, 5, [0, 0, 0]);
+    const placed = placeTemplate(s, "living-dining@1", {
+      position: [2, 0, 2.5],
+    });
+    s = done(placed);
+    const outer = placed.ok ? placed.step.entity : "";
+    const slots = s.editor.model.entities.get(outer)?.components.slots ?? {};
+    const lounge = slots.lounge as EntityId;
+    const dining = slots.dining as EntityId;
+    const slot = (set: EntityId, id: string) =>
+      s.editor.model.entities.get(set)?.components.slots?.[id] as EntityId;
+    return { s, outer, lounge, dining, slot };
+  }
+
+  /** Every part in `set`, through the sets nested in it. */
+  const partsIn = (s: Session, set: EntityId): EntityId[] =>
+    (s.editor.model.entities.get(set)?.components.members ?? []).flatMap((m) =>
+      s.editor.model.entities.get(m)?.components.template ? partsIn(s, m) : [m],
+    );
+
+  it("stands on the floor by the parts of both sets, the outer set with no transform", () => {
+    const { s, outer, lounge, dining, slot } = withBoth();
+    const c = s.editor.model.entities.get(outer)?.components;
+    expect(c?.parent).toBeUndefined();
+    expect(c?.transform).toBeUndefined();
+    expect(parentOf(s, lounge)).toBe(outer);
+    expect(parentOf(s, dining)).toBe(outer);
+    near(at(s, outer), [2, 0, 2.5]);
+    near(at(s, dining), [6.3, 0, 1.9]);
+    const table = slot(dining, "table");
+    near(at(s, table), [6.3, 0, 1.9]);
+    expect(floorOf(s, table)).toBe("big-floor");
+    expect(floorOf(s, slot(lounge, "sofa"))).toBe("big-floor");
+    expect(partsIn(s, outer).length).toBeGreaterThan(10);
+  });
+
+  it("drags the inner set by its anchor, and widens a click on it to the outer set", () => {
+    const { s, outer, dining, slot } = withBoth();
+    expect(moveTarget(s.editor.model, slot(dining, "table"))).toBe(dining);
+    expect(widerSet(s.editor.model, dining, slot(dining, "chair-1"))).toBe(
+      outer,
+    );
+    expect(widerSet(s.editor.model, outer, slot(dining, "chair-1"))).toBe(
+      undefined,
+    );
+  });
+
+  it("nudges the inner set within the outer one, which stays where it is", () => {
+    let { s, outer, dining, lounge, slot } = withBoth();
+    const table = slot(dining, "table");
+    const sofa = slot(lounge, "sofa");
+    const sofaWas = at(s, sofa);
+    s = done(nudge(s, dining, [0.3, 0, 0]));
+    near(at(s, table), [6.6, 0, 1.9]);
+    near(at(s, outer), [2, 0, 2.5]);
+    near(at(s, sofa), sofaWas);
+    expect(floorOf(s, table)).toBe("big-floor");
+    expect(s.editor.model.entities.get(outer)?.components.transform).toBe(
+      undefined,
+    );
+    s = undo(s);
+    near(at(s, table), [6.3, 0, 1.9]);
+  });
+
+  it("nudges the inner set the outer one is placed from, keeping the outer one placed", () => {
+    let { s, outer, lounge, dining, slot } = withBoth();
+    const table = slot(dining, "table");
+    s = done(nudge(s, lounge, [0, 0, 0.2]));
+    near(at(s, lounge), [2, 0, 2.7]);
+    near(at(s, outer), [2, 0, 2.5]);
+    near(at(s, table), [6.3, 0, 1.9]);
+    expect(floorOf(s, slot(lounge, "table"))).toBe("big-floor");
+    expect(s.editor.model.entities.get(outer)?.components.transform).toBe(
+      undefined,
+    );
+  });
+
+  it("moves everything with the outer set", () => {
+    let { s, outer, dining, slot } = withBoth();
+    s = done(nudge(s, outer, [0.5, 0, 0]));
+    near(at(s, outer), [2.5, 0, 2.5]);
+    near(at(s, slot(dining, "table")), [6.8, 0, 1.9]);
+    expect(floorOf(s, slot(dining, "table"))).toBe("big-floor");
   });
 });

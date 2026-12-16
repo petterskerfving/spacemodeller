@@ -123,10 +123,14 @@ function slotViolations(
       violation("slot-filled", `Slot ${slot} is filled by ${filler}`, member),
     ];
   }
-  const typeRef = model.entities.get(member)?.components.instanceOf;
-  const categories = typeRef
-    ? (model.types.get(typeRef)?.categories ?? [])
-    : [];
+  // An article by its type's categories, a nested set by its template's.
+  const m = model.entities.get(member)?.components;
+  const categories =
+    (m?.instanceOf
+      ? model.types.get(m.instanceOf)?.categories
+      : m?.template
+        ? model.templates.get(m.template)?.categories
+        : undefined) ?? [];
   if (!categories.some((c) => def.categories.includes(c))) {
     return [
       violation(
@@ -143,8 +147,11 @@ function slotViolations(
 function templateProblems(
   model: Model,
   types: readonly CatalogType[],
+  templates: readonly CatalogTemplate[],
   template: CatalogTemplate,
 ): Violation[] {
+  const templateOf = (id: TypeRef) =>
+    templates.find((t) => t.id === id) ?? model.templates.get(id);
   const problems: string[] = [];
   const ids = new Set<string>();
   for (const slot of template.slots) {
@@ -167,6 +174,24 @@ function templateProblems(
       }
     }
     if (slot.fill === undefined) continue;
+    // A template filling the slot, nested: on the floor, fitting by its categories, and
+    // never holding the template it is in, at any depth.
+    const nested = templateOf(slot.fill);
+    if (nested) {
+      if (slot.on !== undefined)
+        problems.push(
+          `slot ${slot.id} stands on another slot, so it cannot hold the template ${slot.fill}`,
+        );
+      if (!(nested.categories ?? []).some((c) => slot.categories.includes(c)))
+        problems.push(
+          `slot ${slot.id} is filled by ${slot.fill}, which is not ${slot.categories.join(" or ")}`,
+        );
+      if (holds(nested, template.id, templateOf, new Set()))
+        problems.push(
+          `slot ${slot.id} is filled by ${slot.fill}, which holds ${template.id} itself`,
+        );
+      continue;
+    }
     const type =
       types.find((t) => t.id === slot.fill) ?? model.types.get(slot.fill);
     // A fill may come from a catalog not installed yet, such as a plant on a dining
@@ -185,6 +210,22 @@ function templateProblems(
   return problems.map((p) =>
     violation("invalid-template", `${template.id}: ${p}`),
   );
+}
+
+/** Whether `template` is `id`, or holds it nested at any depth. */
+function holds(
+  template: CatalogTemplate,
+  id: TypeRef,
+  templateOf: (id: TypeRef) => CatalogTemplate | undefined,
+  seen: Set<TypeRef>,
+): boolean {
+  if (template.id === id) return true;
+  if (seen.has(template.id)) return false;
+  seen.add(template.id);
+  return template.slots.some((s) => {
+    const inner = s.fill === undefined ? undefined : templateOf(s.fill);
+    return inner !== undefined && holds(inner, id, templateOf, seen);
+  });
 }
 
 function withoutName(clashes: { violation: Violation }[]): Violation[] {
@@ -384,7 +425,9 @@ export function resolve(model: Model, command: Command): DispatchResult {
           groupEntity.components,
           command.slot,
         );
-        const type = model.entities.get(member)?.components.instanceOf;
+        // A nested set is of its template, as an article is of its type.
+        const m = model.entities.get(member)?.components;
+        const type = m?.instanceOf ?? m?.template;
         const off = own !== undefined && type !== own;
         const detached = (groupEntity.components.detached ?? []).filter(
           (s) => s !== command.slot,
@@ -567,7 +610,14 @@ export function resolve(model: Model, command: Command): DispatchResult {
           );
         }
         seenTemplates.add(template.id);
-        violations.push(...templateProblems(model, catalog.types, template));
+        violations.push(
+          ...templateProblems(
+            model,
+            catalog.types,
+            catalog.templates ?? [],
+            template,
+          ),
+        );
         changes.push({ kind: "template-added", template });
       }
       const seenChecks = new Set<string>();

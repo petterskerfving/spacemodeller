@@ -27,6 +27,8 @@ function catalogWith(
     },
     types: [
       t("crate@1"),
+      // Lies flat on the floor, as a rug does.
+      t("rug@1", { envelope: box(2, 0.01, 2), flat: true }),
       // Its origin at the bottom centre, as the dining domain's parts have.
       t("centred@1", {
         envelope: { size: [1, 1, 1], min: [-0.5, 0, -0.5] },
@@ -270,7 +272,21 @@ describe("connector-compatibility", () => {
 });
 
 describe("no-overlap", () => {
-  const guarded = { "crate@1": [{ type: "no-overlap" }] };
+  const guarded = {
+    "crate@1": [{ type: "no-overlap" }],
+    "rug@1": [{ type: "no-overlap" }],
+  };
+
+  it("lets a flat part lie under others, but not over another flat part", () => {
+    const { create } = setup(guarded);
+    expect(create("rug", "rug@1", [0, 0, 0]).ok).toBe(true);
+    expect(create("a", "crate@1", [0.5, 0, 0.5]).ok).toBe(true); // on the rug
+    expect(create("rug2", "rug@1", [1.5, 0, 0]).ok).toBe(false);
+    expect(create("rug3", "rug@1", [-1, 0, -2]).ok).toBe(true); // touching
+    // A rug moved under a crate is allowed too, whichever is checked.
+    expect(create("b", "crate@1", [5, 0, 5]).ok).toBe(true);
+    expect(create("rug4", "rug@1", [4.5, 0, 4.5]).ok).toBe(true);
+  });
 
   it("rejects overlapping parts and allows touching ones", () => {
     const { editor, create } = setup(guarded);

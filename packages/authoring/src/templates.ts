@@ -202,9 +202,20 @@ export function footprintDistance(
   entity: EntityId,
   point: Vec3,
 ): number {
-  const at = placement(model, entity);
   const type = typeOf(model, entity);
-  const envelope = type ? model.types.get(type)?.envelope : undefined;
+  return envelopeDistance(
+    placement(model, entity),
+    type ? model.types.get(type)?.envelope : undefined,
+    point,
+  );
+}
+
+/** How far `point` is from `envelope` standing at `at`, seen from above. */
+function envelopeDistance(
+  at: Transform | undefined,
+  envelope: { readonly size: Vec3; readonly min?: Vec3 } | undefined,
+  point: Vec3,
+): number {
   if (!at || !envelope) return Number.POSITIVE_INFINITY;
   const local = relativeTo(at, { position: point }).position;
   const min = envelope.min ?? [0, 0, 0];
@@ -213,12 +224,29 @@ export function footprintDistance(
   return Math.hypot(outside(0), outside(2));
 }
 
-/** How far `point` is from `group`'s anchor, or infinity where it has no anchor or distance. */
+/**
+ * How far `point` is from `group`'s anchor: from its article's footprint, or with the
+ * anchor slot empty, from the footprint the slot's article would have where the set
+ * stands (see "The last slices of the card" in the spec). Infinity where the template
+ * has no anchor or the set is not placed.
+ */
 function anchorDistance(model: Model, group: EntityId, point: Vec3) {
   const anchor = anchorOf(model, group);
-  return anchor === undefined
-    ? Number.POSITIVE_INFINITY
-    : footprintDistance(model, anchor, point);
+  if (anchor !== undefined) return footprintDistance(model, anchor, point);
+  const template = templateOf(model, group);
+  const frame = placement(model, group);
+  const slot = template?.slots.find((s) => s.id === template.anchor);
+  if (!template || !frame || !slot?.transform) return Number.POSITIVE_INFINITY;
+  const at: Transform = {
+    position: inWorld(frame, slot.transform.position),
+    yaw: (frame.yaw ?? 0) + (slot.transform.yaw ?? 0),
+  };
+  const type = slotTypeArticle(model, group, slotTypeOf(template, slot.id));
+  const envelope = type ? model.types.get(type)?.envelope : undefined;
+  // Without an article to measure, the slot's own place.
+  return envelope
+    ? envelopeDistance(at, envelope, point)
+    : Math.hypot(at.position[0] - point[0], at.position[2] - point[2]);
 }
 
 /**
@@ -238,7 +266,7 @@ export function templateGroupAt(
   if (own) {
     // Without an anchor slot or a join distance, a member never leaves by distance. With
     // them but the anchor slot empty (its article deleted or gone), the distance is
-    // infinite, so a member dropped anywhere leaves.
+    // measured from where the anchor's article would stand.
     const template = templateOf(model, own);
     if (template?.joinDistance === undefined || template.anchor === undefined)
       return own;
@@ -250,12 +278,12 @@ export function templateGroupAt(
     if (id === own || id === entity || !group.components.template) continue;
     const template = model.templates.get(group.components.template);
     if (!template?.joinDistance) continue;
-    // The anchor slot takes no extra members. (A group whose anchor slot is empty has
-    // nothing to measure from, so nothing joins it by distance anyway.)
+    // The anchor slot takes no extra members, but an empty one is filled again.
     // Nor do mating slots: an article joins one by standing on its host's top.
+    const anchorEmpty = anchorOf(model, id) === undefined;
     const takes = (slot: TemplateSlot) =>
       fits(categories, slot) &&
-      slot.id !== template.anchor &&
+      (slot.id !== template.anchor || anchorEmpty) &&
       slot.on === undefined;
     if (!template.slots.some(takes)) continue;
     const d = anchorDistance(model, id, point);
@@ -292,6 +320,62 @@ export function emptySlotAt(
   return best?.slot;
 }
 
+/** How near (metres, seen from above) a slot's place an article snaps into it. */
+export const SLOT_SNAP = 0.5;
+
+/** A slot an article snaps into: its group, its id, and where it stands in the world. */
+export interface SlotTarget {
+  readonly group: EntityId;
+  readonly slot: string;
+  readonly transform: Transform;
+}
+
+/**
+ * The slot an article of `categories` held at `point` snaps into (decided with the owner
+ * 16 Dec 2026, see "Snapping into a slot" in the spec): of the slots on the floor of
+ * every placed template group that it fits and that are empty, or filled by `own`
+ * itself, the one whose place is nearest `point`, within `SLOT_SNAP` (the lower group
+ * id, then the first in the template, on a tie). None further away.
+ */
+export function slotNear(
+  model: Model,
+  categories: readonly string[],
+  point: Vec3,
+  own?: EntityId,
+): SlotTarget | undefined {
+  let best: (SlotTarget & { d: number }) | undefined;
+  const groups = [...model.entities.values()]
+    .filter((e) => e.components.template !== undefined)
+    .map((e) => e.id)
+    .sort();
+  for (const group of groups) {
+    const template = templateOf(model, group);
+    const frame = placement(model, group);
+    if (!template || !frame) continue;
+    const filled = model.entities.get(group)?.components.slots ?? {};
+    for (const slot of template.slots) {
+      if (!slot.transform || !fits(categories, slot)) continue;
+      const by = filled[slot.id];
+      if (by !== undefined && by !== own) continue;
+      const at = inWorld(frame, slot.transform.position);
+      const d = Math.hypot(at[0] - point[0], at[2] - point[2]);
+      if (d > SLOT_SNAP || (best && d >= best.d)) continue;
+      best = {
+        group,
+        slot: slot.id,
+        transform: {
+          position: at,
+          yaw: normaliseYaw((frame.yaw ?? 0) + (slot.transform.yaw ?? 0)),
+        },
+        d,
+      };
+    }
+  }
+  if (!best) return undefined;
+  const { d: _, ...target } = best;
+  return target;
+}
+
 /**
  * The entity a drag on `entity` moves: the article filling the anchor slot of a template
  * group moves the whole group, so dragging a dining table moves its set; anything else
@@ -306,6 +390,13 @@ export function dragTarget(model: Model, entity: EntityId): EntityId {
  * True if the slot's fill is installed and has a category the slot allows. A fill from
  * another catalog is checked only here, when placing (see "Mating slots" in the spec).
  */
+/** Whether the template filling `slot` is installed and fits it by its categories. */
+function nestedFits(model: Model, slot: TemplateSlot): boolean {
+  const nested =
+    slot.fill === undefined ? undefined : model.templates.get(slot.fill);
+  return nested !== undefined && fits(nested.categories ?? [], slot);
+}
+
 function fillFits(model: Model, slot: TemplateSlot): boolean {
   const type = slot.fill === undefined ? undefined : model.types.get(slot.fill);
   return type !== undefined && fits(type.categories ?? [], slot);
@@ -333,87 +424,131 @@ export function placeTemplate(
     );
   const name = template.label ?? templateId;
   return act(session, (editor, make) => {
-    const group = make.group(templateId.split("@")[0] ?? templateId, name, {
+    const commands: Command[] = [];
+    const created: EntityId[] = [];
+    const group = fillTemplate(editor, make, commands, created, templateId, {
       transform,
-      template: templateId,
     });
-    const commands: Command[] = [group];
-    const created = [group.id];
-    for (const slot of template.slots) {
-      // A fill from a catalog the model lacks leaves its slot empty.
-      if (slot.fill === undefined || !slot.transform) continue;
-      if (!fillFits(session.editor.model, slot)) continue;
-      const part = make.part(slot.fill, {
-        parent: group.id,
-        transform: {
-          position: slot.transform.position,
-          yaw: slot.transform.yaw ?? 0,
-        },
-      });
-      commands.push(part, {
-        type: "AddToGroup",
-        group: group.id,
-        member: part.id,
-        slot: slot.id,
-      });
-      created.push(part.id);
-    }
-    for (const command of commands) {
-      const result = editor.dispatch(command);
-      if (!result.ok) return result;
-    }
-    // Then each filled mating slot's article, standing on its host slot's article. One
-    // whose host slot is empty, or has no top for it, starts empty.
-    for (const slot of template.slots) {
-      const on = slot.on;
-      if (slot.fill === undefined || !on) continue;
-      if (!fillFits(editor.model, slot)) continue;
-      const host = editor.model.entities.get(group.id)?.components.slots?.[
-        on.slot
-      ];
-      const top = host ? topFor(editor.model, host, slot.fill) : undefined;
-      const own = standingConnectorOf(editor.model, slot.fill);
-      if (!top || !own) continue;
-      const part = make.part(slot.fill);
-      const made = editor.dispatch(part);
-      if (!made.ok) return made;
-      commands.push(part);
-      const failed = standOn(
-        editor,
-        commands,
-        part.id,
-        own.name,
-        { top, along: on.along, up: on.up },
-        on.yaw ?? 0,
-      );
-      if (failed) return failed;
-      const join: Command = {
-        type: "AddToGroup",
-        group: group.id,
-        member: part.id,
-        slot: slot.id,
-      };
-      const joined = editor.dispatch(join);
-      if (!joined.ok) return joined;
-      commands.push(join);
-      // A member of the set, so its child; its mate with the host's top places it.
-      const parented = parentOnTop(editor, commands, part.id);
-      if (parented) return parented;
-      created.push(part.id);
-    }
+    if (typeof group !== "string") return group;
     // Its members mate with the floor under them, and the set, with no parent, is then
     // placed from its reference member (see "The tree is composition; mates give the
     // place" in the spec).
-    const stood = standFreeOn(editor, commands, group.id);
+    const stood = standFreeOn(editor, commands, group);
     if (stood) return stood;
+    const label = editor.model.entities.get(group)?.components.label ?? name;
     return {
       ok: true,
       commands,
-      label: `Add ${group.label ?? name}`,
-      entity: group.id,
+      label: `Add ${label}`,
+      entity: group,
       created,
     };
   });
+}
+
+/**
+ * Creates a set of `templateId` with `links` and fills it as `placeTemplate` says,
+ * sending each command to `editor` and adding it to `commands` and what it creates to
+ * `created`: an article in each filled slot, and in a slot filled by a template, a set of
+ * that template, nested, filled the same way. Its id, or the failure.
+ */
+function fillTemplate(
+  editor: Editor,
+  make: Maker,
+  commands: Command[],
+  created: EntityId[],
+  templateId: TypeRef,
+  links: { transform: Transform; parent?: EntityId },
+): EntityId | { ok: false; violations: readonly Violation[] } {
+  const template = editor.model.templates.get(templateId);
+  if (!template)
+    return refuse(
+      "unknown-template",
+      `Template ${templateId} is not installed`,
+    );
+  const name = template.label ?? templateId;
+  const send = (command: Command) => {
+    const result = editor.dispatch(command);
+    if (result.ok) commands.push(command);
+    return result.ok ? undefined : result;
+  };
+  const group = make.group(templateId.split("@")[0] ?? templateId, name, {
+    ...links,
+    template: templateId,
+  });
+  const made = send(group);
+  if (made) return made;
+  created.push(group.id);
+  for (const slot of template.slots) {
+    if (slot.fill === undefined || !slot.transform) continue;
+    const at = {
+      position: slot.transform.position,
+      yaw: slot.transform.yaw ?? 0,
+    };
+    let member: EntityId;
+    if (editor.model.templates.has(slot.fill)) {
+      // A set nested in the slot, a child and member of this one.
+      if (!nestedFits(editor.model, slot)) continue;
+      const inner = fillTemplate(editor, make, commands, created, slot.fill, {
+        parent: group.id,
+        transform: at,
+      });
+      if (typeof inner !== "string") return inner;
+      member = inner;
+    } else {
+      // A fill from a catalog the model lacks leaves its slot empty.
+      if (!fillFits(editor.model, slot)) continue;
+      const part = make.part(slot.fill, { parent: group.id, transform: at });
+      const failed = send(part);
+      if (failed) return failed;
+      created.push(part.id);
+      member = part.id;
+    }
+    const joined = send({
+      type: "AddToGroup",
+      group: group.id,
+      member,
+      slot: slot.id,
+    });
+    if (joined) return joined;
+  }
+  // Then each filled mating slot's article, standing on its host slot's article. One
+  // whose host slot is empty, or has no top for it, starts empty.
+  for (const slot of template.slots) {
+    const on = slot.on;
+    if (slot.fill === undefined || !on) continue;
+    if (!fillFits(editor.model, slot)) continue;
+    const host = editor.model.entities.get(group.id)?.components.slots?.[
+      on.slot
+    ];
+    const top = host ? topFor(editor.model, host, slot.fill) : undefined;
+    const own = standingConnectorOf(editor.model, slot.fill);
+    if (!top || !own) continue;
+    const part = make.part(slot.fill);
+    const madePart = send(part);
+    if (madePart) return madePart;
+    const failed = standOn(
+      editor,
+      commands,
+      part.id,
+      own.name,
+      { top, along: on.along, up: on.up },
+      on.yaw ?? 0,
+    );
+    if (failed) return failed;
+    const joined = send({
+      type: "AddToGroup",
+      group: group.id,
+      member: part.id,
+      slot: slot.id,
+    });
+    if (joined) return joined;
+    // A member of the set, so its child; its mate with the host's top places it.
+    const parented = parentOnTop(editor, commands, part.id);
+    if (parented) return parented;
+    created.push(part.id);
+  }
+  return group.id;
 }
 
 /**
@@ -429,6 +564,7 @@ export function moveMember(
   session: Session,
   entity: EntityId,
   transform: Transform,
+  into?: { readonly group: EntityId; readonly slot: string },
 ): ActionResult {
   const model = session.editor.model;
   if (!model.entities.has(entity))
@@ -453,7 +589,23 @@ export function moveMember(
       `${label(model, entity)} moves only with ${label(model, holder)}`,
       entity,
     );
-  const to = templateGroupAt(model, entity, transform.position);
+  // Snapped to a slot (see `slotNear`), it goes into that slot of that group.
+  if (
+    into &&
+    !templateOf(model, into.group)?.slots.some((s) => s.id === into.slot)
+  )
+    return refuse(
+      "unknown-slot",
+      `${label(model, into.group)} has no slot ${into.slot}`,
+      into.group,
+    );
+  const to = into?.group ?? templateGroupAt(model, entity, transform.position);
+  // Into another slot of its own group: out of the one it fills, into that one.
+  const switching =
+    into !== undefined &&
+    to === from &&
+    from !== undefined &&
+    slotOf(model, from, entity) !== into.slot;
   const world: Transform = {
     position: transform.position,
     yaw: normaliseYaw(transform.yaw ?? 0),
@@ -482,9 +634,9 @@ export function moveMember(
       // It moves in a group, or into one: off the floor first, then the group's
       // members onto the floor where they stand.
       failed = liftOn(editor, commands, entity);
-      if (!failed && from !== undefined && from !== to)
+      if (!failed && from !== undefined && (from !== to || switching))
         failed = send({ type: "RemoveFromGroup", group: from, member: entity });
-      if (!failed && to === from) {
+      if (!failed && to === from && !switching) {
         // A member not yet its set's child (see `templateGroupOf`) becomes it here.
         failed =
           model.entities.get(entity)?.components.parent === to
@@ -500,7 +652,8 @@ export function moveMember(
                 transform: relativeTo(frame, world),
               });
       } else if (!failed) {
-        const slot = emptySlotAt(model, to, entity, transform.position);
+        const slot =
+          into?.slot ?? emptySlotAt(model, to, entity, transform.position);
         failed =
           send({
             type: "AddToGroup",
@@ -540,6 +693,7 @@ export function placeArticle(
   session: Session,
   type: TypeRef,
   transform: Transform,
+  into?: { readonly group: EntityId; readonly slot: string },
 ): ActionResult {
   if (!session.editor.model.types.has(type))
     return refuse("unknown-type", `Type ${type} is not installed`);
@@ -553,11 +707,14 @@ export function placeArticle(
     const created = editor.dispatch(part);
     if (!created.ok) return created;
     const model = editor.model;
-    const group = templateGroupAt(model, part.id, world.position);
+    // Snapped to a slot (see `slotNear`), it goes into that slot of that group.
+    const group =
+      into?.group ?? templateGroupAt(model, part.id, world.position);
     const frame = group === undefined ? undefined : placement(model, group);
     let text = `Add ${part.label ?? part.id}`;
     if (group !== undefined && frame) {
-      const slot = emptySlotAt(model, group, part.id, world.position);
+      const slot =
+        into?.slot ?? emptySlotAt(model, group, part.id, world.position);
       const join: Command[] = [
         {
           type: "AddToGroup",

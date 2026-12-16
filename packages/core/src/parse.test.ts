@@ -31,6 +31,7 @@ const catalog: Catalog = {
       ],
     },
     { id: "bare@1" },
+    { id: "rug@1", envelope: { size: [2, 0.01, 3] }, flat: true },
   ],
 };
 
@@ -103,6 +104,10 @@ describe("parseCatalog", () => {
         t.behaviours = [{ margin: 1 }];
       }),
       /behaviours\[0\]\.type/,
+    );
+    throwsParse(
+      bad((c) => ((c.types[2] as unknown as { flat: unknown }).flat = "yes")),
+      /types\[2\]\.flat: expected true or false/,
     );
   });
 });

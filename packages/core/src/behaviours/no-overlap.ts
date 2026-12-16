@@ -68,6 +68,12 @@ function onSurfaceOf(model: Model, a: EntityId, b: EntityId): boolean {
   });
 }
 
+/** Whether `id`'s type lies flat on the floor, such as a rug. */
+function flat(model: Model, id: EntityId): boolean {
+  const type = model.entities.get(id)?.components.instanceOf;
+  return (type ? model.types.get(type)?.flat : undefined) === true;
+}
+
 /** Separating axis test: true if the boxes are apart by at least `margin` (less touching). */
 function apart(a: Box, b: Box, margin: number): boolean {
   const threshold = TOUCH - margin;
@@ -90,7 +96,9 @@ function apart(a: Box, b: Box, margin: number): boolean {
  * default 0) is the clearance required. Checks every part the command places or moves,
  * against every other placed part with an envelope, except a part it is mated with on a
  * surface (its host, or what stands on it) and a part a domain module says it is one
- * thing with (`together`, such as the two sides of a matched door). Touching is allowed.
+ * thing with (`together`, such as the two sides of a matched door). A flat part (a type
+ * with `flat`, such as a rug) is checked only against other flat parts. Touching is
+ * allowed.
  */
 export const noOverlap: Behaviour<Params> = {
   type: "no-overlap",
@@ -132,6 +140,8 @@ export const noOverlap: Behaviour<Params> = {
         const key = [id, otherId].sort().join("|");
         if (seen.has(key)) continue;
         if (onSurfaceOf(after, id, otherId)) continue;
+        // A flat part, such as a rug, lies under anything but another flat part.
+        if (flat(after, id) !== flat(after, otherId)) continue;
         if (after.modules?.some((m) => m.together?.(after, id, otherId))) {
           continue;
         }

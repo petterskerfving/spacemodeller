@@ -1181,6 +1181,93 @@
       ]
     },
     {
+      "id": "dining-set@5",
+      "label": "Dining set",
+      "categories": ["dining-set"],
+      "anchor": "table",
+      "joinDistance": 1,
+      "slots": [
+        {
+          "id": "table",
+          "categories": ["dining-table"],
+          "fill": "table@3",
+          "transform": {
+            "position": [0, 0, 0]
+          }
+        },
+        {
+          "id": "chair-1",
+          "categories": ["chair"],
+          "fill": "chair@2",
+          "transform": {
+            "position": [-0.45, 0, 0.7285],
+            "yaw": 3.141592653589793
+          },
+          "slotType": "chair"
+        },
+        {
+          "id": "chair-2",
+          "categories": ["chair"],
+          "fill": "chair@2",
+          "transform": {
+            "position": [0.45, 0, 0.7285],
+            "yaw": 3.141592653589793
+          },
+          "slotType": "chair"
+        },
+        {
+          "id": "chair-3",
+          "categories": ["chair"],
+          "fill": "chair@2",
+          "transform": {
+            "position": [-0.45, 0, -0.7285],
+            "yaw": 0
+          },
+          "slotType": "chair"
+        },
+        {
+          "id": "chair-4",
+          "categories": ["chair"],
+          "fill": "chair@2",
+          "transform": {
+            "position": [0.45, 0, -0.7285],
+            "yaw": 0
+          },
+          "slotType": "chair"
+        },
+        {
+          "id": "chair-5",
+          "categories": ["chair"],
+          "fill": "chair@2",
+          "transform": {
+            "position": [-1.1715, 0, 0],
+            "yaw": 1.5707963267948966
+          },
+          "slotType": "chair"
+        },
+        {
+          "id": "chair-6",
+          "categories": ["chair"],
+          "fill": "chair@2",
+          "transform": {
+            "position": [1.1715, 0, 0],
+            "yaw": -1.5707963267948966
+          },
+          "slotType": "chair"
+        },
+        {
+          "id": "centrepiece",
+          "categories": ["plant"],
+          "fill": "plant-small-1@1",
+          "on": {
+            "slot": "table",
+            "along": 0,
+            "up": 0
+          }
+        }
+      ]
+    },
+    {
       "id": "dining-set-round@1",
       "label": "Round dining set",
       "anchor": "table",
