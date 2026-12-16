@@ -93,7 +93,7 @@ describe("the demo's catalog", () => {
       "dining-set-round@4",
       "dining-set-glass@4",
       "dining-set-benches@4",
-      "lounge@2",
+      "lounge@3",
     ]);
     const articles = items.filter((f) => f.kind === "article");
     expect(articles.map((f) => f.id)).toEqual(

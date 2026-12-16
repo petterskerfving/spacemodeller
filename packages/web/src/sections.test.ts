@@ -122,7 +122,7 @@ describe("the palette's sections", () => {
     expect(storage?.sets.map((f) => f.id)).toEqual(["bookcase@3"]);
     expect(diningSection?.sets.map((f) => f.id)).toContain("dining-set@4");
     expect(diningSection?.articles.map((f) => f.id)).toContain("chair@2");
-    expect(living?.sets.map((f) => f.id)).toEqual(["lounge@2"]);
+    expect(living?.sets.map((f) => f.id)).toEqual(["lounge@3"]);
     expect(kitchen?.articles.map((f) => f.id)).toContain("base-cabinet@3");
   });
 });

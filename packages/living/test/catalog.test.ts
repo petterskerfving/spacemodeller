@@ -18,7 +18,7 @@ const assetPath = (file: string) =>
   resolve(import.meta.dirname, "../assets", file);
 
 describe("the living catalog", () => {
-  it("installs four types, each kept apart by no-overlap, and the lounge", () => {
+  it("installs its types, each kept apart by no-overlap, and the lounge", () => {
     const editor = createEditor({ actor: "test" });
     expect(editor.install(livingCatalog).ok).toBe(true);
     expect([...editor.model.types.keys()]).toEqual([
@@ -30,6 +30,7 @@ describe("the living catalog", () => {
       "coffee-table@2",
       "floor-lamp@1",
       "floor-lamp@2",
+      "rug@1",
     ]);
     for (const type of livingCatalog.types)
       expect(type.behaviours?.map((b) => b.type)).toEqual(["no-overlap"]);
@@ -122,6 +123,49 @@ describe("the lounge template", () => {
       yaw: -Math.PI / 2,
     });
     expect(back.ok && back.step.label).toBe("Move armchair-1 to Lounge 1");
+  });
+});
+
+describe("the rug", () => {
+  const start = () => startSession(livingCatalog, [], { actor: "test" });
+
+  it("lies flat on the floor, standing on it as the others do", () => {
+    const rug = livingCatalog.types.find((t) => t.id === "rug@1");
+    expect(rug?.flat).toBe(true);
+    expect(rug?.categories).toEqual(["rug"]);
+    expect(rug?.connectors?.map((c) => c.kind)).toEqual([
+      "floor-surface-bottom",
+    ]);
+  });
+
+  it("is in the third lounge, under its sofa, table and armchair", () => {
+    const result = placeTemplate(start(), "lounge@3", { position: [0, 0, 0] });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(
+      result.session.editor.model.entities.get("lounge-1")?.components.slots,
+    ).toEqual({
+      table: "coffee-table-1",
+      sofa: "sofa-1",
+      armchair: "armchair-1",
+      lamp: "floor-lamp-1",
+      rug: "rug-1",
+    });
+  });
+
+  it("takes no second rug over it", () => {
+    const placed = placeTemplate(start(), "lounge@3", { position: [0, 0, 0] });
+    if (!placed.ok) throw new Error("not placed");
+    const over = placeTemplate(placed.session, "lounge@3", {
+      position: [2, 0, 6],
+    });
+    expect(over.ok).toBe(true); // apart
+    if (!over.ok) return;
+    const moved = moveMember(over.session, "rug-2", { position: [1, 0, -0.5] });
+    expect(moved.ok).toBe(false);
+    expect(!moved.ok && moved.violations.map((v) => v.code)).toEqual([
+      "parts-overlap",
+    ]);
   });
 });
 

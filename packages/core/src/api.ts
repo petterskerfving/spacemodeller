@@ -167,6 +167,11 @@ export interface CatalogType {
    * part's yaw. Used by behaviours such as no-overlap.
    */
   readonly envelope?: { readonly size: Vec3; readonly min?: Vec3 };
+  /**
+   * A part that lies flat on the floor, such as a rug: no-overlap lets it overlap any
+   * part but another flat one (see "The last slices of the card" in the spec).
+   */
+  readonly flat?: boolean;
   /** Behaviours that apply to every instance of this type. */
   readonly behaviours?: readonly BehaviourSpec[];
   /**

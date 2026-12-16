@@ -55,6 +55,13 @@
       "file": "floor-lamp.glb",
       "source": "Kenney Furniture Kit 2.0, Models/GLTF format/lampRoundFloor.glb",
       "licence": "CC0-1.0"
+    },
+    {
+      "type": "rug@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "rug.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/rugRounded.glb",
+      "licence": "CC0-1.0"
     }
   ]
 }

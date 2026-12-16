@@ -277,6 +277,7 @@ function catalogType(value: unknown, path: string): CatalogType {
     "categories",
     "connectors",
     "envelope",
+    "flat",
     "behaviours",
     "run",
   ]);
@@ -299,6 +300,12 @@ function catalogType(value: unknown, path: string): CatalogType {
     ),
     ...maybe("label", optional(rec, "label", path, string)),
     ...maybe("categories", optional(rec, "categories", path, strings)),
+    ...maybe(
+      "flat",
+      optional(rec, "flat", path, (v, p) =>
+        typeof v === "boolean" ? v : fail(p, "true or false"),
+      ),
+    ),
     ...maybe(
       "connectors",
       optional(rec, "connectors", path, (v, p) =>

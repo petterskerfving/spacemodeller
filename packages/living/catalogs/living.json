@@ -154,6 +154,30 @@
           }
         }
       ]
+    },
+    {
+      "id": "rug@1",
+      "label": "Rug",
+      "categories": ["rug"],
+      "envelope": {
+        "size": [3.5325, 0.0225, 2.07],
+        "min": [-1.76625, 0, -1.035]
+      },
+      "flat": true,
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "connectors": [
+        {
+          "name": "bottom",
+          "kind": "floor-surface-bottom",
+          "frame": {
+            "position": [0, 0, 0]
+          }
+        }
+      ]
     }
   ],
   "templates": [
@@ -235,6 +259,55 @@
           "fill": "floor-lamp@2",
           "transform": {
             "position": [1.55, 0, -1.4]
+          }
+        }
+      ]
+    },
+    {
+      "id": "lounge@3",
+      "label": "Lounge",
+      "anchor": "table",
+      "joinDistance": 1.5,
+      "slots": [
+        {
+          "id": "table",
+          "categories": ["coffee-table"],
+          "fill": "coffee-table@2",
+          "transform": {
+            "position": [0, 0, 0]
+          }
+        },
+        {
+          "id": "sofa",
+          "categories": ["sofa"],
+          "fill": "sofa@2",
+          "transform": {
+            "position": [0, 0, -1.36]
+          }
+        },
+        {
+          "id": "armchair",
+          "categories": ["armchair"],
+          "fill": "armchair@2",
+          "transform": {
+            "position": [1.7, 0, 0],
+            "yaw": -1.5707963267948966
+          }
+        },
+        {
+          "id": "lamp",
+          "categories": ["lamp"],
+          "fill": "floor-lamp@2",
+          "transform": {
+            "position": [1.55, 0, -1.4]
+          }
+        },
+        {
+          "id": "rug",
+          "categories": ["rug"],
+          "fill": "rug@1",
+          "transform": {
+            "position": [0.3, 0, -0.6]
           }
         }
       ]
