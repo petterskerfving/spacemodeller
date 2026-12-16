@@ -131,3 +131,36 @@ describe("a set placed from its reference member", () => {
     near(worldTransform(editor.model, "b").position, [1, 0, -1]);
   });
 });
+
+describe("parts placed by their mates alone", () => {
+  it("each keep their place when what they stand on is deleted", () => {
+    const editor = createEditor({ actor: "test" });
+    expect(editor.install(catalog).ok).toBe(true);
+    ok(editor, {
+      type: "CreateEntity",
+      id: "board",
+      instanceOf: "board@1",
+      transform: { position: [1, 0, 0] },
+    });
+    for (const [id, along] of [
+      ["a", 0.5],
+      ["b", 2],
+    ] as const) {
+      ok(editor, { type: "CreateEntity", id, instanceOf: "stool@1" });
+      ok(editor, {
+        type: "Connect",
+        from: { entity: id, connector: "bottom" },
+        to: { entity: "board", connector: "floor" },
+        along,
+        up: 1,
+      });
+    }
+    const was = ["a", "b"].map((id) => worldTransform(editor.model, id));
+    ok(editor, { type: "DeleteEntity", entity: "board" });
+    ["a", "b"].forEach((id, i) => {
+      const t = editor.model.entities.get(id)?.components.transform;
+      expect(t).toBeDefined();
+      near(t?.position ?? [], was[i]?.position ?? []);
+    });
+  });
+});

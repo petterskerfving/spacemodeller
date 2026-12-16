@@ -201,8 +201,9 @@ function standersOf(model: Model, entity: EntityId): EntityId[] {
 /**
  * The commands that stand the loose `entity` (a part or a group) on the floor it is over,
  * without moving it: a part's floor mate, which then places it alone; or, for a group,
- * the floor's owner as its parent and the floor mates of its members. Empty over no
- * floor. For what stands loose in a room as it is shaped or connected.
+ * the floor mates of its members, and no transform of its own once its reference member
+ * is mated, so the floor places it too. No parent is given. Empty over no floor. For
+ * what stands loose in a room as it is shaped or connected.
  */
 export function adoptCommands(model: Model, entity: EntityId): Command[] {
   const at = frameAt(model, entity);
@@ -339,7 +340,7 @@ export function lowerOn(
  * floor (a part by its mate, a group by its reference member's), so that the floor alone
  * places it and it moves with its room.
  */
-function settleOn(
+export function settleOn(
   editor: Editor,
   commands: Command[],
   entity: EntityId,
@@ -352,9 +353,9 @@ function settleOn(
 
 /**
  * Stands `entity`, a part or a group standing free or about to, at `world` (or where it
- * is, without `world`) on the floor under it: the floor's owner, such as the room,
- * becomes its parent, at the height of the floor, and its parts mate with the floor. In
- * the world outside every room it has no parent and no mate. Sends the commands to
+ * is, without `world`) on the floor under it: at the height of the floor, with no
+ * parent, its parts mated with the floor, which then places it with no transform of its
+ * own. In the world outside every room it keeps a transform in the world and no mate. Sends the commands to
  * `editor` and adds them to `commands`; the editor is left part-way on failure.
  */
 export function standFreeOn(
@@ -370,12 +371,6 @@ export function standFreeOn(
     : here;
   if (!at) return refuse("not-placed", `${entity} is not placed`, entity);
   const ground = groundAt(model, at.position);
-  // Nothing takes the floor's owner as its parent: the floor places a part by its mate
-  // and a group by its reference member's.
-  const owner: EntityId | undefined = undefined;
-  const base = owner === undefined ? undefined : frameAt(model, owner);
-  if (owner !== undefined && !base)
-    return refuse("not-placed", "The floor there is not placed", entity);
   if (ground !== undefined && !frameAt(model, ground))
     return refuse("not-placed", "The floor there is not placed", entity);
   const lifted = liftOn(editor, commands, entity);
@@ -390,23 +385,22 @@ export function standFreeOn(
     height === undefined
       ? at
       : { position: [at.position[0], height, at.position[2]], yaw: at.yaw };
+  // Nothing takes the floor's owner as its parent: the floor places a part by its mate
+  // and a group by its reference member's. Until then it is given its place in the world.
   const parent = model.entities.get(entity)?.components.parent;
-  const transform = base
-    ? within(base, target)
-    : within({ position: [0, 0, 0], yaw: 0 }, target);
+  const transform = within({ position: [0, 0, 0], yaw: 0 }, target);
   const moves =
     world !== undefined ||
     !here ||
     !model.entities.get(entity)?.components.transform ||
     Math.abs(here.position[1] - target.position[1]) > 1e-9;
-  let command: Command | undefined;
-  if (parent === owner) {
-    if (moves) command = { type: "MoveEntity", entity, transform };
-  } else if (owner === undefined) {
-    command = { type: "SetParent", entity, transform };
-  } else {
-    command = { type: "SetParent", entity, parent: owner, transform };
-  }
+  // A part or group with a parent, such as a room in models made before, leaves it.
+  const command: Command | undefined =
+    parent !== undefined
+      ? { type: "SetParent", entity, transform }
+      : moves
+        ? { type: "MoveEntity", entity, transform }
+        : undefined;
   if (command) {
     const failed = send(editor, commands, command);
     if (failed) return failed;
