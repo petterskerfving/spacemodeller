@@ -14,10 +14,10 @@ import {
   runPartUp,
   type Session,
   slideRun,
-  slideRunPart,
   startSession,
   surfaceAimedAt,
 } from "../src/index.js";
+import { landAlong } from "./land-along.js";
 
 // A wall along x, facing +z, offering both its foot (a line) and its face above the foot
 // (a surface, rising 3 m). Sections stand on the foot; cabinets 0.6 m wide, 0.7 m high and
@@ -191,11 +191,11 @@ describe("runs on a surface", () => {
   it("takes a part out of its row when it is moved well up or down", () => {
     let session = ok(placeInRun(start(), "cabinet@1", face, 1));
     session = ok(placeInRun(session, "cabinet@1", face, 1.6));
-    session = ok(slideRunPart(session, "c2", 1.6, undefined, 1.4));
+    session = ok(landAlong(session, "c2", 1.6, undefined, 1.4));
     expect(runOf(session.editor.model, "c1")).toEqual(["c1"]);
     expect(at(session, "c2")).toEqual([1.6, 0.7, 0.2]);
     // Nudged a little, it stays in its row.
-    expect(codes(slideRunPart(session, "c1", 1, undefined, 2.25))).toEqual([]);
+    expect(codes(landAlong(session, "c1", 1, undefined, 2.25))).toEqual([]);
   });
 
   it("inserts a part into a row about as high, at the row's height", () => {
@@ -318,7 +318,7 @@ describe("runs on a surface", () => {
     });
     const face2 = { entity: "wall2", connector: "face" };
     session = ok(placeInRun(session, "cabinet@1", face, 2, 2.0));
-    session = ok(slideRunPart(session, "c1", 4, face2));
+    session = ok(landAlong(session, "c1", 4, face2));
     // On wall2, 4 m from its start at z = 6: z = 2, facing +x.
     expect(at(session, "c1")).toEqual([0.2, 1.3, 2]);
     expect(worldTransform(session.editor.model, "c1").yaw).toBeCloseTo(

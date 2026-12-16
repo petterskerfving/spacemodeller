@@ -41,7 +41,7 @@ import {
   hostsNear,
   isHost,
 } from "./hosts.js";
-import { landingsOf } from "./landing.js";
+import { type Landing, type LandingRules, landingsOf } from "./landing.js";
 import { lineMatesOf, nearestAlong, nearestUp, surfaceHit } from "./lines.js";
 import type { ActionResult, Maker, Session } from "./session.js";
 import { act } from "./session.js";
@@ -1111,7 +1111,9 @@ interface Guiding {
  * Puts the run `moving` on `line` with its root's back `along` metres from the line's
  * start, snapping to the free end of another run within `RUN_SNAP`: then it hangs on that
  * run by its side instead of standing on the line itself. If its other end then comes
- * within `RUN_SNAP` of a further run, that run joins too and the three are one.
+ * within `RUN_SNAP` of a further run, that run joins too and the three are one. A single
+ * part with its back within a run's span goes into it at a seam (`insertInto`), unless
+ * `insert` is false, as where the landing offers the seams itself (see `rowLanding`).
  */
 function settle(
   editor: Editor,
@@ -1119,8 +1121,9 @@ function settle(
   line: ConnectorRef,
   along: number,
   guide?: Guiding,
+  insert = true,
 ): Commands {
-  const settled = settleOn(editor, moving, line, along, guide);
+  const settled = settleOn(editor, moving, line, along, guide, insert);
   if (!settled.ok) return settled;
   return pastLineEnd(editor.model, moving.root) ?? settled;
 }
@@ -1131,9 +1134,10 @@ function settleOn(
   line: ConnectorRef,
   along: number,
   guide: Guiding | undefined,
+  insert: boolean,
 ): Commands {
   const model = editor.model;
-  if (moving.parts.size === 1) {
+  if (insert && moving.parts.size === 1) {
     const inserted = insertInto(editor, moving, line, along);
     if (inserted) return inserted;
   }
@@ -1627,169 +1631,332 @@ function laidOut(
 }
 
 /**
- * Moves `entity` alone, so that its back is `along` metres from the start of its line,
- * or, given another `line`, of that one. Any part of a run can move, the middle ones too
- * (decided with the owner 14 Dec 2026):
- * - **Within its row** (on its own line, no further than `RUN_SNAP` from the rest of the
- *   row): it swaps with a neighbour once its back passes the neighbour's, the others
- *   shifting to make room; the row keeps its place. Where its place does not change it is refused as `in-place`.
- * - **Out of its row** (further away, or onto another line): the rest of the row closes
- *   up behind it, keeping its first part where it is, and the part stands where it is
- *   taken, snapping to the free end of a run near it and stopping against the front of
- *   something facing along the line.
- * A part alone simply moves. One step labelled "Move …".
+ * Lets `entity` go of whatever places it, before it goes somewhere else alone: out of its
+ * row, which closes up behind it (`leaveRow`); off its host's line, such as a hood off a
+ * stove; off the line it stands on by its back; and of a transform of its own.
  */
-export function slideRunPart(
-  session: Session,
+function letGoOfAll(
+  editor: Editor,
+  commands: Command[],
   entity: EntityId,
-  along: number,
-  line?: ConnectorRef,
-  up?: number,
-): ActionResult {
-  const model = session.editor.model;
-  const root = runRootOf(model, entity);
-  if (!root) {
-    return refuse(
-      "not-in-a-run",
-      `${nameOf(model, entity)} does not stand on a line`,
-      entity,
-    );
+): Failure | undefined {
+  if (runOf(editor.model, entity).length > 1)
+    return leaveRow(editor, commands, entity);
+  const hosting = hostOf(editor.model, entity);
+  if (hosting) {
+    const released = releaseOn(editor, commands, entity, hosting);
+    if (released) return released;
   }
-  const target = line ?? root.line;
-  const label = `Move ${nameOf(model, entity)}`;
-  const parts = laidOut(model, entity, root.line);
-  const self = parts?.find((p) => p.id === entity);
-  if (!parts || !self) {
-    return refuse("not-in-a-run", "The run is not placed", entity);
-  }
-  const rest = parts.filter((p) => p.id !== entity);
-  // Lined up by guides when moved along or onto another line, not when only raised.
-  const guidedPart: Guiding | undefined = !sameRef(target, root.line)
-    ? {}
-    : Math.abs(along - self.back) > 1e-9
-      ? { from: self.back }
-      : undefined;
-  const width = (p: Laid) => p.right - p.left;
-  const restFrom = rest[0]?.left ?? 0;
-  const restTo = restFrom + rest.reduce((sum, p) => sum + width(p), 0);
-  const from = along + (self.left - self.back);
-  const to = along + (self.right - self.back);
-  // On a surface: the row's height, and where the part is to go up it.
-  const rowUp = runPartUp(model, root.root);
-  const ownUp = runPartUp(model, entity);
-  const toUp = up ?? ownUp;
-  // Taken over a part that can hold it, such as a hood over a stove, it is held there.
-  const host = hostFor(model, entity, target, along, toUp, new Set([entity]));
-  if (host) {
-    return actRun(session, (editor) => {
-      const commands: Command[] = [];
-      const failed = hang(editor, commands, entity, host.line, host.along);
-      if (failed) return failed;
-      return { ok: true, commands, label, entity };
+  const back = runConnectorsOf(editor.model, entity)?.back;
+  for (const mate of lineMatesOf(editor.model, entity)) {
+    if (mate.part.connector !== back) continue;
+    const failed = apply(editor, commands, {
+      type: "Disconnect",
+      from: mate.part,
+      to: mate.line,
     });
+    if (failed) return failed;
   }
-  const inRow =
-    rest.length > 0 &&
-    sameRef(target, root.line) &&
-    to > restFrom - RUN_SNAP &&
-    from < restTo + RUN_SNAP &&
-    (toUp === undefined ||
-      ownUp === undefined ||
-      Math.abs(toUp - ownUp) <= RUN_SNAP);
-  if (inRow) {
-    // Its place in the row: after every other part whose back it has passed. The row
-    // keeps its first part's left side.
-    const rowFrom = parts[0]?.left ?? 0;
-    const best = rest.filter((p) => p.back < along).length;
-    if (best === parts.indexOf(self)) {
-      return refuse(
-        "in-place",
-        `${nameOf(model, entity)} keeps its place in its row`,
-        entity,
-      );
-    }
-    return actRun(
-      session,
-      holding((editor) => {
-        const commands: Command[] = [];
-        // It leaves its row, which closes up, and goes in again at its new place.
-        const failed =
-          leaveRow(editor, commands, entity) ??
-          placeIn(
-            editor,
-            commands,
-            self,
-            rest[0]?.id,
-            best,
-            root.line,
-            rowFrom,
-            rowUp,
-          );
-        if (failed) return failed;
-        const past = pastLineEnd(editor.model, entity);
-        if (past) return past;
-        return { ok: true, commands, label, entity };
-      }),
-    );
+  if (editor.model.entities.get(entity)?.components.transform)
+    return apply(editor, commands, { type: "ClearTransform", entity });
+  return undefined;
+}
+
+/**
+ * A landing's carrying out as a row's (see `rowLanding`): `run`, then taking onto the
+ * lines of the parts it moved what they can hold, such as a hood over a stove moved under
+ * it (`holdUnder`), and giving the parts of the rows it touched their parents.
+ */
+function carried(
+  run: (editor: Editor, commands: Command[]) => Failure | undefined,
+): (editor: Editor) => Commands {
+  return (editor) => {
+    const before = editor.model;
+    const commands: Command[] = [];
+    const failed = run(editor, commands);
+    if (failed) return failed;
+    holdUnder(editor, commands, movedHosts(before, editor.model));
+    const owned = ownRunsOn(editor, commands, touchedBy(commands));
+    if (owned) return owned;
+    return { ok: true, commands };
+  };
+}
+
+/** The rows standing on `line` by their backs, each by its root, leaving out `except`. */
+function rowsOn(
+  model: Model,
+  line: ConnectorRef,
+  except: EntityId,
+): EntityId[] {
+  const roots = new Set<EntityId>();
+  for (const id of model.entities.keys()) {
+    if (id === except || !isRunPart(model, id)) continue;
+    const root = runRootOf(model, id);
+    if (root && sameRef(root.line, line)) roots.add(root.root);
   }
-  return actRun(
-    session,
-    holding((editor) => {
-      const commands: Command[] = [];
-      if (rest.length > 0) {
-        // Out of the row: the rest closes up behind it, its first part staying put.
-        const left = leaveRow(editor, commands, entity);
-        if (left) return left;
-        const type = editor.model.entities.get(entity)?.components.instanceOf;
-        const offsets = type
-          ? sideOffsets(editor.model, type, target)
-          : undefined;
-        if (!type || !offsets) {
-          return refuse("no-line", "The line is not placed", entity);
-        }
-        const settled = settle(
-          editor,
-          {
-            parts: new Set([entity]),
-            root: entity,
-            back: { entity, connector: self.run.back },
-            left: { entity, connector: self.run.left },
-            right: { entity, connector: self.run.right },
-            offsetLeft: offsets.left,
-            offsetRight: offsets.right,
-            onLine: false,
-            depth: depthOf(editor.model, [type]),
-            ...upField(isSurface(editor.model, target) ? toUp : undefined),
-          },
-          target,
-          along,
-          guidedPart,
-        );
-        if (!settled.ok) return settled;
-        return {
-          ok: true,
-          commands: [...commands, ...settled.commands],
-          label,
-          entity,
-        };
+  return [...roots];
+}
+
+/**
+ * The `row` behaviour's landing rules (see "One move for everything" in the spec): how a
+ * part that lines up in rows lands, when moved alone. Its back's places on each line or
+ * surface (as `landingsOf` finds them, nearest line first) become, on that line:
+ * - **Over a part that can hold it**, such as a hood over a stove within `RUN_SNAP` of
+ *   where it would stop: held there, and nothing else on that line.
+ * - **Its place in its own row**, while it is moved along its own line no further than
+ *   `RUN_SNAP` from the rest of the row (decided with the owner 14 Dec 2026): after every
+ *   other part whose back it has passed, the row keeping its place. Where that is where
+ *   it is, it moves nowhere (`in-place`).
+ * - **Where it is taken**: out of its row, which closes up behind it, standing on the line
+ *   as `settle` puts it, lined up by guides, stopping against fronts and at the line's
+ *   ends, and snapping to the free end of a row near it.
+ * - **Each seam of each row on the line** about as high, its ends included, nearest its
+ *   middle first: mated in there, the row opening, the parts after it yielding, or where
+ *   they have no room, those before it (decided with the owner 14 Dec 2026). Tried where
+ *   the places before are refused, such as one standing over the parts of a row.
+ * Its other landings, such as a hood's over a stove, stay as found.
+ */
+export const rowLanding: LandingRules = {
+  leave(editor, entity) {
+    const commands: Command[] = [];
+    return leaveRow(editor, commands, entity) ?? { ok: true, commands };
+  },
+
+  landings(model, entity, _by, found) {
+    const run = runConnectorsOf(model, entity);
+    const type = model.entities.get(entity)?.components.instanceOf;
+    if (!run || !type) return [...found];
+    const mine = (l: Landing) =>
+      l.part === entity && l.connector === run.back && l.along !== undefined;
+    const out: Landing[] = found.filter((l) => !mine(l));
+    const root = runRootOf(model, entity);
+    const parts = root ? laidOut(model, entity, root.line) : undefined;
+    const self = parts?.find((p) => p.id === entity);
+    const index = self && parts ? parts.indexOf(self) : -1;
+    const rest = parts?.filter((p) => p.id !== entity) ?? [];
+    const width = (p: { left: number; right: number }) => p.right - p.left;
+    const ownUp = runPartUp(model, entity);
+    for (const l of found) {
+      if (!mine(l)) continue;
+      const line = l.target;
+      const along = l.along as number;
+      const up = l.up;
+      const offsets = sideOffsets(model, type, line);
+      if (!offsets) continue;
+      const near = { part: entity, distance: l.distance };
+      // Over a part that can hold it, such as a hood over a stove, it is held there.
+      const host = hostFor(model, entity, line, along, up, new Set([entity]));
+      const held = heldConnectorOf(model, type);
+      if (host && held) {
+        out.push({
+          ...near,
+          connector: held.name,
+          target: host.line,
+          along: host.along,
+          carry: carried(
+            (editor, commands) =>
+              letGoOfAll(editor, commands, entity) ??
+              holdOn(editor, commands, entity, host.line, host.along),
+          ),
+        });
+        continue;
       }
-      const found = movingRun(editor.model, entity);
-      if (!found)
-        return refuse("not-in-a-run", "The part is not placed", entity);
-      const onto = ontoLine(editor, commands, found, root.line, target);
-      if ("ok" in onto) return onto;
-      const moving =
-        up !== undefined && onto.up !== undefined ? { ...onto, up } : onto;
-      const settled = settle(editor, moving, target, along, guidedPart);
-      if (!settled.ok) return settled;
-      return {
-        ok: true,
-        commands: [...commands, ...settled.commands],
-        label,
-        entity,
+      const sameLine = root !== undefined && sameRef(line, root.line);
+      // Lined up by guides when moved along or onto another line, not when only raised.
+      const guide: Guiding | undefined = !sameLine
+        ? {}
+        : self && Math.abs(along - self.back) > 1e-9
+          ? { from: self.back }
+          : self
+            ? undefined
+            : {};
+      // Its own row, while it is moved along it no further than RUN_SNAP from the rest.
+      let inRow = false;
+      if (sameLine && root && self && rest.length > 0) {
+        const restFrom = rest[0]?.left ?? 0;
+        const restTo = restFrom + rest.reduce((sum, p) => sum + width(p), 0);
+        const from = along + (self.left - self.back);
+        const to = along + (self.right - self.back);
+        const toUp = up ?? ownUp;
+        inRow =
+          to > restFrom - RUN_SNAP &&
+          from < restTo + RUN_SNAP &&
+          (toUp === undefined ||
+            ownUp === undefined ||
+            Math.abs(toUp - ownUp) <= RUN_SNAP);
+        if (inRow) {
+          // After every other part whose back it has passed; the row keeps its first
+          // part's left side.
+          const best = rest.filter((p) => p.back < along).length;
+          const rowFrom = parts?.[0]?.left ?? 0;
+          const rowUp = runPartUp(model, root.root);
+          const before = rest[best - 1];
+          const first = rest[0] as Laid;
+          out.push({
+            ...near,
+            ...(before
+              ? {
+                  connector: run.left,
+                  target: { entity: before.id, connector: before.run.right },
+                }
+              : {
+                  connector: run.right,
+                  target: { entity: first.id, connector: first.run.left },
+                }),
+            rank: [0],
+            carry: carried((editor, commands) =>
+              best === index
+                ? undefined
+                : (leaveRow(editor, commands, entity) ??
+                  placeIn(
+                    editor,
+                    commands,
+                    self,
+                    first.id,
+                    best,
+                    root.line,
+                    rowFrom,
+                    rowUp,
+                  ) ??
+                  pastLineEnd(editor.model, entity)),
+            ),
+          });
+        }
+      }
+      // Where it is taken, out of its row.
+      out.push({
+        ...l,
+        rank: [1],
+        carry: carried((editor, commands) => {
+          let moving: Moving | undefined;
+          if (runOf(editor.model, entity).length > 1) {
+            const left = leaveRow(editor, commands, entity);
+            if (left) return left;
+            moving = single(editor.model, entity, line, up);
+          } else if (root) {
+            const whole = movingRun(editor.model, entity);
+            if (!whole)
+              return refuse("not-in-a-run", "The part is not placed", entity);
+            const onto = ontoLine(editor, commands, whole, root.line, line);
+            if ("ok" in onto) return onto;
+            moving =
+              up !== undefined && onto.up !== undefined
+                ? { ...onto, up }
+                : onto;
+          } else {
+            const left = letGoOfAll(editor, commands, entity);
+            if (left) return left;
+            moving = single(editor.model, entity, line, up);
+          }
+          if (!moving)
+            return refuse("no-line", "The line is not placed", entity);
+          const settled = settle(editor, moving, line, along, guide, false);
+          if (!settled.ok) return settled;
+          commands.push(...settled.commands);
+          return undefined;
+        }),
+      });
+      // Each seam of each row on the line about as high, nearest its middle first.
+      const middle = along + (offsets.left + offsets.right) / 2;
+      const coming: Laid = {
+        id: entity,
+        run,
+        back: 0,
+        left: offsets.left,
+        right: offsets.right,
       };
-    }),
-  );
+      const ownRoot = root?.root;
+      for (const rowRoot of rowsOn(model, line, entity)) {
+        let row = laidOut(model, rowRoot, line)?.filter((p) => p.id !== entity);
+        if (!row || row.length === 0) continue;
+        if (ownRoot !== undefined && runOf(model, rowRoot).includes(entity)) {
+          // Its own row, which it has left: closed up behind it, its first part staying.
+          if (inRow) continue;
+          const shift = index > 0 && self ? width(self) : 0;
+          row = row.map((p, i) =>
+            i >= index && shift > 0
+              ? {
+                  ...p,
+                  left: p.left - shift,
+                  right: p.right - shift,
+                  back: p.back - shift,
+                }
+              : p,
+          );
+        }
+        const first = row[0] as Laid;
+        const last = row[row.length - 1] as Laid;
+        const rowUp = connectorUp(model, line, {
+          entity: first.id,
+          connector: first.run.back,
+        });
+        // On a surface, only a row about as high (decided with the owner 14 Dec 2026).
+        if (
+          rowUp !== undefined &&
+          up !== undefined &&
+          Math.abs(rowUp - up) > RUN_SNAP
+        )
+          continue;
+        const seams = [...row.map((p) => p.left), last.right];
+        const w = offsets.right - offsets.left;
+        seams.forEach((seam, k) => {
+          const before = row[k - 1];
+          const ways =
+            k === 0
+              ? [first.left - w, first.left]
+              : [first.left, first.left - w];
+          ways.forEach((from, way) => {
+            out.push({
+              ...near,
+              ...(before
+                ? {
+                    connector: run.left,
+                    target: { entity: before.id, connector: before.run.right },
+                  }
+                : {
+                    connector: run.right,
+                    target: { entity: first.id, connector: first.run.left },
+                  }),
+              rank: [2, Math.abs(seam - middle), way],
+              carry: carried(
+                (editor, commands) =>
+                  letGoOfAll(editor, commands, entity) ??
+                  placeIn(
+                    editor,
+                    commands,
+                    coming,
+                    first.id,
+                    k,
+                    line,
+                    from,
+                    rowUp,
+                  ) ??
+                  pastLineEnd(editor.model, entity),
+              ),
+            });
+          });
+        });
+      }
+    }
+    return out;
+  },
+};
+
+/** Holds `entity`, placed by nothing, on `line` of a host `along` it, such as a hood on a stove. */
+function holdOn(
+  editor: Editor,
+  commands: Command[],
+  entity: EntityId,
+  line: ConnectorRef,
+  along: number,
+): Failure | undefined {
+  const hold = holdCommands(editor.model, entity, line, along);
+  if (!hold) return refuse("no-line", "The line is not placed", entity);
+  for (const command of hold) {
+    const failed = apply(editor, commands, command);
+    if (failed) return failed;
+  }
+  return undefined;
 }
 
 /**

@@ -34,7 +34,7 @@ sequenceDiagram
       A-->>A: nothing new to try
     else new offset
       A->>S: shift(base, entity, offset)
-      S->>W: land / moveOnTop / moveHeld / row move<br/>(chosen by what is under the entity)
+      S->>W: land / moveOnTop / moveHeld / whole-row move<br/>(chosen by what is under the entity)
       W->>E: base.editor.fork()
       W->>E: dispatch commands on fork
       E->>E: behaviours adjust → validate → react

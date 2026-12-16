@@ -750,6 +750,29 @@ describe("a hood that needs a stove while there is one", () => {
   });
 });
 
+describe("a hood in a row of wall cabinets", () => {
+  const aim = (along: number, height: number) => ({
+    origin: [along, height, 2] as Vec3,
+    direction: [0, 0, -1] as Vec3,
+  });
+
+  it("leaves its row for a stove with room, the row closing up behind it", () => {
+    // A stove at x 3, and on the wall a row of a cabinet, a hood and a cabinet.
+    let s = done(placeOnFloorAt(kitchen(), "stove@4", [3, 0, -1]));
+    s = done(placeOnFloorAt(s, "wall-cabinet@1", [0, 0, 0], 0, aim(0.5, 2)));
+    s = done(placeOnFloorAt(s, "hood-modern@2", [0, 0, 0], 0, aim(1.36, 2)));
+    s = done(placeOnFloorAt(s, "wall-cabinet@1", [0, 0, 0], 0, aim(2.22, 2)));
+    expect(runOf(s.editor.model, "k2")).toEqual(["k2", "k3", "k4"]);
+    const hoodAt = x(s, "k3");
+    // Moved along the wall by a little, it goes over the stove, which has room for it.
+    s = done(shift(s, "k3", [0.1, 0, 0]));
+    expect(hostOf(s.editor.model, "k3")?.host).toBe("k1");
+    expect(runOf(s.editor.model, "k2")).toEqual(["k2", "k4"]);
+    expect(x(s, "k4")).toBeCloseTo(hoodAt, 6);
+    expect(incomplete(s.editor.model)).toEqual([]);
+  });
+});
+
 describe("wall cabinets lined up over base sections in the web view", () => {
   const aim = (along: number, height: number) => ({
     origin: [along, height, 2] as Vec3,
