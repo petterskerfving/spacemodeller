@@ -220,13 +220,13 @@ describe("runs on a surface", () => {
     );
   });
 
-  it("keeps the parts beside a deleted root at their height", () => {
+  it("closes up behind a deleted root, at the row's height", () => {
     let session = ok(placeInRun(start(), "cabinet@1", face, 1));
     session = ok(placeInRun(session, "cabinet@1", face, 1.6));
     session = ok(placeInRun(session, "cabinet@1", face, 0.4));
     session = ok(removeRunPart(session, "c1"));
-    expect(at(session, "c2")).toEqual([1.6, 1.5, 0.2]);
     expect(at(session, "c3")).toEqual([0.4, 1.5, 0.2]);
+    expect(at(session, "c2")).toEqual([1, 1.5, 0.2]);
   });
 
   it("finds the surface near a point, with how high the point is on it", () => {

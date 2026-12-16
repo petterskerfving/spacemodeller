@@ -2658,7 +2658,7 @@ function Builder({
           setHighlight(undefined);
           setStatus({
             tone: "ok",
-            text: `${result.step.label}. The parts beside it stay where they are.${redone ? REDONE : ""}`,
+            text: `${result.step.label}.${whole ? "" : " Its row closes up behind it."}${redone ? REDONE : ""}`,
           });
         },
       );

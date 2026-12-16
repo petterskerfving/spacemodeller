@@ -13,11 +13,14 @@ import {
   connectorDefinition,
   type Editor,
   type EntityId,
+  holdLike,
+  holdOf,
   isGround,
   lineSpan,
   type Model,
   previewCommand,
   type RunConnectors,
+  releaseHold,
   rowOf,
   type TypeRef,
   typeRowOf,
@@ -677,62 +680,143 @@ function apply(editor: Editor, commands: Command[], command: Command) {
 type Failure = { ok: false; violations: readonly Violation[] };
 
 /**
- * Takes `entity` out of its run, the parts on either side staying where they are: a side
- * that loses its hold on the line stands on it by its nearest part. A part that is the
- * run's root lets go of the line too. Nothing for a part in no run.
+ * Takes `entity` out of its row, the rest closing up behind it and its first part staying
+ * where it is (the owner, 16 Dec 2026: a row always closes up when a part leaves it).
+ * A part holding its row, on a line or the floor, lets go of it first, and the row is
+ * then stood where it stood by that part's neighbour (on its left, else its right) once
+ * cut, so that the rest closes up into its place; the row behaviour closes it up when
+ * one of the part's sides is cut (see `row` in the core). It is then placed by nothing of
+ * its row's. Nothing for a part alone.
  */
-function leaveRun(
+function leaveRow(
   editor: Editor,
   commands: Command[],
   entity: EntityId,
 ): Failure | undefined {
   const m = editor.model;
   const run = runConnectorsOf(m, entity);
-  const root = runRootOf(m, entity);
-  if (!run || !root) return undefined;
+  if (!run) return undefined;
+  const mateOn = (side: Side) =>
+    m.entities
+      .get(entity)
+      ?.components.mates?.find(
+        (mate) =>
+          mate.connector === run[side] && isRunPart(m, mate.other.entity),
+      );
+  const next = mateOn("left") ?? mateOn("right");
+  if (!next) return undefined;
   const steps: Command[] = [];
-  const parts = runOf(m, entity);
-  const index = parts.indexOf(entity);
-  for (const side of ["left", "right"] as const) {
-    const neighbour = neighbourOf(m, entity, side);
-    if (neighbour === undefined) continue;
-    const theirs = runConnectorsOf(m, neighbour);
-    if (!theirs) continue;
-    steps.push({
-      type: "Disconnect",
-      from: { entity, connector: run[side] },
-      to: {
-        entity: neighbour,
-        connector: side === "left" ? theirs.right : theirs.left,
-      },
-    });
-    // The side keeps its hold unless the root was this part or beyond it.
-    const sideParts =
-      side === "left" ? parts.slice(0, index) : parts.slice(index + 1);
-    if (sideParts.includes(root.root)) continue;
-    const back = { entity: neighbour, connector: theirs.back };
-    const at = connectorAlong(m, root.line, back);
-    if (at === undefined) continue;
-    steps.push({
-      type: "Connect",
-      from: back,
-      to: root.line,
-      along: at,
-      ...upField(connectorUp(m, root.line, back)),
-    });
+  let stand: Command | undefined;
+  if (holdOf(m, entity)) {
+    // Worked out where the neighbour stands now, and sent once the row is cut.
+    stand = holdLike(m, entity, next.other.entity);
+    const letGo = releaseHold(m, entity, entity);
+    if (!stand || !letGo)
+      return refuse("not-placed", "The row is not placed", entity);
+    steps.push(letGo);
   }
-  if (root.root === entity) {
-    steps.push({
-      type: "Disconnect",
-      from: { entity, connector: run.back },
-      to: root.line,
-    });
-  }
+  steps.push({
+    type: "Disconnect",
+    from: { entity, connector: next.connector },
+    to: next.other,
+  });
+  if (stand) steps.push(stand);
   for (const command of steps) {
     const failed = apply(editor, commands, command);
     if (failed) return failed;
   }
   return undefined;
+}
+
+/**
+ * Takes `entity` out of its run (see `leaveRow`), the rest closing up behind it, and off
+ * the line it stands on by its back. Nothing for a part in no run.
+ */
+function leaveRun(
+  editor: Editor,
+  commands: Command[],
+  entity: EntityId,
+): Failure | undefined {
+  const run = runConnectorsOf(editor.model, entity);
+  if (!run || !runRootOf(editor.model, entity)) return undefined;
+  const left = leaveRow(editor, commands, entity);
+  if (left) return left;
+  for (const mate of lineMatesOf(editor.model, entity)) {
+    if (mate.part.connector !== run.back) continue;
+    const failed = apply(editor, commands, {
+      type: "Disconnect",
+      from: mate.part,
+      to: mate.line,
+    });
+    if (failed) return failed;
+  }
+  return undefined;
+}
+
+/**
+ * Puts `self`, a part placed by nothing, in the row of `member` on `line` as its `k`th part
+ * from the line's start (the row as it stands, without `self`), with the row's first part's
+ * left side `from` metres along the line: the row slides there, and `self` is mated in at
+ * its seam, which the row behaviour opens, the parts after it shifting along, or at its
+ * front. With no row (`member` undefined) it stands on the line by itself, its back `up`
+ * metres up a surface.
+ */
+function placeIn(
+  editor: Editor,
+  commands: Command[],
+  self: Laid,
+  member: EntityId | undefined,
+  k: number,
+  line: ConnectorRef,
+  from: number,
+  up: number | undefined,
+): Failure | undefined {
+  const model = editor.model;
+  const ref = (id: EntityId, connector: string) => ({ entity: id, connector });
+  if (member === undefined) {
+    return apply(editor, commands, {
+      type: "Connect",
+      from: ref(self.id, self.run.back),
+      to: line,
+      along: from - (self.left - self.back),
+      ...upField(isSurface(model, line) ? up : undefined),
+    });
+  }
+  const parts = laidOut(model, member, line);
+  const root = runRootOf(model, member);
+  const first = parts?.[0];
+  if (!parts || !first || !root)
+    return refuse("not-in-a-run", "The run is not placed", member);
+  const want = k === 0 ? from + (self.right - self.left) : from;
+  if (Math.abs(want - first.left) > 1e-9) {
+    const rootRun = runConnectorsOf(model, root.root);
+    const at = runPartAlong(model, root.root);
+    if (!rootRun || at === undefined)
+      return refuse("not-in-a-run", "The run is not placed", member);
+    const failed = apply(editor, commands, {
+      type: "Slide",
+      from: ref(root.root, rootRun.back),
+      to: root.line,
+      along: at + (want - first.left),
+    });
+    if (failed) return failed;
+  }
+  const before = parts[k - 1];
+  return apply(
+    editor,
+    commands,
+    before
+      ? {
+          type: "Connect",
+          from: ref(self.id, self.run.left),
+          to: ref(before.id, before.run.right),
+        }
+      : {
+          type: "Connect",
+          from: ref(self.id, self.run.right),
+          to: ref(first.id, first.run.left),
+        },
+  );
 }
 
 /**
@@ -1230,7 +1314,6 @@ function insertInto(
       )
         k = j;
     }
-    const order = [...parts.slice(0, k), self, ...parts.slice(k)];
     // The parts on one side of it yield by its width: those after it, or, where they
     // have no room, those before it (the owner's direction, 14 Dec 2026). At an end of
     // the run the rest stays put if it can.
@@ -1240,20 +1323,17 @@ function insertInto(
     const ways = k === 0 ? [before, after] : [after, before];
     let refused: Commands | undefined;
     for (const from of ways) {
-      const all: Command[] = [
-        ...(moving.onLine
-          ? [{ type: "Disconnect", from: moving.back, to: line } as const]
-          : []),
-        ...unchain(parts, root),
-        ...chain(order, line, from, rowUp),
-      ];
       const trial = editor.fork();
       const tried: Command[] = [];
-      let failed: Commands | undefined;
-      for (const command of all) {
-        failed = apply(trial, tried, command);
-        if (failed) break;
-      }
+      let failed: Commands | undefined =
+        (moving.onLine
+          ? apply(trial, tried, {
+              type: "Disconnect",
+              from: moving.back,
+              to: line,
+            })
+          : undefined) ??
+        placeIn(trial, tried, self, first.id, k, line, from, rowUp);
       failed ??= pastLineEnd(trial.model, moving.root);
       if (failed) {
         refused ??= failed;
@@ -1546,63 +1626,6 @@ function laidOut(
   return out.sort((a, b) => a.left - b.left);
 }
 
-/** The commands that let go of every mate holding the run `parts` together and on `line`. */
-function unchain(parts: readonly Laid[], root: RunRoot): Command[] {
-  const out: Command[] = [];
-  const rootRun = parts.find((p) => p.id === root.root)?.run;
-  if (rootRun) {
-    out.push({
-      type: "Disconnect",
-      from: { entity: root.root, connector: rootRun.back },
-      to: root.line,
-    });
-  }
-  for (let i = 1; i < parts.length; i++) {
-    const a = parts[i - 1] as Laid;
-    const b = parts[i] as Laid;
-    out.push({
-      type: "Disconnect",
-      from: { entity: b.id, connector: b.run.left },
-      to: { entity: a.id, connector: a.run.right },
-    });
-  }
-  return out;
-}
-
-/**
- * The commands that stand `parts` side by side on `line` in this order, the first with
- * its left side `from` metres from the line's start (and, on a surface, its back `up`
- * metres up it) and the rest hanging on it.
- */
-function chain(
-  parts: readonly Laid[],
-  line: ConnectorRef,
-  from: number,
-  up?: number,
-): Command[] {
-  const first = parts[0];
-  if (!first) return [];
-  const out: Command[] = [
-    {
-      type: "Connect",
-      from: { entity: first.id, connector: first.run.back },
-      to: line,
-      along: from + (first.back - first.left),
-      ...upField(up),
-    },
-  ];
-  for (let i = 1; i < parts.length; i++) {
-    const a = parts[i - 1] as Laid;
-    const b = parts[i] as Laid;
-    out.push({
-      type: "Connect",
-      from: { entity: b.id, connector: b.run.left },
-      to: { entity: a.id, connector: a.run.right },
-    });
-  }
-  return out;
-}
-
 /**
  * Moves `entity` alone, so that its back is `along` metres from the start of its line,
  * or, given another `line`, of that one. Any part of a run can move, the middle ones too
@@ -1685,18 +1708,24 @@ export function slideRunPart(
         entity,
       );
     }
-    const order = [...rest.slice(0, best), self, ...rest.slice(best)];
     return actRun(
       session,
       holding((editor) => {
         const commands: Command[] = [];
-        for (const command of [
-          ...unchain(parts, root),
-          ...chain(order, root.line, rowFrom, rowUp),
-        ]) {
-          const failed = apply(editor, commands, command);
-          if (failed) return failed;
-        }
+        // It leaves its row, which closes up, and goes in again at its new place.
+        const failed =
+          leaveRow(editor, commands, entity) ??
+          placeIn(
+            editor,
+            commands,
+            self,
+            rest[0]?.id,
+            best,
+            root.line,
+            rowFrom,
+            rowUp,
+          );
+        if (failed) return failed;
         const past = pastLineEnd(editor.model, entity);
         if (past) return past;
         return { ok: true, commands, label, entity };
@@ -1709,13 +1738,8 @@ export function slideRunPart(
       const commands: Command[] = [];
       if (rest.length > 0) {
         // Out of the row: the rest closes up behind it, its first part staying put.
-        for (const command of [
-          ...unchain(parts, root),
-          ...chain(rest, root.line, restFrom, rowUp),
-        ]) {
-          const failed = apply(editor, commands, command);
-          if (failed) return failed;
-        }
+        const left = leaveRow(editor, commands, entity);
+        if (left) return left;
         const type = editor.model.entities.get(entity)?.components.instanceOf;
         const offsets = type
           ? sideOffsets(editor.model, type, target)
@@ -2764,6 +2788,68 @@ function rebuildFree(
   return undefined;
 }
 
+/**
+ * Puts `self` in the row on the floor of `member` as its `k`th part from the left (the row
+ * as it stands, without `self`), with the row's first part's left connector at `left`:
+ * the row moves there, its part holding it standing on the floor again, and `self`, taken
+ * off the floor, is mated in at its seam, which the row behaviour opens, or at its front.
+ */
+function placeInFree(
+  editor: Editor,
+  commands: Command[],
+  self: EntityId,
+  member: EntityId,
+  k: number,
+  left: Vec3,
+): Refusal | undefined {
+  const row = freeRowOf(editor.model, member);
+  const first = row?.parts[0];
+  if (!row || !first)
+    return refuse("not-in-a-run", "The row is not placed", member);
+  const { total: width } = widthsOf(editor.model, [self]);
+  const want = k === 0 ? add(left, scale(row.axis, width)) : left;
+  const by = sub(want, row.origin);
+  if (Math.hypot(...by) > 1e-9) {
+    const holder = row.parts.find((p) => holdOf(editor.model, p.id))?.id;
+    const at =
+      holder === undefined ? undefined : placement(editor.model, holder);
+    if (holder === undefined || !at)
+      return refuse("not-in-a-run", "The row is not placed", member);
+    const moved = standFreeOn(editor, commands, holder, {
+      position: add(at.position, by),
+      yaw: at.yaw,
+    });
+    if (moved) return moved;
+  }
+  const off = offGroundOn(editor, commands, self);
+  if (off) return off;
+  if (editor.model.entities.get(self)?.components.transform !== undefined) {
+    const cleared = apply(editor, commands, {
+      type: "ClearTransform",
+      entity: self,
+    });
+    if (cleared) return cleared;
+  }
+  const own = runConnectorsOf(editor.model, self);
+  const before = row.parts[k - 1];
+  if (!own) return refuse("not-a-run-part", "Not a run part", self);
+  return apply(
+    editor,
+    commands,
+    before
+      ? {
+          type: "Connect",
+          from: { entity: self, connector: own.left },
+          to: { entity: before.id, connector: before.run.right },
+        }
+      : {
+          type: "Connect",
+          from: { entity: self, connector: own.right },
+          to: { entity: first.id, connector: first.run.left },
+        },
+  );
+}
+
 /** Tries `build` on a fork of `editor`; where it works, does it on `editor` too. */
 function tryOn(
   editor: Editor,
@@ -2895,21 +2981,12 @@ function settleFree(
         )
           k = j;
       }
-      const ids = row.parts.map((p) => p.id);
-      const newOrder = [...ids.slice(0, k), ...order, ...ids.slice(k)];
       const after = row.origin;
       const before = sub(row.origin, scale(row.axis, width));
       const ways = k === 0 ? [before, after] : [after, before];
       for (const at of ways) {
         const failed = tryOn(editor, commands, (trial, out) =>
-          rebuildFree(
-            trial,
-            out,
-            newOrder,
-            new Set([...involved, ...ids]),
-            at,
-            row.yaw,
-          ),
+          placeInFree(trial, out, order[0] as EntityId, first.id, k, at),
         );
         if (!failed) return undefined;
         refused ??= failed;
@@ -3097,33 +3174,22 @@ export function moveFree(
               entity,
             );
           }
-          const restIds = rest.map((p) => p.id);
-          const newOrder = [
-            ...restIds.slice(0, k),
-            entity,
-            ...restIds.slice(k),
-          ];
-          const failed = rebuildFree(
-            editor,
-            commands,
-            newOrder,
-            new Set(ids),
-            row.origin,
-            row.yaw,
-          );
+          // It leaves the row, which closes up, and goes in again at its new place.
+          const failed =
+            leaveRow(editor, commands, entity) ??
+            placeInFree(
+              editor,
+              commands,
+              entity,
+              (rest[0] as Laid).id,
+              k,
+              row.origin,
+            );
           if (failed) return failed;
           return { ok: true, commands, label, entity };
         }
         // Out of the row: the rest closes up, keeping its first part where it is.
-        const restIds = rest.map((p) => p.id);
-        const failed = rebuildFree(
-          editor,
-          commands,
-          restIds,
-          new Set(ids),
-          add(row.origin, scale(row.axis, restLeft)),
-          row.yaw,
-        );
+        const failed = leaveRow(editor, commands, entity);
         if (failed) return failed;
       }
       if (onto) {
@@ -3283,26 +3349,12 @@ export function removeFreeRunPart(
       entity,
     );
   }
-  const ids = row.parts.map((p) => p.id);
-  const i = ids.indexOf(entity);
   return actRun(session, (editor) => {
     const commands: Command[] = [];
     const released = releaseHeld(editor, commands, entity);
     if (released) return released;
-    const after = ids.slice(i + 1);
-    const next = row.parts[i + 1];
-    if (next) {
-      const failed = rebuildFree(
-        editor,
-        commands,
-        after,
-        new Set([entity, ...after]),
-        add(row.origin, scale(row.axis, next.left)),
-        row.yaw,
-      );
-      if (failed) return failed;
-    }
     const failed =
+      leaveRow(editor, commands, entity) ??
       deleteStandingOn(editor, commands, entity) ??
       apply(editor, commands, {
         type: "DeleteEntity",
@@ -3482,16 +3534,15 @@ export function exchangeRunPart(
       ps.reduce((sum, p) => sum + (p.right - p.left), 0);
     const rowFrom = parts[0]?.left ?? 0;
     const rowTo = rowFrom + width(parts);
+    const at = parts.findIndex((p) => p.id === entity);
+    const other = parts.find((p) => p.id !== entity)?.id;
+    // The old part leaves its row, which closes up, and the new one goes in at its place.
     const lay = (from: number) => (trial: Editor, out: Command[]) =>
-      [
-        ...unchain(parts, root),
-        { type: "DeleteEntity", entity } as Command,
-        part,
-        ...chain(order, root.line, from, rowUp),
-      ].reduce<Refusal | undefined>(
-        (failed, command) => failed ?? apply(trial, out, command),
-        undefined,
-      ) ?? pastLineEnd(trial.model, part.id);
+      leaveRun(trial, out, entity) ??
+      apply(trial, out, { type: "DeleteEntity", entity }) ??
+      apply(trial, out, part) ??
+      placeIn(trial, out, fresh, other, at, root.line, from, rowUp) ??
+      pastLineEnd(trial.model, part.id);
     const keptStart = tryOn(editor, commands, lay(rowFrom));
     if (keptStart) {
       const keptEnd = tryOn(editor, commands, lay(rowTo - width(order)));
@@ -3511,10 +3562,16 @@ export function exchangeRunPart(
         .filter((p) => p.id === entity)
         .reduce((sum, p) => sum + (p.right - p.left), 0) +
       shape.width;
+    const at = ids.indexOf(part.id);
+    const other = row.parts.find((p) => p.id !== entity)?.id;
+    // The old part leaves its row, which closes up, and the new one goes in at its place.
     const lay = (left: Vec3) => (trial: Editor, out: Command[]) =>
+      leaveRow(trial, out, entity) ??
       apply(trial, out, { type: "DeleteEntity", entity }) ??
       apply(trial, out, part) ??
-      rebuildFree(trial, out, ids, new Set(ids), left, row.yaw);
+      (other === undefined
+        ? rebuildFree(trial, out, [part.id], new Set([part.id]), left, row.yaw)
+        : placeInFree(trial, out, part.id, other, at, left));
     const keptStart = tryOn(editor, commands, lay(row.origin));
     if (keptStart) {
       const keptEnd = tryOn(

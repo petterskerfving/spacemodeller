@@ -1,7 +1,6 @@
 import type { Behaviour, EntityId, Model, Vec3, Violation } from "../api.js";
 import { type Frame, lookupConnector, rotateY } from "../connectors.js";
 import { solve } from "../placement.js";
-import { previewCommand } from "../preview.js";
 
 /** Penetration (metres) that still counts as touching. */
 const TOUCH = 1e-6;
@@ -114,9 +113,9 @@ export const noOverlap: Behaviour<Params> = {
     return { ok: true, params: { margin } };
   },
 
-  validate(command, _entity, model, { margin }) {
-    const after = previewCommand(model, command);
-    if (!after) return []; // the core reports an invalid command
+  // Judged where things end up once the command's reactions are done, such as a row
+  // opening to let a part in (decided with the owner 16 Dec 2026).
+  validate(_command, _entity, model, { margin }, after) {
     const before = solve(model).placements;
     const placements = solve(after).placements;
 

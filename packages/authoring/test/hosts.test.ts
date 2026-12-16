@@ -346,19 +346,29 @@ describe("a hood held over a stove", () => {
     expect(at(session, "p3")).toEqual([5, 1.5, 0.2]);
   });
 
-  it("leaves its row of wall cabinets, which stay where they are", () => {
+  it("stays in its row of wall cabinets, which would close up into its place", () => {
+    // A row always closes up when a part leaves it (the owner, 16 Dec 2026): taken onto
+    // the stove, the hood would have the cabinet after it closing up into it.
     let session = ok(placeInRun(start(), "cabinet@1", face, 1));
     session = ok(placeInRun(session, "hood@1", face, 1.6));
     session = ok(placeInRun(session, "cabinet@1", face, 2.2));
     expect(runOf(session.editor.model, "p1")).toEqual(["p1", "p2", "p3"]);
     session = ok(placeInRun(session, "stove@1", foot, 1.6));
     const model = session.editor.model;
-    expect(hostOf(model, "p2")?.host).toBe("p4");
+    expect(hostOf(model, "p2")).toBeUndefined();
+    expect(runOf(model, "p1")).toEqual(["p1", "p2", "p3"]);
+    expect(at(session, "p3")).toEqual([2.2, 1.5, 0.2]);
+  });
+
+  it("leaves the end of its row of wall cabinets for a stove under it", () => {
+    let session = ok(placeInRun(start(), "cabinet@1", face, 1));
+    session = ok(placeInRun(session, "hood@1", face, 1.6));
+    session = ok(placeInRun(session, "stove@1", foot, 1.6));
+    const model = session.editor.model;
+    expect(hostOf(model, "p2")?.host).toBe("p3");
     expect(parentOf(model, "p2")).toBeUndefined();
     expect(runOf(model, "p1")).toEqual(["p1"]);
-    expect(runOf(model, "p3")).toEqual(["p3"]);
     expect(at(session, "p1")).toEqual([1, 1.5, 0.2]);
-    expect(at(session, "p3")).toEqual([2.2, 1.5, 0.2]);
     expect(gaps(session)).toEqual([]);
   });
 
