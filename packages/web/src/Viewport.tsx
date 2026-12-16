@@ -1098,7 +1098,7 @@ export function Viewport(props: Props) {
       ))}
       {props.parts.map((p) => (
         <Part
-          key={p.id}
+          key={p.key ?? p.id}
           part={p}
           colour={props.colourOf(p.type)}
           lit={p.id === props.highlight}
@@ -1118,7 +1118,7 @@ export function Viewport(props: Props) {
       ))}
       {props.ghosts.map((p) => (
         <Part
-          key={`ghost-${p.id}`}
+          key={`ghost-${p.key ?? p.id}`}
           part={p}
           colour={props.colourOf(p.type)}
           ghost

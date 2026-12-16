@@ -20,8 +20,22 @@ export function incomplete(
   const gaps: Gap[] = [];
   for (const id of scope(model, options.root)) {
     const entity = model.entities.get(id);
-    const typeRef = entity?.components.instanceOf;
-    if (!entity || typeRef === undefined) continue;
+    if (!entity) continue;
+    const mates = entity.components.mates ?? [];
+    // Connectors a module derives for it, such as a model reference's.
+    for (const module of model.modules ?? []) {
+      for (const def of module.connectors?.(model, id) ?? []) {
+        const required =
+          def.required === "when-available"
+            ? available(model, offersNow(), id, def.kind)
+            : def.required === true;
+        if (required && !mates.some((m) => m.connector === def.name)) {
+          gaps.push({ entity: id, kind: "unconnected", connector: def.name });
+        }
+      }
+    }
+    const typeRef = entity.components.instanceOf;
+    if (typeRef === undefined) continue;
     if (!placements.has(id)) gaps.push({ entity: id, kind: "unplaced" });
     for (const def of model.types.get(typeRef)?.connectors ?? []) {
       // Met by its own mate, or by a mate of a connector that stands in for it.

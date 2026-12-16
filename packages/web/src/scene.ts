@@ -1,7 +1,20 @@
 // The 3D projection: what to draw for a model. Reads the model, never changes it.
 
-import { type Place, placement, placesFor } from "@space-model/authoring";
-import type { EntityId, Model, TypeRef, Vec3 } from "@space-model/core";
+import {
+  type Place,
+  placedParts,
+  placement,
+  placesFor,
+  worldOf,
+} from "@space-model/authoring";
+import {
+  type EntityId,
+  type Model,
+  type ModelReference,
+  modelReferenceOf,
+  type TypeRef,
+  type Vec3,
+} from "@space-model/core";
 import {
   doorMatchesIn,
   doorMatchOf,
@@ -36,7 +49,10 @@ export function spots(model: Model, type: TypeRef): Spot[] {
 }
 
 export interface PartView {
+  /** The entity picked: for a part of a model placed by reference, the reference. */
   readonly id: EntityId;
+  /** Tells apart parts drawn for one entity, such as a reference's; else the id. */
+  readonly key?: string;
   readonly type: TypeRef;
   readonly position: Vec3;
   readonly yaw: number;
@@ -81,6 +97,45 @@ export function parts(model: Model): PartView[] {
       ...(stretched.has(id) ? { stretch: stretched.get(id) as number } : {}),
       ...(drawnElsewhere.has(id) ? { drawnByOtherSide: true } : {}),
     });
+  }
+  return out;
+}
+
+/** The referenced model a reference shows, once it is loaded. */
+export type Referenced = (reference: ModelReference) => Model | undefined;
+
+/**
+ * The parts of the models placed by reference in `model`, each where its reference puts
+ * it, picked as the reference (see "Placing a model by reference" in the spec).
+ */
+export function referencedParts(
+  model: Model,
+  referenced: Referenced,
+): PartView[] {
+  const out: PartView[] = [];
+  for (const id of model.entities.keys()) {
+    const reference = modelReferenceOf(model, id);
+    const at = reference && placement(model, id);
+    const inner = reference && referenced(reference);
+    if (!reference || !at || !inner) continue;
+    if (reference.group !== undefined && !inner.entities.has(reference.group))
+      continue;
+    for (const part of placedParts(inner, reference.group)) {
+      const type = inner.entities.get(part)?.components.instanceOf;
+      const envelope = type ? inner.types.get(type)?.envelope : undefined;
+      const there = type && envelope ? placement(inner, part) : undefined;
+      if (!type || !envelope || !there) continue;
+      const world = worldOf(at, there);
+      out.push({
+        id,
+        key: `${id}/${part}`,
+        type,
+        position: world.position,
+        yaw: world.yaw,
+        size: envelope.size,
+        min: envelope.min ?? [0, 0, 0],
+      });
+    }
   }
   return out;
 }

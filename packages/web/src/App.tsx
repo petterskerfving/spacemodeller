@@ -1,8 +1,18 @@
 import {
+  copyOn,
+  offeredConnectors,
+  replaceWithReference,
+  updateReference,
+} from "@space-model/authoring";
+import {
   billOfMaterials,
   type Gap,
+  incomplete,
+  isModelReference,
   isSlotGroup,
   type Model,
+  type ModelReference,
+  modelReferenceOf,
   type TypeRef,
   type Vec3,
 } from "@space-model/core";
@@ -48,6 +58,8 @@ import { type Opened, openWith } from "./opening.js";
 import {
   createModels,
   createOutbox,
+  fetchLog,
+  follow,
   type Intent,
   listen,
   MissingModel,
@@ -63,6 +75,7 @@ import {
   parts,
   planeRole,
   planeSummary,
+  referencedParts,
   rooms,
   type Spot,
   shifted,
@@ -125,6 +138,7 @@ import {
   type Ray,
   RUN_SNAP,
   redo,
+  referenceStep,
   remove,
   removeFreeRunPart,
   removeRun,
@@ -141,6 +155,7 @@ import {
   snugSpots,
   splitOpenings,
   standsOnTops,
+  startDemoSession,
   subtree,
   TURN_STEP,
   TURN_STEP_LARGE,
@@ -235,6 +250,17 @@ function movedStatus(
     return {
       tone: "ok",
       text: `${result.step.label} ${total[0] === 0 && total[2] === 0 && total[1] !== 0 ? (total[1] > 0 ? "up over" : "down over") : "onto"} ${over}; it stays over it wherever ${over} goes.`,
+    };
+  }
+  const alongWall = isModelReference(model, entity)
+    ? referenceStep(model, entity, total)
+    : undefined;
+  if (alongWall !== undefined) {
+    // A model placed by reference moves along its wall only, by the part of the drag
+    // along it.
+    return {
+      tone: "ok",
+      text: `Moved ${label} ${Math.round(Math.abs(alongWall) * 100)} cm along its wall.`,
     };
   }
   if (isRunPart(model, entity)) {
@@ -811,7 +837,8 @@ function Builder({
   const runDrag =
     drag?.result?.ok === true &&
     !isZero(drag.offset) &&
-    isRunPart(drag.base.editor.model, drag.entity)
+    (isRunPart(drag.base.editor.model, drag.entity) ||
+      isModelReference(drag.base.editor.model, drag.entity))
       ? drag.result.session.editor.model
       : undefined;
   // Placing a section that lines up in rows: the model as the core would leave it, so a
@@ -832,13 +859,60 @@ function Builder({
       : openingDrag?.result?.ok === true
         ? openingDrag.result.session.editor.model
         : (runDrag ?? runPlacement?.session.editor.model ?? model);
+  // Models placed by reference: each version is read from the server once. The newest
+  // version of each referenced model is noted when read, and read again on Update.
+  const [loaded, setLoaded] = useState<ReadonlyMap<string, Model>>(new Map());
+  const [newest, setNewest] = useState<ReadonlyMap<string, number>>(new Map());
+  const asked = useRef(new Set<string>());
+  const readReferenced = useCallback(async (name: string) => {
+    const entries = await fetchLog({
+      model: name,
+      actor: tabActor(),
+      application: "web",
+      modules: domainModules,
+    });
+    if (entries === undefined) throw new MissingModel(name);
+    setNewest((was) => new Map(was).set(name, entries.at(-1)?.action ?? 0));
+    return entries;
+  }, []);
+  useEffect(() => {
+    for (const id of shownModel.entities.keys()) {
+      const r = modelReferenceOf(shownModel, id);
+      if (!r) continue;
+      const key = `${r.model}@${r.version}`;
+      if (asked.current.has(key)) continue;
+      asked.current.add(key);
+      readReferenced(r.model).then(
+        (entries) => {
+          const inner = follow(
+            "web",
+            entries.filter((e) => e.action <= r.version),
+            domainModules,
+          ).model;
+          setLoaded((was) => new Map(was).set(key, inner));
+        },
+        (error: Error) =>
+          setStatus({
+            tone: "error",
+            text: `Can't show ${r.model}, placed by reference: ${error.message}`,
+          }),
+      );
+    }
+  }, [shownModel, readReferenced]);
+  const referenced = useCallback(
+    (r: ModelReference) => loaded.get(`${r.model}@${r.version}`),
+    [loaded],
+  );
   const drawn = useMemo(() => {
-    const all = parts(shownModel);
+    const all = [
+      ...parts(shownModel),
+      ...referencedParts(shownModel, referenced),
+    ];
     const ghosted = runDrag
       ? faded
       : new Set<string>(runPlacement?.step.created ?? []);
     return all.filter((p) => !ghosted.has(p.id));
-  }, [shownModel, runDrag, runPlacement, faded]);
+  }, [shownModel, runDrag, runPlacement, faded, referenced]);
   const roomsDrawn = useMemo(() => rooms(shownModel), [shownModel]);
   // The chosen part or assembly with everything that moves with it, drawn outlined.
   const outlined = useMemo(
@@ -931,6 +1005,17 @@ function Builder({
           faded.has(p.id),
         );
       }
+      if (
+        drag.result?.ok &&
+        isModelReference(drag.base.editor.model, drag.entity)
+      ) {
+        // A model placed by reference slides along its wall: drawn where the core puts
+        // it, not where the pointer is.
+        return referencedParts(
+          drag.result.session.editor.model,
+          referenced,
+        ).filter((p) => p.id === drag.entity);
+      }
       return shifted(
         drawn.filter((p) => faded.has(p.id)),
         drag.offset,
@@ -952,7 +1037,17 @@ function Builder({
     // The part and the supporting parts it brings.
     const created = new Set(preview.step.created);
     return parts(preview.session.editor.model).filter((p) => created.has(p.id));
-  }, [preview, drag, drawn, faded, placement, placing, floorAt, placingYaw]);
+  }, [
+    preview,
+    drag,
+    drawn,
+    faded,
+    placement,
+    placing,
+    floorAt,
+    placingYaw,
+    referenced,
+  ]);
 
   // While a spot is hovered, the status says what the core would make of it.
   const hoverStatus: Status | undefined =
@@ -978,7 +1073,7 @@ function Builder({
         : drag.result.ok
           ? {
               tone: "info",
-              text: `Drop to move ${nameOf(drag.entity)} ${distanceMoved(drag.axis, drag.offset)}${whereTo(drag.result.step.label, nameOf(drag.entity))}. Esc cancels.`,
+              text: `Drop to move ${nameOf(drag.entity)} ${isModelReference(drag.base.editor.model, drag.entity) ? `${Math.round(Math.abs(referenceStep(drag.base.editor.model, drag.entity, drag.offset) ?? 0) * 100)} cm along its wall` : distanceMoved(drag.axis, drag.offset)}${whereTo(drag.result.step.label, nameOf(drag.entity))}. Esc cancels.`,
             }
           : {
               tone: "error",
@@ -1182,6 +1277,14 @@ function Builder({
         });
         return;
       }
+      const reference = modelReferenceOf(model, entity);
+      if (reference !== undefined) {
+        setStatus({
+          tone: "info",
+          text: `Selected ${e?.components.label ?? entity}, version ${reference.version} of ${reference.model} placed by reference. ${dragAxis(model, entity) ? `Drag it along its wall, or use ←/→: ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm. ` : ""}Backspace deletes it; Esc lets go.`,
+        });
+        return;
+      }
       const opening = openingSummary(model, entity);
       if (opening !== undefined) {
         const grouped = windowGroupOf(model, e?.components.parent ?? "");
@@ -1295,6 +1398,86 @@ function Builder({
   // A first click remembers what was selected, for a double-click that may follow.
   // Clicking an article in a template group again steps up a level: to all the articles
   // of its slot type, then to the whole group (see "Replacing articles" in the spec).
+  // Moves the selection into a model of its own on the server and places that model
+  // here by reference (see "Placing a model by reference" in the spec).
+  const makeModelOfSelection = useCallback(
+    async (name: string) => {
+      if (!remote || chosen === undefined) return;
+      const selection = runLevel ? runOf(model, chosen) : [chosen, ...others];
+      if (!MODEL_NAME.test(name)) {
+        setStatus({
+          tone: "error",
+          text: `${name} is not a model name: use lower-case letters, digits and dashes.`,
+        });
+        return;
+      }
+      const scene = startDemoSession({ seed: [], actor: remote.actor });
+      const group = ulid();
+      const copied = copyOn(scene.editor.fork(), model, selection, group, name);
+      if (!copied.ok) {
+        setStatus(
+          refusal("Can't make a model of the selection", copied.violations),
+        );
+        return;
+      }
+      const made = scene.editor.fork();
+      const done = made.dispatchAction({
+        label: `Made from ${remote.model}`,
+        commands: copied.commands,
+      });
+      if (!done.ok) {
+        setStatus(
+          refusal("Can't make a model of the selection", done.violations),
+        );
+        return;
+      }
+      setStatus({ tone: "info", text: `Saving ${name}…` });
+      const saved = await models.save(name, made.log, {
+        actor: remote.actor,
+        application: "web",
+      });
+      if (!saved.ok) {
+        setStatus({
+          tone: "error",
+          text:
+            saved.reason === "stopped"
+              ? `Saving ${name} stopped: ${saved.violations[0]?.message ?? "no reason given"}`
+              : saved.reason === "taken"
+                ? `${saved.message}; choose another name.`
+                : `${saved.message}.`,
+        });
+        return;
+      }
+      // The whole model is placed, so what is added to it later shows here too.
+      const reference: ModelReference = {
+        model: name,
+        version: saved.actions,
+        connectors: offeredConnectors(made.model),
+      };
+      hold.current = undefined;
+      void act(
+        (s) => replaceWithReference(s, selection, name, reference),
+        undefined,
+        `Made ${name}, but can't place it here`,
+        (result, redone) => {
+          choose(result.step.entity);
+          setStatus({
+            tone: "ok",
+            text: `Made ${name} of ${selection.length} part${selection.length === 1 ? "" : "s"} and placed it here by reference. ${openGaps(result.session.editor.model, result.step.entity)}${redone ? REDONE : ""}`,
+          });
+        },
+      );
+    },
+    [remote, chosen, runLevel, model, others, act, choose],
+  );
+
+  // A selected reference: what the newest version of its model is, read again.
+  useEffect(() => {
+    const r =
+      chosen === undefined ? undefined : modelReferenceOf(model, chosen);
+    if (r) readReferenced(r.model).catch(() => {});
+  }, [chosen, model, readReferenced]);
+
   const clickPart = useCallback(
     (entity: string | undefined, clicks = 1, adding = false) => {
       if (clicks > 1) return;
@@ -1321,14 +1504,32 @@ function Builder({
             : chosen;
       // Shift- or ⌘-click adds what a plain click would select there, at the depth of
       // the selection, or takes it out; only articles are selected together so far.
+      // With a row selected, Shift- or ⌘-click adds another row, or takes it out: then
+      // the parts of the rows are selected together.
+      if (adding && entity !== undefined && runLevel && chosen !== undefined) {
+        const now = [...runOf(model, chosen), ...others];
+        const add = isRunPart(model, entity) ? runOf(model, entity) : [entity];
+        const next = add.every((id) => now.includes(id))
+          ? now.filter((id) => !add.includes(id))
+          : [...now, ...add.filter((id) => !now.includes(id))];
+        const [first, ...rest] = next;
+        if (first === undefined) {
+          choose(undefined);
+          return;
+        }
+        setRunLevelFor(undefined);
+        setChosen(first);
+        setAlsoChosen(rest);
+        hold.current = undefined;
+        setStatus({
+          tone: "info",
+          text: `Selected ${next.length} parts. Shift- or ⌘-click adds or takes out one; Esc lets go.`,
+        });
+        return;
+      }
       if (adding && entity !== undefined && current !== undefined) {
         const add = addSelects(model, current, entity);
-        if (
-          slotLevel ||
-          runLevel ||
-          !isArticle(model, current) ||
-          !isArticle(model, add)
-        ) {
+        if (slotLevel || !isArticle(model, current) || !isArticle(model, add)) {
           setStatus({
             tone: "info",
             text: "Only articles are selected together so far: drill down to an article first, then Shift- or ⌘-click another.",
@@ -3135,6 +3336,71 @@ function Builder({
             {chosen !== undefined &&
               !selected &&
               !placing &&
+              isModelReference(model, chosen) && (
+                <ReferenceSection
+                  reference={modelReferenceOf(model, chosen) as ModelReference}
+                  name={nameOf(chosen)}
+                  newest={
+                    newest.get(
+                      (modelReferenceOf(model, chosen) as ModelReference).model,
+                    ) ?? 0
+                  }
+                  onUpdate={async () => {
+                    const ref = chosen;
+                    const r = modelReferenceOf(model, ref) as ModelReference;
+                    try {
+                      const entries = await readReferenced(r.model);
+                      const inner = follow("web", entries, domainModules).model;
+                      if (
+                        r.group !== undefined &&
+                        !inner.entities.has(r.group)
+                      ) {
+                        setStatus({
+                          tone: "error",
+                          text: `${r.model} no longer has the group placed here.`,
+                        });
+                        return;
+                      }
+                      const connectors = offeredConnectors(inner, r.group);
+                      void act(
+                        (s) =>
+                          updateReference(
+                            s,
+                            ref,
+                            entries.at(-1)?.action ?? r.version,
+                            connectors,
+                          ),
+                        undefined,
+                        `Can't update ${nameOf(ref)}`,
+                        (result, redone) =>
+                          setStatus({
+                            tone: "ok",
+                            text: `${result.step.label}. ${openGaps(result.session.editor.model, ref)}${redone ? REDONE : ""}`,
+                          }),
+                      );
+                    } catch (error) {
+                      setStatus({
+                        tone: "error",
+                        text: `Can't read ${r.model}: ${(error as Error).message}`,
+                      });
+                    }
+                  }}
+                />
+              )}
+            {chosen !== undefined &&
+              remote &&
+              !selected &&
+              !placing &&
+              !slotLevel &&
+              !isModelReference(model, chosen) &&
+              (isArticle(model, chosen) || isTemplateGroup(model, chosen)) && (
+                <MakeModelSection
+                  onMake={(name) => void makeModelOfSelection(name)}
+                />
+              )}
+            {chosen !== undefined &&
+              !selected &&
+              !placing &&
               !slotLevel &&
               isTemplateGroup(model, chosen) && (
                 <section>
@@ -3361,5 +3627,78 @@ function PaletteSection({
       </summary>
       {children}
     </details>
+  );
+}
+
+/** Whether a reference meets the model it is placed in, for the status line. */
+function openGaps(model: Model, ref: string): string {
+  const open = incomplete(model).filter((g) => g.entity === ref);
+  return open.length === 0
+    ? "It meets the room everywhere it needs to."
+    : `${open.length} of its connection points meet nothing here, so it does not fit the room there (see Incomplete).`;
+}
+
+/** A selected model placed by reference: which version, and updating it. */
+function ReferenceSection({
+  reference,
+  name,
+  newest,
+  onUpdate,
+}: {
+  reference: ModelReference;
+  name: string;
+  newest: number;
+  onUpdate: () => void;
+}) {
+  return (
+    <section>
+      <h2>Selected</h2>
+      <p className="small">
+        {name}: version {reference.version} of{" "}
+        <a href={pageFor(reference.model)}>{reference.model}</a>, placed by
+        reference. Edit it there, then update it here.
+      </p>
+      {newest > reference.version ? (
+        <button
+          type="button"
+          onClick={onUpdate}
+          title="Place the newest version of the model here, fitted to the room again"
+        >
+          Update to version {newest}
+        </button>
+      ) : (
+        <p className="small">It is the latest version.</p>
+      )}
+    </section>
+  );
+}
+
+/** Moving the selection into a model of its own, named here. */
+function MakeModelSection({ onMake }: { onMake: (name: string) => void }) {
+  const [name, setName] = useState("");
+  return (
+    <section>
+      <h2>Make a model of it</h2>
+      <p className="small">
+        Moves what is selected into a model of its own on the server, and places
+        that model here by reference.
+      </p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (name.trim()) onMake(name.trim());
+        }}
+      >
+        <input
+          aria-label="Name of the new model"
+          placeholder="kitchen-1"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+        <button type="submit" disabled={!name.trim()}>
+          Make a model
+        </button>
+      </form>
+    </section>
   );
 }
