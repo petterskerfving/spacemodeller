@@ -1,6 +1,7 @@
 import {
   copyOn,
   offeredConnectors,
+  placement,
   replaceWithReference,
   updateReference,
 } from "@space-model/authoring";
@@ -138,7 +139,6 @@ import {
   type Ray,
   RUN_SNAP,
   redo,
-  referenceStep,
   remove,
   removeFreeRunPart,
   removeRun,
@@ -234,12 +234,30 @@ function whereTo(stepLabel: string, label: string): string {
     : "";
 }
 
+/** How far `entity` goes between `before` and `after`, and whether onto another wall. */
+function movedTo(before: Model, after: Model, entity: string): string {
+  const was = placement(before, entity);
+  const now = placement(after, entity);
+  if (!was || !now) return "";
+  const cm = Math.round(
+    Math.hypot(
+      now.position[0] - was.position[0],
+      now.position[2] - was.position[2],
+    ) * 100,
+  );
+  const turn =
+    (((now.yaw - was.yaw) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+  const turned = turn > 1e-6 && turn < 2 * Math.PI - 1e-6;
+  return `${cm} cm${turned ? ", onto another wall" : ""}`;
+}
+
 /** The status after a move: what moved, how far, and what came along. */
 function movedStatus(
   entity: string,
   axis: DragAxis | undefined,
   total: Vec3,
   result: Extract<ActionResult, { ok: true }>,
+  before?: Model,
 ): Status {
   const model = result.session.editor.model;
   const label = model.entities.get(entity)?.components.label ?? entity;
@@ -252,15 +270,12 @@ function movedStatus(
       text: `${result.step.label} ${total[0] === 0 && total[2] === 0 && total[1] !== 0 ? (total[1] > 0 ? "up over" : "down over") : "onto"} ${over}; it stays over it wherever ${over} goes.`,
     };
   }
-  const alongWall = isModelReference(model, entity)
-    ? referenceStep(model, entity, total)
-    : undefined;
-  if (alongWall !== undefined) {
-    // A model placed by reference moves along its wall only, by the part of the drag
-    // along it.
+  if (before && isModelReference(model, entity)) {
+    // Moved to the nearest place where what it needs is met: how far it went, and
+    // whether it turned onto another wall.
     return {
       tone: "ok",
-      text: `Moved ${label} ${Math.round(Math.abs(alongWall) * 100)} cm along its wall.`,
+      text: `Moved ${label} ${movedTo(before, model, entity)}.`,
     };
   }
   if (isRunPart(model, entity)) {
@@ -1073,7 +1088,7 @@ function Builder({
         : drag.result.ok
           ? {
               tone: "info",
-              text: `Drop to move ${nameOf(drag.entity)} ${isModelReference(drag.base.editor.model, drag.entity) ? `${Math.round(Math.abs(referenceStep(drag.base.editor.model, drag.entity, drag.offset) ?? 0) * 100)} cm along its wall` : distanceMoved(drag.axis, drag.offset)}${whereTo(drag.result.step.label, nameOf(drag.entity))}. Esc cancels.`,
+              text: `Drop to move ${nameOf(drag.entity)} ${isModelReference(drag.base.editor.model, drag.entity) ? movedTo(drag.base.editor.model, drag.result.session.editor.model, drag.entity) : distanceMoved(drag.axis, drag.offset)}${whereTo(drag.result.step.label, nameOf(drag.entity))}. Esc cancels.`,
             }
           : {
               tone: "error",
@@ -2169,14 +2184,17 @@ function Builder({
       // What is selected moves: a set's table alone, once drilled down to it.
       const target = chosen;
       let by: Vec3;
+      // The arrow keys move what dragging moves, the same way (see "Principles for
+      // structuring the code": one action per intent, whatever the gesture).
+      const axis0 = dragAxis(model, target);
       if (
-        dragAxis(model, target)?.along === "wall" &&
+        axis0?.along === "wall" &&
         (key === "ArrowUp" || key === "ArrowDown")
       ) {
         // On a wall, ↑/↓ raise and lower the row; ←/→ move along the wall.
         const step = fine ? FINE_STEP : FLOOR_STEP;
         by = [0, key === "ArrowUp" ? step : -step, 0];
-      } else if (movesOnFloor(model, target)) {
+      } else if (axis0?.along === "floor" || movesOnFloor(model, target)) {
         const step = fine ? FINE_STEP : FLOOR_STEP;
         const d = floorDirection(camera.current, key);
         by = [d[0] * step, 0, d[2] * step];
@@ -2203,13 +2221,14 @@ function Builder({
       const whole = runLevel;
       if (remote) {
         // Shared: each press is an action of its own, sent from the newest state.
+        const was = model;
         void act(
           (s) => shift(s, entity, by, whole),
           undefined,
           "Won't move",
           (result, redone) => {
             setHighlight(undefined);
-            const status = movedStatus(entity, axis, by, result);
+            const status = movedStatus(entity, axis, by, result, was);
             setStatus(
               redone ? { ...status, text: status.text + REDONE } : status,
             );
@@ -2236,7 +2255,7 @@ function Builder({
       hold.current = { entity, base, total };
       commit(result.session);
       setHighlight(undefined);
-      setStatus(movedStatus(entity, axis, total, result));
+      setStatus(movedStatus(entity, axis, total, result, base.editor.model));
     },
     [chosen, commit, remote, act, nameOf, runLevel],
   );
@@ -2357,7 +2376,13 @@ function Builder({
       "Not moved",
       (result, redone) => {
         setHighlight(undefined);
-        const status = movedStatus(d.entity, d.axis, d.offset, result);
+        const status = movedStatus(
+          d.entity,
+          d.axis,
+          d.offset,
+          result,
+          d.base.editor.model,
+        );
         setStatus(redone ? { ...status, text: status.text + REDONE } : status);
       },
     );

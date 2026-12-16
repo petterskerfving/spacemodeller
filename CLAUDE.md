@@ -11,7 +11,8 @@ Packages: `core`, `authoring` (actions turned into commands, shared by clients),
 4. Behaviours and authoring actions are pure and deterministic: same inputs, same outputs, no clocks, randomness or I/O.
 5. Every change comes with tests.
 6. Ask before choosing anything the spec does not cover. Do not decide silently; record the answer in the spec.
-7. `docs/external-reference/` holds other systems' specs (e.g. OFML) for study only. It never describes this system and is never a source of requirements.
+7. Follow "Principles for structuring the code" in the spec's Architecture section: never branch on what a thing is (its type, domain, or whether it is a reference) to decide what it does; it follows from its connectors, components and behaviours. If a change seems to need such a branch, stop and raise it instead of adding it.
+8. `docs/external-reference/` holds other systems' specs (e.g. OFML) for study only. It never describes this system and is never a source of requirements.
 
 ## Commands
 

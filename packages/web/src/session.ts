@@ -19,6 +19,7 @@ import {
   isFreeRun,
   isRunPart,
   kindsMatingWith,
+  land,
   linesNear,
   move,
   moveFree,
@@ -36,13 +37,11 @@ import {
   placement,
   placeOnTop,
   placeTemplate,
-  primaryMateOf,
   runMoveTarget,
   runPartAlongAfter,
   runPartUp,
   runRootOf,
   type Session,
-  slideReference,
   slideRun,
   slideRunPart,
   slotNear,
@@ -61,10 +60,8 @@ import {
   turn as turnAction,
 } from "@space-model/authoring";
 import {
-  alongLine,
   type Catalog,
   type Command,
-  connectorDefinition,
   type Editor,
   type EntityId,
   type Gap,
@@ -899,8 +896,11 @@ export function shift(
   snapToSlot = false,
 ): ActionResult {
   const model = session.editor.model;
+  // Still by what it is, until the other moves become the generic one too (see "One move
+  // for everything" in the spec): a model placed by reference lands where its required
+  // connectors mate.
   if (isModelReference(model, entity))
-    return shiftReference(session, entity, by);
+    return land(session, entity, by, DRAG_FLOOR_STEP);
   if (topOf(model, entity)) {
     // On a top, such as a vase on a table: across it, or onto another top under where
     // it goes; never off the tops.
@@ -936,7 +936,8 @@ export function shift(
   }
   if (isRunPart(model, entity)) {
     // Along its wall, or onto the wall it is moved nearer to, as round a corner.
-    const target = runMoveTarget(model, entity, by, WALL_REACH);
+    // Onto the nearest line its back mates with, at any distance (see "Where it lands").
+    const target = runMoveTarget(model, entity, by, Number.POSITIVE_INFINITY);
     const root = runRootOf(model, entity);
     const now = runPartAlongAfter(model, entity, [0, 0, 0]);
     if (!target || !root || now === undefined) {
@@ -1074,11 +1075,9 @@ export type DragAxis =
 export function dragAxis(model: Model, entity: EntityId): DragAxis | undefined {
   const e = model.entities.get(entity);
   if (e === undefined) return undefined;
-  // A model placed by reference: dragged on the floor, along the line it stands on.
+  // A model placed by reference: dragged on the floor, landing where it can (`land`).
   if (isModelReference(model, entity))
-    return primaryMateOf(model, entity)
-      ? { along: "floor", step: DRAG_FLOOR_STEP }
-      : undefined;
+    return { along: "floor", step: DRAG_FLOOR_STEP };
   // On a top: dragged across it, on the level of the point pressed.
   if (topOf(model, entity)) return { along: "floor", step: DRAG_FLOOR_STEP };
   if (isRunPart(model, entity)) {
@@ -1198,59 +1197,3 @@ export function exchangeWith(
 }
 
 export { followSlotType };
-
-/**
- * How far `by` takes a model placed by reference along the line its first mate with one
- * is on, in whole drag steps (negative backwards), or undefined for one on no line.
- */
-export function referenceStep(
-  model: Model,
-  ref: EntityId,
-  by: Vec3,
-): number | undefined {
-  const primary = primaryMateOf(model, ref);
-  const def = primary && connectorDefinition(model, primary.other);
-  const line = def && alongLine(def);
-  const at = primary && placement(model, primary.other.entity);
-  if (!primary || primary.along === undefined || !line || !at) return undefined;
-  const d = turn(line.direction, at.yaw);
-  const size = Math.hypot(d[0], d[1], d[2]);
-  const moved = (by[0] * d[0] + by[1] * d[1] + by[2] * d[2]) / size;
-  return Math.round(moved / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP + 0;
-}
-
-/**
- * Moves a model placed by reference along the line its first mate with one is on, by
- * the part of `by` along that line, in whole drag steps (see "Placing a model by
- * reference" in the spec). Refused for one on no line (`no-line`).
- */
-export function shiftReference(
-  session: Session,
-  ref: EntityId,
-  by: Vec3,
-): ActionResult {
-  const model = session.editor.model;
-  const primary = primaryMateOf(model, ref);
-  const step = referenceStep(model, ref, by);
-  if (!primary || primary.along === undefined || step === undefined) {
-    return {
-      ok: false,
-      violations: [
-        {
-          code: "no-line",
-          message: `${ref} stands on no wall to move along`,
-          entity: ref,
-        },
-      ],
-    };
-  }
-  if (step === 0) {
-    return {
-      ok: false,
-      violations: [
-        { code: "in-place", message: `${ref} stays where it is`, entity: ref },
-      ],
-    };
-  }
-  return slideReference(session, ref, primary.along + step, primary.up);
-}

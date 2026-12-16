@@ -106,26 +106,28 @@ const close = (a: Vec3, b: Vec3) =>
   Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) <= FIT;
 
 /**
- * Mates each open connector of the reference `ref` that lies where a connector it mates
- * with is, within `FIT`, dispatching each on `editor` as it goes. What does not fit stays
- * open. The commands sent, in order.
+ * Mates each open point connector of `ref` (its type's, or those a domain module derives,
+ * such as a model reference's) that lies where a connector it mates with is, within
+ * `FIT`, dispatching each on `editor` as it goes. Guides and parts within it are left
+ * out. What does not fit stays open. The commands sent, in order.
  */
 export function fitOn(editor: Editor, ref: EntityId): Command[] {
   const sent: Command[] = [];
-  const reference = modelReferenceOf(editor.model, ref);
-  if (!reference) return sent;
-  for (const offered of reference.connectors) {
+  const inside = partsOf(editor.model, ref);
+  for (const offered of connectorsOf(editor.model, ref)) {
+    if (offered.line || offered.surface || offered.grid || offered.snap)
+      continue;
     const model = editor.model;
     const mine = { entity: ref, connector: offered.name };
     const at = placement(model, ref);
     if (!at || isMated(model, mine)) continue;
-    const world = worldOf(at, offered.frame);
+    const world = worldOf(at, frameOf(offered));
     const kinds = compatibleKinds(model, offered.kind);
     for (const [id] of model.entities) {
-      if (id === ref || !placement(model, id)) continue;
+      if (inside.has(id) || !placement(model, id)) continue;
       let done = false;
       for (const def of connectorsOf(model, id)) {
-        if (!kinds.has(def.kind) || def.grid) continue;
+        if (!kinds.has(def.kind) || def.grid || def.snap) continue;
         const theirs = { entity: id, connector: def.name };
         let command: Command;
         if (def.line || def.surface) {
@@ -449,49 +451,6 @@ export function replaceWithReference(
       entity: id,
       created: [id],
     };
-  });
-}
-
-/**
- * Slides a reference along the line or surface its first such mate is on, to `along`
- * (and on a surface `up`), letting go of its other mates and fitting it again there.
- * Refused for a reference with no such mate (`no-line`).
- */
-export function slideReference(
-  session: Session,
-  ref: EntityId,
-  along: number,
-  up?: number,
-): ActionResult {
-  return act(session, (editor) => {
-    const model = editor.model;
-    const primary = primaryMateOf(model, ref);
-    if (!primary)
-      return fail("no-line", `${ref} stands on no line to move along`, ref);
-    const sent: Command[] = [];
-    for (const m of model.entities.get(ref)?.components.mates ?? []) {
-      if (m === primary) continue;
-      const command: Command = {
-        type: "Disconnect",
-        from: { entity: ref, connector: m.connector },
-        to: m.other,
-      };
-      const r = editor.dispatch(command);
-      if (!r.ok) return r;
-      sent.push(command);
-    }
-    const slide: Command = {
-      type: "Slide",
-      from: { entity: ref, connector: primary.connector },
-      to: primary.other,
-      along,
-      ...(up === undefined ? {} : { up }),
-    };
-    const r = editor.dispatch(slide);
-    if (!r.ok) return r;
-    sent.push(slide, ...fitOn(editor, ref));
-    const label = model.entities.get(ref)?.components.label ?? ref;
-    return { ok: true, commands: sent, label: `Move ${label}`, entity: ref };
   });
 }
 
