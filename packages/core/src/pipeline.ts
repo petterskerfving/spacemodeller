@@ -314,13 +314,11 @@ export function execute(
   for (const { entity, attached } of plan) {
     const current = next.entities.get(entity.id) ?? entity;
     for (const { behaviour, params } of attached) {
-      for (const followOn of behaviour.react?.(
-        adjusted,
-        current,
-        next,
-        params,
-        model,
-      ) ?? []) {
+      const reaction =
+        behaviour.react?.(adjusted, current, next, params, model) ?? [];
+      if ("refuse" in reaction)
+        return { ok: false, violations: [...reaction.refuse] };
+      for (const followOn of reaction) {
         const result = execute(next, registry, followOn, depth + 1);
         if (!result.ok) return result;
         next = result.model;

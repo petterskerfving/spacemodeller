@@ -344,6 +344,111 @@ describe("runs along a line", () => {
     expect(runRootOf(model, "s2")?.root).toBe("s3");
   });
 
+  describe("a row with a part held in a place of its own", () => {
+    // Sections, one of which also perches on a rail along the wall's foot.
+    const perching: Catalog = {
+      ...catalog,
+      connectorKinds: {
+        ...catalog.connectorKinds,
+        perch: { matesWith: ["rail"] },
+        rail: { matesWith: ["perch"] },
+      },
+      types: [
+        ...catalog.types,
+        {
+          id: "rail@1",
+          connectors: [
+            {
+              name: "line",
+              kind: "rail",
+              frame: { position: [0, 0, 0] },
+              line: { direction: [1, 0, 0] },
+            },
+          ],
+        },
+        {
+          id: "perched@1",
+          label: "Perched",
+          connectors: [
+            { name: "back", kind: "back", frame: { position: [0, 0, -0.3] } },
+            { name: "perch", kind: "perch", frame: { position: [0, 0, -0.3] } },
+            { name: "left", kind: "side", frame: { position: [-0.3, 0, 0] } },
+            { name: "right", kind: "side", frame: { position: [0.3, 0, 0] } },
+          ],
+          run: { back: "back", left: "left", right: "right" },
+        },
+      ],
+    };
+
+    /**
+     * s1, p and s3 side by side from 1 m, p perched on the rail, then the parts `onWall`
+     * on the wall by their backs.
+     */
+    function perched(...onWall: ("s1" | "p" | "s3")[]): Session {
+      const at = { s1: 1, p: 1.6, s3: 2.2 };
+      const seed: Command[] = [
+        {
+          type: "CreateEntity",
+          id: "wall",
+          instanceOf: "wall@1",
+          transform: { position: [0, 0, 0] },
+        },
+        {
+          type: "CreateEntity",
+          id: "rail",
+          instanceOf: "rail@1",
+          transform: { position: [0, 0, 0] },
+        },
+        { type: "CreateEntity", id: "s1", instanceOf: "section@1" },
+        { type: "CreateEntity", id: "p", instanceOf: "perched@1" },
+        { type: "CreateEntity", id: "s3", instanceOf: "section@1" },
+        {
+          type: "Connect",
+          from: { entity: "p", connector: "perch" },
+          to: { entity: "rail", connector: "line" },
+          along: 1.6,
+        },
+        {
+          type: "Connect",
+          from: { entity: "s1", connector: "right" },
+          to: { entity: "p", connector: "left" },
+        },
+        {
+          type: "Connect",
+          from: { entity: "s3", connector: "left" },
+          to: { entity: "p", connector: "right" },
+        },
+        ...onWall.map(
+          (id): Command => ({
+            type: "Connect",
+            from: { entity: id, connector: "back" },
+            to: foot,
+            along: at[id],
+          }),
+        ),
+      ];
+      return startSession(perching, seed, { actor: "test" });
+    }
+
+    it("deletes the part, the row closing up, where its hold is not the row's", () => {
+      const session = ok(removeRunPart(perched("s1"), "p"));
+      const model = session.editor.model;
+      expect(runOf(model, "s1")).toEqual(["s1", "s3"]);
+      expect(x(session, "s1")).toBeCloseTo(1, 9);
+      expect(x(session, "s3")).toBeCloseTo(1.6, 9);
+    });
+
+    it("refuses to delete it, saying why, where it holds the row alone in a way its neighbour cannot", () => {
+      // On the rail first, so that is its hold; its back on the wall comes second.
+      const result = removeRunPart(perched("p"), "p");
+      expect(result.ok).toBe(false);
+      if (!result.ok)
+        expect(result.violations.map((v) => v.code)).toEqual([
+          "row-cannot-close",
+        ]);
+    });
+  });
+
   it("follows a turned line, the parts facing away from it", () => {
     // Turned a quarter anticlockwise: the line runs along -z, and parts face +x.
     let session = start({ position: [5, 0, 5], yaw: Math.PI / 2 });

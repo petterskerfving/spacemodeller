@@ -6,6 +6,7 @@ import type {
   ConnectorRef,
   EntityId,
   Model,
+  Reaction,
   RunConnectors,
   Transform,
   TypeRef,
@@ -85,6 +86,25 @@ export const row: Behaviour<RunConnectors> = {
     return [];
   },
 };
+
+/** A row's refusal of a command it cannot follow through (`row-cannot-close`). */
+function cannot(model: Model, entity: EntityId, message: string): Reaction {
+  const name = model.entities.get(entity)?.components.label ?? entity;
+  return {
+    refuse: [
+      { code: "row-cannot-close", message: `${name}: ${message}`, entity },
+    ],
+  };
+}
+
+/** The parts among `parts` holding their row, other than `but`. */
+function holdsAmong(
+  model: Model,
+  parts: readonly EntityId[],
+  but: EntityId | undefined,
+): EntityId[] {
+  return parts.filter((p) => p !== but && holdOf(model, p) !== undefined);
+}
 
 /** The behaviours a type carries: its own, and `row` for its `run` shorthand. */
 export function typeBehaviours(type: CatalogType): readonly BehaviourSpec[] {
@@ -342,6 +362,9 @@ function sideRef(model: Model, entity: EntityId, side: Side): ConnectorRef {
  * action to deal with: the rest closing up into its place is refused where parts may not
  * overlap, so an action taking a part that holds its row out of the middle lets go of
  * that hold first and stands the row again where it stood once cut (see `holdLike`).
+ * Where it cannot close up, it refuses the command as `row-cannot-close` (the owner,
+ * 16 Dec 2026): when the side left behind lost its hold and its part cannot be held the
+ * same way (`holdLike`), or when the side that shifts is held in a place of its own.
  */
 function leaving(
   command: Disconnect,
@@ -349,7 +372,7 @@ function leaving(
   after: Model,
   params: RunConnectors,
   before: Model,
-): Command[] {
+): Reaction {
   if (command.from.entity !== entity) return [];
   const cut = sideOf(params, command.from.connector);
   const to = partRow(before, command.to.entity);
@@ -370,18 +393,56 @@ function leaving(
   if (!next) {
     // An end part: the rest stands where it was, if the part held it.
     if (!held) return [];
+    // Nothing to stand where the rest is held in a place of its own.
+    if (
+      holdsAmong(after, rowParts(after, command.to.entity), undefined).length >
+      0
+    )
+      return [];
     const stand = holdLike(before, entity, command.to.entity);
-    return stand ? [stand] : [];
+    return stand
+      ? [stand]
+      : cannot(
+          before,
+          entity,
+          "the rest of its row cannot be held where it stands once it leaves",
+        );
   }
-  const out: Command[] = [
-    { type: "Disconnect", from: sideRef(before, entity, other), to: next },
-  ];
+  const cutOther: Command = {
+    type: "Disconnect",
+    from: sideRef(before, entity, other),
+    to: next,
+  };
+  // A part with a hold of its own that is not the row's lets go of it while its other
+  // side is cut, so that cut does not take it for the row's, and takes it again after.
+  let keep: Command | undefined;
+  const out: Command[] = [];
+  if (!held && holdOf(before, entity)) {
+    const let_go = release(before, entity, entity);
+    keep = holdLike(before, entity, entity);
+    if (!let_go || !keep)
+      return cannot(
+        before,
+        entity,
+        "it cannot let go of its row where it stands",
+      );
+    out.push(let_go);
+  }
+  out.push(cutOther);
+  if (keep) out.push(keep);
   const i = parts.indexOf(entity);
   const left = parts.slice(0, i);
   const right = parts.slice(i + 1);
   const lastLeft = left.at(-1);
   const firstRight = right[0];
   if (lastLeft === undefined || firstRight === undefined) return out;
+  // The right side shifts along: held in a place of its own, it cannot.
+  if (holdsAmong(before, right, holder).length > 0)
+    return cannot(
+      before,
+      entity,
+      "its row is held in more than one place, so it cannot close up behind it",
+    );
   // Where the holds are once the other side is cut: where they were, or, on the side
   // stood where it was by that cut's reaction, the part next to this one.
   const stoodOn: Side | undefined = held ? other : undefined;
@@ -395,12 +456,23 @@ function leaving(
         : undefined;
   if (holder !== undefined && !leftHeld) {
     const stand = holdLike(before, holder, lastLeft);
-    if (!stand) return out;
+    if (!stand)
+      return cannot(
+        before,
+        entity,
+        "the parts before it in its row cannot be held where they stand once it leaves",
+      );
     out.push(stand);
   }
   if (holder !== undefined && rightHolder !== undefined) {
     const let_go = release(before, holder, rightHolder);
-    if (let_go) out.push(let_go);
+    if (!let_go)
+      return cannot(
+        before,
+        entity,
+        "the parts after it in its row cannot let go of where they stand",
+      );
+    out.push(let_go);
   }
   out.push({
     type: "Connect",
@@ -415,7 +487,9 @@ function leaving(
  * a neighbour's opens the row there. The newcomer goes in between: the neighbour lets go
  * of `entity` and mates with the far end of the newcomer's row on that side, so it and
  * the parts beyond it shift along. Where the parts beyond held the row, `entity` stands
- * where it is instead, on what they held it by, and they let go of it.
+ * where it is instead, on what they held it by, and they let go of it. Where it cannot,
+ * it refuses the command as `row-cannot-close`: when `entity` cannot be held the way the
+ * parts beyond were, or when they are held in a place of their own besides.
  */
 function opening(
   command: Connect,
@@ -423,7 +497,7 @@ function opening(
   after: Model,
   params: RunConnectors,
   before: Model,
-): Command[] {
+): Reaction {
   const mine =
     command.from.entity === entity
       ? command.from
@@ -445,10 +519,22 @@ function opening(
   const out: Command[] = [{ type: "Disconnect", from: mine, to: was }];
   const past = [was.entity, ...beyond(before, was.entity, seam)];
   const holder = holderOf(after, rowParts(before, entity));
+  // The parts beyond shift along: held in a place of their own, they cannot.
+  if (holdsAmong(after, past, holder).length > 0)
+    return cannot(
+      after,
+      entity,
+      "its row is held in more than one place, so it cannot open there",
+    );
   if (holder !== undefined && past.includes(holder)) {
     const stand = holdLike(after, holder, entity);
     const let_go = release(after, holder, holder);
-    if (!stand || !let_go) return out;
+    if (!stand || !let_go)
+      return cannot(
+        after,
+        entity,
+        "it cannot be held where it stands for its row to open beside it",
+      );
     out.push(stand, let_go);
   }
   out.push({ type: "Connect", from: was, to: sideRef(before, end, far) });
