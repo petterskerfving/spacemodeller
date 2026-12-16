@@ -354,8 +354,14 @@ function leaving(
   const cut = sideOf(params, command.from.connector);
   const to = partRow(before, command.to.entity);
   if (!cut || !to || !sideOf(to, command.to.connector)) return [];
-  // A side still mated, as at a seam being opened, is not left.
-  if (neighbour(after, entity, cut)) return [];
+  // A side still mated with anything, as at a seam being opened or with a reference put
+  // in the place of a neighbour, is not left.
+  if (
+    after.entities
+      .get(entity)
+      ?.components.mates?.some((m) => m.connector === command.from.connector)
+  )
+    return [];
   const parts = rowParts(before, entity);
   const holder = holderOf(before, parts);
   const held = holder === entity;

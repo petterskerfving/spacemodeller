@@ -396,11 +396,19 @@ export function replaceOn(
     for (const m of source.entities.get(part)?.components.mates ?? []) {
       if (inside.has(m.other.entity)) continue;
       const name = `${part}.${m.connector}`;
-      disconnects.push({
-        type: "Disconnect",
-        from: { entity: part, connector: m.connector },
-        to: m.other,
-      });
+      const mine = {
+        entity: part,
+        connector: m.connector,
+        ...(m.at ? { at: m.at } : {}),
+      };
+      // Cut from the side that stays, which the reference holds on to by then: so a row
+      // the selection is part of does not close up (a row closes up only behind a part
+      // whose side is left free, see `row` in the core).
+      disconnects.push(
+        offered.has(name)
+          ? { type: "Disconnect", from: m.other, to: mine }
+          : { type: "Disconnect", from: mine, to: m.other },
+      );
       if (!offered.has(name)) continue;
       crossings.push({
         type: "Connect",

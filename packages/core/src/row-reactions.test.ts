@@ -27,6 +27,13 @@ const catalog = parseCatalog({
       run: { back: "back", left: "left", right: "right" },
     },
     {
+      // Something that mates with a section's side without lining up in its row.
+      id: "cap@1",
+      connectors: [
+        { name: "side", kind: "side", frame: { position: [0, 0, 0] } },
+      ],
+    },
+    {
       id: "wall@1",
       connectors: [
         {
@@ -110,6 +117,23 @@ describe("the row's reactions", () => {
       ]);
       expect(neighbours(editor, "b")).toEqual([]);
       expect(neighbours(editor, "c")).toContain("left>a.right");
+    });
+
+    it("leaves the row alone when the part's side is still mated with something", () => {
+      const editor = rowOn(["a", "b", "c"], "a");
+      ok(editor, { type: "CreateEntity", id: "cap", instanceOf: "cap@1" });
+      ok(editor, {
+        type: "Connect",
+        from: { entity: "cap", connector: "side" },
+        to: right("a"),
+      });
+      ok(editor, { type: "Disconnect", from: right("a"), to: left("b") });
+      // Nothing left: the row is only cut there, c staying on b.
+      expect(neighbours(editor, "a")).toEqual([
+        "back>wall.base",
+        "right>cap.side",
+      ]);
+      expect(neighbours(editor, "c")).toEqual(["left>b.right"]);
     });
 
     it("closes up the same when the part's right side is the one cut", () => {

@@ -175,6 +175,40 @@ describe("a reference in place of the selection", () => {
     expect(session.steps.at(-1)?.label).toBe("Place kitchen-1 by reference");
   });
 
+  it("takes the place of a part in the middle of a row, the parts beside it staying", () => {
+    const from = room();
+    const kitchen = startSession(catalog, [], {
+      actor: "test",
+      modules: [referenceModule],
+    });
+    const editor = kitchen.editor.fork();
+    const copied = copyOn(editor, from.editor.model, ["e2"], "k", "Middle");
+    if (!copied.ok) throw new Error(copied.violations[0]?.message);
+    const reference = {
+      model: "middle-1",
+      version: 1,
+      group: "k",
+      connectors: offeredConnectors(editor.model, "k"),
+    };
+    const session = ok(
+      replaceWithReference(from, ["e2"], "middle-1", reference),
+    );
+    const model = session.editor.model;
+    expect(model.entities.has("e2")).toBe(false);
+    // The row neither closes up nor comes apart: the reference stands in its place,
+    // and the parts on either side keep theirs.
+    for (const id of ["e1", "e3"])
+      expect(worldTransform(model, id)).toEqual(
+        worldTransform(from.editor.model, id),
+      );
+    const ref = session.steps.at(-1)?.entity as string;
+    const mated = (model.entities.get(ref)?.components.mates ?? []).map(
+      (m) => m.connector,
+    );
+    // Mated with the parts beside it, and fitted onto the wall by its section's back.
+    expect(mated.sort()).toEqual(["e2.back", "e2.left", "e2.right"]);
+  });
+
   it("moves along its wall, wherever the move asks, and fits again there", () => {
     let session = placed();
     const ref = session.steps.at(-1)?.entity as string;
