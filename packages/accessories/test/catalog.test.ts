@@ -38,7 +38,7 @@ describe("the accessories catalog", () => {
   });
 
   it("has thirteen models from the Kenney kit, each an accessory standing on its bottom centre", () => {
-    expect(accessoriesCatalog.types.map((t) => t.id)).toEqual([
+    const first = [
       "toaster@1",
       "blender@1",
       "coffee-machine@1",
@@ -52,7 +52,12 @@ describe("the accessories catalog", () => {
       "laptop@1",
       "radio@1",
       "speaker-small@1",
-    ]);
+    ];
+    // Each with its @2 after it, whose bottom is required (the owner, 16 Dec 2026), so
+    // it goes only where it stands on a top (see "One move for everything" in the spec).
+    expect(accessoriesCatalog.types.map((t) => t.id)).toEqual(
+      first.flatMap((id) => [id, id.replace("@1", "@2")]),
+    );
     for (const type of accessoriesCatalog.types) {
       expect(type.categories?.[0], type.id).toBe("accessory");
       expect(type.connectors, type.id).toEqual([
@@ -60,12 +65,26 @@ describe("the accessories catalog", () => {
           name: "bottom",
           kind: "top-surface-bottom",
           frame: { position: [0, 0, 0] },
+          ...(type.id.endsWith("@2") ? { required: true } : {}),
         },
       ]);
       expect(
         type.behaviours?.map((b) => b.type),
         type.id,
       ).toEqual(["no-overlap"]);
+      if (type.id.endsWith("@2")) {
+        const before = accessoriesCatalog.types.find(
+          (t) => t.id === type.id.replace("@2", "@1"),
+        );
+        expect({ ...type, id: "", connectors: [] }).toEqual({
+          ...before,
+          id: "",
+          connectors: [],
+        });
+        expect(assetFor(type.id, "real-time")).toBe(
+          assetFor(before?.id ?? "", "real-time"),
+        );
+      }
     }
     expect(accessoriesCatalog.connectorKinds["top-surface-bottom"]).toEqual({
       matesWith: ["top-surface"],
@@ -81,12 +100,18 @@ describe("the accessories catalog", () => {
   it("lets a table lamp or a small plant be exchanged for another", () => {
     const editor = createEditor({ actor: "test" });
     expect(editor.install(accessoriesCatalog).ok).toBe(true);
-    expect(exchangesFor(editor.model, "table-lamp-round@1")).toEqual([
+    // Either version for either, in the groups' @2s.
+    expect(exchangesFor(editor.model, "table-lamp-round@2")).toEqual([
+      "table-lamp-round@1",
       "table-lamp-square@1",
+      "table-lamp-square@2",
     ]);
     expect(exchangesFor(editor.model, "plant-small-1@1")).toEqual([
       "plant-small-2@1",
       "plant-small-3@1",
+      "plant-small-1@2",
+      "plant-small-2@2",
+      "plant-small-3@2",
     ]);
     expect(exchangesFor(editor.model, "toaster@1")).toEqual([]);
   });
