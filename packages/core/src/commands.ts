@@ -566,7 +566,10 @@ export function resolve(model: Model, command: Command): DispatchResult {
         const existing = model.connectorKinds.get(name);
         if (!existing) {
           changes.push({ kind: "connector-kind-added", name, definition });
-        } else if (!sameKind(existing.matesWith, definition.matesWith)) {
+        } else if (
+          !sameKind(existing.matesWith, definition.matesWith) ||
+          existing.releases !== definition.releases
+        ) {
           violations.push(
             violation(
               "connector-kind-conflict",

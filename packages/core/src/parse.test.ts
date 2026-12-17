@@ -12,7 +12,8 @@ const catalog: Catalog = {
   label: "C",
   connectorKinds: {
     peg: { matesWith: ["hole"] },
-    hole: { matesWith: ["peg"] },
+    hole: { matesWith: ["peg"], releases: "facing" },
+    stud: { matesWith: [], releases: "up" },
   },
   types: [
     {
@@ -52,6 +53,18 @@ describe("parseCatalog", () => {
       return () => parseCatalog(copy);
     };
     throwsParse(() => parseCatalog(null), /catalog: expected an object/);
+    throwsParse(
+      bad(
+        (c) =>
+          ((
+            c.connectorKinds as Record<
+              string,
+              { matesWith: string[]; releases?: string }
+            >
+          ).stud = { matesWith: [], releases: "sideways" }),
+      ),
+      /catalog\.connectorKinds\.stud\.releases: expected "up", "down" or "facing"/,
+    );
     throwsParse(
       bad((c) => ((c as unknown as { name: unknown }).name = "")),
       /catalog\.name: expected a non-empty string/,
