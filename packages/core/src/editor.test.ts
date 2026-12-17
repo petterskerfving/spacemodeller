@@ -145,6 +145,18 @@ describe("types and instances", () => {
     );
     expect(violations.map((v) => v.code)).toEqual(["connector-kind-conflict"]);
   });
+
+  it("rejects a connector kind restated with another way it releases", () => {
+    const editor = editorWithCatalog();
+    const violations = violationsOf(
+      editor.install({
+        name: "clash",
+        connectorKinds: { peg: { matesWith: ["hole"], releases: "up" } },
+        types: [],
+      }),
+    );
+    expect(violations.map((v) => v.code)).toEqual(["connector-kind-conflict"]);
+  });
 });
 
 describe("AddToGroup", () => {

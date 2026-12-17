@@ -97,6 +97,7 @@ export {
   replaceWithReference,
   updateReference,
 } from "./references.js";
+export { type Moving, releaseOf, whatMoves } from "./release.js";
 export {
   changeKeepingRuns,
   isFreeRun,

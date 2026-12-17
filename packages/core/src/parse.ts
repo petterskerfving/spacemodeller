@@ -424,11 +424,18 @@ export function parseCatalog(value: unknown, path = "catalog"): Catalog {
   const connectorKinds: Record<string, ConnectorKind> = {};
   for (const [name, kind] of Object.entries(kinds)) {
     const p = `${path}.connectorKinds.${name}`;
-    const k = record(kind, p, ["matesWith"]);
+    const k = record(kind, p, ["matesWith", "releases"]);
+    const releases = optional(k, "releases", p, (v, q) => {
+      const way = string(v, q);
+      if (way !== "up" && way !== "down" && way !== "facing")
+        throw new ParseError(`${q}: expected "up", "down" or "facing"`);
+      return way;
+    });
     connectorKinds[name] = {
       matesWith: array(k.matesWith, `${p}.matesWith`).map((m, i) =>
         string(m, `${p}.matesWith[${i}]`),
       ),
+      ...maybe("releases", releases),
     };
   }
   return {

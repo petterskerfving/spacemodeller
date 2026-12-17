@@ -24,7 +24,7 @@ import {
   type Vec3,
   type Violation,
 } from "@space-model/core";
-import { type Commands, moveOn } from "./assembly.js";
+import { type Commands, heldBy, moveOn } from "./assembly.js";
 import {
   addresses,
   compatibleKinds,
@@ -36,6 +36,7 @@ import { pinOn, regroundOn } from "./ground.js";
 import { type Frame, frameOf, frameOnLine, partFor, worldOf } from "./hosts.js";
 import { nearestAlong, nearestUp } from "./lines.js";
 import { fitOn, partsOf } from "./references.js";
+import { whatMoves } from "./release.js";
 import { rowLanding } from "./runs.js";
 import { type ActionResult, act, type Session } from "./session.js";
 import { setOffers } from "./templates.js";
@@ -875,6 +876,167 @@ function stays(
 }
 
 /**
+ * Keeps in its place what stays but was placed only by a mate with what moved, now let
+ * go, such as the bricks of a wall whose bottom brick is taken out from under it: each,
+ * one at a time, is given the place it had in `before` as a transform of its own.
+ */
+function keepBehind(
+  editor: Editor,
+  sent: Command[],
+  before: Model,
+  moving: ReadonlySet<EntityId>,
+): { ok: false; violations: readonly Violation[] } | undefined {
+  const ids = [...before.entities.keys()].filter(
+    (id) => !moving.has(id) && placement(before, id) !== undefined,
+  );
+  for (;;) {
+    const lost = ids.find((id) => !placement(editor.model, id));
+    if (lost === undefined) return undefined;
+    const was = placement(before, lost);
+    if (!was) return undefined;
+    const command: Command = {
+      type: "MoveEntity",
+      entity: lost,
+      transform: transformFor(editor.model, lost, was),
+    };
+    const r = editor.dispatch(command);
+    if (!r.ok) return r;
+    sent.push(command);
+  }
+}
+
+/**
+ * Moves `entity` and what comes along with it (`chunk`, from `whatMoves`) by `by` as
+ * asked, as one: every mate between them and the rest is let go, except where something
+ * hangs on a line or surface of theirs, which goes along; each of them placed by a
+ * transform of its own, or by nothing once let go, is moved by `by`, and the rest follow
+ * by their mates; then their open connectors are fitted where they meet something they
+ * mate with (within 1 mm, see `fitOn`). Named "Move Brick 2 with Brick 3 and Brick 4".
+ */
+function moveTogether(
+  editor: Editor,
+  entity: EntityId,
+  by: Vec3,
+  chunk: ReadonlySet<EntityId>,
+  label: string,
+  before: Model,
+): Carried {
+  const holder = heldBy(before, entity);
+  if (holder !== undefined)
+    return fail(
+      "held-by-template",
+      `${label} moves only with ${before.entities.get(holder)?.components.label ?? holder}`,
+      entity,
+    );
+  const sent: Command[] = [];
+  const pinned = pinOn(editor, sent, entity);
+  if (pinned) return pinned;
+  const was = new Map<EntityId, Frame>();
+  for (const id of chunk) {
+    const p = placement(editor.model, id);
+    if (p) was.set(id, p);
+  }
+  for (const part of chunk) {
+    for (const m of editor.model.entities.get(part)?.components.mates ?? []) {
+      if (chunk.has(m.other.entity)) continue;
+      const mine = connectorDefinition(editor.model, {
+        entity: part,
+        connector: m.connector,
+      });
+      if (mine?.line || mine?.surface) continue;
+      const command: Command = {
+        type: "Disconnect",
+        from: m.at
+          ? { entity: part, connector: m.connector, at: m.at }
+          : { entity: part, connector: m.connector },
+        to: m.other,
+      };
+      const r = editor.dispatch(command);
+      if (!r.ok) return r;
+      sent.push(command);
+    }
+  }
+  // Those placed by a transform of their own are moved, then, one at a time, what is
+  // placed by nothing once let go, the thing moved first: the rest are placed by their
+  // mates with them.
+  const free = (id: EntityId) => {
+    const c = editor.model.entities.get(id)?.components;
+    return (
+      c !== undefined &&
+      was.has(id) &&
+      !(c.parent !== undefined && chunk.has(c.parent))
+    );
+  };
+  const moveBy = (
+    id: EntityId,
+  ): { ok: false; violations: readonly Violation[] } | undefined => {
+    const from = was.get(id);
+    if (!from) return undefined;
+    const command: Command = {
+      type: "MoveEntity",
+      entity: id,
+      transform: transformFor(editor.model, id, {
+        position: add(from.position, by),
+        yaw: from.yaw,
+      }),
+    };
+    const r = editor.dispatch(command);
+    if (!r.ok) return r;
+    sent.push(command);
+    return undefined;
+  };
+  const roots = [...chunk].filter(
+    (id) =>
+      free(id) &&
+      editor.model.entities.get(id)?.components.transform !== undefined,
+  );
+  for (const id of roots) {
+    const failed = moveBy(id);
+    if (failed) return failed;
+  }
+  const order = [entity, ...[...chunk].filter((id) => id !== entity)];
+  for (;;) {
+    const loose = order.find(
+      (id) => chunk.has(id) && free(id) && !placement(editor.model, id),
+    );
+    if (loose === undefined) break;
+    const failed = moveBy(loose);
+    if (failed) return failed;
+    roots.push(loose);
+  }
+  const stayed = keepBehind(editor, sent, before, chunk);
+  if (stayed) return stayed;
+  for (const id of roots) {
+    const grounded = regroundOn(editor, sent, id);
+    if (grounded) return grounded;
+  }
+  for (const part of chunk) sent.push(...fitOn(editor, part, chunk));
+  const kept = afterLanding(editor, keepersOf(before, entity), entity, before);
+  if (!kept.ok) return kept;
+  // Named by what came along with it, not by what is in it, such as its pins.
+  const own = partsOf(before, entity);
+  const names = [...chunk]
+    .filter(
+      (id) => !own.has(id) && before.entities.get(id)?.components.instanceOf,
+    )
+    .map((id) => before.entities.get(id)?.components.label ?? id);
+  const others =
+    names.length > 3
+      ? `${names.length} more`
+      : names.length === 1
+        ? names[0]
+        : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  return {
+    ok: true,
+    commands: [...sent, ...kept.commands],
+    label: noted(
+      names.length === 0 ? `Move ${label}` : `Move ${label} with ${others}`,
+      kept.notes,
+    ),
+  };
+}
+
+/**
  * Moves `entity` by `by`, with everything in it, to the nearest place where all it needs
  * mates (see `landingsOf`), dispatching on `editor`. A landing a behaviour carries out
  * (`carry`, such as a seam of a row) is carried out so, and fits nothing more. On a line
@@ -946,6 +1108,13 @@ export function landOn(
       entity,
     );
   if (needed.length === 0 && landings.length === 0) {
+    // What is held to it by a mate that releases only one way comes along, unless the
+    // move pulls it off that way (see `whatMoves`), as a brick lifted from a wall takes
+    // what is clamped on it.
+    const moving = whatMoves(model, inside, by);
+    if (!moving.ok) return fail(moving.code, moving.message, moving.entity);
+    if (moving.inside.size > inside.size)
+      return moveTogether(editor, entity, by, moving.inside, label, model);
     // Moved as asked, by the authoring move: off what it stood on, and onto the floor
     // where it comes, the set placed from it staying where it is.
     const sent: Command[] = [];
@@ -961,6 +1130,8 @@ export function landOn(
     );
     if (!moved.ok) return moved;
     sent.push(...moved.commands);
+    const behind = keepBehind(editor, sent, model, inside);
+    if (behind) return behind;
     const grounded = regroundOn(editor, sent, entity);
     if (grounded) return grounded;
     sent.push(...fitAll(editor));

@@ -33,6 +33,15 @@ export interface ConnectorRef {
 export interface ConnectorKind {
   /** Connector kinds this kind can be mated with. */
   readonly matesWith: readonly string[];
+  /**
+   * The one way a part mated with a connector of this kind comes away from it, for a
+   * kind that holds a part in every other way, as a brick's studs do (the owner, 17 Dec
+   * 2026, see "When do mated parts separate?" in the spec): `up`, as a stud lets the
+   * brick on it go; `down`, as the tube under a brick lets the brick under it go; or
+   * `facing`, the way the connector's frame faces, as a hole lets a pin go. Optional:
+   * without it, a mated part comes away any way, as furniture does.
+   */
+  readonly releases?: "up" | "down" | "facing";
 }
 
 /**
