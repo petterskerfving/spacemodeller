@@ -39,6 +39,7 @@ import { fitOn, partsOf } from "./references.js";
 import { rowLanding } from "./runs.js";
 import { type ActionResult, act, type Session } from "./session.js";
 import { setOffers } from "./templates.js";
+import { parentOnTop } from "./tops.js";
 
 /**
  * One place the moving thing could land, and how far off it is: where a required
@@ -854,6 +855,7 @@ function stays(
   label: string,
   inside: ReadonlySet<EntityId>,
   by: Vec3,
+  standingOnly = false,
 ): string {
   const standIns = connectorsOf(model, entity).filter(
     (d) => d.instead !== undefined,
@@ -871,7 +873,11 @@ function stays(
     if (!sideways && by[1] !== 0)
       return `${label} is as ${by[1] > 0 ? "high" : "low"} as it goes, held by ${host}`;
   }
-  return `${label} stays where it is: nowhere nearer has what it needs`;
+  // What needs nothing, only stands on something, is told so (fixed after review, 17 Dec
+  // 2026), as an older accessory at the edge of its top.
+  return standingOnly
+    ? `${label} stays where it is: there is nothing nearer to stand on`
+    : `${label} stays where it is: nowhere nearer has what it needs`;
 }
 
 /**
@@ -884,9 +890,12 @@ function stays(
  * mates apart and plugs its required connectors into what they land on, as a shelf's
  * pins into holes. Then the open connectors of its parts are fitted where they meet
  * something they mate with. A landing refused, or where something it
- * needs is left open is passed over for the next. With nothing it needs, it goes to the
- * places others offer it (see `PlaceOffers`), such as a set's, and with none of those
- * it is moved by `by` as asked, by the authoring move. A landing where all it needs
+ * needs is left open is passed over for the next. A connector that needs nothing but
+ * stands on a surface outside it, such as an older accessory's bottom on a top, is
+ * looked for as if needed (`standingIn`): it lands only where it stands on one again.
+ * With nothing it needs nor stands on, it goes to the places others offer it (see
+ * `PlaceOffers`), such as a set's, and with none of those it is moved by `by` as asked,
+ * by the authoring move. A landing where all it needs
  * there mates comes first; where none has it all, the nearest that leaves open only
  * what is required when available, such as a hood on the wall while every stove has its
  * hood, unless `strict`. Refused as `nowhere-to-mate` when no landing holds it (with
@@ -910,6 +919,7 @@ export function landOn(
   // What stands on a surface, needing nothing, stands on the closest one wherever it goes.
   const standing = standingIn(model, own, inside, neededIn(model, inside));
   const needed = [...neededIn(model, inside), ...standing];
+  const standingOnly = needed.length === standing.length && standing.length > 0;
   // What was open before the move is asked of the landing again only where it is the
   // thing's own need and something offers what it mates with, as a wall offers a free
   // section's back; not where it is a need of the rest of what moves with it, such as
@@ -980,7 +990,11 @@ export function landOn(
       gap(after.position, at.position) < 1e-9 &&
       Math.abs(after.yaw - at.yaw) < 1e-9
     ) {
-      return fail("in-place", stays(model, entity, label, inside, by), entity);
+      return fail(
+        "in-place",
+        stays(model, entity, label, inside, by, standingOnly),
+        entity,
+      );
     }
     for (const command of tried) {
       const r = editor.dispatch(command);
@@ -1109,6 +1123,23 @@ export function landOn(
           fork.model.entities.get(target.entity)?.components.label ??
           target.entity
         }`;
+      // A part whose parent is the one it stood on and has now left, as an accessory's
+      // host was in models built before 15 Dec 2026, takes the parent the tree as
+      // composition gives it: its set, or none (fixed after review, 17 Dec 2026, as
+      // `moveOnTopTo` did; see "The tree is composition; mates give the place").
+      if (
+        was !== undefined &&
+        was !== target.entity &&
+        fork.model.entities.get(entity)?.components.parent === was
+      ) {
+        const sent: Command[] = [];
+        const failed = parentOnTop(fork, sent, entity);
+        if (failed) {
+          refused ??= failed;
+          continue;
+        }
+        tried.push(...sent);
+      }
     }
     if (!landing.carry) tried.push(...fitAll(fork));
     // What offers places keeps up with where it landed, such as a set's mating slots.
@@ -1151,7 +1182,9 @@ export function landOn(
   if (needed.length === 0 && refused) return refused;
   return fail(
     "nowhere-to-mate",
-    `${label} has nowhere to stand where all it needs is met`,
+    standingOnly
+      ? `${label} has nowhere to stand`
+      : `${label} has nowhere to stand where all it needs is met`,
     entity,
   );
 }
