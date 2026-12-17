@@ -1705,19 +1705,19 @@ export const rowLanding: LandingRules = {
     return leaveRow(editor, commands, entity) ?? { ok: true, commands };
   },
 
-  landings(model, entity, by, found, moving) {
+  landings(model, entity, by, found, moving, turn) {
     const run = runConnectorsOf(model, entity);
     const type = model.entities.get(entity)?.components.instanceOf;
     if (!run || !type) return [...found];
     // Its whole row moving with it: the row's places, not the part's.
     const row = runOf(model, entity);
     if (row.length > 1 && row.every((p) => moving.has(p)))
-      return wholeRowLandings(model, entity, by, found, run.back, row);
+      return wholeRowLandings(model, entity, by, found, run.back, row, turn);
     // On the floor: its places in rows on the floor. Where nothing needs its back, such
     // as a section with no wall in the model or a table that joins others end to end,
     // these are where it goes; where a wall needs it, they leave the back open, so the
     // landing takes them only where no wall has room for it (the owner, 17 Dec 2026).
-    const floor = floorLandings(model, entity, by);
+    const floor = floorLandings(model, entity, by, turn);
     const mine = (
       l: Landing,
     ): l is Landing & {
@@ -1960,8 +1960,9 @@ function wholeRowLandings(
   found: readonly Landing[],
   back: string,
   row: readonly EntityId[],
+  turn = 0,
 ): Landing[] {
-  const label = `Move the run of ${row.length} with ${nameOf(model, entity)}`;
+  const label = `${turn ? "Turn" : "Move"} the run of ${row.length} with ${nameOf(model, entity)}`;
   const named =
     (run: (editor: Editor, commands: Command[]) => Failure | undefined) =>
     (editor: Editor): Carried => {
@@ -1993,12 +1994,22 @@ function wholeRowLandings(
     });
   }
   if (free) {
+    // Turned where it is asked, about `entity`'s origin, as a turn of the whole row
+    // about its middle comes to (see `transform`).
     out.push({
       part: entity,
       distance: 0,
       movesAll: true,
+      turns: true,
       carry: named((editor, commands) =>
-        moveFreeOn(editor, commands, entity, [by[0], 0, by[2]]),
+        moveFreeOn(
+          editor,
+          commands,
+          entity,
+          [by[0], 0, by[2]],
+          undefined,
+          turn,
+        ),
       ),
     });
   }
@@ -2017,7 +2028,12 @@ function wholeRowLandings(
  *   part where it is, then into a row on the floor at the seam nearest it, onto a row's
  *   end, or standing on its own, as `settleFree` says.
  */
-function floorLandings(model: Model, entity: EntityId, by: Vec3): Landing[] {
+function floorLandings(
+  model: Model,
+  entity: EntityId,
+  by: Vec3,
+  turn = 0,
+): Landing[] {
   const row = freeRowOf(model, entity);
   const self = row?.parts.find((p) => p.id === entity);
   if (!row || !self) return [];
@@ -2059,21 +2075,37 @@ function floorLandings(model: Model, entity: EntityId, by: Vec3): Landing[] {
       });
     }
   }
+  // Alone in its row, it turns where it is asked, about its origin; leaving a row, it
+  // does not, as its row's other parts are not turned with it.
+  const left = add(row.origin, scale(row.axis, self.left));
+  const at = placement(model, entity);
+  const turns = !first && turn !== 0 && at !== undefined;
   out.push({
     part: entity,
     distance: 0,
     rank: [1],
+    ...(turns ? { turns } : {}),
     carry: carried(
       (editor, commands) =>
         (first ? leaveRow(editor, commands, entity) : undefined) ??
-        settleFree(
-          editor,
-          commands,
-          [entity],
-          new Set([entity]),
-          add(add(row.origin, scale(row.axis, self.left)), flat),
-          row.yaw,
-        ),
+        // Turned, it joins no row it comes near (see `moveFreeOn`).
+        (turns && at
+          ? rebuildFree(
+              editor,
+              commands,
+              [entity],
+              new Set([entity]),
+              turnedAbout(left, at.position, flat, turn),
+              row.yaw + turn,
+            )
+          : settleFree(
+              editor,
+              commands,
+              [entity],
+              new Set([entity]),
+              add(left, flat),
+              row.yaw,
+            )),
     ),
   });
   return out;
@@ -3168,17 +3200,30 @@ function moveFreeOn(
   entity: EntityId,
   by: Vec3,
   onto?: { line: ConnectorRef; along: number },
+  turn = 0,
 ): Failure | undefined {
   const row = freeRowOf(editor.model, entity);
   const self = row?.parts.find((p) => p.id === entity);
   if (!row || !self)
     return refuse("not-in-a-run", "The row is not placed", entity);
+  const at = placement(editor.model, entity);
   const order = row.parts.map((p) => p.id);
   if (onto) {
     // `onto.along` is where the dragged part's back goes; the first part's is found from it.
     const offset = self.back - (row.parts[0] as Laid).back;
     return ontoLineFromFloor(editor, commands, order, onto, offset);
   }
+  // Turned, it is stood where the turn puts it and joins no row it comes near, as a
+  // turn only turns (after review, 17 Dec 2026); moved, it joins as `settleFree` says.
+  if (turn && at)
+    return rebuildFree(
+      editor,
+      commands,
+      order,
+      new Set(order),
+      turnedAbout(row.origin, at.position, by, turn),
+      row.yaw + turn,
+    );
   return settleFree(
     editor,
     commands,
@@ -3187,6 +3232,14 @@ function moveFreeOn(
     add(row.origin, by),
     row.yaw,
   );
+}
+
+/**
+ * Where `point` goes when what it belongs to is turned by `turn` about `pivot` and
+ * moved by `by`: the pivot moves by `by`, and the point turns about it.
+ */
+function turnedAbout(point: Vec3, pivot: Vec3, by: Vec3, turn: number): Vec3 {
+  return add(add(pivot, by), rotateY(sub(point, pivot), turn));
 }
 
 /**
@@ -3245,63 +3298,6 @@ function ontoLineFromFloor(
   if (!settled.ok) return settled;
   commands.push(...settled.commands);
   return undefined;
-}
-
-/**
- * Turns `entity`'s row on the floor by `by` radians about its middle (anticlockwise seen
- * from above): with `whole` or when it is alone in its row. A part in a row of several is
- * turned with its whole row (`turn-the-row` otherwise). One step labelled "Turn …".
- */
-export function turnFree(
-  session: Session,
-  entity: EntityId,
-  by: number,
-  whole = false,
-): ActionResult {
-  const model = session.editor.model;
-  const row = freeRowOf(model, entity);
-  if (!row) {
-    return refuse(
-      "not-in-a-run",
-      `${nameOf(model, entity)} does not stand free on the floor`,
-      entity,
-    );
-  }
-  const ids = row.parts.map((p) => p.id);
-  if (!whole && ids.length > 1) {
-    return refuse(
-      "turn-the-row",
-      `${nameOf(model, entity)} stands in a row of ${ids.length}: select the whole row to turn it`,
-      entity,
-    );
-  }
-  return actRun(
-    session,
-    holding((editor) => {
-      const { total } = widthsOf(model, ids);
-      const middle = add(row.origin, scale(row.axis, total / 2));
-      const axis = rotateY(row.axis, by);
-      const commands: Command[] = [];
-      const failed = rebuildFree(
-        editor,
-        commands,
-        ids,
-        new Set(ids),
-        sub(middle, scale(axis, total / 2)),
-        row.yaw + by,
-      );
-      if (failed) return failed;
-      return {
-        ok: true,
-        commands,
-        label:
-          ids.length === 1
-            ? `Turn ${nameOf(model, entity)}`
-            : `Turn the run of ${ids.length} with ${nameOf(model, entity)}`,
-        entity,
-      };
-    }),
-  );
 }
 
 type Vec2 = readonly [number, number];

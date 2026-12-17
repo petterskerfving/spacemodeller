@@ -90,6 +90,12 @@ export interface Landing {
    * are tried when more than the thing is selected.
    */
   readonly movesAll?: boolean;
+  /**
+   * Whether `carry` turns it as asked (`LandingAsk.turn`), about its origin as the move
+   * does, such as a row on the floor turned where it stands; without it a turn passes
+   * over a landing that `carry` carries out (`not-turnable`).
+   */
+  readonly turns?: boolean;
 }
 
 /** Commands that carry out a landing, perhaps with a name for the step. */
@@ -216,6 +222,7 @@ export interface LandingRules {
     by: Vec3,
     found: readonly Landing[],
     moving: ReadonlySet<EntityId>,
+    turn: number,
   ): Landing[];
   /**
    * Lets `entity` go of what the behaviour ties it to, before a landing that carries
@@ -877,7 +884,12 @@ export function landingsOf(
     }
   }
   if (!options.connectors)
-    out.push(...offeredTo(model, entity, by, { snap: options.snap === true }));
+    out.push(
+      ...offeredTo(model, entity, by, {
+        snap: options.snap === true,
+        ...(options.turn ? { turn: options.turn } : {}),
+      }),
+    );
   out.sort(nearestFirst);
   // Several connectors landing on points put it in the same place: try each place once.
   const seen = new Set<string>();
@@ -890,7 +902,7 @@ export function landingsOf(
   });
   if (options.connectors) return found;
   for (const rules of rulesOf(model, entity))
-    found = rules.landings(model, entity, by, found, inside);
+    found = rules.landings(model, entity, by, found, inside, options.turn ?? 0);
   return [...found].sort(nearestFirst);
 }
 
@@ -1218,7 +1230,7 @@ function landed(
   // it faces, or within 1e-9 of it, is none (fixed after review, 17 Dec 2026).
   const asked = normalizeYaw(ask.turn ?? 0);
   const turn = Math.abs(asked) < 1e-9 ? 0 : asked;
-  const facing = at.yaw + turn;
+  const facing = normalizeYaw(at.yaw + turn);
   const notTurnable = (): Carried =>
     fail(
       "not-turnable",
@@ -1300,7 +1312,11 @@ function landed(
     const commands = [...sent, ...kept.commands];
     return kept.notes.length === 0
       ? { ok: true, commands }
-      : { ok: true, commands, label: noted(`Move ${label}`, kept.notes) };
+      : {
+          ok: true,
+          commands,
+          label: noted(`${verbOf(by, ask)} ${label}`, kept.notes),
+        };
   }
   const keepers = keepersOf(model, entity);
   let refused: Carried | undefined;
@@ -1334,7 +1350,7 @@ function landed(
     const fork = editor.fork();
     const tried: Command[] = [];
     let named: string | undefined;
-    if (turn && (landing.carry || landing.pose)) {
+    if (turn && (landing.carry || landing.pose) && !landing.turns) {
       refused ??= notTurnable();
       continue;
     }
@@ -1514,7 +1530,7 @@ function landed(
         ?.components.mates?.find((m) => m.connector === own)?.other.entity;
       const onto = fork.model.entities.get(target.entity)?.components.label;
       if (!slides && was !== target.entity && onto !== undefined)
-        named = `Move ${label} onto ${onto}`;
+        named = `${verbOf(by, ask)} ${label} onto ${onto}`;
       // A part whose parent is the one it stood on and has now left, as an accessory's
       // host was in models built before 15 Dec 2026, takes the parent the tree as
       // composition gives it: its set, or none (fixed after review, 17 Dec 2026, as
@@ -1542,7 +1558,7 @@ function landed(
     }
     tried.push(...kept.commands);
     if (kept.notes.length > 0)
-      named = noted(named ?? `Move ${label}`, kept.notes);
+      named = noted(named ?? `${verbOf(by, ask)} ${label}`, kept.notes);
     // What it needs where it now is: a hood over a stove needs nothing on the wall.
     const open = [
       ...openIn(fork.model, inside).filter(
@@ -1576,6 +1592,17 @@ function landed(
   // With nothing it needs, or needing only to stand, the first refusal says why, such as
   // what it would overlap.
   if ((needed.length === 0 || standingOnly) && refused) return refused;
+  // Where it has places unturned, the turn is why it has none: a place there sets its
+  // facing, as a wall does a wall cabinet's.
+  if (
+    turn &&
+    landingsOf(model, entity, by, {
+      ...(step ? { step } : {}),
+      snap: ask.snap === true,
+      ...(ask.with ? { with: ask.with } : {}),
+    }).length > 0
+  )
+    return notTurnable();
   return fail(
     "nowhere-to-mate",
     standingOnly
@@ -1585,8 +1612,13 @@ function landed(
   );
 }
 
+/** How a step that moves by `by` as `ask` says is named: "Turn" for a turn alone. */
+function verbOf(by: Vec3, ask: LandingAsk): "Move" | "Turn" {
+  return ask.turn && by.every((v) => v === 0) ? "Turn" : "Move";
+}
+
 /**
- * Moves `entity` by `by` as one step, "Move <label>", or as the place it lands names it,
+ * Moves `entity` by `by` as one step, "Move <label>" ("Turn <label>" for a turn alone), or as the place it lands names it,
  * such as "Move Chair 1 to Dining set 2" (see `landOn`).
  */
 export function land(
@@ -1604,7 +1636,7 @@ export function land(
     return {
       ok: true,
       commands: result.commands,
-      label: result.label ?? `Move ${label}`,
+      label: result.label ?? `${verbOf(by, ask)} ${label}`,
       entity,
     };
   });

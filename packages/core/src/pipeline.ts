@@ -4,8 +4,10 @@ import type {
   Change,
   Command,
   Entity,
+  EntityId,
   Model,
   Transform,
+  TransformAsk,
   Violation,
 } from "./api.js";
 import { typeBehaviours } from "./behaviours/row.js";
@@ -185,6 +187,27 @@ function affectedEntities(model: Model, command: Command): Entity[] {
     case "InstallCatalog":
       return [];
   }
+}
+
+/** See `Editor.moving`. */
+export function moving(
+  model: Model,
+  registry: Registry,
+  selection: readonly EntityId[],
+  ask: TransformAsk,
+): EntityId[] {
+  const out = [...new Set(selection)];
+  for (let i = 0; i < out.length; i++) {
+    const entity = model.entities.get(out[i] as EntityId);
+    if (!entity) continue;
+    const attached = behavioursOf(model, registry, entity);
+    if (attached.some(isViolation)) continue;
+    for (const { behaviour, params } of attached as Attached[])
+      for (const id of behaviour.transformed?.(entity, model, params, ask) ??
+        [])
+        if (!out.includes(id)) out.push(id);
+  }
+  return out;
 }
 
 /**

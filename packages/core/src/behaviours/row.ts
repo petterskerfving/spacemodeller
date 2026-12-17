@@ -89,6 +89,25 @@ export const row: Behaviour<RunConnectors> = {
   deleted(entity, model) {
     return departing(model, entity.id);
   },
+
+  // Raised or lowered straight up the surface it hangs on, such as a wall cabinet by ↑, a
+  // part takes its whole row along (the owner, 17 Dec 2026); moved any other way, it
+  // moves alone, and leaving its row closes it up.
+  transformed(entity, model, _params, ask) {
+    // Within a nanometre, so a move worked out from positions, as `sm move --to` is,
+    // counts as straight (after review, 17 Dec 2026).
+    const [x, y, z] = ask.by;
+    const none = (v: number) => Math.abs(v) < 1e-9;
+    if (!none(x) || !none(z) || none(y) || ask.turn) return [];
+    const parts = rowParts(model, entity.id);
+    if (parts.length < 2) return [];
+    const holder = holderOf(model, parts);
+    const hold = holder === undefined ? undefined : holdOf(model, holder);
+    if (hold?.kind !== "mate") return [];
+    const surface = connectorDefinition(model, hold.target)?.surface;
+    if (!surface || Math.abs(unit(surface.up)[1]) < 1 - 1e-9) return [];
+    return parts.filter((p) => p !== entity.id);
+  },
 };
 
 /**

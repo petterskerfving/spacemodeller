@@ -22,7 +22,7 @@ import {
   runOf,
   runRootOf,
   type Session,
-  turn,
+  transform,
   undo,
 } from "@space-model/authoring";
 import {
@@ -688,7 +688,7 @@ describe("a set standing in a room", () => {
     expect(parentOf(s, set)).toBeUndefined();
     near(at(s, set), [7.5, 0, 1.5]);
     for (const m of standing(s, set)) expect(floorOf(s, m)).toBe("hall-floor");
-    s = done(turn(s, set, Math.PI / 2));
+    s = done(transform(s, set, { turn: Math.PI / 2 }));
     expect(parentOf(s, set)).toBeUndefined();
     near(at(s, set), [7.5, 0, 1.5]);
     for (const m of standing(s, set)) expect(floorOf(s, m)).toBe("hall-floor");

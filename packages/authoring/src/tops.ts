@@ -386,44 +386,6 @@ export function placeOnTop(
 }
 
 /**
- * Turns `entity`, standing on a top, by `by` (radians, anticlockwise seen from above)
- * about its standing connector, as one step: the mate's yaw changes, so it keeps turning
- * with its host (see "Accessories on tops" in the spec).
- */
-export function turnOnTop(
-  session: Session,
-  entity: EntityId,
-  by: number,
-): ActionResult {
-  const model = session.editor.model;
-  const on = topOf(model, entity);
-  if (!on) {
-    return refuse(
-      "not-on-a-top",
-      `${nameOf(model, entity)} does not stand on a top`,
-      entity,
-    );
-  }
-  return act(session, (editor) => {
-    const slide: Command = {
-      type: "Slide",
-      from: on.connector,
-      to: on.top,
-      along: on.along,
-      yaw: normalizeYaw(on.yaw + by),
-    };
-    const result = editor.dispatch(slide);
-    if (!result.ok) return result;
-    return {
-      ok: true,
-      commands: [slide],
-      label: `Turn ${nameOf(model, entity)}`,
-      entity,
-    };
-  });
-}
-
-/**
  * Deletes what stands on the tops of `host`, sent to `editor` as it goes: what is done
  * before a part is deleted, since what stands on it goes with it (decided with the
  * owner). Returns the failure, if any.

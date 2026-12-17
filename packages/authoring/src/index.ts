@@ -126,7 +126,6 @@ export {
   type Side,
   type SurfaceAim,
   surfaceAimedAt,
-  turnFree,
 } from "./runs.js";
 export {
   type ActionResult,
@@ -176,7 +175,6 @@ export {
   templateGroupAt,
   templateGroupOf,
   templateOf,
-  turn,
   turnSlotType,
 } from "./templates.js";
 export {
@@ -195,5 +193,5 @@ export {
   topAimedAt,
   topAt,
   topOf,
-  turnOnTop,
 } from "./tops.js";
+export { type TransformAsk, transform } from "./transform.js";

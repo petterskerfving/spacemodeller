@@ -29,7 +29,7 @@ import {
   type Session,
   startSession,
   topOf,
-  turn,
+  transform,
 } from "../src/index.js";
 
 const FLOOR = "test/floor";
@@ -331,7 +331,7 @@ describe("a group on the floor", () => {
     ).toBeUndefined();
     for (const m of members)
       expect(floorMate(s, m)?.other.entity).toBe("room-floor");
-    s = done(turn(s, set, Math.PI / 2));
+    s = done(transform(s, set, { turn: Math.PI / 2 }));
     for (const m of members) {
       const p = at(s, m)?.position ?? [0, 0, 0];
       const mate = floorMate(s, m);
@@ -511,7 +511,7 @@ describe("the article a set is placed from", () => {
     const { s, set, chair } = withPair();
     const was = at(s, set);
     const from = at(s, chair);
-    const turned = done(turn(s, chair, Math.PI / 2));
+    const turned = done(transform(s, chair, { turn: Math.PI / 2 }));
     near(at(turned, set).position, was.position);
     near(at(turned, chair).position, from.position);
     expect(floorMate(turned, chair)).toBeDefined();

@@ -30,7 +30,7 @@ import {
   slotTypeMembers,
   startSession,
   templateGroupOf,
-  turn,
+  transform,
   turnSlotType,
   undo,
 } from "../src/index.js";
@@ -639,23 +639,25 @@ describe("membersMoveAlone", () => {
       }),
     );
     expect(movesAlone(s.editor.model, "seat-1")).toBe(false);
-    expect(codes(turn(s, "seat-1", Math.PI / 2))).toEqual(["not-turnable"]);
+    expect(codes(transform(s, "seat-1", { turn: Math.PI / 2 }))).toEqual([
+      "held-by-template",
+    ]);
     expect(
       codes(moveMember(s, "seat-1", { position: [0, 0, 1.2], yaw: Math.PI })),
     ).toEqual(["held-by-template"]);
     // The table is held too; the nook turns as a whole when it is turned itself.
-    expect(codes(turn(s, "table-1", Math.PI / 2))).toEqual(["not-turnable"]);
-    expect(turn(s, "nook-1", Math.PI / 2).ok).toBe(true);
+    expect(codes(transform(s, "table-1", { turn: Math.PI / 2 }))).toEqual([
+      "held-by-template",
+    ]);
+    expect(transform(s, "nook-1", { turn: Math.PI / 2 }).ok).toBe(true);
   });
 });
 
 describe("turn", () => {
   it("turns a group about its origin, carrying its members, as one step", () => {
-    const result = turn(
-      withNook({ position: [2, 0, 0] }),
-      "nook-1",
-      Math.PI / 2,
-    );
+    const result = transform(withNook({ position: [2, 0, 0] }), "nook-1", {
+      turn: Math.PI / 2,
+    });
     const s = ok(result);
     expect(result.ok && result.step).toMatchObject({
       label: "Turn Nook 1",
@@ -669,32 +671,37 @@ describe("turn", () => {
   });
 
   it("turns an article where it stands, keeping its group and slot", () => {
-    const s = ok(turn(withNook(), "seat-2", -Math.PI / 12));
+    const s = ok(transform(withNook(), "seat-2", { turn: -Math.PI / 12 }));
     expectAt(s, "seat-2", { position: [0, 0, -0.8], yaw: -Math.PI / 12 });
     expect(slotOf(s.editor.model, "nook-1", "seat-2")).toBe("back");
   });
 
   it("adds to the facing, keeping yaw in (-π, π]", () => {
     let s = withNook();
-    for (let i = 0; i < 3; i++) s = ok(turn(s, "nook-1", Math.PI / 2));
+    for (let i = 0; i < 3; i++)
+      s = ok(transform(s, "nook-1", { turn: Math.PI / 2 }));
     expect(group(s, "nook-1")?.transform?.yaw).toBeCloseTo(-Math.PI / 2, 9);
   });
 
-  it("refuses an overlap, a part that does not turn alone, and an unknown entity", () => {
+  it("refuses an overlap and an unknown entity, and turns a part in no set", () => {
     let s = ok(placeArticle(start(), "lounger@1", { position: [3, 0, 0] }));
     s = ok(placeArticle(s, "seat@1", { position: [3.5, 0, 0] }));
     const lounger = [...s.editor.model.entities.keys()].find((id) =>
       id.startsWith("lounger"),
     );
-    expect(codes(turn(s, lounger ?? "", Math.PI / 2))).toContain(
+    expect(codes(transform(s, lounger ?? "", { turn: Math.PI / 2 }))).toContain(
       "parts-overlap",
     );
     s = ok(placeArticle(s, "crate@1", { position: [6, 0, 0] }));
     const crate = [...s.editor.model.entities.keys()].find((id) =>
       id.startsWith("crate"),
     );
-    expect(codes(turn(s, crate ?? "", Math.PI / 2))).toEqual(["not-turnable"]);
-    expect(codes(turn(s, "ghost", 1))).toEqual(["unknown-entity"]);
+    // A part in no set turns where it stands, as anything does that nothing sets the
+    // facing of (the transform intent, 17 Dec 2026; it used to be refused).
+    expect(transform(s, crate ?? "", { turn: Math.PI / 2 }).ok).toBe(true);
+    expect(codes(transform(s, "ghost", { turn: 1 }))).toEqual([
+      "unknown-entity",
+    ]);
   });
 });
 
@@ -721,7 +728,7 @@ describe("moving a whole slot type", () => {
   });
 
   it("pushes them in, follows the group's own turn, and refuses an overlap", () => {
-    let s = ok(turn(withNook(), "nook-1", Math.PI / 2));
+    let s = ok(transform(withNook(), "nook-1", { turn: Math.PI / 2 }));
     s = ok(pushSlotType(s, "nook-1", "seats", 0.05));
     // The front seat, at +0.8 x facing -x after the turn, moves in to +0.75 x.
     expectAt(s, "seat-1", { position: [0.75, 0, 0], yaw: -Math.PI / 2 });
@@ -781,7 +788,11 @@ describe("moving a whole slot type", () => {
 
 describe("breaking a template", () => {
   it("leaves the articles standing free where they stood, and the group gone, as one step", () => {
-    let s = ok(turn(withNook({ position: [2, 0, 1] }), "nook-1", Math.PI / 2));
+    let s = ok(
+      transform(withNook({ position: [2, 0, 1] }), "nook-1", {
+        turn: Math.PI / 2,
+      }),
+    );
     const result = breakTemplate(s, "nook-1");
     s = ok(result);
     expect(result.ok && result.step.label).toBe("Break up Nook 1");
@@ -846,7 +857,9 @@ describe("a member that is not its set's child", () => {
   });
 
   it("becomes its child where it stands when turned", () => {
-    const s = ok(turn(withLooseMember(), "stool-9", Math.PI / 2));
+    const s = ok(
+      transform(withLooseMember(), "stool-9", { turn: Math.PI / 2 }),
+    );
     expect(group(s, "stool-9")?.parent).toBe("nook-1");
     expect(slotOf(s.editor.model, "nook-1", "stool-9")).toBe("end");
     expectAt(s, "stool-9", { position: [1.3, 0, 0.3], yaw: 0 });

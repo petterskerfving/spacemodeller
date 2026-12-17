@@ -18,6 +18,7 @@ import {
   runOf,
   type Session,
   startSession,
+  transform,
   undo,
 } from "../src/index.js";
 import { landAlong, landRowAlong } from "./land-along.js";
@@ -510,6 +511,30 @@ describe("moving a held hood by the landing", () => {
     const session = undo(ok(land(before, "p2", [0.5, 0, 0])));
     expect(hostOf(session.editor.model, "p2")?.host).toBe("p1");
     expect(at(session, "p2")).toEqual(at(before, "p2"));
+  });
+});
+
+describe("transforming a wall cabinet in its row", () => {
+  it("raises its whole row when raised straight up, and moves it alone along its wall", () => {
+    // The row's `transformed` lifecycle function (the owner, 17 Dec 2026): every client
+    // gets the same, the CLI's `sm move --by 0,0.1,0` as the web view's ↑.
+    let session = ok(placeInRun(start(), "cabinet@1", face, 1));
+    session = ok(placeInRun(session, "cabinet@1", face, 1.6));
+    expect(runOf(session.editor.model, "p1")).toEqual(["p1", "p2"]);
+    const raised = ok(transform(session, "p2", { by: [0, 0.1, 0] }));
+    expect(at(raised, "p1")).toEqual([1, 1.6, 0.2]);
+    expect(at(raised, "p2")).toEqual([1.6, 1.6, 0.2]);
+    expect(runOf(raised.editor.model, "p1")).toEqual(["p1", "p2"]);
+    // Along its wall, it leaves its row alone.
+    const along = ok(transform(session, "p2", { by: [1, 0, 0] }));
+    expect(at(along, "p1")).toEqual([1, 1.5, 0.2]);
+    expect(runOf(along.editor.model, "p1")).toEqual(["p1"]);
+  });
+
+  it("refuses to turn it, its back on the wall setting its facing", () => {
+    const session = ok(placeInRun(start(), "cabinet@1", face, 1));
+    const result = transform(session, "p1", { turn: Math.PI / 2 });
+    expect(codes(result)).toEqual(["not-turnable"]);
   });
 });
 

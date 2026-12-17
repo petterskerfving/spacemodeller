@@ -19,7 +19,6 @@ import {
   hostOf,
   isRunPart,
   kindsMatingWith,
-  land,
   landingsOf,
   linesNear,
   move,
@@ -51,7 +50,7 @@ import {
   templateOf,
   topAimedAt,
   topOf,
-  turn as turnAction,
+  transform,
 } from "@space-model/authoring";
 import {
   type Catalog,
@@ -106,7 +105,6 @@ export {
   type Step,
   standsOnTops,
   topOf,
-  turnFree,
   turnSlotType,
   undo,
 } from "@space-model/authoring";
@@ -893,17 +891,11 @@ function atTheWall(result: ActionResult): ActionResult {
 }
 
 /**
- * Moves `entity` by `by` (metres, in the world), as one step. Most things land (`land`,
- * see "One move for everything" in the spec): where all they need mates, such as a shelf
- * on its pins, an accessory on a top (keeping its facing) or a model placed by reference;
- * a part in a row, on a wall or on the floor, to another place in its row, a seam of
- * another or where it is taken; an article where a set offers it a place, snapping into a
- * slot near it while dragging (`snapToSlot`), else where asked, joining or leaving sets
- * by the join distance; with `wholeRun`, or raised straight up or down a wall, a part's
- * whole row, as the selection moving with it; a part standing on a top that needs
- * nothing, such as an older accessory, onto the closest top, as one that needs it. A part
- * held over another, such as a hood over a stove, lands too, staying over it within 30 cm
- * where nothing makes it need it.
+ * Moves `entity` by `by` (metres, in the world), as one step: the transform intent
+ * (`transform`, see "The transform intent" in the spec), with its whole row when
+ * `wholeRun`, snapping into a slot near it while dragging (`snapToSlot`). What moves with
+ * it, such as the rest of a wall cabinet's row raised straight up, and where it lands are
+ * the model's to say, not this view's.
  */
 export function shift(
   session: Session,
@@ -913,42 +905,19 @@ export function shift(
   snapToSlot = false,
 ): ActionResult {
   const model = session.editor.model;
-  if (hostOf(model, entity)) {
-    // Held over another part, such as a hood over a stove, it lands (see "One move for
-    // everything" in the spec): one that needs a stove while there is one up and down
-    // over its stove, over another stove it is moved nearer to, onto the wall only where
-    // no stove has room for it; any other, whose hold only stands in for its back, over
-    // its stove until taken more than 30 cm aside, then onto the wall (`STAND_IN_REACH`).
-    return atTheWall(land(session, entity, by, DRAG_FLOOR_STEP));
-  }
-  if (isRunPart(model, entity)) {
-    // A part in a row lands (see "One move for everything" in the spec). Alone: out of its
-    // row, which closes up, into its new place in its row, a seam of another row, which
-    // opens, or where it is taken, snapping to a row's end and lined up by guides; or where
-    // something else it needs is met, such as a hood over a stove with room for it. With
-    // its whole row selected, or raised straight up or down a wall, the whole row moves as
-    // one selection: along its wall, round a corner or onto the nearest wall, joining a
-    // row it meets, or on the floor where nothing needs its back.
-    const raise = by[0] === 0 && by[2] === 0 && by[1] !== 0;
-    const whole = wholeRun || (raise && runPartUp(model, entity) !== undefined);
-    return atTheWall(
-      land(
-        session,
-        entity,
+  return atTheWall(
+    transform(
+      session,
+      wholeRun
+        ? [entity, ...runOf(model, entity).filter((id) => id !== entity)]
+        : entity,
+      {
         by,
-        DRAG_FLOOR_STEP,
-        false,
-        whole ? { with: runOf(model, entity) } : {},
-      ),
-    );
-  }
-  // Anything else lands (see "One move for everything" in the spec): where all it needs
-  // mates, such as a shelf on its pins or a model placed by reference; else where a set
-  // offers it a place, such as a chair in or near a set, which while dragging (`snapToSlot`)
-  // snaps into a slot near it (see "Snapping into a slot"); else as asked.
-  return land(session, entity, by, DRAG_FLOOR_STEP, false, {
-    snap: snapToSlot,
-  });
+        step: DRAG_FLOOR_STEP,
+        snap: snapToSlot,
+      },
+    ),
+  );
 }
 
 /** One turn of the selection (radians): 15°, or with Option/Alt 90°. See "Turning furniture". */
@@ -956,11 +925,18 @@ export const TURN_STEP = Math.PI / 12;
 export const TURN_STEP_LARGE = Math.PI / 2;
 
 /**
- * Turns the selection by `by` (radians, anticlockwise seen from above), as one step: the
- * authoring layer's `turn`, which turns a set about its origin and an article where it
- * stands. See "Turning furniture" in the spec.
+ * Turns `selection` by `by` (radians, anticlockwise seen from above), as one step: the
+ * transform intent, which turns one thing about its origin and several, such as a whole
+ * row, about their middle; a place that sets its facing, such as a wall, refuses it. See
+ * "Turning furniture" and "The transform intent" in the spec.
  */
-export const rotate = turnAction;
+export function rotate(
+  session: Session,
+  selection: EntityId | readonly EntityId[],
+  by: number,
+): ActionResult {
+  return transform(session, selection, { turn: by });
+}
 
 /** How far a dragged assembly moves along the floor in one step (metres). */
 export const DRAG_FLOOR_STEP = 0.01;

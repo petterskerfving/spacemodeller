@@ -15,8 +15,7 @@ import {
   topAimedAt,
   topAt,
   topOf,
-  turn,
-  turnOnTop,
+  transform,
   undo,
 } from "../src/index.js";
 
@@ -330,16 +329,16 @@ describe("standing on tops", () => {
     );
   });
 
-  it("turns on its top, with the generic turn too, and with its host", () => {
+  it("turns on its top, and with its host", () => {
     let session = ok(
       placeOnTop(room(), "vase@1", { top: top("table-1"), along: 0.5, up: 0 }),
     );
-    session = ok(turnOnTop(session, "vase-3", 0.25));
-    session = ok(turn(session, "vase-3", 0.25));
+    session = ok(transform(session, "vase-3", { turn: 0.25 }));
+    session = ok(transform(session, "vase-3", { turn: 0.25 }));
     expect(topOf(session.editor.model, "vase-3")?.yaw).toBeCloseTo(0.5, 9);
     expect(session.steps.at(-1)?.label).toBe("Turn Vase 1");
     // Turning the table carries the vase round, keeping its yaw on the top.
-    session = ok(turn(session, "table-1", Math.PI / 2));
+    session = ok(transform(session, "table-1", { turn: Math.PI / 2 }));
     const where = at(session, "vase-3");
     expect(where.position[0]).toBeCloseTo(0, 9);
     expect(where.position[2]).toBeCloseTo(-0.5, 9);

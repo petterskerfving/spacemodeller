@@ -267,6 +267,27 @@ export interface Behaviour<P = unknown> {
    * `entity` itself.
    */
   deleted?(entity: Entity, model: Model, params: P): Reaction;
+  /**
+   * A lifecycle function (see "Components with lifecycle functions" in the spec): called
+   * when `entity` is about to be transformed as `ask` says, before anything is sent, for
+   * each entity that moves. It names what else moves with it, such as a row raised
+   * straight up its wall taking its whole row; none if nothing does. Called again for
+   * what it names, until nothing more is added (`Editor.moving`).
+   */
+  transformed?(
+    entity: Entity,
+    model: Model,
+    params: P,
+    ask: TransformAsk,
+  ): readonly EntityId[];
+}
+
+/** How an entity is asked to be transformed: moved by `by`, turned by `turn`, or both. */
+export interface TransformAsk {
+  /** How far it moves, in the world (metres). */
+  readonly by: Vec3;
+  /** How far it turns, anticlockwise seen from above (radians). */
+  readonly turn?: number;
 }
 
 /**
@@ -749,6 +770,12 @@ export interface Editor {
    * applying them, such as the attempts of an authoring action or a preview.
    */
   fork(): Editor;
+  /**
+   * What moves when `selection` is transformed as `ask` says: the selection, then what
+   * the `transformed` lifecycle functions of what moves add, each once, in the order
+   * found. Nothing is sent.
+   */
+  moving(selection: readonly EntityId[], ask: TransformAsk): EntityId[];
 }
 
 export declare function worldTransform(
