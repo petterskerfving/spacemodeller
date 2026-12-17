@@ -274,6 +274,7 @@ export function execute(
   registry: Registry,
   command: Command,
   depth = 0,
+  deletedCalled = false,
 ): Execution {
   if (depth > MAX_REACTION_DEPTH) {
     return fail(
@@ -301,6 +302,42 @@ export function execute(
     adjusted === command ? first : planFor(model, registry, adjusted);
   if (!planned.ok) return planned;
   const plan = planned.plan;
+
+  // An entity about to be deleted is called first, with the model as it still is (its
+  // `deleted` lifecycle function); what it sends runs before it goes, and the delete is
+  // then judged on where that leaves the model.
+  if (adjusted.type === "DeleteEntity" && !deletedCalled) {
+    let now = model;
+    const first: Change[] = [];
+    for (const { entity, attached } of plan) {
+      if (entity.id !== adjusted.entity) continue;
+      for (const { behaviour, params } of attached) {
+        const reaction =
+          behaviour.deleted?.(
+            now.entities.get(entity.id) ?? entity,
+            now,
+            params,
+          ) ?? [];
+        if ("refuse" in reaction)
+          return { ok: false, violations: [...reaction.refuse] };
+        for (const sent of reaction) {
+          const result = execute(now, registry, sent, depth + 1);
+          if (!result.ok) return result;
+          now = result.model;
+          first.push(...result.changes);
+        }
+      }
+    }
+    if (first.length > 0) {
+      const rest = execute(now, registry, adjusted, depth, true);
+      if (!rest.ok) return rest;
+      return {
+        ok: true,
+        model: rest.model,
+        changes: [...first, ...rest.changes],
+      };
+    }
+  }
 
   // Validate against the schema first; behaviours judge it once its reactions are done.
   const resolved = resolve(model, adjusted);

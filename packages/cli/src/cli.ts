@@ -40,15 +40,8 @@ import {
   leaveWindowGroup,
   moveOpening,
   openingOf,
-  planeOf,
-  removeOpening,
-  removePlane,
-  removeSpace,
-  separateDoors,
-  spaceOf,
   spacesIn,
   storeysIn,
-  windowGroupOf,
 } from "@space-model/products/modules";
 import { describeCommand } from "./describe.js";
 import {
@@ -837,20 +830,15 @@ async function remove(args: Args, env: Env, io: Io): Promise<void> {
     await target.perform((s) => {
       const model = s.editor.model;
       entity = resolveEntity(model, name);
-      // A plane goes with its edges, a space with its planes and edges.
-      const result = planeOf(model, entity)
-        ? removePlane(s, entity)
-        : spaceOf(model, entity)
-          ? removeSpace(s, entity)
-          : openingOf(model, entity) || windowGroupOf(model, entity)
-            ? // A door or a window alone, a window group with its windows, a
-              // matched door with its other side and the match.
-              removeOpening(s, entity)
-            : doorMatchOf(model, entity)
-              ? // Deleting a door match takes it apart: each room keeps its door.
-                separateDoors(s, entity)
-              : removeEntity(s, entity);
-      if (result.ok) deleted = result.step.commands.map(deletedEntity);
+      // One delete for whatever it is (see "Three intents" in the spec): a wall takes
+      // its openings and edges along, a room its walls, a matched door its other side,
+      // a door match only itself, so each room keeps its door.
+      const result = removeEntity(s, entity);
+      // Everything that went, what the deleted entity took along included.
+      if (result.ok) {
+        const after = result.session.editor.model.entities;
+        deleted = [...model.entities.keys()].filter((id) => !after.has(id));
+      }
       return result;
     }),
     target,
@@ -861,10 +849,6 @@ async function remove(args: Args, env: Env, io: Io): Promise<void> {
   io.out(
     `Deleted ${name}${supports.length > 0 ? ` and ${supports.join(", ")}` : ""} from ${target.where}.`,
   );
-}
-
-function deletedEntity(command: Command): string {
-  return command.type === "DeleteEntity" ? command.entity : "";
 }
 
 async function get(args: Args, env: Env, io: Io): Promise<void> {

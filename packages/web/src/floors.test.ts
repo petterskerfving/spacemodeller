@@ -18,6 +18,7 @@ import {
   placeFree,
   placement,
   placeTemplate,
+  remove,
   runOf,
   runRootOf,
   type Session,
@@ -40,7 +41,6 @@ import {
   floorUnder,
   isFloor,
   looseIn,
-  removeSpace,
   WORLD,
   worldFloorOf,
 } from "@space-model/products/modules";
@@ -920,7 +920,7 @@ describe("taking a room away", () => {
     });
     s = done(placed);
     const id = placed.ok ? placed.step.entity : "";
-    s = done(removeSpace(s, "living"));
+    s = done(remove(s, "living"));
     expect(parentOf(s, id)).toBeUndefined();
     expect(floorOf(s, id)).toBeUndefined();
     near(at(s, id), [1, 0, 1]);

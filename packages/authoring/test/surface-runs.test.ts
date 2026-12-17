@@ -9,7 +9,7 @@ import {
   placeFree,
   placeInRun,
   placeInRunNear,
-  removeRunPart,
+  remove,
   runOf,
   runPartUp,
   type Session,
@@ -223,7 +223,7 @@ describe("runs on a surface", () => {
     let session = ok(placeInRun(start(), "cabinet@1", face, 1));
     session = ok(placeInRun(session, "cabinet@1", face, 1.6));
     session = ok(placeInRun(session, "cabinet@1", face, 0.4));
-    session = ok(removeRunPart(session, "c1"));
+    session = ok(remove(session, "c1"));
     expect(at(session, "c3")).toEqual([0.4, 1.5, 0.2]);
     expect(at(session, "c2")).toEqual([1, 1.5, 0.2]);
   });

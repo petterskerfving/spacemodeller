@@ -38,8 +38,6 @@ import {
   openingOf,
   openingSize,
   planeOf,
-  removeOpening,
-  removePlane,
   roomOfDoor,
   separateDoors,
   windowGroupOf,
@@ -99,7 +97,12 @@ import {
   toggled,
   writeClosed,
 } from "./sections.js";
-import { addSelects, clickSelects, levelUp } from "./selection.js";
+import {
+  addSelects,
+  clickSelects,
+  deleteNotOffered,
+  levelUp,
+} from "./selection.js";
 import {
   type ActionResult,
   type AttachResult,
@@ -143,9 +146,6 @@ import {
   RUN_SNAP,
   redo,
   remove,
-  removeFreeRunPart,
-  removeRun,
-  removeRunPart,
   rotate,
   rowPitch,
   runOf,
@@ -1982,7 +1982,7 @@ function Builder({
     }
     const wall = chosenWall;
     void act(
-      (s) => removePlane(s, wall),
+      (s) => remove(s, wall),
       undefined,
       "Not deleted",
       () => {
@@ -2604,81 +2604,33 @@ function Builder({
 
   const deleteChosen = useCallback(() => {
     if (!chosen) return;
-    // A door, a window, or a window group with all its windows: one action for each.
-    if (openingOf(model, chosen) || windowGroupOf(model, chosen)) {
-      const opening = chosen;
-      const group = windowGroupOf(model, opening) !== undefined;
-      void act(
-        (s) => removeOpening(s, opening),
-        undefined,
-        "Not deleted",
-        (result, redone) => {
-          setChosen(undefined);
-          const windows = result.step.commands.length - 1;
-          setStatus({
-            tone: "ok",
-            text: group
-              ? `Deleted ${windows === 1 ? "the window" : `${windows} windows`}; the walls are whole there again.${redone ? REDONE : ""}`
-              : `${result.step.label}; the wall is whole there again.${redone ? REDONE : ""}`,
-          });
-        },
-      );
-      return;
-    }
-    // A group is deleted only whole, and only one that holds its members, such as a
-    // bookcase: its panels, shelves and pins go with it.
-    const whole = holdsMembers(model, chosen);
-    if (
-      model.entities.get(chosen)?.components.members !== undefined &&
-      !whole
-    ) {
+    // One delete for whatever is selected (see "Three intents" in the spec): what else
+    // goes, a row closing up, a wall closing over a door, is the model's to say.
+    const selection = runLevel ? runOf(model, chosen) : [chosen, ...others];
+    // A group that does not hold its members, such as a dining set, is not offered here,
+    // whichever of the selection it is.
+    if (deleteNotOffered(model, selection)) {
       setStatus({
         tone: "info",
         text: "Deleting a whole unit is not offered here; select a part to delete it.",
       });
       return;
     }
-    const entity = chosen;
-    if (isRunPart(model, entity)) {
-      const whole = runLevel;
-      void act(
-        (s) =>
-          whole
-            ? removeRun(s, entity)
-            : isFreeRun(s.editor.model, entity)
-              ? removeFreeRunPart(s, entity)
-              : removeRunPart(s, entity),
-        undefined,
-        "Rejected by the core",
-        (result, redone) => {
-          hold.current = undefined;
-          setChosen(undefined);
-          setHighlight(undefined);
-          setStatus({
-            tone: "ok",
-            text: `${result.step.label}.${whole ? "" : " Its row closes up behind it."}${redone ? REDONE : ""}`,
-          });
-        },
-      );
-      return;
-    }
     void act(
-      (s) => remove(s, entity),
+      (s) => remove(s, selection),
       undefined,
-      "Rejected by the core",
+      "Not deleted",
       (result, redone) => {
         hold.current = undefined;
         setChosen(undefined);
         setHighlight(undefined);
         setStatus({
           tone: "ok",
-          text: whole
-            ? `${result.step.label}.${redone ? REDONE : ""}`
-            : `${result.step.label}. Anything else that rested on it stays; see Incomplete.${redone ? REDONE : ""}`,
+          text: `${result.step.label}.${redone ? REDONE : ""}`,
         });
       },
     );
-  }, [chosen, model, act, runLevel]);
+  }, [chosen, model, act, runLevel, others]);
 
   // H hides the panels and brings them back, but not mid-drag: the view would resize under it.
   useEffect(() => {

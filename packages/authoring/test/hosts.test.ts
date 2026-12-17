@@ -14,8 +14,7 @@ import {
   land,
   landingsOf,
   placeInRun,
-  removeRun,
-  removeRunPart,
+  remove,
   runOf,
   type Session,
   startSession,
@@ -518,7 +517,7 @@ describe("deleting a stove under a hood", () => {
   it("leaves the hood on the wall where it is", () => {
     let session = ok(placeInRun(start(), "stove@1", foot, 2));
     session = ok(placeInRun(session, "hood@1", face, 2, 2.5));
-    session = ok(removeRunPart(session, "p1"));
+    session = ok(remove(session, "p1"));
     const model = session.editor.model;
     expect(model.entities.has("p1")).toBe(false);
     expect(at(session, "p2")).toEqual([2, 1.8, 0.2]);
@@ -530,7 +529,7 @@ describe("deleting a stove under a hood", () => {
     let session = ok(placeInRun(start(), "section@1", foot, 1.4));
     session = ok(placeInRun(session, "stove@1", foot, 2));
     session = ok(placeInRun(session, "hood@1", face, 2));
-    session = ok(removeRun(session, "p1"));
+    session = ok(remove(session, runOf(session.editor.model, "p1")));
     expect([...session.editor.model.entities.keys()]).toEqual(["wall", "p3"]);
     expect(at(session, "p3")).toEqual([2, 1.5, 0.2]);
     expect(gaps(session)).toEqual([]);
@@ -539,7 +538,7 @@ describe("deleting a stove under a hood", () => {
   it("undoes as one step", () => {
     let session = ok(placeInRun(start(), "stove@1", foot, 2));
     session = ok(placeInRun(session, "hood@1", face, 2));
-    session = ok(removeRunPart(session, "p1"));
+    session = ok(remove(session, "p1"));
     session = undo(session);
     expect(hostOf(session.editor.model, "p2")?.host).toBe("p1");
     expect(parentOf(session.editor.model, "p2")).toBeUndefined();

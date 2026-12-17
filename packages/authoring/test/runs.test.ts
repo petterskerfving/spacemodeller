@@ -12,9 +12,7 @@ import {
   placeFree,
   placeInRun,
   placeInRunNear,
-  removeFreeRunPart,
-  removeRun,
-  removeRunPart,
+  remove,
   requiredConnectors,
   runOf,
   runPartAlong,
@@ -385,7 +383,7 @@ describe("runs along a line", () => {
 
   it("deletes a part in the middle, the row closing up behind it", () => {
     // A row always closes up when a part leaves it (the owner, 16 Dec 2026).
-    const session = ok(removeRunPart(withSections(1, 1.6, 2.2), "s2"));
+    const session = ok(remove(withSections(1, 1.6, 2.2), "s2"));
     const model = session.editor.model;
     expect(model.entities.has("s2")).toBe(false);
     expect(runOf(model, "s1")).toEqual(["s1", "s3"]);
@@ -395,7 +393,7 @@ describe("runs along a line", () => {
   });
 
   it("deletes the root, the row closing up and keeping its first part", () => {
-    const session = ok(removeRunPart(withSections(1, 1.6, 0.4), "s1"));
+    const session = ok(remove(withSections(1, 1.6, 0.4), "s1"));
     const model = session.editor.model;
     expect(runOf(model, "s3")).toEqual(["s3", "s2"]);
     expect(x(session, "s3")).toBeCloseTo(0.4, 9);
@@ -490,7 +488,7 @@ describe("runs along a line", () => {
     }
 
     it("deletes the part, the row closing up, where its hold is not the row's", () => {
-      const session = ok(removeRunPart(perched("s1"), "p"));
+      const session = ok(remove(perched("s1"), "p"));
       const model = session.editor.model;
       expect(runOf(model, "s1")).toEqual(["s1", "s3"]);
       expect(x(session, "s1")).toBeCloseTo(1, 9);
@@ -499,7 +497,7 @@ describe("runs along a line", () => {
 
     it("refuses to delete it, saying why, where it holds the row alone in a way its neighbour cannot", () => {
       // On the rail first, so that is its hold; its back on the wall comes second.
-      const result = removeRunPart(perched("p"), "p");
+      const result = remove(perched("p"), "p");
       expect(result.ok).toBe(false);
       if (!result.ok)
         expect(result.violations.map((v) => v.code)).toEqual([
@@ -539,14 +537,21 @@ describe("runs along a line", () => {
   });
 
   it("deletes a whole run in one step", () => {
-    const session = ok(removeRun(withSections(1, 1.6, 2.2, 5), "s2"));
+    const before = withSections(1, 1.6, 2.2, 5);
+    const session = ok(remove(before, runOf(before.editor.model, "s2")));
     const model = session.editor.model;
     expect([...model.entities.keys()].filter((id) => id !== "wall")).toEqual([
       "s4",
     ]);
     expect(session.steps.at(-1)?.label).toBe(
-      "Delete the run of 3 with Section 2",
+      "Delete Section 1, Section 2 and Section 3",
     );
+  });
+
+  it("names a selection of more than three by its first and how many more", () => {
+    const before = withSections(1, 1.6, 2.2, 2.8);
+    const session = ok(remove(before, runOf(before.editor.model, "s1")));
+    expect(session.steps.at(-1)?.label).toBe("Delete Section 1 and 3 more");
   });
 });
 
@@ -1086,7 +1091,7 @@ describe("runs standing free on the floor", () => {
   });
 
   it("closes up behind a deleted part, keeping its first part where it is", () => {
-    const session = ok(removeFreeRunPart(row(1, 1.6, 2.2), "s2"));
+    const session = ok(remove(row(1, 1.6, 2.2), "s2"));
     const model = session.editor.model;
     expect(model.entities.has("s2")).toBe(false);
     expect(runOf(model, "s1")).toEqual(["s1", "s3"]);

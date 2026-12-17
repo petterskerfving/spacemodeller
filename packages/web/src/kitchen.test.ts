@@ -32,7 +32,6 @@ import {
   isRunPart,
   movesOnFloor,
   placeOnFloorAt,
-  removeFreeRunPart,
   runOf,
   shift,
   turnFree,
@@ -405,7 +404,7 @@ describe("kitchen sections with no room", () => {
     const alone = done(shift(s, "k2", [0, 0, 2]));
     expect(runOf(alone.editor.model, "k1")).toEqual(["k1"]);
     expect(at(alone, "k2").position[2]).toBeCloseTo(2, 6);
-    const gone = done(removeFreeRunPart(s, "k1"));
+    const gone = done(remove(s, "k1"));
     expect(at(gone, "k2").position[0]).toBeCloseTo(0.86, 6);
   });
 
