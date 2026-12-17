@@ -241,3 +241,113 @@ describe("a shelf with its pins lands on the holes", () => {
     expect(incomplete(moved.editor.model)).toEqual([]);
   });
 });
+
+describe("a stand-in on a point lands within its reach", () => {
+  // A lamp hung by its hook from a post's eye, a point, or by its back on a wall's foot:
+  // its hook stands in for its back, needed. Posts stand at x = 1 and x = 1.8, 1 m out
+  // from the wall along x; their eyes are 1 m up.
+  const lamps: Catalog = {
+    name: "lamps",
+    connectorKinds: {
+      foot: { matesWith: ["back"] },
+      back: { matesWith: ["foot"] },
+      eye: { matesWith: ["hook"] },
+      hook: { matesWith: ["eye"] },
+    },
+    types: [
+      catalog.types[0] as Catalog["types"][number],
+      {
+        id: "post@1",
+        connectors: [
+          { name: "eye", kind: "eye", frame: { position: [0, 1, 0] } },
+        ],
+      },
+      {
+        id: "lamp@1",
+        connectors: [
+          {
+            name: "back",
+            kind: "back",
+            frame: { position: [0, 0, -0.1] },
+            required: true,
+          },
+          {
+            name: "hook",
+            kind: "hook",
+            frame: { position: [0, 0, 0] },
+            instead: "back",
+          },
+        ],
+      },
+    ],
+  };
+  const hung = () =>
+    startSession(
+      lamps,
+      [
+        {
+          type: "CreateEntity",
+          id: "a",
+          instanceOf: "wall@1",
+          transform: { position: [0, 0, 0] },
+        },
+        {
+          type: "CreateEntity",
+          id: "p",
+          instanceOf: "post@1",
+          transform: { position: [1, 0, 1] },
+        },
+        {
+          type: "CreateEntity",
+          id: "q",
+          instanceOf: "post@1",
+          transform: { position: [1.8, 0, 1] },
+        },
+        {
+          type: "CreateEntity",
+          id: "lamp",
+          instanceOf: "lamp@1",
+          transform: { position: [1, 1, 1] },
+        },
+        {
+          type: "Connect",
+          from: { entity: "lamp", connector: "hook" },
+          to: { entity: "p", connector: "eye" },
+        },
+      ],
+      { actor: "test" },
+    );
+  const hooks = (by: [number, number, number]) =>
+    landingsOf(hung().editor.model, "lamp", by)
+      .filter((l) => l.connector === "hook")
+      .map((l) => [l.target?.entity, l.distance]);
+
+  it("offers the eyes within 30 cm of where its hook is asked, as if there", () => {
+    expect(hooks([0.2, 0, 0])).toEqual([["p", 0]]);
+    expect(hooks([0.6, 0, 0.1])).toEqual([["q", 0]]);
+    expect(hooks([0.31, 0, 0])).toEqual([]);
+  });
+
+  it("offers its back on the wall too, however far", () => {
+    const backs = landingsOf(hung().editor.model, "lamp", [1.5, 0, 0]).filter(
+      (l) => l.connector === "back",
+    );
+    expect(backs.map((l) => l.target?.entity)).toEqual(["a"]);
+  });
+
+  it("stays on its eye when moved a little aside, and goes to another within reach", () => {
+    const stays = land(hung(), "lamp", [0.2, 0, 0]);
+    expect(stays.ok ? [] : stays.violations.map((v) => v.code)).toEqual([
+      "in-place",
+    ]);
+    const s = ok(land(hung(), "lamp", [0.6, 0, 0.1]));
+    expect(worldTransform(s.editor.model, "lamp").position).toEqual([
+      1.8, 1, 1,
+    ]);
+    expect(
+      s.editor.model.entities
+        .get("lamp")
+        ?.components.mates?.map((m) => m.other),
+    ).toEqual([{ entity: "q", connector: "eye" }]);
+  });
+});

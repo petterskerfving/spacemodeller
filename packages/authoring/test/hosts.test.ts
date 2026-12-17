@@ -12,6 +12,7 @@ import {
   hostOf,
   isFreeRun,
   land,
+  landingsOf,
   placeInRun,
   removeRun,
   removeRunPart,
@@ -408,15 +409,51 @@ describe("moving a held hood by the landing", () => {
     ]);
     session = ok(land(session, "p2", [0, 1, 0]));
     expect(at(session, "p2")).toEqual([2, 1.9, 0.2]);
-    expect(codes(land(session, "p2", [0, 0.1, 0]))).toEqual(["in-place"]);
+    const top = land(session, "p2", [0, 0.1, 0]);
+    expect(codes(top)).toEqual(["in-place"]);
+    expect(top.ok ? "" : top.violations[0]?.message).toBe(
+      "Hood 1 is as high as it goes, held by Stove 1",
+    );
   });
 
   it("keeps it over the stove when moved less than 30 cm aside", () => {
-    expect(codes(land(held(), "p2", [0.2, 0, 0]))).toEqual(["in-place"]);
+    const aside = land(held(), "p2", [0.2, 0, 0]);
+    expect(codes(aside)).toEqual(["in-place"]);
+    expect(aside.ok ? "" : aside.violations[0]?.message).toBe(
+      "Hood 1 stays held by Stove 1; it comes off only when taken more than 30 cm aside",
+    );
     expect(codes(land(held(), "p2", [0, 0, 0.29]))).toEqual(["in-place"]);
     const session = ok(land(held(), "p2", [0.2, 0.1, 0]));
     expect(hostOf(session.editor.model, "p2")?.host).toBe("p1");
     expect(at(session, "p2")).toEqual([2, 1.6, 0.2]);
+  });
+
+  it("keeps it over the stove where raising it there is refused", () => {
+    // A cabinet hung above the hood's left half (x 1.2 to 1.8, its bottom at 2.3 m; the
+    // hood spans x 1.7 to 2.3 up to 2.2 m): raised 20 cm over the stove it would run into
+    // it, though on the wall 20 cm to the right it would not.
+    const session = ok(placeInRun(held(), "cabinet@1", face, 1.5, 3));
+    const raised = land(session, "p2", [0.2, 0.2, 0]);
+    expect(codes(raised)).toEqual(["parts-overlap"]);
+    // Taken further aside it still comes off.
+    const off = ok(land(session, "p2", [0.6, 0, 0]));
+    expect(hostOf(off.editor.model, "p2")).toBeUndefined();
+  });
+
+  it("looks for no place for its back when its stove moves with it", () => {
+    // In one group with its stove, held by it, it needs nothing on the wall.
+    const editor = held().editor.fork();
+    for (const command of [
+      { type: "CreateEntity", id: "g", transform: { position: [0, 0, 0] } },
+      { type: "AddToGroup", group: "g", member: "p1" },
+      { type: "AddToGroup", group: "g", member: "p2" },
+    ] as Command[]) {
+      const r = editor.dispatch(command);
+      if (!r.ok) throw new Error(JSON.stringify(r.violations));
+    }
+    expect(
+      landingsOf(editor.model, "g", [1, 0, 0]).filter((l) => l.part === "p2"),
+    ).toEqual([]);
   });
 
   it("takes it off onto the wall when moved further", () => {
