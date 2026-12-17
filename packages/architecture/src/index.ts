@@ -37,6 +37,7 @@ export {
 export * from "./openings.js";
 export * from "./storeys.js";
 export * from "./view.js";
+export * from "./world.js";
 
 /**
  * The architecture domain's connector kinds (the wall–floor junction, the wall surface

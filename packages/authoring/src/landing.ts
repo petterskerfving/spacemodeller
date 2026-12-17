@@ -424,8 +424,10 @@ function openIn(model: Model, inside: ReadonlySet<EntityId>): Needed[] {
  * for everything"): wherever it is moved, it mates with the closest surface it can stand
  * on, in any direction, at the place on it closest to where it is asked to go, so the
  * landing looks for places for them as for what is needed. Not on a ground, such as a
- * room's floor: the ground reaches under everything as the world, so the closest is
- * always under it, where the move as asked stands it (`regroundOn`).
+ * room's floor or the world's: the world's floor reaches under everything, so the
+ * closest is always under it, where the move as asked stands it (`regroundOn`). This
+ * check stays until the landing knows where each ground covers and stands a set on it
+ * by all its members at once (see "The world as a surface" in the spec).
  */
 function standingIn(
   model: Model,

@@ -585,6 +585,12 @@ export interface DomainModule {
   ground?(model: Model, point: Vec3): EntityId | undefined;
   /** True for an entity `ground` can name, such as a room's floor. Pure. */
   isGround?(model: Model, id: EntityId): boolean;
+  /**
+   * The commands that make the ground a part standing free at `point` stands on, where
+   * `ground` names none yet, such as the world's in a model that has none (see "The
+   * world as a surface" in the spec); empty when the module makes none there. Pure.
+   */
+  makeGround?(model: Model, point: Vec3): readonly Command[];
 }
 
 /** One side's view of a connection between two connectors. */

@@ -8,6 +8,7 @@ import {
   emptyModel,
   groundAt,
   isGround,
+  makeGroundAt,
   ParseError,
   parseCommand,
   worldTransform,
@@ -927,5 +928,42 @@ describe("What a part standing free stands on", () => {
     expect(isGround(model, "pad")).toBe(true);
     expect(isGround(model, "box")).toBe(false);
     expect(isGround(emptyModel(), "pad")).toBe(false);
+  });
+  it("asks the modules in turn what makes a ground where none is, the first that makes one winning", () => {
+    const none: DomainModule = { name: "none", components: {} };
+    const maker: DomainModule = {
+      name: "maker",
+      components: {},
+      makeGround: (model) =>
+        model.entities.has("pad")
+          ? []
+          : [
+              {
+                type: "CreateEntity",
+                id: "pad",
+                transform: { position: [0, 0, 0] },
+              },
+            ],
+    };
+    const late: DomainModule = {
+      name: "late",
+      components: {},
+      makeGround: () => [{ type: "CreateEntity", id: "late" }],
+    };
+    expect(makeGroundAt(emptyModel([none, maker, late]), [0, 0, 0])).toEqual([
+      { type: "CreateEntity", id: "pad", transform: { position: [0, 0, 0] } },
+    ]);
+    expect(makeGroundAt(emptyModel([none]), [0, 0, 0])).toEqual([]);
+    const editor = createEditor({ actor: "test", modules: [maker, late] });
+    expect(
+      editor.dispatch({
+        type: "CreateEntity",
+        id: "pad",
+        transform: { position: [0, 0, 0] },
+      }).ok,
+    ).toBe(true);
+    expect(makeGroundAt(editor.model, [0, 0, 0])).toEqual([
+      { type: "CreateEntity", id: "late" },
+    ]);
   });
 });
