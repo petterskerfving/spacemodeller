@@ -479,7 +479,7 @@ export const setOffers: PlaceOffers = {
   },
 
   // Its mating slots go by the host (see "Mating slots" in the spec), judged once a thing
-  // has landed (decided with the owner 16 Dec 2026): the article in one, now standing on
+  // has landed (decided with the owner 17 Dec 2026): the article in one, now standing on
   // another part's top, leaves it; one come onto the top of the slots' host from anywhere
   // else joins the nearest empty one it fits. Sliding on the same top changes nothing.
   after(editor, set, entity, before) {
@@ -504,7 +504,13 @@ export const setOffers: PlaceOffers = {
       const failed =
         send({ type: "RemoveFromGroup", group: set, member: entity }) ??
         parentOnTop(editor, commands, entity);
-      return failed ?? { ok: true, commands };
+      return (
+        failed ?? {
+          ok: true,
+          commands,
+          note: `out of ${label(editor.model, set)}`,
+        }
+      );
     }
     const type = typeOf(model, entity);
     if (!now || !type || was?.host === now.host) return { ok: true, commands };
@@ -517,7 +523,9 @@ export const setOffers: PlaceOffers = {
         member: entity,
         slot: slot.slot.id,
       }) ?? parentOnTop(editor, commands, entity);
-    return failed ?? { ok: true, commands };
+    return (
+      failed ?? { ok: true, commands, note: `into ${label(editor.model, set)}` }
+    );
   },
 };
 

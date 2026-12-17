@@ -564,9 +564,29 @@ describe("mating slots", () => {
 describe("mating slots, by the landing", () => {
   // A vase that must stand on a top, as the @2 accessories must: moved, it lands (see
   // "One move for everything" in the spec), and the set judges its mating slots after.
+  // A lamp whose bottom's frame is turned a quarter, needing a top and not.
+  const turned = (id: string, needed: boolean) => ({
+    id,
+    label: id.split("@")[0],
+    categories: ["accessory", "lamp"],
+    connectors: [
+      {
+        name: "bottom",
+        kind: "foot",
+        frame: { position: [0, 0, 0], yaw: Math.PI / 2 },
+        ...(needed ? { required: true } : {}),
+      },
+    ],
+    envelope: { size: [0.2, 0.5, 0.2], min: [-0.1, 0, -0.1] },
+    behaviours: [{ type: "no-overlap" }],
+  });
   const required = {
     ...catalog,
-    types: catalog.types.map((t) =>
+    types: [
+      ...catalog.types,
+      turned("turned@1", true),
+      turned("spun@1", false),
+    ].map((t) =>
       t.id === "vase@1"
         ? {
             ...t,
@@ -602,6 +622,7 @@ describe("mating slots, by the landing", () => {
     expect(session.steps.at(-1)?.commands.map((c) => c.type)).toEqual([
       "Slide",
     ]);
+    expect(session.steps.at(-1)?.label).toBe("Move Vase 1");
   });
 
   it("leaves its slot onto another top, keeping its facing in the world", () => {
@@ -610,6 +631,9 @@ describe("mating slots, by the landing", () => {
     const model = session.editor.model;
     expect(topOf(model, "vase-3")?.host).toBe("table-4");
     expect(worldTransform(model, "vase-3").yaw).toBeCloseTo(was, 9);
+    expect(session.steps.at(-1)?.label).toBe(
+      "Move Vase 1 onto table 2, out of Set 1",
+    );
     expect(slots(session).vase).toBeUndefined();
     expect(templateGroupOf(model, "vase-3")).toBeUndefined();
     const c = model.entities.get("vase-3")?.components;
@@ -620,6 +644,9 @@ describe("mating slots, by the landing", () => {
   it("joins the nearest empty slot it fits once back on its host's top", () => {
     let session = ok(land(roomRequired(), "vase-3", [2.5, 0, -0.1]));
     session = ok(land(session, "vase-3", [-3.4, 0, 0]));
+    expect(session.steps.at(-1)?.label).toBe(
+      "Move Vase 1 onto table 1, into Set 1",
+    );
     expect(slots(session)).toMatchObject({ spare: "vase-3" });
     expect(slots(session).vase).toBeUndefined();
     const c = session.editor.model.entities.get("vase-3")?.components;
@@ -629,6 +656,27 @@ describe("mating slots, by the landing", () => {
     session = undo(session);
     expect(topOf(session.editor.model, "vase-3")?.host).toBe("table-4");
     expect(slots(session).spare).toBeUndefined();
+  });
+
+  it("keeps its facing in the world by a connector whose frame is turned", () => {
+    for (const type of ["turned@1", "spun@1"]) {
+      let session = ok(
+        placeOnTop(
+          roomRequired(),
+          type,
+          { top: top("table-4"), along: 0, up: 0 },
+          0.4,
+        ),
+      );
+      const id = session.steps.at(-1)?.entity ?? "";
+      expect(worldTransform(session.editor.model, id).yaw).toBeCloseTo(0.4, 9);
+      // Onto the set's table, by the landing (needed) or moveOnTop (not).
+      session = ok(moveOnTop(session, id, [-3, 0, -0.3]));
+      expect(topOf(session.editor.model, id)?.host).toBe("table-2");
+      expect(worldTransform(session.editor.model, id).yaw).toBeCloseTo(0.4, 9);
+      session = ok(land(session, id, [0.1, 0, 0]));
+      expect(worldTransform(session.editor.model, id).yaw).toBeCloseTo(0.4, 9);
+    }
   });
 
   it("goes the same way through moveOnTop", () => {

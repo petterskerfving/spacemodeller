@@ -245,12 +245,21 @@ export function topAimedAt(
   return best?.place;
 }
 
-/** The yaw relative to `top` that makes a part stood on it face `world` in the world. */
-function yawOn(model: Model, top: ConnectorRef, world: number): number {
+/**
+ * The yaw relative to `top` that makes a part stood on it by a connector whose frame
+ * turns by `own` (radians) face `world` in the world: the core places the part so that
+ * its connector's frame faces as the top's frame turned by the mate's yaw.
+ */
+function yawOn(
+  model: Model,
+  top: ConnectorRef,
+  world: number,
+  own = 0,
+): number {
   const def = connectorDefinition(model, top);
   const at = placement(model, top.entity);
   const frameYaw = (at?.yaw ?? 0) + (def?.frame.yaw ?? 0);
-  return normalizeYaw(world - frameYaw);
+  return normalizeYaw(world - frameYaw + own);
 }
 
 /**
@@ -357,7 +366,7 @@ export function placeOnTop(
       `${model.types.get(type)?.label ?? type} does not stand on a top`,
     );
   }
-  const yaw = yawOn(model, place.top, facing);
+  const yaw = yawOn(model, place.top, facing, own.frame.yaw ?? 0);
   return act(session, (editor, make) => {
     const part = make.part(type);
     const created = editor.dispatch(part);
@@ -389,8 +398,10 @@ function standingFrame(model: Model, on: OnTop): Frame | undefined {
  * floor counts), as one step: along its own top, or onto the highest other top under
  * where it goes, keeping the way it faces in the world. It never leaves the tops: with
  * none there the move is refused (`off-the-tops`, decided with the owner). One whose
- * standing connector is required (`neededBy`) goes instead where it lands (`landingsOf`):
- * the nearest place on a top, never refused for being off the tops.
+ * standing connector is required (`neededBy`), such as an @2 accessory, is handed to the
+ * landing instead (`land`): it goes to the nearest place on a top however far, keeping
+ * its facing, and its set keeps its mating slots by the host (`setOffers.after`); with
+ * no top it fits anywhere, the landing refuses it (`nowhere-to-mate`).
  */
 export function moveOnTop(
   session: Session,
@@ -512,7 +523,12 @@ export function moveOnTopTo(
       entity,
       on.connector.connector,
       place,
-      yawOn(editor.model, place.top, facing),
+      yawOn(
+        editor.model,
+        place.top,
+        facing,
+        connectorDefinition(editor.model, on.connector)?.frame.yaw ?? 0,
+      ),
     );
     if (failed) return failed;
     if (place.top.entity !== on.host) {
