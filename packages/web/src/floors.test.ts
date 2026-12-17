@@ -7,9 +7,11 @@ import {
   type ActionResult,
   articlesOf,
   breakTemplate,
+  deleteSlotType,
   exchange,
   isChildOf,
   isFreeRun,
+  land,
   move,
   moveMember,
   placeArticle,
@@ -237,6 +239,10 @@ describe("the landing on floors, with no check of what a mate is with", () => {
     expect(worldFloorOf(s.editor.model)).toBeUndefined();
     s = done(shift(s, id, [1.9, 0, 0]));
     expect(floorOf(s, id)).toBe("world");
+    // Onto a floor, which has no label, the step is named as any move.
+    expect(s.steps.at(-1)?.label).toBe(
+      `Move ${s.editor.model.entities.get(id)?.components.label ?? id}`,
+    );
     near(at(s, id), [5, 0, 1]);
     expect(
       s.steps
@@ -250,6 +256,81 @@ describe("the landing on floors, with no check of what a mate is with", () => {
     s = done(shift(s, id, [-4, 0, 0]));
     expect(floorOf(s, id)).toBe("living-floor");
     near(at(s, id), [3, 0, 1]);
+  });
+
+  it("makes the world's floor ahead only where something then stands on it", () => {
+    // Two tables standing in the world as models made before the world's floor had them,
+    // with a toaster on the first: moved onto the second table's top, nothing stands on
+    // the world's floor, so none is made.
+    let s = startDemoSession({ seed: [] });
+    const table = installed(s.editor.model, "table");
+    for (const command of [
+      {
+        type: "CreateEntity" as const,
+        id: "t1",
+        instanceOf: table,
+        transform: { position: [10, 0, 0] as Vec3, yaw: 0 },
+      },
+      {
+        type: "CreateEntity" as const,
+        id: "t2",
+        instanceOf: table,
+        transform: { position: [12, 0, 0] as Vec3, yaw: 0 },
+      },
+      {
+        type: "CreateEntity" as const,
+        id: "toaster",
+        instanceOf: "toaster@1",
+      },
+      {
+        type: "Connect" as const,
+        from: { entity: "toaster", connector: "bottom" },
+        to: { entity: "t1", connector: "top" },
+        along: 0,
+        up: 0,
+      },
+    ])
+      expect(s.editor.dispatch(command).ok).toBe(true);
+    s = done(land(s, "toaster", [2, 0, 0]));
+    expect(floorOf(s, "toaster")).toBe("t2");
+    expect(worldFloorOf(s.editor.model)).toBeUndefined();
+    expect(
+      s.steps.at(-1)?.commands.some((c) => c.type === "CreateEntity"),
+    ).toBe(false);
+  });
+
+  it("moves the table a set is placed from alone, the set staying where it is", () => {
+    let s = twoRooms();
+    const placed = placeTemplate(s, installed(s.editor.model, "dining-set"), {
+      position: [2, 0, 1.5],
+    });
+    s = done(placed);
+    const set = placed.ok ? placed.step.entity : "";
+    s = done(deleteSlotType(s, set, "chair"));
+    const table = articlesOf(s.editor.model, set).find((m) =>
+      m.startsWith("table"),
+    ) as EntityId;
+    s = done(land(s, table, [0.3, 0, 0], 0.01));
+    near(at(s, table), [2.3, 0, 1.5]);
+    expect(floorOf(s, table)).toBe("living-floor");
+    expect(articlesOf(s.editor.model, set)).toContain(table);
+    // Into another article, the refusal says what it would overlap.
+    let full = twoRooms();
+    const again = placeTemplate(
+      full,
+      installed(full.editor.model, "dining-set"),
+      {
+        position: [2, 0, 1.5],
+      },
+    );
+    full = done(again);
+    const other = articlesOf(
+      full.editor.model,
+      again.ok ? again.step.entity : "",
+    ).find((m) => m.startsWith("table")) as EntityId;
+    const into = land(full, other, [0.3, 0, 0], 0.01);
+    expect(into.ok).toBe(false);
+    if (!into.ok) expect(into.violations[0]?.message).toMatch(/overlaps/);
   });
 
   it("moves a set by all its articles at once, each onto the floor under it", () => {
@@ -287,6 +368,20 @@ describe("the landing on floors, with no check of what a mate is with", () => {
 });
 
 describe("which floor is under a point", () => {
+  it("is never a floor above the point, so open ground under an upper room is not its", () => {
+    // A room 2.7 m up, with open ground under it (decided with the owner 17 Dec 2026).
+    let s = startDemoSession({ seed: [] });
+    s = box(s, "upper", 4, 3, [10, 2.7, 0]);
+    const model = s.editor.model;
+    expect(floorUnder(model, [11, 2.7, 1])).toBe("upper-floor");
+    expect(floorUnder(model, [11, 3.5, 1])).toBe("upper-floor");
+    expect(floorUnder(model, [11, 0, 1])).toBeUndefined();
+    s = done(
+      placeArticle(s, installed(model, "chair"), { position: [11, 0, 1] }),
+    );
+    expect(floorUnder(s.editor.model, [11, 0, 1])).toBe("world");
+  });
+
   it("is the closed room's floor whose outline holds it", () => {
     const model = twoRooms().editor.model;
     expect(floorUnder(model, [1, 0, 1])).toBe("living-floor");

@@ -671,6 +671,35 @@ export function landingsOf(
         if (!kinds.has(def.kind) || def.snap) continue;
         if (def.line || def.surface) {
           const target = { entity: id, connector: def.name };
+          if (part !== entity && !options.connectors) {
+            // A part in it, such as an article of a set: the whole of it keeps its facing
+            // and goes so that part's connector comes to the place nearest where the move
+            // takes it (see `landOn`), ranked by how far that is.
+            const goesAlong = nearestAlong(
+              model,
+              { part: mine, line: target, along: 0 },
+              standIn,
+            );
+            const goesUp = def.surface
+              ? nearestUp(model, target, standIn)
+              : undefined;
+            if (
+              goesAlong === undefined ||
+              (def.surface && goesUp === undefined)
+            )
+              continue;
+            const goes = frameOnLine(model, target, goesAlong, goesUp);
+            if (!goes || !covers(model, target, goes.position)) continue;
+            out.push({
+              part,
+              connector: own.name,
+              target,
+              along: goesAlong,
+              ...(goesUp === undefined ? {} : { up: goesUp }),
+              distance: gap(goes.position, standIn),
+            });
+            continue;
+          }
           // Turned as it would stand on this line, where its connector must be for its
           // middle to be where the move asks.
           const start = frameOnLine(model, target, 0);
@@ -1079,17 +1108,34 @@ export function landOn(
   ask: LandingAsk = {},
 ): Carried {
   const made = groundAhead(editor, entity, by, ask);
-  const result = landed(editor, entity, by, step, strict, ask);
-  return result.ok && made.length > 0
-    ? { ...result, commands: [...made, ...result.commands] }
-    : result;
+  if (made.length === 0) return landed(editor, entity, by, step, strict, ask);
+  // Landed on a fork with the ground made, which is kept only where something then
+  // stands on it; elsewhere, such as onto a nearer table's top, it lands without it.
+  const fork = editor.fork();
+  for (const command of made) fork.dispatch(command);
+  const tried = landed(fork, entity, by, step, strict, ask);
+  const ids = new Set(
+    made.flatMap((c) => (c.type === "CreateEntity" ? [c.id] : [])),
+  );
+  const used =
+    tried.ok &&
+    [...fork.model.entities.values()].some((e) =>
+      (e.components.mates ?? []).some((m) => ids.has(m.other.entity)),
+    );
+  if (!used) return landed(editor, entity, by, step, strict, ask);
+  const commands = [...made, ...tried.commands];
+  for (const command of commands) {
+    const r = editor.dispatch(command);
+    if (!r.ok) return r;
+  }
+  return { ...tried, commands };
 }
 
 /**
- * Makes the ground where `entity` is asked to go when there is none there yet, such as
- * the world's floor in a model that has none (see `makeGroundAt` in the core), so the
- * landing can offer it: only where something it stands by would mate with what is made
- * (tried on a fork first). The commands sent to `editor`, which the step begins with.
+ * The commands that make the ground where `entity` is asked to go when there is none
+ * there yet, such as the world's floor in a model that has none (see `makeGroundAt` in
+ * the core), so the landing can offer it: only where something it stands by would mate
+ * with what is made (tried on a fork). Nothing is sent to `editor`.
  */
 function groundAhead(
   editor: Editor,
@@ -1120,9 +1166,17 @@ function groundAhead(
   const mates = standing.some(({ def }) =>
     [...compatibleKinds(model, def.kind)].some((k) => offered.has(k)),
   );
-  if (!mates) return [];
-  for (const command of made) if (!editor.dispatch(command).ok) return [];
-  return [...made];
+  return mates ? [...made] : [];
+}
+
+/**
+ * True when moving `entity` first gives the set it is in a place of its own, the set
+ * being placed from it (see `pinOn`), such as a dining set's table.
+ */
+function pinsItsSet(editor: Editor, entity: EntityId): boolean {
+  const probe = editor.fork();
+  const sent: Command[] = [];
+  return pinOn(probe, sent, entity) === undefined && sent.length > 0;
 }
 
 /** `landOn`, once the ground where it is asked to go is there. */
@@ -1267,11 +1321,23 @@ function landed(
         continue;
       }
       tried.push(...moved.commands);
-    } else if (landing.part !== entity) {
+    } else if (landing.part !== entity || pinsItsSet(fork, entity)) {
       // A part in it on a line or surface, such as a chair of a set on a floor: the whole
       // of it is moved so that part's connector comes to the place, keeping its facing,
       // and stands on what is under each of its parts, as moved as asked, so a set
-      // stands by all its members at once (chosen while building).
+      // stands by all its articles at once (decided with the owner 17 Dec 2026). So too
+      // the part a set is placed from, such as its table, which first gives the set a
+      // place of its own (`pinOn`), as moved as asked.
+      let left = true;
+      for (const r of rules) {
+        const gone = r.leave(fork, entity);
+        if (!gone.ok) {
+          left = false;
+          break;
+        }
+        tried.push(...gone.commands);
+      }
+      if (!left) continue;
       const def = connectorsOf(fork.model, landing.part).find(
         (d) => d.name === landing.connector,
       );
@@ -1394,15 +1460,15 @@ function landed(
           return { ok: false, violations: sent.violations };
         continue;
       }
-      // Onto another part, the step names it, as "Move Vase onto Table 2".
+      // Onto another part with a label of its own, the step names it, as "Move Vase onto
+      // Table 2"; onto a floor, which has none, it is "Move Chair 1" (the owner, 17 Dec
+      // 2026).
       const was = model.entities
         .get(entity)
         ?.components.mates?.find((m) => m.connector === own)?.other.entity;
-      if (!slides && was !== target.entity)
-        named = `Move ${label} onto ${
-          fork.model.entities.get(target.entity)?.components.label ??
-          target.entity
-        }`;
+      const onto = fork.model.entities.get(target.entity)?.components.label;
+      if (!slides && was !== target.entity && onto !== undefined)
+        named = `Move ${label} onto ${onto}`;
       // A part whose parent is the one it stood on and has now left, as an accessory's
       // host was in models built before 15 Dec 2026, takes the parent the tree as
       // composition gives it: its set, or none (fixed after review, 17 Dec 2026, as
@@ -1461,8 +1527,9 @@ function landed(
     return commit(tried, fork.model, named);
   }
   if (fallback) return commit(fallback.tried, fallback.model, fallback.named);
-  // With nothing it needs, only places offered were tried: the first refusal says why.
-  if (needed.length === 0 && refused) return refused;
+  // With nothing it needs, or needing only to stand, the first refusal says why, such as
+  // what it would overlap.
+  if ((needed.length === 0 || standingOnly) && refused) return refused;
   return fail(
     "nowhere-to-mate",
     standingOnly

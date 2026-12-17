@@ -57,25 +57,39 @@ function floorsOf(model: Model, space: EntityId): PlacedFloor[] {
   return out;
 }
 
+/** Every closed floor in the model, in the world, worked out once per model. */
+const placedFloors = new WeakMap<Model, readonly PlacedFloor[]>();
+
+function allFloors(model: Model): readonly PlacedFloor[] {
+  let out = placedFloors.get(model);
+  if (!out) {
+    out = spacesIn(model).flatMap((space) => floorsOf(model, space));
+    placedFloors.set(model, out);
+  }
+  return out;
+}
+
+/** How far above a floor a point may lie and still be on it: 1 mm, as parts re-plug. */
+const ON_FLOOR = 1e-3;
+
 /**
  * The floor a part standing free at `point` (in the world) stands on: the closed floor
- * whose outline holds it seen from above, the one nearest in height where floors lie
- * over each other, the lower id on a tie. Outside every closed room, the world's floor
- * (see `world.ts`), or undefined in a model that has none yet.
+ * whose outline holds it seen from above, of those at or below it the highest (decided
+ * with the owner 17 Dec 2026: a floor above it does not count, so open ground under an
+ * upper storey's room stays the world's), the lower id on a tie. Outside every closed
+ * room, the world's floor (see `world.ts`), or undefined in a model that has none yet.
  */
 export function floorUnder(model: Model, point: Vec3): EntityId | undefined {
-  let best: { floor: EntityId; off: number } | undefined;
-  for (const space of spacesIn(model)) {
-    for (const f of floorsOf(model, space)) {
-      if (!insideOutline([point[0], point[2]], f.outline)) continue;
-      const off = Math.abs(f.height - point[1]);
-      if (
-        !best ||
-        off < best.off - 1e-9 ||
-        (Math.abs(off - best.off) <= 1e-9 && f.floor < best.floor)
-      ) {
-        best = { floor: f.floor, off };
-      }
+  let best: { floor: EntityId; height: number } | undefined;
+  for (const f of allFloors(model)) {
+    if (f.height > point[1] + ON_FLOOR) continue;
+    if (!insideOutline([point[0], point[2]], f.outline)) continue;
+    if (
+      !best ||
+      f.height > best.height + 1e-9 ||
+      (Math.abs(f.height - best.height) <= 1e-9 && f.floor < best.floor)
+    ) {
+      best = { floor: f.floor, height: f.height };
     }
   }
   return best?.floor ?? worldFloorOf(model);
