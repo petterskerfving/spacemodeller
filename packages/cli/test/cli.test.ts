@@ -517,6 +517,27 @@ describe("edit actions", () => {
     expect(together.err).toContain("apart-from-selection");
   });
 
+  it("keeps the facing given with --yaw where a mate places a part, not a yaw of its own", async () => {
+    // A pin of the right panel is the shelf's child, placed by its peg facing the other
+    // way (yaw pi), with no transform: given that facing, it is not turned.
+    const model = await newUnit();
+    const pin = "shelf-1-pin-right-front";
+    const before = worldTransform(loadModel(model).model, pin);
+    const result = await cli(
+      "move",
+      model,
+      pin,
+      "--by",
+      "0,0.032,0",
+      "--yaw",
+      String(Math.PI),
+    );
+    expect(result.err).toBe("");
+    const after = worldTransform(loadModel(model).model, pin);
+    expect(Math.abs(after.yaw ?? 0)).toBeCloseTo(Math.abs(before.yaw ?? 0), 9);
+    expect(after.position[1]).toBeCloseTo(before.position[1] + 0.032, 9);
+  });
+
   it("moves the whole unit, or a shelf within it with its pins", async () => {
     const model = await newUnit();
     expect((await cli("move", model, "unit", "--to", "1,0,0")).code).toBe(0);

@@ -35,7 +35,14 @@ import {
   placement,
 } from "./connectors.js";
 import { pinOn, regroundOn } from "./ground.js";
-import { type Frame, frameOf, frameOnLine, partFor, worldOf } from "./hosts.js";
+import {
+  type Frame,
+  frameOf,
+  frameOnLine,
+  normalizeYaw,
+  partFor,
+  worldOf,
+} from "./hosts.js";
 import { nearestAlong, nearestUp } from "./lines.js";
 import { fitOn, partsOf } from "./references.js";
 import { whatMoves } from "./release.js";
@@ -1207,8 +1214,10 @@ function landed(
   const label = model.entities.get(entity)?.components.label ?? entity;
   const inside = movingWith(model, entity, ask.with);
   const own = partsOf(model, entity);
-  // The facing it is to have once moved (see `LandingAsk.turn`).
-  const turn = ask.turn ?? 0;
+  // The facing it is to have once moved (see `LandingAsk.turn`): a turn round to where
+  // it faces, or within 1e-9 of it, is none (fixed after review, 17 Dec 2026).
+  const asked = normalizeYaw(ask.turn ?? 0);
+  const turn = Math.abs(asked) < 1e-9 ? 0 : asked;
   const facing = at.yaw + turn;
   const notTurnable = (): Carried =>
     fail(

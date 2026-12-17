@@ -358,21 +358,6 @@ function number(text: string, what: string): number {
   return value;
 }
 
-/**
- * The yaw an entity has now, in the frame `--to` is given in: relative to its parent if it
- * has one, otherwise in the world, where a part held by mates faces whichever way they
- * turn it. 0 for an entity that is not placed.
- */
-function currentYaw(model: Model, entity: string): number {
-  const components = model.entities.get(entity)?.components;
-  if (components?.parent !== undefined) return components.transform?.yaw ?? 0;
-  try {
-    return worldTransform(model, entity).yaw;
-  } catch {
-    return 0;
-  }
-}
-
 /** What people call an entity: its label, or its id. */
 function called(model: Model, id: string): string {
   return model.entities.get(id)?.components.label ?? id;
@@ -777,8 +762,9 @@ async function move(args: Args, env: Env, io: Io): Promise<void> {
             asked[2] - at.position[2],
           ]
         : (by as Vec3);
-      const turn =
-        yawGiven === undefined ? 0 : yawGiven - currentYaw(model, entity);
+      // From the facing it has in the world, since a part placed by a mate, such as a
+      // set's chair on the floor, has no yaw of its own (fixed after review).
+      const turn = yawGiven === undefined ? 0 : frame.yaw + yawGiven - at.yaw;
       return land(s, entity, delta, undefined, false, {
         ...(others.length > 0
           ? { with: others.map((o) => resolveEntity(model, o)) }

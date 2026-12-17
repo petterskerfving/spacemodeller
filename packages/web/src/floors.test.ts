@@ -213,6 +213,19 @@ describe("the world's floor", () => {
 });
 
 describe("the landing on floors, with no check of what a mate is with", () => {
+  it("takes a turn round to where it faces as no turn", () => {
+    let s = startDemoSession({ seed: [] });
+    const placed = placeArticle(s, installed(s.editor.model, "chair"), {
+      position: [10, 0, 0],
+    });
+    s = done(placed);
+    const id = placed.ok ? placed.step.entity : "";
+    s = done(land(s, id, [0.2, 0, 0], undefined, false, { turn: 2 * Math.PI }));
+    // It slides, as with no turn, in one command.
+    expect(s.steps.at(-1)?.commands.map((c) => c.type)).toEqual(["Slide"]);
+    near(at(s, id), [10.2, 0, 0]);
+  });
+
   it("turns and moves a thing as one, judged once (sm move --yaw)", () => {
     // Two tables end to end across their width, 5 cm apart, on the world's floor: turned
     // a quarter where it stands, the second would reach into the first; turned and moved
