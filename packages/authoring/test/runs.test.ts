@@ -9,7 +9,6 @@ import {
   land,
   landingsOf,
   linesNear,
-  moveFree,
   placeFree,
   placeInRun,
   placeInRunNear,
@@ -17,18 +16,15 @@ import {
   removeRun,
   removeRunPart,
   requiredConnectors,
-  runMoveTarget,
   runOf,
   runPartAlong,
-  runPartAlongAfter,
   runRootOf,
   type Session,
-  slideRun,
   startSession,
   turnFree,
   undo,
 } from "../src/index.js";
-import { landAlong } from "./land-along.js";
+import { landAlong, landRow, landRowAlong } from "./land-along.js";
 
 // A wall whose foot is a line without end along its x axis, and sections 0.6 m wide and
 // deep that stand on it by their back and line up side by side.
@@ -249,7 +245,7 @@ describe("runs along a line", () => {
   });
 
   it("slides a whole run, whichever part it is moved by", () => {
-    const session = ok(slideRun(withSections(1, 1.6, 2.2), "s2", 2.1));
+    const session = ok(landRowAlong(withSections(1, 1.6, 2.2), "s2", 2.1));
     expect(
       [x(session, "s1"), x(session, "s2"), x(session, "s3")].map((v) =>
         Number(v.toFixed(9)),
@@ -264,7 +260,7 @@ describe("runs along a line", () => {
 
   it("snaps a slid run to another run's end", () => {
     let session = withSections(0, 2, 2.6);
-    session = ok(slideRun(session, "s1", 1.35));
+    session = ok(landRowAlong(session, "s1", 1.35));
     const model = session.editor.model;
     expect(runOf(model, "s1")).toEqual(["s1", "s2", "s3"]);
     expect(x(session, "s1")).toBeCloseTo(1.4, 9);
@@ -495,11 +491,6 @@ describe("runs along a line", () => {
     }
   });
 
-  it("tells where a part would be along its line after a move in the world", () => {
-    const model = withSections(1, 1.6).editor.model;
-    expect(runPartAlongAfter(model, "s2", [0.5, 0, 2])).toBeCloseTo(2.1, 9);
-  });
-
   it("deletes a whole run in one step", () => {
     const session = ok(removeRun(withSections(1, 1.6, 2.2, 5), "s2"));
     const model = session.editor.model;
@@ -548,20 +539,21 @@ describe("runs round a corner", () => {
 
   it("targets the other wall once the part's middle is nearer to it", () => {
     const model = ok(placeInRun(corner(), "section@1", foot, 2)).editor.model;
+    // The first line its back lands on, and where along it, as the landing lists them.
+    const first = (by: [number, number, number]) => {
+      const l = landingsOf(model, "s1", by).find((l) => l.connector === "back");
+      return { line: l?.target, along: l?.along };
+    };
     // Its middle is at (2, 0.3). Moved to (1, 0.4), wall A is still nearer.
-    expect(runMoveTarget(model, "s1", [-1, 0, 0.1], 1.5)).toEqual({
+    expect(first([-1, 0, 0.1])).toEqual({
       line: foot,
       along: expect.closeTo(1, 9),
     });
     // Moved to (0.25, 1.5), wall B is nearer: 1.5 m along it from z = 5 is 3.5.
-    expect(runMoveTarget(model, "s1", [-1.75, 0, 1.2], 1.5)).toEqual({
+    expect(first([-1.75, 0, 1.2])).toEqual({
       line: wallB,
       along: expect.closeTo(3.5, 9),
     });
-    // Out of reach, it stays on its own wall.
-    expect(runMoveTarget(model, "s1", [-1.75, 0, 1.2], 0.1)?.line).toEqual(
-      foot,
-    );
   });
 
   it("turns a part onto the other wall, facing away from it", () => {
@@ -591,7 +583,7 @@ describe("runs round a corner", () => {
   it("turns a whole row onto the other wall, keeping it together", () => {
     let session = ok(placeInRun(corner(), "section@1", foot, 2));
     session = ok(placeInRun(session, "section@1", foot, 2.6));
-    session = ok(slideRun(session, "s1", 3, wallB));
+    session = ok(landRowAlong(session, "s1", 3, wallB));
     const model = session.editor.model;
     expect(runOf(model, "s1")).toEqual(["s1", "s2"]);
     expect(runRootOf(model, "s2")?.line).toEqual(wallB);
@@ -712,7 +704,7 @@ describe("runs at the ends of a line", () => {
   it("stops a whole row at an end", () => {
     let session = short(0, 0.6);
     expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2"]);
-    session = ok(slideRun(session, "s1", 5));
+    session = ok(landRowAlong(session, "s1", 5));
     expect(x(session, "s1")).toBeCloseTo(1.5, 9);
     expect(x(session, "s2")).toBeCloseTo(2.1, 9);
   });
@@ -856,7 +848,7 @@ describe("runs standing free on the floor", () => {
   });
 
   it("moves a whole row, which keeps together", () => {
-    const session = ok(moveFree(row(1, 1.6), "s2", [0.5, 0, 1]));
+    const session = ok(landRow(row(1, 1.6), "s2", [0.5, 0, 1]));
     expect(at(session, "s1").position).toEqual([1.5, 0, 1]);
     expect(at(session, "s2").position[0]).toBeCloseTo(2.1, 9);
     expect(session.steps.at(-1)?.label).toBe(
@@ -867,7 +859,7 @@ describe("runs standing free on the floor", () => {
   it("joins a whole row dropped deep onto another at the end it is nearer", () => {
     // s3, s4 far off; moved as one onto s1, s2, overlapping it by 0.9 m (more than half
     // its own width), they join on the right.
-    const session = ok(moveFree(row(1, 1.6, 5, 5.6), "s3", [-3.7, 0, 0.2]));
+    const session = ok(landRow(row(1, 1.6, 5, 5.6), "s3", [-3.7, 0, 0.2]));
     expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2", "s3", "s4"]);
     expect(at(session, "s4").position[0]).toBeCloseTo(2.8, 9);
     expect(at(session, "s4").position[2]).toBeCloseTo(0, 9);
@@ -964,6 +956,45 @@ describe("runs standing free on the floor", () => {
     expect(incomplete(model)).toEqual([]);
   });
 
+  it("takes a whole row onto the nearest wall however far, as one step", () => {
+    // A wall 2 m behind, put there before the row: the whole row selected and moved away
+    // from it still goes onto it, its parts together (the owner, 17 Dec 2026).
+    let walled = start({ position: [0, 0, -2] });
+    walled = ok(placeFree(walled, "section@1", [1, 0, 0]));
+    walled = ok(placeFree(walled, "section@1", [1.6, 0, 0]));
+    const session = ok(landRow(walled, "s1", [0.2, 0, 1]));
+    const model = session.editor.model;
+    expect(runRootOf(model, "s2")).toEqual({ root: "s1", line: foot });
+    expect(at(session, "s1").position).toEqual([1.2, 0, -1.7]);
+    expect(at(session, "s2").position[0]).toBeCloseTo(1.8, 9);
+    expect(incomplete(model)).toEqual([]);
+    expect(session.steps.length).toBe(walled.steps.length + 1);
+    expect(session.steps.at(-1)?.label).toBe(
+      "Move the run of 2 with Section 1",
+    );
+    const back = undo(session);
+    expect(isFreeRun(back.editor.model, "s1")).toBe(true);
+    expect(at(back, "s1").position).toEqual([1, 0, 0]);
+  });
+
+  it("moves a whole row of tables on the floor with a wall in the model, joining a row it meets", () => {
+    // Nothing on a wall holds a table's row, so a whole row of them moves where it is
+    // taken, and joins another row at the end it comes to.
+    let session = start({ position: [0, 0, -2] });
+    for (const v of [1, 2.2, 5]) {
+      session = ok(placeFree(session, "table@1", [v, 0, 0]));
+    }
+    expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2"]);
+    session = ok(landRow(session, "s1", [1.55, 0, 0.1]));
+    const model = session.editor.model;
+    expect(runOf(model, "s1")).toEqual(["s1", "s2", "s3"]);
+    expect(isFreeRun(model, "s1")).toBe(true);
+    expect(at(session, "s3").position).toEqual([5, 0, 0]);
+    expect(at(session, "s2").position[0]).toBeCloseTo(3.8, 9);
+    expect(at(session, "s1").position[0]).toBeCloseTo(2.6, 9);
+    expect(incomplete(model)).toEqual([]);
+  });
+
   it("turns a whole row about its middle, and not one part of it alone", () => {
     const base = row(1, 1.6);
     const turned = ok(turnFree(base, "s1", Math.PI / 2, true));
@@ -996,9 +1027,7 @@ describe("runs standing free on the floor", () => {
       "s1",
       "s2",
     ]);
-    const onWall = ok(
-      moveFree(walled, "s1", [0, 0, -1.7], { line: foot, along: 1 }),
-    );
+    const onWall = ok(landRow(walled, "s1", [0, 0, -1.7]));
     expect(runRootOf(onWall.editor.model, "s2")).toEqual({
       root: "s1",
       line: foot,

@@ -34,7 +34,7 @@ sequenceDiagram
       A-->>A: nothing new to try
     else new offset
       A->>S: shift(base, entity, offset)
-      S->>W: land / moveOnTop / whole-row move (slideRun, moveFree)<br/>(chosen by what the entity is)
+      S->>W: land (a whole row: the rest of it selected along) / moveOnTop<br/>(chosen by what the entity is)
       W->>E: base.editor.fork()
       Note over W: land asks each behaviour the part carries<br/>for its landing rules (LandingRules). The row<br/>offers its seams, and leave closes up the row left
       W->>E: dispatch commands on fork

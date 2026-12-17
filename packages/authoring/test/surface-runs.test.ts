@@ -3,21 +3,20 @@ import { worldTransform } from "@space-model/core";
 import { describe, expect, it } from "vitest";
 import {
   type ActionResult,
+  landingsOf,
   linesNear,
   needsALine,
   placeFree,
   placeInRun,
   placeInRunNear,
   removeRunPart,
-  runMoveTarget,
   runOf,
   runPartUp,
   type Session,
-  slideRun,
   startSession,
   surfaceAimedAt,
 } from "../src/index.js";
-import { landAlong } from "./land-along.js";
+import { landAlong, landRowAlong } from "./land-along.js";
 
 // A wall along x, facing +z, offering both its foot (a line) and its face above the foot
 // (a surface, rising 3 m). Sections stand on the foot; cabinets 0.6 m wide, 0.7 m high and
@@ -180,10 +179,10 @@ describe("runs on a surface", () => {
   it("slides a row along the wall at its height, and raises it as a whole", () => {
     let session = ok(placeInRun(start(), "cabinet@1", face, 1));
     session = ok(placeInRun(session, "cabinet@1", face, 1.6));
-    session = ok(slideRun(session, "c2", 2.6));
+    session = ok(landRowAlong(session, "c2", 2.6));
     expect(at(session, "c1")).toEqual([2, 1.5, 0.2]);
     expect(at(session, "c2")).toEqual([2.6, 1.5, 0.2]);
-    session = ok(slideRun(session, "c2", 2.6, undefined, 2.4));
+    session = ok(landRowAlong(session, "c2", 2.6, undefined, 2.4));
     expect(at(session, "c1")).toEqual([2, 1.7, 0.2]);
     expect(at(session, "c2")).toEqual([2.6, 1.7, 0.2]);
   });
@@ -244,11 +243,8 @@ describe("runs on a surface", () => {
 
   it("tells how high a move in the world takes a part", () => {
     const session = ok(placeInRun(start(), "cabinet@1", face, 1));
-    const target = runMoveTarget(
-      session.editor.model,
-      "c1",
-      [0.5, -0.3, 0],
-      1.5,
+    const target = landingsOf(session.editor.model, "c1", [0.5, -0.3, 0]).find(
+      (l) => l.connector === "back",
     );
     expect(target?.along).toBeCloseTo(1.5, 9);
     expect(target?.up).toBeCloseTo(1.9, 9);

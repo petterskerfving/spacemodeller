@@ -10,11 +10,12 @@ import {
   exchange,
   isChildOf,
   move,
-  moveFree,
   moveMember,
   placeArticle,
   placeFree,
   placeTemplate,
+  runOf,
+  runRootOf,
   type Session,
   turn,
   undo,
@@ -473,9 +474,10 @@ describe("a bookcase standing in a room", () => {
 });
 
 describe("a free row of kitchen sections", () => {
-  it("stands on the floor by its first part, the rest hanging on it", () => {
-    // Built before the room is drawn, it stands in the world; moved, it goes onto the
-    // floor of the room drawn around it.
+  it("goes onto the nearest wall of a room drawn around it, as one", () => {
+    // Built before the room is drawn, it stands in the world. Moved as a whole row once
+    // the room is drawn around it, it goes onto the room's nearest wall however far
+    // (decided with the owner 17 Dec 2026), its parts keeping together.
     let s = startDemoSession({ seed: [] });
     const type = installed(s.editor.model, "base-cabinet");
     const first = placeFree(s, type, [1.5, 0, 1.5]);
@@ -484,23 +486,20 @@ describe("a free row of kitchen sections", () => {
     const second = placeFree(s, type, [2.2, 0, 1.5]);
     s = done(second);
     const b = second.ok ? second.step.entity : "";
-    expect(parentOf(s, a)).toBeUndefined();
     expect(floorOf(s, a)).toBeUndefined();
     s = box(s, "kitchen", 4, 4, [0, 0, 0]);
-    s = done(moveFree(s, a, [0.1, 0, 0]));
-    expect(parentOf(s, a)).toBeUndefined();
-    expect(floorOf(s, a)).toBe("kitchen-floor");
-    // The rest hang on their neighbour, as the room's children too.
-    expect(parentOf(s, b)).toBeUndefined();
-    expect(floorOf(s, b)).toBeUndefined();
-    expect(
-      s.editor.model.entities.get(b)?.components.transform,
-    ).toBeUndefined();
-    // Moved out of every room, the row stands in the world again.
-    s = done(moveFree(s, a, [5, 0, 0]));
-    expect(parentOf(s, a)).toBeUndefined();
-    expect(floorOf(s, a)).toBeUndefined();
-    expect(parentOf(s, b)).toBeUndefined();
+    s = done(shift(s, a, [0.1, 0, 0], true));
+    // On the junction of the wall along z = 0 and the floor, moved 10 cm along it.
+    expect(runRootOf(s.editor.model, a)?.line.entity).toBe(
+      "kitchen-w2~kitchen-floor",
+    );
+    expect(runOf(s.editor.model, a)).toEqual([a, b]);
+    const at = (id: string) =>
+      worldTransform(s.editor.model, id).position.map(
+        (v) => Math.round(v * 1e6) / 1e6 + 0,
+      );
+    expect(at(a)).toEqual([1.6, 0, 0.45]);
+    expect(at(b)).toEqual([2.46, 0, 0.45]);
   });
 });
 

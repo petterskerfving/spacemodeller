@@ -92,6 +92,24 @@ export type Kept =
 export interface LandingAsk {
   /** Whether places near where it is asked to go draw it in, as slots do while dragging. */
   readonly snap?: boolean;
+  /**
+   * The rest of what is selected, moving with it as one thing (decided with the owner 17
+   * Dec 2026, see the twelfth slice of "One move for everything"), such as the other
+   * parts of a whole row.
+   */
+  readonly with?: readonly EntityId[];
+}
+
+/** `entity` and everything in it, with `others` and everything in them. */
+function movingWith(
+  model: Model,
+  entity: EntityId,
+  others: readonly EntityId[] = [],
+): Set<EntityId> {
+  const out = partsOf(model, entity);
+  for (const other of others)
+    for (const part of partsOf(model, other)) out.add(part);
+  return out;
 }
 
 /**
@@ -162,6 +180,7 @@ export interface LandingRules {
     entity: EntityId,
     by: Vec3,
     found: readonly Landing[],
+    moving: ReadonlySet<EntityId>,
   ): Landing[];
   /**
    * Lets `entity` go of what the behaviour ties it to, before a landing that carries
@@ -337,7 +356,11 @@ function offeredElsewhere(
  * it mates with. A connector whose stand-in (`instead`) is mated is met already.
  */
 export function neededBy(model: Model, entity: EntityId): Needed[] {
-  const inside = partsOf(model, entity);
+  return neededIn(model, partsOf(model, entity));
+}
+
+/** What the parts `inside`, moving as one, need (see `neededBy`). */
+function neededIn(model: Model, inside: ReadonlySet<EntityId>): Needed[] {
   const out: Needed[] = [];
   for (const part of inside) {
     const defs = connectorsOf(model, part);
@@ -371,8 +394,12 @@ export function neededBy(model: Model, entity: EntityId): Needed[] {
  * met by its row, as a section's back is while its row stands on a line by another part.
  */
 export function openNeeds(model: Model, entity: EntityId): Needed[] {
-  const inside = partsOf(model, entity);
-  return neededBy(model, entity).filter(
+  return openIn(model, partsOf(model, entity));
+}
+
+/** What the parts `inside`, moving as one, need and is not met (see `openNeeds`). */
+function openIn(model: Model, inside: ReadonlySet<EntityId>): Needed[] {
+  return neededIn(model, inside).filter(
     ({ part, def }) =>
       !(model.entities.get(part)?.components.mates ?? []).some(
         (m) => m.connector === def.name && !inside.has(m.other.entity),
@@ -544,16 +571,17 @@ export function landingsOf(
     connectors?: readonly string[];
     step?: number;
     snap?: boolean;
+    with?: readonly EntityId[];
   } = {},
 ): Landing[] {
   const at = placement(model, entity);
   if (!at) return [];
-  const inside = partsOf(model, entity);
+  const inside = movingWith(model, entity, options.with);
   const needed: Sought[] = options.connectors
     ? connectorsOf(model, entity)
         .filter((d) => options.connectors?.includes(d.name))
         .map((def) => ({ part: entity, def }))
-    : neededBy(model, entity);
+    : neededIn(model, inside);
   if (!options.connectors) needed.push(...eitherOr(model, inside, needed));
   // Each connector's frame in the world now, and in the moving thing's own axes.
   const frames = needed.flatMap((n) => {
@@ -746,7 +774,7 @@ export function landingsOf(
   });
   if (options.connectors) return found;
   for (const rules of rulesOf(model, entity))
-    found = rules.landings(model, entity, by, found);
+    found = rules.landings(model, entity, by, found, inside);
   return [...found].sort(nearestFirst);
 }
 
@@ -828,8 +856,8 @@ export function landOn(
   const at = placement(model, entity);
   if (!at) return fail("not-placed", `${entity} is not placed`, entity);
   const label = model.entities.get(entity)?.components.label ?? entity;
-  const needed = neededBy(model, entity);
-  const inside = partsOf(model, entity);
+  const inside = movingWith(model, entity, ask.with);
+  const needed = neededIn(model, inside);
   const send = (e: Editor, command: Command, out: Command[]) => {
     const r = e.dispatch(command);
     if (r.ok) out.push(command);
@@ -840,6 +868,7 @@ export function landOn(
   const landings = landingsOf(model, entity, by, {
     ...(step ? { step } : {}),
     snap: ask.snap === true,
+    ...(ask.with ? { with: ask.with } : {}),
   });
   if (needed.length === 0 && landings.length === 0) {
     // Moved as asked, by the authoring move: off what it stood on, and onto the floor
@@ -1017,7 +1046,7 @@ export function landOn(
     if (kept.notes.length > 0)
       named = noted(named ?? `Move ${label}`, kept.notes);
     // What it needs where it now is: a hood over a stove needs nothing on the wall.
-    const open = openNeeds(fork.model, entity);
+    const open = openIn(fork.model, inside);
     const full = open.length === 0;
     // Where only something required when available is left open, such as a hood's hold
     // on a stove while every stove has its hood, it is kept in case nowhere has it all.
