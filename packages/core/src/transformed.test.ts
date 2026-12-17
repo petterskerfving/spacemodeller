@@ -88,6 +88,12 @@ describe("transformed: what moves with what is transformed", () => {
   it("takes a row on a wall's face along when one of it is raised or lowered straight", () => {
     const editor = rowOn("face", ["a", "b", "c"]);
     expect(editor.moving(["b"], { by: [0, 0.1, 0] })).toEqual(["b", "a", "c"]);
+    // Worked out from positions, as `sm move --to` is, it is still straight.
+    expect(editor.moving(["b"], { by: [1e-16, 0.1, -1e-16] })).toEqual([
+      "b",
+      "a",
+      "c",
+    ]);
     expect(editor.moving(["c"], { by: [0, -0.1, 0] })).toEqual(["c", "a", "b"]);
   });
 

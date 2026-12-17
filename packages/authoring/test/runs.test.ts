@@ -1094,6 +1094,24 @@ describe("runs standing free on the floor", () => {
     expect(alone.ok ? "" : alone.violations[0]?.code).toBe("not-turnable");
   });
 
+  it("turns a row, or a part alone, where it stands, joining no row it comes near", () => {
+    // A part alone at z = 0.95, off the row's line; turned, the row's end comes within
+    // reach of it, and a turn only turns (after review, 17 Dec 2026).
+    const base = ok(placeFree(row(1, 1.6), "section@1", [1.3, 0, 0.95]));
+    expect(runOf(base.editor.model, "s3")).toEqual(["s3"]);
+    const turned = ok(
+      transform(base, runOf(base.editor.model, "s1"), { turn: Math.PI / 2 }),
+    );
+    expect(runOf(turned.editor.model, "s1")).toEqual(["s1", "s2"]);
+    expect(runOf(turned.editor.model, "s3")).toEqual(["s3"]);
+    expect(at(turned, "s1").position[2]).toBeCloseTo(0.3, 9);
+    // The part alone turns where it stands too, near the turned row as it now is.
+    const alone = ok(transform(turned, "s3", { turn: Math.PI / 2 }));
+    expect(runOf(alone.editor.model, "s3")).toEqual(["s3"]);
+    expect(at(alone, "s3").position[0]).toBeCloseTo(1.3, 9);
+    expect(at(alone, "s3").yaw).toBeCloseTo(Math.PI / 2, 9);
+  });
+
   it("closes up behind a deleted part, keeping its first part where it is", () => {
     const session = ok(remove(row(1, 1.6, 2.2), "s2"));
     const model = session.editor.model;

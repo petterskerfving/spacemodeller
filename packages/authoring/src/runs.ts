@@ -2088,16 +2088,24 @@ function floorLandings(
     carry: carried(
       (editor, commands) =>
         (first ? leaveRow(editor, commands, entity) : undefined) ??
-        settleFree(
-          editor,
-          commands,
-          [entity],
-          new Set([entity]),
-          turns && at
-            ? turnedAbout(left, at.position, flat, turn)
-            : add(left, flat),
-          row.yaw + (turns ? turn : 0),
-        ),
+        // Turned, it joins no row it comes near (see `moveFreeOn`).
+        (turns && at
+          ? rebuildFree(
+              editor,
+              commands,
+              [entity],
+              new Set([entity]),
+              turnedAbout(left, at.position, flat, turn),
+              row.yaw + turn,
+            )
+          : settleFree(
+              editor,
+              commands,
+              [entity],
+              new Set([entity]),
+              add(left, flat),
+              row.yaw,
+            )),
     ),
   });
   return out;
@@ -3205,15 +3213,24 @@ function moveFreeOn(
     const offset = self.back - (row.parts[0] as Laid).back;
     return ontoLineFromFloor(editor, commands, order, onto, offset);
   }
+  // Turned, it is stood where the turn puts it and joins no row it comes near, as a
+  // turn only turns (after review, 17 Dec 2026); moved, it joins as `settleFree` says.
+  if (turn && at)
+    return rebuildFree(
+      editor,
+      commands,
+      order,
+      new Set(order),
+      turnedAbout(row.origin, at.position, by, turn),
+      row.yaw + turn,
+    );
   return settleFree(
     editor,
     commands,
     order,
     new Set(order),
-    turn && at
-      ? turnedAbout(row.origin, at.position, by, turn)
-      : add(row.origin, by),
-    row.yaw + turn,
+    add(row.origin, by),
+    row.yaw,
   );
 }
 
