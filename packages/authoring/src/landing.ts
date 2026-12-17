@@ -1114,14 +1114,14 @@ export function landOn(
   const fork = editor.fork();
   for (const command of made) fork.dispatch(command);
   const tried = landed(fork, entity, by, step, strict, ask);
+  // Refused with it there, nothing was sent to `editor`: the refusal says why.
+  if (!tried.ok) return tried;
   const ids = new Set(
     made.flatMap((c) => (c.type === "CreateEntity" ? [c.id] : [])),
   );
-  const used =
-    tried.ok &&
-    [...fork.model.entities.values()].some((e) =>
-      (e.components.mates ?? []).some((m) => ids.has(m.other.entity)),
-    );
+  const used = [...fork.model.entities.values()].some((e) =>
+    (e.components.mates ?? []).some((m) => ids.has(m.other.entity)),
+  );
   if (!used) return landed(editor, entity, by, step, strict, ask);
   const commands = [...made, ...tried.commands];
   for (const command of commands) {
@@ -1167,16 +1167,6 @@ function groundAhead(
     [...compatibleKinds(model, def.kind)].some((k) => offered.has(k)),
   );
   return mates ? [...made] : [];
-}
-
-/**
- * True when moving `entity` first gives the set it is in a place of its own, the set
- * being placed from it (see `pinOn`), such as a dining set's table.
- */
-function pinsItsSet(editor: Editor, entity: EntityId): boolean {
-  const probe = editor.fork();
-  const sent: Command[] = [];
-  return pinOn(probe, sent, entity) === undefined && sent.length > 0;
 }
 
 /** `landOn`, once the ground where it is asked to go is there. */
@@ -1321,13 +1311,11 @@ function landed(
         continue;
       }
       tried.push(...moved.commands);
-    } else if (landing.part !== entity || pinsItsSet(fork, entity)) {
+    } else if (landing.part !== entity) {
       // A part in it on a line or surface, such as a chair of a set on a floor: the whole
       // of it is moved so that part's connector comes to the place, keeping its facing,
       // and stands on what is under each of its parts, as moved as asked, so a set
-      // stands by all its articles at once (decided with the owner 17 Dec 2026). So too
-      // the part a set is placed from, such as its table, which first gives the set a
-      // place of its own (`pinOn`), as moved as asked.
+      // stands by all its articles at once (decided with the owner 17 Dec 2026).
       let left = true;
       for (const r of rules) {
         const gone = r.leave(fork, entity);

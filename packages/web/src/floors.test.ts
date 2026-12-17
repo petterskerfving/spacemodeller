@@ -48,6 +48,7 @@ import {
   bookcaseSeed,
   dragAxis,
   nudge,
+  placeOnFloorAt,
   rotate,
   shift,
   startDemoSession,
@@ -368,6 +369,29 @@ describe("the landing on floors, with no check of what a mate is with", () => {
 });
 
 describe("which floor is under a point", () => {
+  it("puts a part from the palette on the floor the pointer's ray meets", () => {
+    let s = startDemoSession({ seed: [] });
+    s = box(s, "upper", 4, 3, [10, 2.7, 0]);
+    const chair = installed(s.editor.model, "chair");
+    const down: Vec3 = [0, -1, 0];
+    // Seen from above, onto the upper room's floor, at its height.
+    const placed = placeOnFloorAt(s, chair, [11, 0, 1], 0, {
+      origin: [11, 10, 1],
+      direction: down,
+    });
+    s = done(placed);
+    const id = placed.ok ? placed.step.entity : "";
+    expect(floorOf(s, id)).toBe("upper-floor");
+    expect(at(s, id)[1]).toBeCloseTo(2.7, 6);
+    // Over open ground, on the world's floor.
+    const beside = placeOnFloorAt(s, chair, [20, 0, 1], 0, {
+      origin: [20, 10, 1],
+      direction: down,
+    });
+    s = done(beside);
+    expect(floorOf(s, beside.ok ? beside.step.entity : "")).toBe("world");
+  });
+
   it("is never a floor above the point, so open ground under an upper room is not its", () => {
     // A room 2.7 m up, with open ground under it (decided with the owner 17 Dec 2026).
     let s = startDemoSession({ seed: [] });
