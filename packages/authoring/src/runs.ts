@@ -42,12 +42,7 @@ import {
   hostsNear,
   isHost,
 } from "./hosts.js";
-import {
-  type Landing,
-  type LandingRules,
-  landingsOf,
-  neededBy,
-} from "./landing.js";
+import type { Carried, Landing, LandingRules } from "./landing.js";
 import { lineMatesOf, nearestAlong, nearestUp, surfaceHit } from "./lines.js";
 import type { ActionResult, Maker, Session } from "./session.js";
 import { act } from "./session.js";
@@ -1540,78 +1535,52 @@ export function placeInRun(
 }
 
 /**
- * Slides the whole run of `entity` along its line so that `entity`'s back is `along`
- * metres from the line's start; given another `line`, such as the junction of the wall
- * round a corner, the run turns to stand on that one instead. On a surface, given `up`,
- * the run is raised or lowered so that `entity`'s back is `up` metres up it; left out, it
- * keeps its height. Near the free end of another run it snaps to it and the two become
- * one; it stops against the front of something facing along the line. One step labelled
- * "Move …".
+ * Slides the whole run of `entity`, standing on a line, so that `entity`'s back is
+ * `along` metres from the line's start; given another `line`, such as the junction of the
+ * wall round a corner, the run turns to stand on that one instead. On a surface, given
+ * `up`, the run is raised or lowered so that `entity`'s back is `up` metres up it; left
+ * out, it keeps its height. Near the free end of another run it snaps to it and the two
+ * become one; it stops against the front of something facing along the line. Sends the
+ * commands to `editor` and adds them to `commands` (as `slideRun` did until 17 Dec 2026).
  */
-export function slideRun(
-  session: Session,
+function slideRunOn(
+  editor: Editor,
+  commands: Command[],
   entity: EntityId,
   along: number,
   line?: ConnectorRef,
   up?: number,
-): ActionResult {
-  const model = session.editor.model;
+): Failure | undefined {
+  const model = editor.model;
   const root = runRootOf(model, entity);
   const now = runPartAlong(model, entity);
   const nowUp = runPartUp(model, entity);
   const rootAt = root ? runPartAlong(model, root.root) : undefined;
   const rootUp = root ? runPartUp(model, root.root) : undefined;
-  if (!root || now === undefined || rootAt === undefined) {
-    return refuse(
-      "not-in-a-run",
-      `${nameOf(model, entity)} does not stand on a line`,
-      entity,
-    );
-  }
-  return actRun(
-    session,
-    holding((editor) => {
-      const found = movingRun(editor.model, entity);
-      if (!found)
-        return refuse("not-in-a-run", "The run is not placed", entity);
-      const target = line ?? root.line;
-      const commands: Command[] = [];
-      const onto = ontoLine(editor, commands, found, root.line, target);
-      if ("ok" in onto) return onto;
-      const moving =
-        up !== undefined &&
-        onto.up !== undefined &&
-        nowUp !== undefined &&
-        rootUp !== undefined
-          ? { ...onto, up: rootUp + (up - nowUp) }
-          : onto;
-      // Lined up by guides when moved along or onto another line, not when only raised.
-      const sameLine = sameRef(target, root.line);
-      const guide: Guiding | undefined = !sameLine
-        ? {}
-        : Math.abs(along - now) > 1e-9
-          ? { from: rootAt }
-          : undefined;
-      const settled = settle(
-        editor,
-        moving,
-        target,
-        rootAt + (along - now),
-        guide,
-      );
-      if (!settled.ok) return settled;
-      const parts = moving.parts.size;
-      return {
-        ok: true,
-        commands: [...commands, ...settled.commands],
-        label:
-          parts === 1
-            ? `Move ${nameOf(model, entity)}`
-            : `Move the run of ${parts} with ${nameOf(model, entity)}`,
-        entity,
-      };
-    }),
-  );
+  const found = movingRun(model, entity);
+  if (!root || now === undefined || rootAt === undefined || !found)
+    return refuse("not-in-a-run", "The run is not placed", entity);
+  const target = line ?? root.line;
+  const onto = ontoLine(editor, commands, found, root.line, target);
+  if ("ok" in onto) return onto;
+  const moving =
+    up !== undefined &&
+    onto.up !== undefined &&
+    nowUp !== undefined &&
+    rootUp !== undefined
+      ? { ...onto, up: rootUp + (up - nowUp) }
+      : onto;
+  // Lined up by guides when moved along or onto another line, not when only raised.
+  const sameLine = sameRef(target, root.line);
+  const guide: Guiding | undefined = !sameLine
+    ? {}
+    : Math.abs(along - now) > 1e-9
+      ? { from: rootAt }
+      : undefined;
+  const settled = settle(editor, moving, target, rootAt + (along - now), guide);
+  if (!settled.ok) return settled;
+  commands.push(...settled.commands);
+  return undefined;
 }
 
 /** A part of a run as it stands along its line: where its back and sides are. */
@@ -1737,17 +1706,19 @@ export const rowLanding: LandingRules = {
     return leaveRow(editor, commands, entity) ?? { ok: true, commands };
   },
 
-  landings(model, entity, by, found) {
+  landings(model, entity, by, found, moving) {
     const run = runConnectorsOf(model, entity);
     const type = model.entities.get(entity)?.components.instanceOf;
     if (!run || !type) return [...found];
-    // On the floor, where nothing needs its back, such as a section with no wall in the
-    // model or a table that joins others end to end: its places in rows on the floor.
-    const floor = neededBy(model, entity).some(
-      (n) => n.part === entity && n.def.name === run.back,
-    )
-      ? []
-      : floorLandings(model, entity, by);
+    // Its whole row moving with it: the row's places, not the part's.
+    const row = runOf(model, entity);
+    if (row.length > 1 && row.every((p) => moving.has(p)))
+      return wholeRowLandings(model, entity, by, found, run.back, row);
+    // On the floor: its places in rows on the floor. Where nothing needs its back, such
+    // as a section with no wall in the model or a table that joins others end to end,
+    // these are where it goes; where a wall needs it, they leave the back open, so the
+    // landing takes them only where no wall has room for it (the owner, 17 Dec 2026).
+    const floor = floorLandings(model, entity, by);
     const mine = (
       l: Landing,
     ): l is Landing & {
@@ -1971,6 +1942,69 @@ export const rowLanding: LandingRules = {
     return [...out, ...floor];
   },
 };
+
+/**
+ * The places of the whole row `row` of `entity`, moving together by `by` (decided with
+ * the owner 17 Dec 2026, the twelfth slice of "One move for everything"), from those
+ * found for `entity`'s back on lines and surfaces (`found`): on each, the row slid along
+ * it or turned onto it, `entity`'s back where the landing puts it (`slideRunOn`), or from
+ * the floor stood on it (`moveFreeOn`); and, for a row on the floor, on the floor where
+ * it is asked, joining a row as `settleFree` says. Where a wall needs its back, that one
+ * leaves the back open, so the landing takes it only where no wall has room for the row
+ * (the owner, 17 Dec 2026). Each moves the whole row (`movesAll`); places found for the
+ * other parts of the row are left out, others stay as found.
+ */
+function wholeRowLandings(
+  model: Model,
+  entity: EntityId,
+  by: Vec3,
+  found: readonly Landing[],
+  back: string,
+  row: readonly EntityId[],
+): Landing[] {
+  const label = `Move the run of ${row.length} with ${nameOf(model, entity)}`;
+  const named =
+    (run: (editor: Editor, commands: Command[]) => Failure | undefined) =>
+    (editor: Editor): Carried => {
+      const done = carried(run)(editor);
+      return done.ok ? { ...done, label } : done;
+    };
+  const inRow = new Set(row);
+  const out: Landing[] = found.filter((l) => !inRow.has(l.part));
+  const free = isFreeRun(model, entity);
+  for (const l of found) {
+    if (
+      l.part !== entity ||
+      l.connector !== back ||
+      l.target === undefined ||
+      l.along === undefined
+    )
+      continue;
+    const line = l.target;
+    const along = l.along;
+    const up = l.up;
+    out.push({
+      ...l,
+      movesAll: true,
+      carry: named((editor, commands) =>
+        free
+          ? moveFreeOn(editor, commands, entity, [0, 0, 0], { line, along })
+          : slideRunOn(editor, commands, entity, along, line, up),
+      ),
+    });
+  }
+  if (free) {
+    out.push({
+      part: entity,
+      distance: 0,
+      movesAll: true,
+      carry: named((editor, commands) =>
+        moveFreeOn(editor, commands, entity, [by[0], 0, by[2]]),
+      ),
+    });
+  }
+  return out;
+}
 
 /**
  * The places of `entity`, a part of a row standing on the floor, moved alone by `by` (its
@@ -2198,26 +2232,6 @@ export function placeInRunNear(
   return placeInRun(session, type, near.line, near.along, up);
 }
 
-/**
- * Where `entity`'s back would be along its line once moved by `by` in the world: the part
- * of the move along the line, the rest left out.
- */
-export function runPartAlongAfter(
-  model: Model,
-  entity: EntityId,
-  by: Vec3,
-): number | undefined {
-  const root = runRootOf(model, entity);
-  const run = runConnectorsOf(model, entity);
-  const at = run && connectorPosition(model, { entity, connector: run.back });
-  if (!root || !at) return undefined;
-  return alongOf(model, root.line, [
-    at[0] + by[0],
-    at[1] + by[1],
-    at[2] + by[2],
-  ]);
-}
-
 /** Deletes every part of `entity`'s run, as one step. */
 export function removeRun(session: Session, entity: EntityId): ActionResult {
   const model = session.editor.model;
@@ -2263,69 +2277,6 @@ export interface RunTarget {
   readonly along: number;
   /** On a surface, how far up it the back is to go; undefined on a line. */
   readonly up?: number;
-}
-
-/**
- * Where moving `entity` by `by` in the world takes it: along its own line, or onto
- * another line it can stand on within `reach` metres, such as the junction of the wall
- * round a corner, once the part's middle, moved by `by`, is nearer that line than its own
- * (see `landingsOf`), with its middle square to where the move asks for it.
- */
-export function runMoveTarget(
-  model: Model,
-  entity: EntityId,
-  by: Vec3,
-  reach: number,
-): RunTarget | undefined {
-  const root = runRootOf(model, entity);
-  const type = model.entities.get(entity)?.components.instanceOf;
-  const at = placement(model, entity);
-  if (!root || !type || !at) return undefined;
-  // Which line or surface: the nearest where its back would mate, as for anything moved
-  // (see `landingsOf`); how far along its own is worked out for the run below.
-  const run0 = runConnectorsOf(model, entity);
-  const lines = run0
-    ? landingsOf(model, entity, by, { connectors: [run0.back] })
-        .flatMap((l) =>
-          l.target === undefined ? [] : [{ ...l, target: l.target }],
-        )
-        .filter((l) => l.along !== undefined)
-        .map((l) => ({
-          line: l.target,
-          along: l.along as number,
-          distance: l.distance,
-        }))
-    : [];
-  const own = lines.find((l) => sameRef(l.line, root.line));
-  const nearest = lines[0];
-  // On a surface the part keeps its height, raised or lowered by the move.
-  const run = runConnectorsOf(model, entity);
-  const back = run && connectorPosition(model, { entity, connector: run.back });
-  const raised: Vec3 | undefined = back && [
-    back[0] + by[0],
-    back[1] + by[1],
-    back[2] + by[2],
-  ];
-  const upOn = (line: ConnectorRef) =>
-    raised && isSurface(model, line)
-      ? nearestUp(model, line, raised)
-      : undefined;
-  if (
-    nearest &&
-    !sameRef(nearest.line, root.line) &&
-    nearest.distance <= reach &&
-    (own === undefined || nearest.distance < own.distance)
-  ) {
-    return {
-      line: nearest.line,
-      along: nearest.along,
-      ...upField(upOn(nearest.line)),
-    };
-  }
-  const along = runPartAlongAfter(model, entity, by);
-  return along === undefined
-    ? undefined
-    : { line: root.line, along, ...upField(upOn(root.line)) };
 }
 
 /** Where `point` is along `line` from its start, in metres, not held within its ends. */
@@ -3280,53 +3231,34 @@ export function placeFree(
 /**
  * Moves the whole row on the floor of `entity`, a part of it, by `by` in the world, the
  * row keeping together. Where it lands it joins a row as `settleFree` says. Given `onto`,
- * a line within reach such as a wall drawn since, it stands on that line instead, as a
- * run placed there would. One step labelled "Move …". A part moved alone goes by the
- * landing (`land`, through `rowLanding`), since 17 Dec 2026.
+ * a line, it stands on that line instead, `entity`'s back `onto.along` along it, as a run
+ * placed there would. Sends the commands to `editor` and adds them to `commands` (as
+ * `moveFree` did until 17 Dec 2026).
  */
-export function moveFree(
-  session: Session,
+function moveFreeOn(
+  editor: Editor,
+  commands: Command[],
   entity: EntityId,
   by: Vec3,
   onto?: { line: ConnectorRef; along: number },
-): ActionResult {
-  const model = session.editor.model;
-  const row = freeRowOf(model, entity);
-  if (!row) {
-    return refuse(
-      "not-in-a-run",
-      `${nameOf(model, entity)} does not stand free on the floor`,
-      entity,
-    );
-  }
+): Failure | undefined {
+  const row = freeRowOf(editor.model, entity);
+  const self = row?.parts.find((p) => p.id === entity);
+  if (!row || !self)
+    return refuse("not-in-a-run", "The row is not placed", entity);
   const order = row.parts.map((p) => p.id);
-  const self = row.parts.find((p) => p.id === entity) as Laid;
-  const label =
-    order.length === 1
-      ? `Move ${nameOf(model, entity)}`
-      : `Move the run of ${order.length} with ${nameOf(model, entity)}`;
-  return actRun(
-    session,
-    holding((editor) => {
-      const commands: Command[] = [];
-      if (onto) {
-        // `onto.along` is where the dragged part's back goes; the first part's is found from it.
-        const offset = self.back - (row.parts[0] as Laid).back;
-        const failed = ontoLineFromFloor(editor, commands, order, onto, offset);
-        if (failed) return failed;
-        return { ok: true, commands, label, entity };
-      }
-      const failed = settleFree(
-        editor,
-        commands,
-        order,
-        new Set(order),
-        add(row.origin, by),
-        row.yaw,
-      );
-      if (failed) return failed;
-      return { ok: true, commands, label, entity };
-    }),
+  if (onto) {
+    // `onto.along` is where the dragged part's back goes; the first part's is found from it.
+    const offset = self.back - (row.parts[0] as Laid).back;
+    return ontoLineFromFloor(editor, commands, order, onto, offset);
+  }
+  return settleFree(
+    editor,
+    commands,
+    order,
+    new Set(order),
+    add(row.origin, by),
+    row.yaw,
   );
 }
 

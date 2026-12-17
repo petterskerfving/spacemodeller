@@ -10,10 +10,9 @@ import {
   placeInRun,
   runOf,
   type Session,
-  slideRun,
   startSession,
 } from "../src/index.js";
-import { landAlong } from "./land-along.js";
+import { landAlong, landRowAlong } from "./land-along.js";
 
 // A wall along x, facing +z: its foot (a line) and its face above it (a surface).
 // Sections 0.6 m wide stand on the foot, with a guide line up the wall from the middle
@@ -192,7 +191,7 @@ describe("a wall cabinet lined up over a base section by guides", () => {
   it("stays put when the section moves later: only a snap", () => {
     let session = ok(placeInRun(start(), "section@1", foot, 2));
     session = ok(placeInRun(session, "cabinet@1", face, 2.1));
-    session = ok(slideRun(session, "p1", 4));
+    session = ok(landRowAlong(session, "p1", 4));
     expect(at(session, "p1")).toEqual([4, 0, 0.3]);
     expect(at(session, "p2")).toEqual([2, 1.5, 0.2]);
   });
@@ -204,7 +203,7 @@ describe("a wall cabinet lined up over a base section by guides", () => {
     expect(at(session, "p2")).toEqual([2, 1.5, 0.2]);
     // Raised straight up, it keeps the height asked for, though a row hangs 20 cm lower.
     session = ok(placeInRun(session, "cabinet@1", face, 6));
-    session = ok(slideRun(session, "p2", 2, undefined, 2.4));
+    session = ok(landRowAlong(session, "p2", 2, undefined, 2.4));
     expect(at(session, "p2")).toEqual([2, 1.7, 0.2]);
   });
 
@@ -213,10 +212,10 @@ describe("a wall cabinet lined up over a base section by guides", () => {
     session = ok(placeInRun(session, "section@1", foot, 2.6));
     session = ok(placeInRun(session, "cabinet@1", face, 2));
     // 10 cm at a time, as the arrow keys do: off the first section's guide…
-    session = ok(slideRun(session, "p3", 2.1));
+    session = ok(landRowAlong(session, "p3", 2.1));
     expect(at(session, "p3")).toEqual([2.1, 1.5, 0.2]);
     // …and 25 cm short of the next, drawn onto it.
-    session = ok(slideRun(session, "p3", 2.35));
+    session = ok(landRowAlong(session, "p3", 2.35));
     expect(at(session, "p3")).toEqual([2.6, 1.5, 0.2]);
   });
 
@@ -226,7 +225,7 @@ describe("a wall cabinet lined up over a base section by guides", () => {
     session = ok(placeInRun(session, "cabinet@1", face, 1.1));
     expect(runOf(session.editor.model, "p2")).toHaveLength(2);
     // Dragged so the second cabinet is 20 cm short of the section's middle.
-    session = ok(slideRun(session, "p2", 2.2));
+    session = ok(landRowAlong(session, "p2", 2.2));
     expect(at(session, "p3")).toEqual([3, 1.5, 0.2]);
     expect(at(session, "p2")).toEqual([2.4, 1.5, 0.2]);
   });

@@ -15,6 +15,7 @@ import {
   type ActionResult,
   land,
   runConnectorsOf,
+  runOf,
   runPartUp,
   runRootOf,
   type Session,
@@ -74,4 +75,26 @@ export function landAlong(
   up?: number,
 ): ActionResult {
   return land(session, entity, byTo(session, entity, along, line, up));
+}
+
+/** Moves `entity`'s whole row by `by` by the landing, the row selected with it. */
+export function landRow(
+  session: Session,
+  entity: EntityId,
+  by: Vec3,
+): ActionResult {
+  return land(session, entity, by, undefined, false, {
+    with: runOf(session.editor.model, entity),
+  });
+}
+
+/** Moves `entity`'s whole row by the landing to where `byTo` asks for `entity`. */
+export function landRowAlong(
+  session: Session,
+  entity: EntityId,
+  along: number,
+  line?: ConnectorRef,
+  up?: number,
+): ActionResult {
+  return landRow(session, entity, byTo(session, entity, along, line, up));
 }

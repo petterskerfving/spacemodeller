@@ -18,7 +18,6 @@ import {
   placeInRun,
   runOf,
   type Session,
-  slideRun,
   startSession,
 } from "@space-model/authoring";
 import {
@@ -523,7 +522,8 @@ describe("kitchen sections in a room", () => {
     expect(hostOf(session.editor.model, "k2")?.host).toBe("k1");
     expect(parentOf(session.editor.model, "k2")).toBeUndefined();
     expect(incomplete(session.editor.model)).toEqual([]);
-    session = ok(slideRun(session, "k1", 5));
+    // The stove moved 4 m along its wall, alone in its row, takes its hood with it.
+    session = ok(land(session, "k1", [4, 0, 0]));
     expect(at("k2")).toEqual([5, 1.65, -1.715]);
   });
 
@@ -591,7 +591,12 @@ describe("kitchen sections in a room", () => {
       Number(worldTransform(session.editor.model, id).position[0].toFixed(9));
     expect(["k1", "k2", "k3"].map(x)).toEqual([0, 0.86, 1.72]);
 
-    session = ok(slideRun(session, "k3", 2.72));
+    // The whole row selected, moved 1 m along the wall.
+    session = ok(
+      land(session, "k3", [1, 0, 0], undefined, false, {
+        with: runOf(session.editor.model, "k3"),
+      }),
+    );
     expect(["k1", "k2", "k3"].map(x)).toEqual([1, 1.86, 2.72]);
 
     // Dragged 1.28 m along the wall, 4 m along its junction.

@@ -18,11 +18,10 @@ import {
   removeRunPart,
   runOf,
   type Session,
-  slideRun,
   startSession,
   undo,
 } from "../src/index.js";
-import { landAlong } from "./land-along.js";
+import { landAlong, landRowAlong } from "./land-along.js";
 
 // A wall along x, facing +z: its foot (a line) and its face above it (a surface). Sections
 // and stoves 0.6 m wide stand on the foot; a stove offers a line up the wall from the
@@ -331,7 +330,7 @@ describe("a hood held over a stove", () => {
   it("follows its stove however far the stove moves", () => {
     let session = ok(placeInRun(start(), "stove@1", foot, 1));
     session = ok(placeInRun(session, "hood@1", face, 1));
-    session = ok(slideRun(session, "p1", 6));
+    session = ok(landRowAlong(session, "p1", 6));
     expect(at(session, "p1")).toEqual([6, 0, 0.3]);
     expect(at(session, "p2")).toEqual([6, 1.5, 0.2]);
     expect(gaps(session)).toEqual([]);
@@ -377,7 +376,7 @@ describe("a hood held over a stove", () => {
     let session = ok(placeInRun(start(), "hood@1", face, 4));
     session = ok(placeInRun(session, "stove@1", foot, 1));
     expect(hostOf(session.editor.model, "p1")).toBeUndefined();
-    session = ok(slideRun(session, "p2", 4.2));
+    session = ok(landRowAlong(session, "p2", 4.2));
     expect(hostOf(session.editor.model, "p1")?.host).toBe("p2");
     expect(parentOf(session.editor.model, "p1")).toBeUndefined();
     expect(at(session, "p1")).toEqual([4.2, 1.5, 0.2]);

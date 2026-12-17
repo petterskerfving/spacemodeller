@@ -16,14 +16,12 @@ import {
   followSlotType,
   follows,
   hostOf,
-  isFreeRun,
   isRunPart,
   kindsMatingWith,
   land,
   landingsOf,
   linesNear,
   move,
-  moveFree,
   moveOnTop,
   movesAlone,
   type NewId,
@@ -37,12 +35,9 @@ import {
   placement,
   placeOnTop,
   placeTemplate,
-  runMoveTarget,
-  runPartAlongAfter,
+  runOf,
   runPartUp,
-  runRootOf,
   type Session,
-  slideRun,
   slotNear,
   slotOf,
   slotTypeMembers,
@@ -898,10 +893,10 @@ function atTheWall(result: ActionResult): ActionResult {
  * a part in a row, on a wall or on the floor, to another place in its row, a seam of
  * another or where it is taken; an article where a set offers it a place, snapping into a
  * slot near it while dragging (`snapToSlot`), else where asked, joining or leaving sets
- * by the join distance. Still by mechanisms of their own: an older accessory on a top
- * (`moveOnTop`) and, with `wholeRun` or raised straight up or down a wall, a whole row
- * (`slideRun`, or on the floor `moveFree`). A part held over another, such as a hood over
- * a stove, lands too, staying over it within 30 cm where nothing makes it need it.
+ * by the join distance; with `wholeRun`, or raised straight up or down a wall, a part's
+ * whole row, as the selection moving with it. Still by a mechanism of its own: an older
+ * accessory on a top (`moveOnTop`). A part held over another, such as a hood over a
+ * stove, lands too, staying over it within 30 cm where nothing makes it need it.
  */
 export function shift(
   session: Session,
@@ -925,75 +920,26 @@ export function shift(
     // its stove until taken more than 30 cm aside, then onto the wall (`STAND_IN_REACH`).
     return atTheWall(land(session, entity, by, DRAG_FLOOR_STEP));
   }
-  if (wholeRun && isFreeRun(model, entity)) {
-    // A whole row on the floor: anywhere, joining a row it is moved by, or onto a wall
-    // within reach. A part of it moved alone lands, as any row part does (below).
-    const at = placement(model, entity);
-    const type = model.entities.get(entity)?.components.instanceOf;
-    const middle: Vec3 | undefined = at && [
-      at.position[0] + by[0],
-      0,
-      at.position[2] + by[2],
-    ];
-    const wall =
-      middle && type
-        ? linesNear(model, type, middle).find((l) => l.distance <= WALL_REACH)
-        : undefined;
+  if (isRunPart(model, entity)) {
+    // A part in a row lands (see "One move for everything" in the spec). Alone: out of its
+    // row, which closes up, into its new place in its row, a seam of another row, which
+    // opens, or where it is taken, snapping to a row's end and lined up by guides; or where
+    // something else it needs is met, such as a hood over a stove with room for it. With
+    // its whole row selected, or raised straight up or down a wall, the whole row moves as
+    // one selection: along its wall, round a corner or onto the nearest wall, joining a
+    // row it meets, or on the floor where nothing needs its back.
+    const raise = by[0] === 0 && by[2] === 0 && by[1] !== 0;
+    const whole = wholeRun || (raise && runPartUp(model, entity) !== undefined);
     return atTheWall(
-      moveFree(
+      land(
         session,
         entity,
-        [by[0], 0, by[2]],
-        wall && { line: wall.line, along: wall.along },
+        by,
+        DRAG_FLOOR_STEP,
+        false,
+        whole ? { with: runOf(model, entity) } : {},
       ),
     );
-  }
-  if (isRunPart(model, entity)) {
-    // A row raised or lowered straight up or down goes as a whole, whichever part of it
-    // is selected, as does a row selected whole: along its wall, or onto the wall it is
-    // moved nearer to, as round a corner, at any distance (see "Where it lands").
-    const raise = by[0] === 0 && by[2] === 0 && by[1] !== 0;
-    const upNow = runPartUp(model, entity);
-    if (wholeRun || (raise && upNow !== undefined)) {
-      const target = runMoveTarget(model, entity, by, Number.POSITIVE_INFINITY);
-      const root = runRootOf(model, entity);
-      const now = runPartAlongAfter(model, entity, [0, 0, 0]);
-      if (!target || !root || now === undefined) {
-        return {
-          ok: false,
-          violations: [
-            {
-              code: "not-in-a-run",
-              message: `${entity} does not stand against a wall`,
-              entity,
-            },
-          ],
-        };
-      }
-      // Whole drag steps: from where it is on its own wall, from the line's start on
-      // another; on a wall, the height in whole drag steps too, from where it is.
-      const same =
-        target.line.entity === root.line.entity &&
-        target.line.connector === root.line.connector;
-      const from = same ? now : 0;
-      const to =
-        from +
-        Math.round((target.along - from) / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP;
-      const up =
-        target.up === undefined
-          ? undefined
-          : upNow === undefined
-            ? target.up
-            : upNow +
-              Math.round((target.up - upNow) / DRAG_FLOOR_STEP) *
-                DRAG_FLOOR_STEP;
-      return atTheWall(slideRun(session, entity, to, target.line, up));
-    }
-    // Alone, it lands (see "One move for everything" in the spec): out of its row, which
-    // closes up, into its new place in its row, a seam of another row, which opens, or
-    // where it is taken, snapping to a row's end and lined up by guides; or where
-    // something else it needs is met, such as a hood over a stove with room for it.
-    return atTheWall(land(session, entity, by, DRAG_FLOOR_STEP));
   }
   // Anything else lands (see "One move for everything" in the spec): where all it needs
   // mates, such as a shelf on its pins or a model placed by reference; else where a set
