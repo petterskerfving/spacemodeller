@@ -1,4 +1,4 @@
-import type { Command, EntityId, Model, Vec3 } from "./api.js";
+import type { Command, ConnectorRef, EntityId, Model, Vec3 } from "./api.js";
 
 /**
  * What a part standing free at `point` (in the world) stands on, as the model's domain
@@ -28,4 +28,15 @@ export function makeGroundAt(model: Model, point: Vec3): readonly Command[] {
     if (made.length > 0) return made;
   }
   return [];
+}
+
+/**
+ * Whether the line or surface connector `ref` reaches `point` (in the world): unless a
+ * domain module says it does not (see `DomainModule.covers`), as a room's floor does not
+ * reach past its room's outline. Pure.
+ */
+export function covers(model: Model, ref: ConnectorRef, point: Vec3): boolean {
+  return !(model.modules ?? []).some(
+    (m) => m.covers?.(model, ref, point) === false,
+  );
 }

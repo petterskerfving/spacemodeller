@@ -15,6 +15,7 @@ import {
   exchangeSlotType,
   followSlotType,
   follows,
+  groundAimedAt,
   hostOf,
   isRunPart,
   kindsMatingWith,
@@ -704,8 +705,17 @@ export function placeOnFloorAt(
     return placeOnATop(session, id, yaw, aim);
   const snap = (v: number) =>
     Math.round(v / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP + 0;
+  // On the floor the pointer's ray meets, such as an upper storey's, at its height; else
+  // where it meets the ground plane.
+  const aimed =
+    point && aim
+      ? groundAimedAt(session.editor.model, aim.origin, aim.direction)
+      : undefined;
+  const on = aimed ?? point;
   const transform = {
-    position: (point ? [snap(point[0]), 0, snap(point[2])] : [0, 0, 0]) as Vec3,
+    position: (on
+      ? [snap(on[0]), aimed ? aimed[1] : 0, snap(on[2])]
+      : [0, 0, 0]) as Vec3,
     yaw,
   };
   const label = session.editor.model.types.get(id)?.label ?? id;

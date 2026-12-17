@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   type Behaviour,
   type Catalog,
+  covers,
   createEditor,
   type DispatchResult,
   type DomainModule,
@@ -929,6 +930,24 @@ describe("What a part standing free stands on", () => {
     expect(isGround(model, "box")).toBe(false);
     expect(isGround(emptyModel(), "pad")).toBe(false);
   });
+  it("says a line or surface reaches a point unless a module says it does not", () => {
+    const edge: DomainModule = {
+      name: "edge",
+      components: {},
+      covers: (_model, ref, point) =>
+        ref.entity === "pad" ? point[0] < 0 : undefined,
+    };
+    const quiet: DomainModule = { name: "quiet", components: {} };
+    const pad = { entity: "pad", connector: "top" };
+    const model = emptyModel([quiet, edge]);
+    expect(covers(model, pad, [-1, 0, 0])).toBe(true);
+    expect(covers(model, pad, [1, 0, 0])).toBe(false);
+    expect(covers(model, { entity: "box", connector: "top" }, [1, 0, 0])).toBe(
+      true,
+    );
+    expect(covers(emptyModel(), pad, [1, 0, 0])).toBe(true);
+  });
+
   it("asks the modules in turn what makes a ground where none is, the first that makes one winning", () => {
     const none: DomainModule = { name: "none", components: {} };
     const maker: DomainModule = {

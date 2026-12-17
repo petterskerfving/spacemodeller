@@ -36,6 +36,7 @@ import { compatibleKinds, placement } from "./connectors.js";
 import {
   type Frame,
   frameOf,
+  frameOnLine,
   normalizeYaw,
   rotateY,
   unit,
@@ -43,6 +44,38 @@ import {
 } from "./hosts.js";
 
 type Failure = { ok: false; violations: readonly Violation[] };
+
+/**
+ * Where the ray from `origin` along `direction` first meets the ground, such as an upper
+ * storey's floor seen from above, or undefined where it meets none: a point on a level
+ * surface where the ground (`groundAt`) is the part offering that surface, nearest the
+ * origin. So a part is put where the pointer points, on the floor it sees there (17 Dec
+ * 2026, following the owner's answer that a floor above a part never counts).
+ */
+export function groundAimedAt(
+  model: Model,
+  origin: Vec3,
+  direction: Vec3,
+): Vec3 | undefined {
+  if (Math.abs(direction[1]) < 1e-12) return undefined;
+  let best: { t: number; hit: Vec3 } | undefined;
+  for (const [id] of model.entities) {
+    for (const def of connectorsOf(model, id)) {
+      if (!def.surface || !isLevel(def.surface)) continue;
+      const at = frameOnLine(model, { entity: id, connector: def.name }, 0, 0);
+      if (!at) continue;
+      const t = (at.position[1] - origin[1]) / direction[1];
+      if (t <= 0 || (best && t >= best.t)) continue;
+      const hit: Vec3 = [
+        origin[0] + t * direction[0],
+        at.position[1],
+        origin[2] + t * direction[2],
+      ];
+      if (groundAt(model, hit) === id) best = { t, hit };
+    }
+  }
+  return best?.hit;
+}
 
 const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];

@@ -11,13 +11,15 @@ import {
   type ConnectorRef,
   connectorDefinition,
   connectorsOf,
+  covers,
   type Editor,
   type EntityId,
+  groundAt,
   hasRoom,
-  isGround,
   isLevel,
   lineSpan,
   type Model,
+  makeGroundAt,
   metByRow,
   type Transform,
   typeBehaviours,
@@ -423,11 +425,11 @@ function openIn(model: Model, inside: ReadonlySet<EntityId>): Needed[] {
  * table's top (decided with the owner 17 Dec 2026, see the thirteenth slice of "One move
  * for everything"): wherever it is moved, it mates with the closest surface it can stand
  * on, in any direction, at the place on it closest to where it is asked to go, so the
- * landing looks for places for them as for what is needed. Not on a ground, such as a
- * room's floor or the world's: the world's floor reaches under everything, so the
- * closest is always under it, where the move as asked stands it (`regroundOn`). This
- * check stays until the landing knows where each ground covers and stands a set on it
- * by all its members at once (see "The world as a surface" in the spec).
+ * landing looks for places for them as for what is needed. A room's floor and the
+ * world's are such surfaces too, with no check of what a mate is with: each reaches only
+ * where it covers (`covers` in the core), the world's floor everywhere no room's floor
+ * is, so the closest is the one under where it is asked to go (see "The landing without
+ * `isGround`" in the spec).
  */
 function standingIn(
   model: Model,
@@ -446,7 +448,6 @@ function standingIn(
         (m) =>
           m.connector === def.name &&
           !inside.has(m.other.entity) &&
-          !isGround(model, m.other.entity) &&
           connectorDefinition(model, m.other)?.surface !== undefined,
       );
       if (stands) out.push({ part, def });
@@ -670,6 +671,35 @@ export function landingsOf(
         if (!kinds.has(def.kind) || def.snap) continue;
         if (def.line || def.surface) {
           const target = { entity: id, connector: def.name };
+          if (part !== entity && !options.connectors) {
+            // A part in it, such as an article of a set: the whole of it keeps its facing
+            // and goes so that part's connector comes to the place nearest where the move
+            // takes it (see `landOn`), ranked by how far that is.
+            const goesAlong = nearestAlong(
+              model,
+              { part: mine, line: target, along: 0 },
+              standIn,
+            );
+            const goesUp = def.surface
+              ? nearestUp(model, target, standIn)
+              : undefined;
+            if (
+              goesAlong === undefined ||
+              (def.surface && goesUp === undefined)
+            )
+              continue;
+            const goes = frameOnLine(model, target, goesAlong, goesUp);
+            if (!goes || !covers(model, target, goes.position)) continue;
+            out.push({
+              part,
+              connector: own.name,
+              target,
+              along: goesAlong,
+              ...(goesUp === undefined ? {} : { up: goesUp }),
+              distance: gap(goes.position, standIn),
+            });
+            continue;
+          }
           // Turned as it would stand on this line, where its connector must be for its
           // middle to be where the move asks.
           const start = frameOnLine(model, target, 0);
@@ -716,6 +746,9 @@ export function landingsOf(
                 def.surface?.upEnds,
               );
           }
+          // Only where it reaches, as a room's floor reaches its outline (see `covers`).
+          const placed = frameOnLine(model, target, along, up);
+          if (!placed || !covers(model, target, placed.position)) continue;
           // How near: from where the move asks its middle to be to the line or surface
           // itself, so it turns onto another wall once its middle is nearer that wall.
           const nearAlong = nearestAlong(
@@ -1074,6 +1107,77 @@ export function landOn(
   strict = false,
   ask: LandingAsk = {},
 ): Carried {
+  const made = groundAhead(editor, entity, by, ask);
+  if (made.length === 0) return landed(editor, entity, by, step, strict, ask);
+  // Landed on a fork with the ground made, which is kept only where something then
+  // stands on it; elsewhere, such as onto a nearer table's top, it lands without it.
+  const fork = editor.fork();
+  for (const command of made) fork.dispatch(command);
+  const tried = landed(fork, entity, by, step, strict, ask);
+  // Refused with it there, nothing was sent to `editor`: the refusal says why.
+  if (!tried.ok) return tried;
+  const ids = new Set(
+    made.flatMap((c) => (c.type === "CreateEntity" ? [c.id] : [])),
+  );
+  const used = [...fork.model.entities.values()].some((e) =>
+    (e.components.mates ?? []).some((m) => ids.has(m.other.entity)),
+  );
+  if (!used) return landed(editor, entity, by, step, strict, ask);
+  const commands = [...made, ...tried.commands];
+  for (const command of commands) {
+    const r = editor.dispatch(command);
+    if (!r.ok) return r;
+  }
+  return { ...tried, commands };
+}
+
+/**
+ * The commands that make the ground where `entity` is asked to go when there is none
+ * there yet, such as the world's floor in a model that has none (see `makeGroundAt` in
+ * the core), so the landing can offer it: only where something it stands by would mate
+ * with what is made (tried on a fork). Nothing is sent to `editor`.
+ */
+function groundAhead(
+  editor: Editor,
+  entity: EntityId,
+  by: Vec3,
+  ask: LandingAsk,
+): Command[] {
+  const model = editor.model;
+  const at = placement(model, entity);
+  if (!at) return [];
+  const point = add(at.position, by);
+  if (groundAt(model, point) !== undefined) return [];
+  const made = makeGroundAt(model, point);
+  if (made.length === 0) return [];
+  const inside = movingWith(model, entity, ask.with);
+  const standing = standingIn(
+    model,
+    partsOf(model, entity),
+    inside,
+    neededIn(model, inside),
+  );
+  if (standing.length === 0) return [];
+  const fork = editor.fork();
+  for (const command of made) if (!fork.dispatch(command).ok) return [];
+  const there = groundAt(fork.model, point);
+  if (there === undefined) return [];
+  const offered = new Set(connectorsOf(fork.model, there).map((d) => d.kind));
+  const mates = standing.some(({ def }) =>
+    [...compatibleKinds(model, def.kind)].some((k) => offered.has(k)),
+  );
+  return mates ? [...made] : [];
+}
+
+/** `landOn`, once the ground where it is asked to go is there. */
+function landed(
+  editor: Editor,
+  entity: EntityId,
+  by: Vec3,
+  step: number | undefined,
+  strict: boolean,
+  ask: LandingAsk,
+): Carried {
   const model = editor.model;
   const at = placement(model, entity);
   if (!at) return fail("not-placed", `${entity} is not placed`, entity);
@@ -1207,13 +1311,70 @@ export function landOn(
         continue;
       }
       tried.push(...moved.commands);
+    } else if (landing.part !== entity) {
+      // A part in it on a line or surface, such as a chair of a set on a floor: the whole
+      // of it is moved so that part's connector comes to the place, keeping its facing,
+      // and stands on what is under each of its parts, as moved as asked, so a set
+      // stands by all its articles at once (decided with the owner 17 Dec 2026).
+      let left = true;
+      for (const r of rules) {
+        const gone = r.leave(fork, entity);
+        if (!gone.ok) {
+          left = false;
+          break;
+        }
+        tried.push(...gone.commands);
+      }
+      if (!left) continue;
+      const def = connectorsOf(fork.model, landing.part).find(
+        (d) => d.name === landing.connector,
+      );
+      const partAt = placement(fork.model, landing.part);
+      const target = landing.target;
+      if (!def || !partAt || !target) continue;
+      // Where the move takes that connector, kept facing as it is: the place on the line
+      // or surface nearest to that.
+      const now = worldOf(partAt, frameOf(def)).position;
+      const goes = add(now, by);
+      const mine = { entity: landing.part, connector: def.name };
+      const along = nearestAlong(
+        fork.model,
+        { part: mine, line: target, along: 0 },
+        goes,
+      );
+      const up = nearestUp(fork.model, target, goes);
+      const there =
+        along === undefined
+          ? undefined
+          : frameOnLine(fork.model, target, along, up);
+      if (!there || !covers(fork.model, target, there.position)) continue;
+      const pose: Frame = {
+        position: add(at.position, sub(there.position, now)),
+        yaw: at.yaw,
+      };
+      const pinned = pinOn(fork, tried, entity);
+      if (pinned) {
+        refused ??= pinned;
+        continue;
+      }
+      const moved = moveOn(
+        fork,
+        entity,
+        transformFor(fork.model, entity, pose),
+      );
+      if (!moved.ok) {
+        refused ??= moved;
+        continue;
+      }
+      tried.push(...moved.commands);
+      const grounded = regroundOn(fork, tried, entity);
+      if (grounded) {
+        refused ??= grounded;
+        continue;
+      }
     } else {
-      // On a line or surface: only a connector of the thing itself, for now.
-      if (
-        landing.part !== entity ||
-        landing.connector === undefined ||
-        landing.target === undefined
-      )
+      // On a line or surface, by a connector of the thing itself.
+      if (landing.connector === undefined || landing.target === undefined)
         continue;
       let ok = true;
       // What its behaviours tie it to first, such as its row, which closes up.
@@ -1287,15 +1448,15 @@ export function landOn(
           return { ok: false, violations: sent.violations };
         continue;
       }
-      // Onto another part, the step names it, as "Move Vase onto Table 2".
+      // Onto another part with a label of its own, the step names it, as "Move Vase onto
+      // Table 2"; onto a floor, which has none, it is "Move Chair 1" (the owner, 17 Dec
+      // 2026).
       const was = model.entities
         .get(entity)
         ?.components.mates?.find((m) => m.connector === own)?.other.entity;
-      if (!slides && was !== target.entity)
-        named = `Move ${label} onto ${
-          fork.model.entities.get(target.entity)?.components.label ??
-          target.entity
-        }`;
+      const onto = fork.model.entities.get(target.entity)?.components.label;
+      if (!slides && was !== target.entity && onto !== undefined)
+        named = `Move ${label} onto ${onto}`;
       // A part whose parent is the one it stood on and has now left, as an accessory's
       // host was in models built before 15 Dec 2026, takes the parent the tree as
       // composition gives it: its set, or none (fixed after review, 17 Dec 2026, as
@@ -1329,10 +1490,13 @@ export function landOn(
       ...openIn(fork.model, inside).filter(
         (n) => !openBefore.has(key(n)) || askedAgain.has(key(n)),
       ),
+      // A part that stands on a surface needs it only while nothing else outside what
+      // moves holds it: a section taken onto a wall's junction hangs there and does not
+      // also stand on the floor (see "Parts held by a wall stay on the wall").
       ...standing.filter(
-        ({ part, def }) =>
+        ({ part }) =>
           !(fork.model.entities.get(part)?.components.mates ?? []).some(
-            (m) => m.connector === def.name && !inside.has(m.other.entity),
+            (m) => !inside.has(m.other.entity),
           ),
       ),
     ];
@@ -1351,8 +1515,9 @@ export function landOn(
     return commit(tried, fork.model, named);
   }
   if (fallback) return commit(fallback.tried, fallback.model, fallback.named);
-  // With nothing it needs, only places offered were tried: the first refusal says why.
-  if (needed.length === 0 && refused) return refused;
+  // With nothing it needs, or needing only to stand, the first refusal says why, such as
+  // what it would overlap.
+  if ((needed.length === 0 || standingOnly) && refused) return refused;
   return fail(
     "nowhere-to-mate",
     standingOnly

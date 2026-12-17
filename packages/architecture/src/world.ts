@@ -76,7 +76,6 @@ export function makeWorld(model: Model): Command[] {
     {
       type: "CreateEntity",
       id: WORLD_ID,
-      label: "World",
       transform: { position: [0, 0, 0], yaw: 0 },
       ext: { [WORLD]: {} },
     },

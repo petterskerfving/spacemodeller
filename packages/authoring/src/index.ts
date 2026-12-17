@@ -37,6 +37,7 @@ export {
   contentsOf,
   floorConnectorOf,
   floorMatesOf,
+  groundAimedAt,
   groundOf,
   liftOn,
   lowerOn,

@@ -591,6 +591,13 @@ export interface DomainModule {
    * world as a surface" in the spec); empty when the module makes none there. Pure.
    */
   makeGround?(model: Model, point: Vec3): readonly Command[];
+  /**
+   * Whether the line or surface connector `ref` reaches `point` (in the world), for one
+   * whose extent its bounds do not say, such as a room's floor, whose surface has no
+   * bounds while the room's outline holds what stands on it; undefined where the module
+   * does not say. Pure.
+   */
+  covers?(model: Model, ref: ConnectorRef, point: Vec3): boolean | undefined;
 }
 
 /** One side's view of a connection between two connectors. */

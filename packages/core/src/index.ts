@@ -24,7 +24,7 @@ export {
 } from "./connectors.js";
 export { domainPlacement } from "./domains.js";
 export { createEditor } from "./editor.js";
-export { groundAt, isGround, makeGroundAt } from "./ground.js";
+export { covers, groundAt, isGround, makeGroundAt } from "./ground.js";
 export { children, containerOf, contents, parentOf } from "./hierarchies.js";
 export { ulid } from "./ids.js";
 export { applyChanges, emptyModel } from "./model.js";
