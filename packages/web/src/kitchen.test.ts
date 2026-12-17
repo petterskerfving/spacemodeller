@@ -32,9 +32,9 @@ import {
   isRunPart,
   movesOnFloor,
   placeOnFloorAt,
+  rotate,
   runOf,
   shift,
-  turnFree,
 } from "./session.js";
 
 function done(result: ActionResult | RemoveResult): Session {
@@ -390,7 +390,7 @@ describe("kitchen sections with no room", () => {
     // It joined the row and faces its way.
     expect(runOf(s.editor.model, "k1")).toEqual(["k1", "k2"]);
     expect(at(s, "k2").yaw).toBeCloseTo(Math.PI / 2, 9);
-    const turned = done(turnFree(s, "k2", -Math.PI / 2, true));
+    const turned = done(rotate(s, runOf(s.editor.model, "k2"), -Math.PI / 2));
     expect(at(turned, "k1").yaw).toBeCloseTo(0, 9);
     expect(at(turned, "k2").yaw).toBeCloseTo(0, 9);
   });

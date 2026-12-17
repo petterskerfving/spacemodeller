@@ -26,13 +26,7 @@ import { heldBy } from "./assembly.js";
 import { placement } from "./connectors.js";
 import { liftOn, lowerOn, regroundOn, standFreeOn } from "./ground.js";
 import type { Landing, PlaceOffers } from "./landing.js";
-import {
-  type ActionResult,
-  act,
-  type Maker,
-  move,
-  type Session,
-} from "./session.js";
+import { type ActionResult, act, type Maker, type Session } from "./session.js";
 import {
   emptyMatingSlotAt,
   matingSlotOf,
@@ -45,7 +39,6 @@ import {
   standOn,
   topFor,
   topOf,
-  turnOnTop,
 } from "./tops.js";
 
 function refuse(code: string, message: string, entity?: EntityId) {
@@ -439,7 +432,8 @@ export const setOffers: PlaceOffers = {
         at.position[1] + by[1],
         at.position[2] + by[2],
       ],
-      yaw: at.yaw ?? 0,
+      // Turned as asked where it stays in the set (see `LandingAsk.turn`).
+      yaw: normaliseYaw((at.yaw ?? 0) + (ask.turn ?? 0)),
     };
     const out: Landing[] = [];
     if (ask.snap)
@@ -473,6 +467,7 @@ export const setOffers: PlaceOffers = {
         pose: { position: asked.position, yaw: asked.yaw ?? 0 },
         distance: 0,
         rank: [1],
+        ...(ask.turn ? { turns: true } : {}),
         carry: (editor) => moveMemberOn(editor, entity, asked),
       });
     return out;
@@ -1299,70 +1294,6 @@ export function followSlotType(
       created: id === entity ? [] : [id],
     };
   });
-}
-
-/**
- * Turns what a drag of `entity` moves by `by` (radians, anticlockwise seen from above),
- * as one step labelled "Turn …", adding to the facing it has (see "Turning furniture" in
- * the spec). A group, such as a set for its anchor, turns about its own origin and
- * carries its members; an article turns about its origin where it stands, through
- * `moveMember`, so it keeps its group, unless its group holds it (see `movesAlone`).
- * Anything else is refused as `not-turnable`, and
- * the core refuses a turn that would overlap.
- */
-export function turn(
-  session: Session,
-  entity: EntityId,
-  by: number,
-): ActionResult {
-  const model = session.editor.model;
-  if (!model.entities.has(entity))
-    return refuse("unknown-entity", `Entity ${entity} does not exist`, entity);
-  // A part standing on a top, such as a vase on a table, turns on it.
-  if (topOf(model, entity)) return turnOnTop(session, entity, by);
-  // What is selected turns, a set's anchor alone too (see "Select a group first, then
-  // drill down" in the spec).
-  const target = entity;
-  const e = model.entities.get(target);
-  let moved: ActionResult;
-  if (movesAlone(model, target)) {
-    const at = placement(model, target);
-    if (!at)
-      return refuse(
-        "not-placed",
-        `${label(model, target)} is not placed`,
-        target,
-      );
-    moved = moveMember(session, target, {
-      position: at.position,
-      yaw: at.yaw + by,
-    });
-  } else if (
-    e?.components.members !== undefined &&
-    (e.components.transform ?? placement(model, target))
-  ) {
-    // A group standing on a floor has no transform of its own and no parent: its place
-    // in the world, from its reference member, is what a move takes.
-    const t = (e.components.transform ?? placement(model, target)) as Transform;
-    moved = move(session, target, {
-      position: t.position,
-      yaw: normaliseYaw((t.yaw ?? 0) + by),
-    });
-  } else {
-    return refuse(
-      "not-turnable",
-      `${label(model, target)} is not turned on its own`,
-      target,
-    );
-  }
-  if (!moved.ok) return moved;
-  const commands = [...moved.step.commands];
-  return act(session, () => ({
-    ok: true,
-    commands,
-    label: `Turn ${label(model, target)}`,
-    entity: target,
-  }));
 }
 
 /** The articles of `slotType` in `group` and its template, or a refusal. */

@@ -163,7 +163,6 @@ import {
   TURN_STEP,
   TURN_STEP_LARGE,
   topOf,
-  turnFree,
   turnSlotType,
   undo,
   WALL_REACH,
@@ -2277,33 +2276,12 @@ function Builder({
     (by: number) => {
       if (!chosen) return;
       hold.current = undefined;
-      const entity = chosen;
-      if (isFreeRun(model, entity)) {
-        // On the floor a row turns as a whole, about its middle.
-        const whole = runLevel;
-        void act(
-          (s) => turnFree(s, entity, by, whole),
-          undefined,
-          "Won't turn",
-          (result, redone) => {
-            setHighlight(undefined);
-            setStatus({
-              tone: "ok",
-              text: `${result.step.label} ${Math.round((Math.abs(by) * 180) / Math.PI)}° ${by > 0 ? "anticlockwise" : "clockwise"}.${redone ? REDONE : ""}`,
-            });
-          },
-        );
-        return;
-      }
-      if (isRunPart(model, entity)) {
-        setStatus({
-          tone: "info",
-          text: `${nameOf(entity)} stands with its back to its wall, so it does not turn.`,
-        });
-        return;
-      }
+      // One turn for whatever is selected (see "The transform intent" in the spec): a
+      // whole row turns about its middle, and a place that sets the facing, such as a
+      // wall, refuses it; that is the model's to say.
+      const selection = runLevel ? runOf(model, chosen) : chosen;
       void act(
-        (s) => rotate(s, entity, by),
+        (s) => rotate(s, selection, by),
         undefined,
         "Won't turn",
         (result, redone) => {
@@ -2315,7 +2293,7 @@ function Builder({
         },
       );
     },
-    [chosen, act, model, nameOf, runLevel],
+    [chosen, act, model, runLevel],
   );
 
   // Dragging the chosen part or assembly: each new snapped offset is tried through the

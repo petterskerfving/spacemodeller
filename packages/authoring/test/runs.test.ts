@@ -19,7 +19,7 @@ import {
   runRootOf,
   type Session,
   startSession,
-  turnFree,
+  transform,
   undo,
 } from "../src/index.js";
 import { landAlong, landRow, landRowAlong } from "./land-along.js";
@@ -1080,14 +1080,18 @@ describe("runs standing free on the floor", () => {
 
   it("turns a whole row about its middle, and not one part of it alone", () => {
     const base = row(1, 1.6);
-    const turned = ok(turnFree(base, "s1", Math.PI / 2, true));
+    const turned = ok(
+      transform(base, runOf(base.editor.model, "s1"), { turn: Math.PI / 2 }),
+    );
+    expect(turned.steps.at(-1)?.label).toBe("Turn the run of 2 with Section 1");
     // The row's middle, x = 1.3, stays; it now runs along -z.
     expect(at(turned, "s1").position[0]).toBeCloseTo(1.3, 9);
     expect(at(turned, "s1").position[2]).toBeCloseTo(0.3, 9);
     expect(at(turned, "s2").position[2]).toBeCloseTo(-0.3, 9);
     expect(at(turned, "s2").yaw).toBeCloseTo(Math.PI / 2, 9);
-    const alone = turnFree(base, "s1", Math.PI / 2);
-    expect(alone.ok ? "" : alone.violations[0]?.code).toBe("turn-the-row");
+    // One part alone does not turn: its row's other parts are not turned with it.
+    const alone = transform(base, "s1", { turn: Math.PI / 2 });
+    expect(alone.ok ? "" : alone.violations[0]?.code).toBe("not-turnable");
   });
 
   it("closes up behind a deleted part, keeping its first part where it is", () => {

@@ -3,10 +3,10 @@ import {
   type ActionResult,
   attach as attachPart,
   type Frame,
-  land,
   placement,
   remove as removeEntity,
   type Session,
+  transform,
   worldOf,
 } from "@space-model/authoring";
 import {
@@ -727,10 +727,10 @@ async function move(args: Args, env: Env, io: Io): Promise<void> {
       ? []
       : args.with.split(",").filter((w) => w.length > 0);
   const target = targetOf(args, env);
-  // By the landing, as the web view's arrow keys and drags (see "sm move by the landing"
-  // in the spec): from where it is to the point asked (`--to`, in its parent's frame as
-  // its transform is) or by the distance asked (`--by`, in the world), turned to `--yaw`
-  // as it goes, and judged once, at the nearest place where what it needs mates.
+  // As the web view's arrow keys and drags (see "sm move by the landing" in the spec):
+  // from where it is to the point asked (`--to`, in its parent's frame as its transform
+  // is) or by the distance asked (`--by`, in the world), turned to `--yaw` as it goes, and
+  // judged once, at the nearest place where what it needs mates.
   let entity = "";
   const done = kept(
     await target.perform((s) => {
@@ -758,12 +758,14 @@ async function move(args: Args, env: Env, io: Io): Promise<void> {
       // From the facing it has in the world, since a part placed by a mate, such as a
       // set's chair on the floor, has no yaw of its own (fixed after review).
       const turn = yawGiven === undefined ? 0 : frame.yaw + yawGiven - at.yaw;
-      return land(s, entity, delta, undefined, false, {
-        ...(others.length > 0
-          ? { with: others.map((o) => resolveEntity(model, o)) }
-          : {}),
-        ...(turn !== 0 ? { turn } : {}),
-      });
+      // The transform intent, as every client's (see "The transform intent" in the
+      // spec): what moves with it, such as a wall cabinet's row raised straight up, and
+      // where it lands are the model's to say.
+      return transform(
+        s,
+        [entity, ...others.map((o) => resolveEntity(model, o))],
+        { by: delta, ...(turn !== 0 ? { turn } : {}) },
+      );
     }),
     target,
     io,
