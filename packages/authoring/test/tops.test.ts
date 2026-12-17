@@ -1,7 +1,8 @@
-import { type Catalog, worldTransform } from "@space-model/core";
+import { type Catalog, type Command, worldTransform } from "@space-model/core";
 import { describe, expect, it } from "vitest";
 import {
   type ActionResult,
+  act,
   exchange,
   land,
   placeArticle,
@@ -281,12 +282,52 @@ describe("standing on tops", () => {
     expect(at(session, "vase-3").position[1]).toBeCloseTo(1.2, 9);
   });
 
+  it("leaves its host as its parent once on another top, as models before 15 Dec had it", () => {
+    let session = ok(
+      placeOnTop(room(), "vase@1", { top: top("table-1"), along: 0.5, up: 0 }),
+    );
+    // The host as its parent, as an accessory was placed on 14 Dec 2026.
+    session = ok(
+      act(session, (editor) => {
+        const command: Command = {
+          type: "SetParent",
+          entity: "vase-3",
+          parent: "table-1",
+        };
+        const result = editor.dispatch(command);
+        return result.ok
+          ? { ok: true, commands: [command], label: "Parent", entity: "vase-3" }
+          : result;
+      }),
+    );
+    // Along its own top it keeps it.
+    session = ok(land(session, "vase-3", [0.1, 0, 0]));
+    expect(session.editor.model.entities.get("vase-3")?.components.parent).toBe(
+      "table-1",
+    );
+    session = ok(land(session, "vase-3", [2.4, 0, 0]));
+    const model = session.editor.model;
+    expect(topOf(model, "vase-3")?.host).toBe("table-2");
+    expect(model.entities.get("vase-3")?.components.parent).toBeUndefined();
+    expect(model.entities.get("vase-3")?.components.transform).toBeUndefined();
+    // Moving the table it left no longer takes it along.
+    session = ok(land(session, "table-1", [0, 0, 2]));
+    expect(at(session, "vase-3").position[0]).toBeCloseTo(3, 9);
+    expect(at(session, "vase-3").position[2]).toBeCloseTo(0, 9);
+    expect(topOf(session.editor.model, "vase-3")?.host).toBe("table-2");
+  });
+
   it("stays where it is at the edge pulled further off, with no other top nearer", () => {
     let session = ok(
       placeOnTop(room(), "vase@1", { top: top("table-1"), along: 0.8, up: 0 }),
     );
     session = ok(remove(session, "table-2"));
-    expect(codes(land(session, "vase-3", [5, 0, 0]))).toEqual(["in-place"]);
+    const stays = land(session, "vase-3", [5, 0, 0]);
+    expect(codes(stays)).toEqual(["in-place"]);
+    // It needs nothing, only stands on something, and is told so.
+    expect(stays.ok ? "" : stays.violations[0]?.message).toBe(
+      "Vase 1 stays where it is: there is nothing nearer to stand on",
+    );
   });
 
   it("turns on its top, with the generic turn too, and with its host", () => {
