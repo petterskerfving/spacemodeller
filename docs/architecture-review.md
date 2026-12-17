@@ -112,6 +112,7 @@ Given as comments in the pull request; recorded in `docs/spec.md` under the open
 - **Architecture's actions:** the same intents as for other parts. Rooms' planes and openings are different entities, but they carry components such as connectors, lines and surfaces all the same.
 - **Domains and code:** the biggest open question. The owner sees it as reactive: domains attach their code to the entity types it concerns, and the entity is called at set moments of its life, like a React component's lifecycle functions, rather than everything being driven from outside the model. Next is to play through the basic scenarios to put the basic mechanisms in place, the same way for all.
 - **Order:** the intents first, then the landing; and settle a clear vocabulary.
+- **Domains and code, further** (a later answer): furniture domains avoid code but may bring it when needed; `authoring` never picks code by an entity's type or domain, and the domain connects the right code to the entity or its type.
 
 ## The questions as asked
 
