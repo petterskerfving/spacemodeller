@@ -103,7 +103,17 @@ Each could be a card; the order is a proposal for the owner.
 6. **Tidy up** (problems 10, 11): openings by data, dead and copied code removed. Small, and can ride along with the slices above.
 7. **Tests follow the logic** (problem 12): each slice moves the tests of what it moves into `authoring`.
 
-## Questions for the owner
+## The owner's answers, 17 December 2026
+
+Given as comments in the pull request; recorded in `docs/spec.md` under the open question "Three intents, and where behaviour code lives".
+
+- **Intents:** three, not four: place, transform (a move, a turn, or both at once) and delete.
+- **Placing:** creating, then landing. "Sounds reasonable."
+- **Architecture's actions:** the same intents as for other parts. Rooms' planes and openings are different entities, but they carry components such as connectors, lines and surfaces all the same.
+- **Domains and code:** the biggest open question. The owner sees it as reactive: domains attach their code to the entity types it concerns, and the entity is called at set moments of its life, like a React component's lifecycle functions, rather than everything being driven from outside the model. Next is to play through the basic scenarios to put the basic mechanisms in place, the same way for all.
+- **Order:** the intents first, then the landing; and settle a clear vocabulary.
+
+## The questions as asked
 
 - Is "one function per intent in `authoring`" (place, move, turn, delete) the shape you want, with the client giving a point, a ray, a distance or a selection? It answers the open card "Separate what dragging does from what the CLI and web share".
 - Should placing become "create, then land" (slice 2), even where it changes what happens today, for example a section placed far from a wall going to the nearest wall instead of being refused?
