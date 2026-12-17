@@ -22,7 +22,6 @@ import {
   landingsOf,
   linesNear,
   move,
-  moveOnTop,
   movesAlone,
   type NewId,
   neededBy,
@@ -894,9 +893,10 @@ function atTheWall(result: ActionResult): ActionResult {
  * another or where it is taken; an article where a set offers it a place, snapping into a
  * slot near it while dragging (`snapToSlot`), else where asked, joining or leaving sets
  * by the join distance; with `wholeRun`, or raised straight up or down a wall, a part's
- * whole row, as the selection moving with it. Still by a mechanism of its own: an older
- * accessory on a top (`moveOnTop`). A part held over another, such as a hood over a
- * stove, lands too, staying over it within 30 cm where nothing makes it need it.
+ * whole row, as the selection moving with it; a part standing on a top that needs
+ * nothing, such as an older accessory, onto the closest top, as one that needs it. A part
+ * held over another, such as a hood over a stove, lands too, staying over it within 30 cm
+ * where nothing makes it need it.
  */
 export function shift(
   session: Session,
@@ -906,12 +906,6 @@ export function shift(
   snapToSlot = false,
 ): ActionResult {
   const model = session.editor.model;
-  if (topOf(model, entity) && neededBy(model, entity).length === 0) {
-    // On a top, needing nothing, as the older accessories (@1) do: across it, or onto
-    // another top under where it goes; never off the tops. One that needs a top, such as
-    // an @2 accessory, lands as anything does (see "One move for everything").
-    return moveOnTop(session, entity, [by[0], 0, by[2]]);
-  }
   if (hostOf(model, entity)) {
     // Held over another part, such as a hood over a stove, it lands (see "One move for
     // everything" in the spec): one that needs a stove while there is one up and down

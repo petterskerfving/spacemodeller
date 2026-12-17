@@ -9,7 +9,6 @@ import {
   followSlotType,
   land,
   matingSlotOf,
-  moveOnTop,
   placeArticle,
   placeOnTop,
   placeTemplate,
@@ -308,9 +307,9 @@ describe("mating slots", () => {
   });
 
   it("stays in its slot moved along its host, and leaves it moved onto another top", () => {
-    let session = ok(moveOnTop(room(), "vase-3", [-0.2, 0, 0]));
+    let session = ok(land(room(), "vase-3", [-0.2, 0, 0]));
     expect(slots(session).vase).toBe("vase-3");
-    session = ok(moveOnTop(session, "vase-3", [2.7, 0, 0]));
+    session = ok(land(session, "vase-3", [2.7, 0, 0]));
     const model = session.editor.model;
     expect(topOf(model, "vase-3")?.host).toBe("table-4");
     expect(slots(session).vase).toBeUndefined();
@@ -322,8 +321,8 @@ describe("mating slots", () => {
 
   it("joins the nearest empty slot it fits when it comes onto its host's top", () => {
     // Off to the free table, then back onto the set's table near the spare place.
-    let session = ok(moveOnTop(room(), "vase-3", [2.5, 0, -0.1]));
-    session = ok(moveOnTop(session, "vase-3", [-3.4, 0, 0]));
+    let session = ok(land(room(), "vase-3", [2.5, 0, -0.1]));
+    session = ok(land(session, "vase-3", [-3.4, 0, 0]));
     expect(slots(session)).toMatchObject({ spare: "vase-3" });
     expect(slots(session).vase).toBeUndefined();
     // A new vase placed on the set's table takes the other empty place.
@@ -508,19 +507,19 @@ describe("mating slots", () => {
   });
 
   it("is the set's child while in its slot, and none once moved onto another top", () => {
-    let session = ok(moveOnTop(room(), "vase-3", [-0.2, 0, 0]));
+    let session = ok(land(room(), "vase-3", [-0.2, 0, 0]));
     expect(session.editor.model.entities.get("vase-3")?.components.parent).toBe(
       "set-1",
     );
-    session = ok(moveOnTop(session, "vase-3", [2.7, 0, 0]));
+    session = ok(land(session, "vase-3", [2.7, 0, 0]));
     const c = session.editor.model.entities.get("vase-3")?.components;
     expect(c?.parent).toBeUndefined();
     expect(c?.transform).toBeUndefined();
   });
 
   it("becomes the set's child when it comes into a slot on its host's top", () => {
-    let session = ok(moveOnTop(room(), "vase-3", [2.5, 0, -0.1]));
-    session = ok(moveOnTop(session, "vase-3", [-3.4, 0, 0]));
+    let session = ok(land(room(), "vase-3", [2.5, 0, -0.1]));
+    session = ok(land(session, "vase-3", [-3.4, 0, 0]));
     expect(slots(session).spare).toBe("vase-3");
     const c = session.editor.model.entities.get("vase-3")?.components;
     expect(c?.parent).toBe("set-1");
@@ -553,7 +552,7 @@ describe("mating slots", () => {
       expect(editor.dispatch(command).ok).toBe(true);
     session = { ...session, editor };
     // Onto the set's table, where it fits no slot.
-    session = ok(moveOnTop(session, lamp, [-3, 0, 0]));
+    session = ok(land(session, lamp, [-3, 0, 0]));
     const c = session.editor.model.entities.get(lamp)?.components;
     expect(topOf(session.editor.model, lamp)?.host).toBe("table-2");
     expect(c?.parent).toBeUndefined();
@@ -670,19 +669,13 @@ describe("mating slots, by the landing", () => {
       );
       const id = session.steps.at(-1)?.entity ?? "";
       expect(worldTransform(session.editor.model, id).yaw).toBeCloseTo(0.4, 9);
-      // Onto the set's table, by the landing (needed) or moveOnTop (not).
-      session = ok(moveOnTop(session, id, [-3, 0, -0.3]));
+      // Onto the set's table, by the landing, needed or not.
+      session = ok(land(session, id, [-3, 0, -0.3]));
       expect(topOf(session.editor.model, id)?.host).toBe("table-2");
       expect(worldTransform(session.editor.model, id).yaw).toBeCloseTo(0.4, 9);
       session = ok(land(session, id, [0.1, 0, 0]));
       expect(worldTransform(session.editor.model, id).yaw).toBeCloseTo(0.4, 9);
     }
-  });
-
-  it("goes the same way through moveOnTop", () => {
-    const session = ok(moveOnTop(roomRequired(), "vase-3", [2.7, 0, 0]));
-    expect(topOf(session.editor.model, "vase-3")?.host).toBe("table-4");
-    expect(slots(session).vase).toBeUndefined();
   });
 
   it("stays at the edge of its top pulled off it, with nowhere else to go", () => {

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   type ActionResult,
   exchange,
-  moveOnTop,
+  land,
   placeArticle,
   placeOnTop,
   remove,
@@ -77,6 +77,26 @@ const catalog: Catalog = {
         { name: "bottom", kind: "foot", frame: { position: [0, 0, 0] } },
       ],
       envelope: { size: [0.2, 0.3, 0.2], min: [-0.1, 0, -0.1] },
+      behaviours: [{ type: "no-overlap" }],
+    },
+    {
+      id: "shelf@1",
+      label: "Shelf",
+      categories: ["shelf"],
+      connectors: [
+        {
+          name: "top",
+          kind: "top",
+          frame: { position: [0, 1.2, 0] },
+          surface: {
+            direction: [1, 0, 0],
+            up: [0, 0, 1],
+            ends: [-0.3, 0.3],
+            upEnds: [-0.2, 0.2],
+          },
+        },
+      ],
+      envelope: { size: [0.6, 1.2, 0.4], min: [-0.3, 0, -0.2] },
       behaviours: [{ type: "no-overlap" }],
     },
     {
@@ -206,7 +226,7 @@ describe("standing on tops", () => {
         0.2,
       ),
     );
-    session = ok(moveOnTop(session, "vase-3", [0.2, 0, 0.1]));
+    session = ok(land(session, "vase-3", [0.2, 0, 0.1]));
     expect(topOf(session.editor.model, "vase-3")).toMatchObject({
       along: expect.closeTo(0.7, 9),
       up: expect.closeTo(0.1, 9),
@@ -216,7 +236,7 @@ describe("standing on tops", () => {
       "Slide",
     ]);
     // Across the gap onto the second table, still with no parent.
-    session = ok(moveOnTop(session, "vase-3", [2.3, 0, -0.1]));
+    session = ok(land(session, "vase-3", [2.3, 0, -0.1]));
     const model = session.editor.model;
     expect(topOf(model, "vase-3")?.host).toBe("table-2");
     expect(model.entities.get("vase-3")?.components.parent).toBeUndefined();
@@ -228,13 +248,45 @@ describe("standing on tops", () => {
     expect(where.yaw).toBeCloseTo(0.2, 9);
   });
 
-  it("never leaves the tops", () => {
+  it("stays at the edge of its top pulled off it, needing nothing", () => {
+    // Its bottom is optional, as an older accessory's: it stands on the closest top
+    // wherever it is moved, at the place on it closest to where it is asked (the owner,
+    // 17 Dec 2026), never floating off the tops.
     const session = ok(
       placeOnTop(room(), "vase@1", { top: top("table-1"), along: 0.7, up: 0 }),
     );
-    expect(codes(moveOnTop(session, "vase-3", [0.3, 0, 0]))).toEqual([
-      "off-the-tops",
-    ]);
+    const moved = ok(land(session, "vase-3", [0.3, 0, 0.6]));
+    expect(topOf(moved.editor.model, "vase-3")).toMatchObject({
+      host: "table-1",
+      along: expect.closeTo(0.8, 9),
+      up: expect.closeTo(0.4, 9),
+    });
+    expect(moved.steps.at(-1)?.commands.map((c) => c.type)).toEqual(["Slide"]);
+  });
+
+  it("goes onto the closest top in any direction, a higher one too", () => {
+    // A shelf whose top is 1.2 m up stands between the tables: moved off the first table
+    // towards it, the vase goes onto the shelf, nearer than either table's top.
+    let session = ok(
+      placeOnTop(room(), "vase@1", { top: top("table-1"), along: 0.7, up: 0 }),
+    );
+    session = ok(
+      placeArticle(session, "shelf@1", { position: [2, 0, 0], yaw: 0 }),
+    );
+    session = ok(land(session, "vase-3", [1.2, 0, 0]));
+    expect(topOf(session.editor.model, "vase-3")).toMatchObject({
+      host: "shelf-4",
+      along: expect.closeTo(-0.1, 9),
+    });
+    expect(at(session, "vase-3").position[1]).toBeCloseTo(1.2, 9);
+  });
+
+  it("stays where it is at the edge pulled further off, with no other top nearer", () => {
+    let session = ok(
+      placeOnTop(room(), "vase@1", { top: top("table-1"), along: 0.8, up: 0 }),
+    );
+    session = ok(remove(session, "table-2"));
+    expect(codes(land(session, "vase-3", [5, 0, 0]))).toEqual(["in-place"]);
   });
 
   it("turns on its top, with the generic turn too, and with its host", () => {

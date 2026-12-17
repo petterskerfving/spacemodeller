@@ -738,7 +738,7 @@ export function moveMemberOn(
     return refuse("unknown-entity", `Entity ${entity} does not exist`, entity);
   if (typeOf(model, entity) === undefined)
     return refuse("not-an-article", `${entity} is not an article`, entity);
-  // A part on a top, such as a plant on a table, moves across the tops (`moveOnTop`).
+  // A part on a top, such as a plant on a table, moves across the tops (by the landing).
   if (topOf(model, entity))
     return refuse(
       "on-a-top",
