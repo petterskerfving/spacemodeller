@@ -99,8 +99,7 @@ Each scenario plays the three intents through, notes what differs from today, an
 
 **Delete it.** One `DeleteEntity`; architecture reacts by deleting the door it is matched with in a connected room. **Delete a wall:** architecture reacts by deleting its openings, their matches and its edges, which `removePlane` does by hand today.
 
-*Open:*
-- Should openings become mates on a wall surface, as wall cabinets are, instead of a domain component holding a position along the wall? This is the biggest change the play-through asks for.
+*Decided* (the owner, 17 Dec 2026): doors and windows mate the walls, as wall cabinets do, instead of a domain component holding a position along the wall. Recorded in the spec.
 
 ### 6. Drawing a room
 
@@ -124,5 +123,5 @@ Decided: drawing is a client's way of creating a room, made of the same intents.
 2. Should a behaviour's definition carry its intent hooks beside its command hooks, registered by the core or a domain module, so that `landing.ts` keeps no lists?
 3. For place, is the asked point where the ray first meets a surface the item can stand on?
 4. Are the three changes placing brings (the section, the hood, the chair's slot) what you want?
-5. Should openings become mates on a wall surface?
+5. ~~Should openings become mates on a wall surface?~~ Yes: doors and windows mate the walls (the owner, 17 Dec 2026).
 6. Should "straight up moves the whole row" be the `row` behaviour's answer at gather?
