@@ -487,7 +487,7 @@ describe("a free row of kitchen sections", () => {
     expect(parentOf(s, a)).toBeUndefined();
     expect(floorOf(s, a)).toBeUndefined();
     s = box(s, "kitchen", 4, 4, [0, 0, 0]);
-    s = done(moveFree(s, a, [0.1, 0, 0], true));
+    s = done(moveFree(s, a, [0.1, 0, 0]));
     expect(parentOf(s, a)).toBeUndefined();
     expect(floorOf(s, a)).toBe("kitchen-floor");
     // The rest hang on their neighbour, as the room's children too.
@@ -497,7 +497,7 @@ describe("a free row of kitchen sections", () => {
       s.editor.model.entities.get(b)?.components.transform,
     ).toBeUndefined();
     // Moved out of every room, the row stands in the world again.
-    s = done(moveFree(s, a, [5, 0, 0], true));
+    s = done(moveFree(s, a, [5, 0, 0]));
     expect(parentOf(s, a)).toBeUndefined();
     expect(floorOf(s, a)).toBeUndefined();
     expect(parentOf(s, b)).toBeUndefined();

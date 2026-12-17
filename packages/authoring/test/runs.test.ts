@@ -38,6 +38,8 @@ const catalog: Catalog = {
     foot: { matesWith: ["back"] },
     back: { matesWith: ["foot"] },
     side: { matesWith: ["side"] },
+    "table-end": { matesWith: ["table-end"] },
+    rest: { matesWith: ["rest"] },
   },
   types: [
     {
@@ -98,6 +100,20 @@ const catalog: Catalog = {
       envelope: { size: [0.6, 0.9, 0.9], min: [-0.3, 0, -0.45] },
       behaviours: [{ type: "no-overlap" }],
       run: { back: "back", left: "left", right: "right" },
+    },
+    {
+      // A conference table 1.2 m long that joins others end to end. Its row's back mates
+      // nothing a wall offers, so it stands on the floor even in a room.
+      id: "table@1",
+      label: "Table",
+      connectors: [
+        { name: "rest", kind: "rest", frame: { position: [0, 0, -0.4] } },
+        { name: "left", kind: "table-end", frame: { position: [-0.6, 0, 0] } },
+        { name: "right", kind: "table-end", frame: { position: [0.6, 0, 0] } },
+      ],
+      envelope: { size: [1.2, 0.75, 0.8], min: [-0.6, 0, -0.4] },
+      behaviours: [{ type: "no-overlap" }],
+      run: { back: "rest", left: "left", right: "right" },
     },
   ],
 };
@@ -840,7 +856,7 @@ describe("runs standing free on the floor", () => {
   });
 
   it("moves a whole row, which keeps together", () => {
-    const session = ok(moveFree(row(1, 1.6), "s2", [0.5, 0, 1], true));
+    const session = ok(moveFree(row(1, 1.6), "s2", [0.5, 0, 1]));
     expect(at(session, "s1").position).toEqual([1.5, 0, 1]);
     expect(at(session, "s2").position[0]).toBeCloseTo(2.1, 9);
     expect(session.steps.at(-1)?.label).toBe(
@@ -851,9 +867,7 @@ describe("runs standing free on the floor", () => {
   it("joins a whole row dropped deep onto another at the end it is nearer", () => {
     // s3, s4 far off; moved as one onto s1, s2, overlapping it by 0.9 m (more than half
     // its own width), they join on the right.
-    const session = ok(
-      moveFree(row(1, 1.6, 5, 5.6), "s3", [-3.7, 0, 0.2], true),
-    );
+    const session = ok(moveFree(row(1, 1.6, 5, 5.6), "s3", [-3.7, 0, 0.2]));
     expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2", "s3", "s4"]);
     expect(at(session, "s4").position[0]).toBeCloseTo(2.8, 9);
     expect(at(session, "s4").position[2]).toBeCloseTo(0, 9);
@@ -867,7 +881,7 @@ describe("runs standing free on the floor", () => {
       session = ok(placeFree(session, "deep-section@1", [v, 0, 0]));
     }
     expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2", "s3"]);
-    const moved = moveFree(session, "s2", [-0.1, 0, 0.4]);
+    const moved = land(session, "s2", [-0.1, 0, 0.4]);
     expect(moved.ok ? [] : moved.violations.map((v) => v.code)).toEqual([
       "in-place",
     ]);
@@ -875,7 +889,7 @@ describe("runs standing free on the floor", () => {
 
   it("takes a part out of its row, the rest closing up and keeping its first part", () => {
     // The first of three dragged away: the second becomes the first, where it was.
-    const session = ok(moveFree(row(1, 1.6, 2.2), "s1", [0, 0, 1.5]));
+    const session = ok(land(row(1, 1.6, 2.2), "s1", [0, 0, 1.5]));
     const model = session.editor.model;
     expect(runOf(model, "s2")).toEqual(["s2", "s3"]);
     expect(runOf(model, "s1")).toEqual(["s1"]);
@@ -891,12 +905,63 @@ describe("runs standing free on the floor", () => {
 
   it("reorders a part dragged along its row, the row staying put", () => {
     const base = row(1, 1.6, 2.2);
-    const session = ok(moveFree(base, "s1", [0.7, 0, 0]));
+    const session = ok(land(base, "s1", [0.7, 0, 0]));
     expect(runOf(session.editor.model, "s1")).toEqual(["s2", "s1", "s3"]);
     expect(at(session, "s2").position[0]).toBeCloseTo(1, 9);
     expect(at(session, "s3").position[0]).toBeCloseTo(2.2, 9);
-    const still = moveFree(base, "s1", [0.2, 0, 0]);
+    const still = land(base, "s1", [0.2, 0, 0]);
     expect(still.ok ? "" : still.violations[0]?.code).toBe("in-place");
+  });
+
+  it("puts a part dragged onto another row in at the seam nearest its middle", () => {
+    // s4 stands apart at x = 4; dragged onto the seam at 1.3, it goes in after s1.
+    let session = row(1, 1.6, 2.2, 4);
+    expect(runOf(session.editor.model, "s4")).toEqual(["s4"]);
+    session = ok(land(session, "s4", [-2.65, 0, 0]));
+    expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s4", "s2", "s3"]);
+    expect(at(session, "s4").position[0]).toBeCloseTo(1.6, 9);
+    expect(at(session, "s3").position[0]).toBeCloseTo(2.8, 9);
+  });
+
+  it("moves a part alone as one step, which undoes", () => {
+    const base = row(1, 1.6, 2.2);
+    const moved = ok(land(base, "s1", [0, 0, 1.5]));
+    expect(moved.steps.length).toBe(base.steps.length + 1);
+    expect(moved.steps.at(-1)?.label).toBe("Move Section 1");
+    const back = undo(moved);
+    expect(runOf(back.editor.model, "s1")).toEqual(["s1", "s2", "s3"]);
+    expect(at(back, "s1").position).toEqual([1, 0, 0]);
+  });
+
+  it("takes a part onto the nearest wall however far, once the model has one", () => {
+    // A wall 2 m behind, put there before the row: its back is needed, so a part moved
+    // alone, even away from the wall, goes onto it (the owner, 17 Dec 2026).
+    let walled = start({ position: [0, 0, -2] });
+    walled = ok(placeFree(walled, "section@1", [1, 0, 0]));
+    walled = ok(placeFree(walled, "section@1", [1.6, 0, 0]));
+    const session = ok(land(walled, "s2", [0, 0, 1]));
+    const model = session.editor.model;
+    expect(runRootOf(model, "s2")).toEqual({ root: "s2", line: foot });
+    expect(at(session, "s2").position[2]).toBeCloseTo(-1.7, 9);
+    expect(isFreeRun(model, "s1")).toBe(true);
+    expect(incomplete(model).map((g) => g.entity)).toEqual(["s1"]);
+  });
+
+  it("keeps a row of tables on the floor with a wall in the model, a short one going into it", () => {
+    // Nothing on a wall holds a table's row, so the row behaviour alone moves them: two
+    // tables end to end, and a third dragged onto the seam between them goes in there.
+    let session = start({ position: [0, 0, -2] });
+    for (const v of [1, 2.2, 5]) {
+      session = ok(placeFree(session, "table@1", [v, 0, 0]));
+    }
+    expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2"]);
+    session = ok(land(session, "s3", [-3.4, 0, 0.1]));
+    const model = session.editor.model;
+    expect(runOf(model, "s1")).toEqual(["s1", "s3", "s2"]);
+    expect(isFreeRun(model, "s3")).toBe(true);
+    expect(at(session, "s3").position).toEqual([2.2, 0, 0]);
+    expect(at(session, "s2").position[0]).toBeCloseTo(3.4, 9);
+    expect(incomplete(model)).toEqual([]);
   });
 
   it("turns a whole row about its middle, and not one part of it alone", () => {
@@ -932,7 +997,7 @@ describe("runs standing free on the floor", () => {
       "s2",
     ]);
     const onWall = ok(
-      moveFree(walled, "s1", [0, 0, -1.7], true, { line: foot, along: 1 }),
+      moveFree(walled, "s1", [0, 0, -1.7], { line: foot, along: 1 }),
     );
     expect(runRootOf(onWall.editor.model, "s2")).toEqual({
       root: "s1",

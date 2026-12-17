@@ -434,6 +434,24 @@ describe("kitchen sections with no room", () => {
     expect(
       incomplete(onWall.editor.model).filter((g) => g.kind === "unconnected"),
     ).toEqual([]);
+    // A section moved alone goes onto the wall however far, even moved away from it:
+    // it needs the wall now (the owner, 17 Dec 2026).
+    const alone = done(shift(s, "k2", [0, 0, 1]));
+    expect(isFreeRun(alone.editor.model, "k2")).toBe(false);
+    expect(at(alone, "k2").position[2]).toBeCloseTo(-1.55, 6);
+    expect(isFreeRun(alone.editor.model, "k1")).toBe(true);
+  });
+
+  it("reorder a section dragged along its row with no room", () => {
+    let s = done(placeOnFloorAt(empty(), CABINET, [0, 0, 0]));
+    s = done(placeOnFloorAt(s, CABINET, [0.86, 0, 0]));
+    s = done(placeOnFloorAt(s, CABINET, [1.72, 0, 0]));
+    const moved = done(shift(s, "k1", [1, 0, 0]));
+    expect(runOf(moved.editor.model, "k2")).toEqual(["k2", "k1", "k3"]);
+    expect(at(moved, "k2").position[0]).toBeCloseTo(0, 6);
+    expect(at(moved, "k1").position[0]).toBeCloseTo(0.86, 6);
+    const still = shift(s, "k1", [0.2, 0, 0]);
+    expect(still.ok ? "" : still.violations[0]?.code).toBe("in-place");
   });
 });
 

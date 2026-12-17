@@ -895,13 +895,13 @@ function atTheWall(result: ActionResult): ActionResult {
  * Moves `entity` by `by` (metres, in the world), as one step. Most things land (`land`,
  * see "One move for everything" in the spec): where all they need mates, such as a shelf
  * on its pins, an accessory on a top (keeping its facing) or a model placed by reference;
- * a part in a row to another place in its row, a seam of another or where it is taken;
- * an article where a set offers it a place, snapping into a slot near it while dragging
- * (`snapToSlot`), else where asked, joining or leaving sets by the join distance. Still
- * by mechanisms of their own: an older accessory on a top (`moveOnTop`), a row on the
- * floor (`moveFree`) and, with `wholeRun` or raised straight up or down a wall, a whole
- * row (`slideRun`). A part held over another, such as a hood over a stove, lands too,
- * staying over it within 30 cm where nothing makes it need it.
+ * a part in a row, on a wall or on the floor, to another place in its row, a seam of
+ * another or where it is taken; an article where a set offers it a place, snapping into a
+ * slot near it while dragging (`snapToSlot`), else where asked, joining or leaving sets
+ * by the join distance. Still by mechanisms of their own: an older accessory on a top
+ * (`moveOnTop`) and, with `wholeRun` or raised straight up or down a wall, a whole row
+ * (`slideRun`, or on the floor `moveFree`). A part held over another, such as a hood over
+ * a stove, lands too, staying over it within 30 cm where nothing makes it need it.
  */
 export function shift(
   session: Session,
@@ -925,8 +925,9 @@ export function shift(
     // its stove until taken more than 30 cm aside, then onto the wall (`STAND_IN_REACH`).
     return atTheWall(land(session, entity, by, DRAG_FLOOR_STEP));
   }
-  if (isFreeRun(model, entity)) {
-    // On the floor: anywhere, joining a row it is moved by, or onto a wall within reach.
+  if (wholeRun && isFreeRun(model, entity)) {
+    // A whole row on the floor: anywhere, joining a row it is moved by, or onto a wall
+    // within reach. A part of it moved alone lands, as any row part does (below).
     const at = placement(model, entity);
     const type = model.entities.get(entity)?.components.instanceOf;
     const middle: Vec3 | undefined = at && [
@@ -943,7 +944,6 @@ export function shift(
         session,
         entity,
         [by[0], 0, by[2]],
-        wholeRun,
         wall && { line: wall.line, along: wall.along },
       ),
     );

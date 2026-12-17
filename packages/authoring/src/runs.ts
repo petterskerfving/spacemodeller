@@ -42,7 +42,12 @@ import {
   hostsNear,
   isHost,
 } from "./hosts.js";
-import { type Landing, type LandingRules, landingsOf } from "./landing.js";
+import {
+  type Landing,
+  type LandingRules,
+  landingsOf,
+  neededBy,
+} from "./landing.js";
 import { lineMatesOf, nearestAlong, nearestUp, surfaceHit } from "./lines.js";
 import type { ActionResult, Maker, Session } from "./session.js";
 import { act } from "./session.js";
@@ -1732,10 +1737,17 @@ export const rowLanding: LandingRules = {
     return leaveRow(editor, commands, entity) ?? { ok: true, commands };
   },
 
-  landings(model, entity, _by, found) {
+  landings(model, entity, by, found) {
     const run = runConnectorsOf(model, entity);
     const type = model.entities.get(entity)?.components.instanceOf;
     if (!run || !type) return [...found];
+    // On the floor, where nothing needs its back, such as a section with no wall in the
+    // model or a table that joins others end to end: its places in rows on the floor.
+    const floor = neededBy(model, entity).some(
+      (n) => n.part === entity && n.def.name === run.back,
+    )
+      ? []
+      : floorLandings(model, entity, by);
     const mine = (
       l: Landing,
     ): l is Landing & {
@@ -1956,9 +1968,83 @@ export const rowLanding: LandingRules = {
         });
       }
     }
-    return out;
+    return [...out, ...floor];
   },
 };
+
+/**
+ * The places of `entity`, a part of a row standing on the floor, moved alone by `by` (its
+ * height left out), as a row's landings (see `rowLanding`), each counted as where it is
+ * asked (decided with the owner 17 Dec 2026, the eleventh slice of "One move for
+ * everything"; as `moveFree` moved a part alone, decided with the owner 14 Dec 2026):
+ * - **Its place in its own row**, while it stays within its reach of the row's line
+ *   (`reachOf`) and `RUN_SNAP` of the rest along it: after every other part whose middle
+ *   it has passed, the row staying put. Where that is where it is, it moves nowhere.
+ * - **Where it is taken**: out of its row, which closes up behind it keeping its first
+ *   part where it is, then into a row on the floor at the seam nearest it, onto a row's
+ *   end, or standing on its own, as `settleFree` says.
+ */
+function floorLandings(model: Model, entity: EntityId, by: Vec3): Landing[] {
+  const row = freeRowOf(model, entity);
+  const self = row?.parts.find((p) => p.id === entity);
+  if (!row || !self) return [];
+  const flat: Vec3 = [by[0], 0, by[2]];
+  const rest = row.parts.filter((p) => p.id !== entity);
+  const out: Landing[] = [];
+  const first = rest[0];
+  if (first) {
+    const { total: width } = widthsOf(model, [entity]);
+    const restWidth = widthsOf(
+      model,
+      rest.map((p) => p.id),
+    ).total;
+    const middle = (self.left + self.right) / 2 + dot(flat, row.axis);
+    if (
+      across(flat, row.axis) <= reachOf(model, [entity]) + 1e-9 &&
+      middle >= first.left - RUN_SNAP - width / 2 &&
+      middle <= first.left + restWidth + RUN_SNAP + width / 2
+    ) {
+      // After every other part whose middle it has passed; the row stays put.
+      let at = first.left;
+      let k = 0;
+      for (const p of rest) {
+        const w = p.right - p.left;
+        if (at + w / 2 < middle) k++;
+        at += w;
+      }
+      const now = row.parts.indexOf(self);
+      out.push({
+        part: entity,
+        distance: 0,
+        rank: [0],
+        carry: carried((editor, commands) =>
+          k === now
+            ? undefined
+            : (leaveRow(editor, commands, entity) ??
+              placeInFree(editor, commands, entity, first.id, k, row.origin)),
+        ),
+      });
+    }
+  }
+  out.push({
+    part: entity,
+    distance: 0,
+    rank: [1],
+    carry: carried(
+      (editor, commands) =>
+        (first ? leaveRow(editor, commands, entity) : undefined) ??
+        settleFree(
+          editor,
+          commands,
+          [entity],
+          new Set([entity]),
+          add(add(row.origin, scale(row.axis, self.left)), flat),
+          row.yaw,
+        ),
+    ),
+  });
+  return out;
+}
 
 /** Holds `entity`, placed by nothing, on `line` of a host `along` it, such as a hood on a stove. */
 function holdOn(
@@ -3192,19 +3278,16 @@ export function placeFree(
 }
 
 /**
- * Moves `entity`, a part of a run on the floor, by `by` in the world: with `whole`, its
- * whole row; alone, to another place in its row when it stays within its reach of the
- * row's line (`reachOf`, as for joining a row) and `RUN_SNAP` of the rest along the row
- * (`in-place` where its place does not change), or out of it, the row
- * closing up behind it and keeping its first part where it is. Where it lands it joins a
- * row as `settleFree` says. Given `onto`, a line within reach such as a wall drawn since,
- * it stands on that line instead, as a run placed there would. One step labelled "Move …".
+ * Moves the whole row on the floor of `entity`, a part of it, by `by` in the world, the
+ * row keeping together. Where it lands it joins a row as `settleFree` says. Given `onto`,
+ * a line within reach such as a wall drawn since, it stands on that line instead, as a
+ * run placed there would. One step labelled "Move …". A part moved alone goes by the
+ * landing (`land`, through `rowLanding`), since 17 Dec 2026.
  */
 export function moveFree(
   session: Session,
   entity: EntityId,
   by: Vec3,
-  whole = false,
   onto?: { line: ConnectorRef; along: number },
 ): ActionResult {
   const model = session.editor.model;
@@ -3216,86 +3299,29 @@ export function moveFree(
       entity,
     );
   }
-  const ids = row.parts.map((p) => p.id);
-  const alone = !whole && ids.length > 1;
-  const order = alone ? [entity] : ids;
+  const order = row.parts.map((p) => p.id);
   const self = row.parts.find((p) => p.id === entity) as Laid;
   const label =
-    alone || ids.length === 1
+    order.length === 1
       ? `Move ${nameOf(model, entity)}`
-      : `Move the run of ${ids.length} with ${nameOf(model, entity)}`;
+      : `Move the run of ${order.length} with ${nameOf(model, entity)}`;
   return actRun(
     session,
     holding((editor) => {
       const commands: Command[] = [];
-      const moving = new Set(order);
-      if (alone) {
-        const rest = row.parts.filter((p) => p.id !== entity);
-        const { total: width } = widthsOf(model, [entity]);
-        const restLeft = (rest[0] as Laid).left;
-        const restWidth = widthsOf(
-          model,
-          rest.map((p) => p.id),
-        ).total;
-        const middle = (self.left + self.right) / 2 + dot(by, row.axis);
-        const off = across(by, row.axis);
-        const inRow =
-          !onto &&
-          off <= reachOf(model, [entity]) + 1e-9 &&
-          middle >= restLeft - RUN_SNAP - width / 2 &&
-          middle <= restLeft + restWidth + RUN_SNAP + width / 2;
-        if (inRow) {
-          // To the place among the rest whose middles it has passed; the row stays put.
-          let at = restLeft;
-          let k = 0;
-          for (const p of rest) {
-            const w = p.right - p.left;
-            if (at + w / 2 < middle) k++;
-            at += w;
-          }
-          const now = ids.indexOf(entity);
-          if (k === now) {
-            return refuse(
-              "in-place",
-              `${nameOf(model, entity)} is already in that place in its row`,
-              entity,
-            );
-          }
-          // It leaves the row, which closes up, and goes in again at its new place.
-          const failed =
-            leaveRow(editor, commands, entity) ??
-            placeInFree(
-              editor,
-              commands,
-              entity,
-              (rest[0] as Laid).id,
-              k,
-              row.origin,
-            );
-          if (failed) return failed;
-          return { ok: true, commands, label, entity };
-        }
-        // Out of the row: the rest closes up, keeping its first part where it is.
-        const failed = leaveRow(editor, commands, entity);
-        if (failed) return failed;
-      }
       if (onto) {
         // `onto.along` is where the dragged part's back goes; the first part's is found from it.
-        const offset = alone ? 0 : self.back - (row.parts[0] as Laid).back;
+        const offset = self.back - (row.parts[0] as Laid).back;
         const failed = ontoLineFromFloor(editor, commands, order, onto, offset);
         if (failed) return failed;
         return { ok: true, commands, label, entity };
       }
-      const firstLeft = add(
-        add(row.origin, scale(row.axis, alone ? self.left : 0)),
-        by,
-      );
       const failed = settleFree(
         editor,
         commands,
         order,
-        moving,
-        firstLeft,
+        new Set(order),
+        add(row.origin, by),
         row.yaw,
       );
       if (failed) return failed;
