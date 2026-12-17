@@ -185,8 +185,6 @@ export {
   type MatingSlot,
   matingSlotOf,
   matingSlotsOn,
-  moveOnTop,
-  moveOnTopTo,
   type OnTop,
   partOnTop,
   placeOnTop,

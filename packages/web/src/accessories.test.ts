@@ -97,7 +97,15 @@ describe("accessories in the web view", () => {
     );
     s = done(shift(s, id, [2.3, 0, 0]));
     expect(topOf(s.editor.model, id)?.host).toBe("table-2");
-    expect(shift(s, id, [-1.5, 0, 0]).ok).toBe(false);
+    // Pulled off between the tables it goes onto the closer top, at its edge, rather
+    // than being refused (the owner, 17 Dec 2026): the first table's is 25 cm off,
+    // the second's 85 cm.
+    s = done(shift(s, id, [-1.8, 0, 0]));
+    expect(topOf(s.editor.model, id)?.host).toBe("table-1");
+    expect(worldTransform(s.editor.model, id).position[0]).toBeCloseTo(
+      0.9465,
+      9,
+    );
     s = done(rotate(s, id, Math.PI / 2));
     expect(worldTransform(s.editor.model, id).yaw).toBeCloseTo(Math.PI / 2, 9);
   });

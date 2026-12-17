@@ -14,6 +14,7 @@ import {
   type Editor,
   type EntityId,
   hasRoom,
+  isGround,
   isLevel,
   lineSpan,
   type Model,
@@ -414,6 +415,42 @@ function openIn(model: Model, inside: ReadonlySet<EntityId>): Needed[] {
   );
 }
 
+/**
+ * The connectors of the parts in `own` that need nothing but stand on a surface outside
+ * what moves (`inside`) when the move begins, such as an older accessory's bottom on a
+ * table's top (decided with the owner 17 Dec 2026, see the thirteenth slice of "One move
+ * for everything"): wherever it is moved, it mates with the closest surface it can stand
+ * on, in any direction, at the place on it closest to where it is asked to go, so the
+ * landing looks for places for them as for what is needed. Not on a ground, such as a
+ * room's floor: the ground reaches under everything as the world, so the closest is
+ * always under it, where the move as asked stands it (`regroundOn`).
+ */
+function standingIn(
+  model: Model,
+  own: ReadonlySet<EntityId>,
+  inside: ReadonlySet<EntityId>,
+  needed: readonly Needed[],
+): Needed[] {
+  const out: Needed[] = [];
+  for (const part of own) {
+    const mates = model.entities.get(part)?.components.mates ?? [];
+    for (const def of connectorsOf(model, part)) {
+      if (def.line || def.surface || def.grid || def.snap) continue;
+      if (needed.some((n) => n.part === part && n.def.name === def.name))
+        continue;
+      const stands = mates.some(
+        (m) =>
+          m.connector === def.name &&
+          !inside.has(m.other.entity) &&
+          !isGround(model, m.other.entity) &&
+          connectorDefinition(model, m.other)?.surface !== undefined,
+      );
+      if (stands) out.push({ part, def });
+    }
+  }
+  return out;
+}
+
 /** The connectors of `entity` itself among those it needs (see `neededBy`). */
 export function requiredOf(model: Model, entity: EntityId): ConnectorDef[] {
   return neededBy(model, entity)
@@ -591,7 +628,10 @@ export function landingsOf(
         .filter((d) => options.connectors?.includes(d.name))
         .map((def) => ({ part: entity, def }))
     : neededIn(model, inside).filter((n) => own.has(n.part));
-  if (!options.connectors) needed.push(...eitherOr(model, inside, needed));
+  if (!options.connectors) {
+    needed.push(...standingIn(model, own, inside, needed));
+    needed.push(...eitherOr(model, inside, needed));
+  }
   // Each connector's frame in the world now, and in the moving thing's own axes.
   const frames = needed.flatMap((n) => {
     const partAt = placement(model, n.part);
@@ -867,7 +907,9 @@ export function landOn(
   const label = model.entities.get(entity)?.components.label ?? entity;
   const inside = movingWith(model, entity, ask.with);
   const own = partsOf(model, entity);
-  const needed = neededIn(model, inside);
+  // What stands on a surface, needing nothing, stands on the closest one wherever it goes.
+  const standing = standingIn(model, own, inside, neededIn(model, inside));
+  const needed = [...neededIn(model, inside), ...standing];
   // What was open before the move is asked of the landing again only where it is the
   // thing's own need and something offers what it mates with, as a wall offers a free
   // section's back; not where it is a need of the rest of what moves with it, such as
@@ -1079,9 +1121,17 @@ export function landOn(
     if (kept.notes.length > 0)
       named = noted(named ?? `Move ${label}`, kept.notes);
     // What it needs where it now is: a hood over a stove needs nothing on the wall.
-    const open = openIn(fork.model, inside).filter(
-      (n) => !openBefore.has(key(n)) || askedAgain.has(key(n)),
-    );
+    const open = [
+      ...openIn(fork.model, inside).filter(
+        (n) => !openBefore.has(key(n)) || askedAgain.has(key(n)),
+      ),
+      ...standing.filter(
+        ({ part, def }) =>
+          !(fork.model.entities.get(part)?.components.mates ?? []).some(
+            (m) => m.connector === def.name && !inside.has(m.other.entity),
+          ),
+      ),
+    ];
     const full = open.length === 0;
     // Where only something required when available is left open, such as a hood's hold
     // on a stove while every stove has its hood, it is kept in case nowhere has it all.
