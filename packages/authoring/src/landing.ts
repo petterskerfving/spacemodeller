@@ -404,6 +404,65 @@ function matedWithin(
 }
 
 /**
+ * How far across the floor a connector standing in for a needed one (`instead`) may be
+ * from a line or point it could mate for the landing to offer it there: 30 cm, the reach
+ * of "Parts held over another part", so a hood stays over its stove until it is taken
+ * further aside (decided with the owner 17 Dec 2026, see "One move for everything").
+ */
+export const STAND_IN_REACH = 0.3;
+
+/** A connector the landing looks for places for: one needed, or one of an either-or. */
+interface Sought extends Needed {
+  /** For a stand-in: how far across the floor from where it is asked it may mate. */
+  readonly reach?: number;
+}
+
+/**
+ * The either-or needs of `entity` and everything in it besides `needed` (decided with the
+ * owner 17 Dec 2026): a needed connector that another stands in for (`instead`), such as
+ * a hood's `back`, is met by either, so the landing looks for places for both. The one
+ * stood in for, while its stand-in is mated and so not in `needed`; and the stand-in,
+ * unless needed itself, within `STAND_IN_REACH` only.
+ */
+function eitherOr(
+  model: Model,
+  inside: ReadonlySet<EntityId>,
+  needed: readonly Needed[],
+): Sought[] {
+  const out: Sought[] = [];
+  const has = (part: EntityId, name: string) =>
+    needed.some((n) => n.part === part && n.def.name === name);
+  for (const part of inside) {
+    const defs = connectorsOf(model, part);
+    const mates = model.entities.get(part)?.components.mates ?? [];
+    for (const standIn of defs) {
+      if (standIn.instead === undefined) continue;
+      if (standIn.line || standIn.surface || standIn.grid || standIn.snap)
+        continue;
+      const def = defs.find((d) => d.name === standIn.instead);
+      if (!def || def.line || def.surface || def.grid || def.snap) continue;
+      const required =
+        def.required === true ||
+        (def.required === "when-available" &&
+          offeredElsewhere(model, def.kind, inside));
+      if (!required) continue;
+      const matedInside = (name: string) =>
+        mates.some((m) => m.connector === name && inside.has(m.other.entity));
+      if (!has(part, def.name) && !matedInside(def.name))
+        out.push({ part, def });
+      if (!has(part, standIn.name) && !matedInside(standIn.name))
+        out.push({ part, def: standIn, reach: STAND_IN_REACH });
+    }
+  }
+  return out;
+}
+
+/** How far apart `a` and `b` are across the floor, their heights left out. */
+function aside(a: Vec3, b: Vec3): number {
+  return Math.hypot(a[0] - b[0], a[2] - b[2]);
+}
+
+/**
  * Rounds `value` to whole `step`s counted from `from`, kept within `span`: at an end, as
  * where the move asks past it, or a whole step past one, it stops at the end, so a part
  * pulled off a top stays at its very edge.
@@ -481,11 +540,12 @@ export function landingsOf(
   const at = placement(model, entity);
   if (!at) return [];
   const inside = partsOf(model, entity);
-  const needed: Needed[] = options.connectors
+  const needed: Sought[] = options.connectors
     ? connectorsOf(model, entity)
         .filter((d) => options.connectors?.includes(d.name))
         .map((def) => ({ part: entity, def }))
     : neededBy(model, entity);
+  if (!options.connectors) needed.push(...eitherOr(model, inside, needed));
   // Each connector's frame in the world now, and in the moving thing's own axes.
   const frames = needed.flatMap((n) => {
     const partAt = placement(model, n.part);
@@ -508,7 +568,10 @@ export function landingsOf(
     worldOf(pose, { position: anchor, yaw: 0 }).position;
   const asked = add(middleNow, by);
   const out: Landing[] = [];
-  for (const { part, def: own, world, local } of frames) {
+  for (const { part, def: own, world, local, reach } of frames) {
+    // A stand-in mates only within its reach of where the move asks it to be, and counts
+    // as where it is asked, so a hood taken a little aside stays over its stove.
+    const standIn = add(world.position, by);
     const kinds = compatibleKinds(model, own.kind);
     const mine = { entity: part, connector: own.name };
     for (const [id] of model.entities) {
@@ -578,6 +641,34 @@ export function landingsOf(
               ? undefined
               : frameOnLine(model, target, nearAlong, nearUp);
           if (!near) continue;
+          if (reach !== undefined) {
+            const reachAlong = nearestAlong(
+              model,
+              { part: mine, line: target, along: 0 },
+              standIn,
+            );
+            const reached =
+              reachAlong === undefined
+                ? undefined
+                : frameOnLine(
+                    model,
+                    target,
+                    reachAlong,
+                    def.surface ? nearestUp(model, target, standIn) : undefined,
+                  );
+            const d = reached && aside(reached.position, standIn);
+            if (d === undefined || d > reach + 1e-9) continue;
+            out.push({
+              part,
+              connector: own.name,
+              target,
+              along,
+              ...(up === undefined ? {} : { up }),
+              distance: 0,
+              rank: [d],
+            });
+            continue;
+          }
           out.push({
             part,
             connector: own.name,
@@ -608,6 +699,19 @@ export function landingsOf(
             position: add(at.position, sub(p, world.position)),
             yaw: at.yaw,
           };
+          if (reach !== undefined) {
+            const d = aside(p, standIn);
+            if (d > reach + 1e-9) continue;
+            out.push({
+              part,
+              connector: own.name,
+              target,
+              pose,
+              distance: 0,
+              rank: [d],
+            });
+            continue;
+          }
           out.push({
             part,
             connector: own.name,

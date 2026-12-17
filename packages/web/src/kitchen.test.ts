@@ -27,6 +27,7 @@ import {
   adviceIn,
   describeFinding,
   dragAxis,
+  heldStatus,
   isFreeRun,
   isRunPart,
   movesOnFloor,
@@ -923,5 +924,22 @@ describe("a wall moved into a kitchen with wall cabinets", () => {
     // The base row moves along by 0.4 m, under the wall cabinet, which stays.
     expect(x(moved, "k1")).toBeCloseTo(0.17, 6);
     expect(x(moved, "k3")).toBeCloseTo(-0.29, 6);
+  });
+});
+
+describe("the status after moving a held part", () => {
+  it("says up, down or onto, unless the step names what it went onto", () => {
+    expect(heldStatus("Move h1", "s1", [0, 0.1, 0])).toBe(
+      "Move h1 up over s1; it stays over it wherever s1 goes.",
+    );
+    expect(heldStatus("Move h1", "s1", [0, -0.1, 0])).toBe(
+      "Move h1 down over s1; it stays over it wherever s1 goes.",
+    );
+    expect(heldStatus("Move h1", "s1", [0.4, 0, 0])).toBe(
+      "Move h1 onto s1; it stays over it wherever s1 goes.",
+    );
+    expect(heldStatus("Move h1 onto s1", "s1", [1, 0, 0])).toBe(
+      "Move h1 onto s1; it stays over it wherever s1 goes.",
+    );
   });
 });

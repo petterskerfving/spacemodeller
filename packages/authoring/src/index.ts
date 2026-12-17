@@ -105,7 +105,6 @@ export {
   type LineNear,
   linesNear,
   moveFree,
-  moveHeld,
   needsALine,
   neighbourOf,
   placeFree,
