@@ -36,6 +36,8 @@ const catalog: Catalog = {
     side: { matesWith: ["side"] },
     "table-end": { matesWith: ["table-end"] },
     rest: { matesWith: ["rest"] },
+    plug: { matesWith: ["socket"] },
+    socket: { matesWith: ["plug"] },
   },
   types: [
     {
@@ -94,6 +96,31 @@ const catalog: Catalog = {
         { name: "right", kind: "side", frame: { position: [0.3, 0, 0] } },
       ],
       envelope: { size: [0.6, 0.9, 0.9], min: [-0.3, 0, -0.45] },
+      behaviours: [{ type: "no-overlap" }],
+      run: { back: "back", left: "left", right: "right" },
+    },
+    {
+      // As a section, with a plug it always needs, which nothing in these models offers:
+      // it shows under Incomplete wherever it stands.
+      id: "plugged-section@1",
+      label: "Plugged section",
+      connectors: [
+        {
+          name: "back",
+          kind: "back",
+          frame: { position: [0, 0, -0.3] },
+          required: "when-available",
+        },
+        { name: "left", kind: "side", frame: { position: [-0.3, 0, 0] } },
+        { name: "right", kind: "side", frame: { position: [0.3, 0, 0] } },
+        {
+          name: "plug",
+          kind: "plug",
+          frame: { position: [0, 0.9, 0] },
+          required: true,
+        },
+      ],
+      envelope: { size: [0.6, 0.9, 0.6], min: [-0.3, 0, -0.3] },
       behaviours: [{ type: "no-overlap" }],
       run: { back: "back", left: "left", right: "right" },
     },
@@ -256,6 +283,26 @@ describe("runs along a line", () => {
     );
     const back = undo(session);
     expect(x(back, "s1")).toBeCloseTo(1, 9);
+  });
+
+  it("slides a whole run with a part that needs what nothing offers, by any part", () => {
+    // The plugged section shows under Incomplete before and after: the landing does not
+    // ask the move to meet what nothing could meet, nor another part's need.
+    let session = withSections(1);
+    session = ok(placeInRun(session, "plugged-section@1", foot, 1.6));
+    expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2"]);
+    const plugged = (s: Session) =>
+      incomplete(s.editor.model).map((g) => g.entity);
+    expect(plugged(session)).toEqual(["s2"]);
+    for (const by of ["s1", "s2"]) {
+      const moved = ok(landRowAlong(session, by, by === "s1" ? 2 : 2.6));
+      expect(x(moved, "s1")).toBeCloseTo(2, 9);
+      expect(x(moved, "s2")).toBeCloseTo(2.6, 9);
+      expect(plugged(moved)).toEqual(["s2"]);
+    }
+    // Moved alone, out of the row along the wall, too.
+    const alone = ok(landAlong(session, "s2", 3));
+    expect(x(alone, "s2")).toBeCloseTo(3, 9);
   });
 
   it("snaps a slid run to another run's end", () => {
@@ -993,6 +1040,37 @@ describe("runs standing free on the floor", () => {
     expect(at(session, "s2").position[0]).toBeCloseTo(3.8, 9);
     expect(at(session, "s1").position[0]).toBeCloseTo(2.6, 9);
     expect(incomplete(model)).toEqual([]);
+  });
+
+  it("moves a whole row on the floor where no wall has room for it, and a part of it", () => {
+    // Four sections fill the short wall; a row of two stands on the floor 3 m off it.
+    let session = short(0.3, 0.9, 1.5, -0.3);
+    session = ok(placeFree(session, "section@1", [1, 0, 3]));
+    session = ok(placeFree(session, "section@1", [1.6, 0, 3]));
+    expect(runOf(session.editor.model, "s5")).toEqual(["s5", "s6"]);
+    // Where a wall had room it would go there (see above); here it stays on the floor,
+    // its back still open (the owner, 17 Dec 2026).
+    const whole = ok(landRow(session, "s5", [0.5, 0, 0.5]));
+    expect(at(whole, "s5").position).toEqual([1.5, 0, 3.5]);
+    expect(at(whole, "s6").position[0]).toBeCloseTo(2.1, 9);
+    expect(isFreeRun(whole.editor.model, "s5")).toBe(true);
+    const alone = ok(land(session, "s6", [0, 0, 1]));
+    expect(runOf(alone.editor.model, "s5")).toEqual(["s5"]);
+    expect(at(alone, "s6").position).toEqual([1.6, 0, 4]);
+    expect(isFreeRun(alone.editor.model, "s6")).toBe(true);
+  });
+
+  it("refuses to move a thing with others selected where no landing moves them all", () => {
+    let session = row(1, 1.6, 2.2);
+    session = ok(placeFree(session, "table@1", [1, 0, 3]));
+    for (const others of [["s2"], ["s4"]]) {
+      const result = land(session, "s1", [0.5, 0, 0], undefined, false, {
+        with: others,
+      });
+      expect(result.ok ? "" : result.violations[0]?.code).toBe(
+        "apart-from-selection",
+      );
+    }
   });
 
   it("turns a whole row about its middle, and not one part of it alone", () => {

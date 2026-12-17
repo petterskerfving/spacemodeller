@@ -9,6 +9,7 @@ import {
   breakTemplate,
   exchange,
   isChildOf,
+  isFreeRun,
   move,
   moveMember,
   placeArticle,
@@ -500,6 +501,37 @@ describe("a free row of kitchen sections", () => {
       );
     expect(at(a)).toEqual([1.6, 0, 0.45]);
     expect(at(b)).toEqual([2.46, 0, 0.45]);
+  });
+
+  it("stands on the floor by its first part where no wall has room for it", () => {
+    // Five sections, 4.3 m, fit no wall of a 4 m room: moved as a whole row into the room
+    // drawn around it, it stays on the floor (the owner, 17 Dec 2026), on the room's
+    // floor by its first part, the rest hanging on it; moved out of every room, it
+    // stands in the world again.
+    let s = startDemoSession({ seed: [] });
+    const type = installed(s.editor.model, "base-cabinet");
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const placed = placeFree(s, type, [0.2 + i * 0.86, 0, 1.5]);
+      s = done(placed);
+      ids.push(placed.ok ? placed.step.entity : "");
+    }
+    const [a, b] = ids as [string, string];
+    expect(runOf(s.editor.model, a)).toEqual(ids);
+    s = box(s, "kitchen", 4, 4, [0, 0, 0]);
+    s = done(shift(s, a, [0.1, 0, 0], true));
+    expect(isFreeRun(s.editor.model, a)).toBe(true);
+    expect(parentOf(s, a)).toBeUndefined();
+    expect(floorOf(s, a)).toBe("kitchen-floor");
+    expect(parentOf(s, b)).toBeUndefined();
+    expect(floorOf(s, b)).toBeUndefined();
+    expect(
+      s.editor.model.entities.get(b)?.components.transform,
+    ).toBeUndefined();
+    s = done(shift(s, a, [6, 0, 0], true));
+    expect(isFreeRun(s.editor.model, a)).toBe(true);
+    expect(floorOf(s, a)).toBeUndefined();
+    expect(parentOf(s, a)).toBeUndefined();
   });
 });
 

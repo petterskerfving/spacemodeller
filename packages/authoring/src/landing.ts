@@ -72,6 +72,12 @@ export interface Landing {
    * It may name the step, such as "Move Chair 1 to Dining set 2".
    */
   readonly carry?: (editor: Editor) => Carried;
+  /**
+   * Whether `carry` moves everything that moves with the thing (`LandingAsk.with`), such
+   * as a whole row slid along its wall, rather than the thing alone. Only such landings
+   * are tried when more than the thing is selected.
+   */
+  readonly movesAll?: boolean;
 }
 
 /** Commands that carry out a landing, perhaps with a name for the step. */
@@ -95,7 +101,8 @@ export interface LandingAsk {
   /**
    * The rest of what is selected, moving with it as one thing (decided with the owner 17
    * Dec 2026, see the twelfth slice of "One move for everything"), such as the other
-   * parts of a whole row.
+   * parts of a whole row. It lands only where a behaviour offers a landing that moves all
+   * of it (`Landing.movesAll`); so far only the row behaviour does, for a whole row.
    */
   readonly with?: readonly EntityId[];
 }
@@ -577,11 +584,13 @@ export function landingsOf(
   const at = placement(model, entity);
   if (!at) return [];
   const inside = movingWith(model, entity, options.with);
+  // What it needs itself: the rest of what moves with it comes along where it lands.
+  const own = partsOf(model, entity);
   const needed: Sought[] = options.connectors
     ? connectorsOf(model, entity)
         .filter((d) => options.connectors?.includes(d.name))
         .map((def) => ({ part: entity, def }))
-    : neededIn(model, inside);
+    : neededIn(model, inside).filter((n) => own.has(n.part));
   if (!options.connectors) needed.push(...eitherOr(model, inside, needed));
   // Each connector's frame in the world now, and in the moving thing's own axes.
   const frames = needed.flatMap((n) => {
@@ -857,7 +866,23 @@ export function landOn(
   if (!at) return fail("not-placed", `${entity} is not placed`, entity);
   const label = model.entities.get(entity)?.components.label ?? entity;
   const inside = movingWith(model, entity, ask.with);
+  const own = partsOf(model, entity);
   const needed = neededIn(model, inside);
+  // What was open before the move is asked of the landing again only where it is the
+  // thing's own need and something offers what it mates with, as a wall offers a free
+  // section's back; not where it is a need of the rest of what moves with it, such as
+  // another part of a whole row, nor where nothing could meet it.
+  const key = (n: Needed) => `${n.part}\u0000${n.def.name}`;
+  const before = openIn(model, inside);
+  const openBefore = new Set(before.map(key));
+  const askedAgain = new Set(
+    before
+      .filter(
+        (n) => own.has(n.part) && offeredElsewhere(model, n.def.kind, inside),
+      )
+      .map(key),
+  );
+  const together = [...inside].some((part) => !own.has(part));
   const send = (e: Editor, command: Command, out: Command[]) => {
     const r = e.dispatch(command);
     if (r.ok) out.push(command);
@@ -865,11 +890,19 @@ export function landOn(
   };
   const fitAll = (e: Editor): Command[] =>
     [...inside].flatMap((part) => fitOn(e, part, inside));
-  const landings = landingsOf(model, entity, by, {
+  const found = landingsOf(model, entity, by, {
     ...(step ? { step } : {}),
     snap: ask.snap === true,
     ...(ask.with ? { with: ask.with } : {}),
   });
+  // With more than the thing selected, only landings that move all of it will do.
+  const landings = together ? found.filter((l) => l.movesAll) : found;
+  if (together && landings.length === 0)
+    return fail(
+      "apart-from-selection",
+      `${label} cannot be moved together with the rest of what is selected`,
+      entity,
+    );
   if (needed.length === 0 && landings.length === 0) {
     // Moved as asked, by the authoring move: off what it stood on, and onto the floor
     // where it comes, the set placed from it staying where it is.
@@ -1046,7 +1079,9 @@ export function landOn(
     if (kept.notes.length > 0)
       named = noted(named ?? `Move ${label}`, kept.notes);
     // What it needs where it now is: a hood over a stove needs nothing on the wall.
-    const open = openIn(fork.model, inside);
+    const open = openIn(fork.model, inside).filter(
+      (n) => !openBefore.has(key(n)) || askedAgain.has(key(n)),
+    );
     const full = open.length === 0;
     // Where only something required when available is left open, such as a hood's hold
     // on a stove while every stove has its hood, it is kept in case nowhere has it all.

@@ -42,12 +42,7 @@ import {
   hostsNear,
   isHost,
 } from "./hosts.js";
-import {
-  type Carried,
-  type Landing,
-  type LandingRules,
-  neededBy,
-} from "./landing.js";
+import type { Carried, Landing, LandingRules } from "./landing.js";
 import { lineMatesOf, nearestAlong, nearestUp, surfaceHit } from "./lines.js";
 import type { ActionResult, Maker, Session } from "./session.js";
 import { act } from "./session.js";
@@ -1719,13 +1714,11 @@ export const rowLanding: LandingRules = {
     const row = runOf(model, entity);
     if (row.length > 1 && row.every((p) => moving.has(p)))
       return wholeRowLandings(model, entity, by, found, run.back, row);
-    // On the floor, where nothing needs its back, such as a section with no wall in the
-    // model or a table that joins others end to end: its places in rows on the floor.
-    const floor = neededBy(model, entity).some(
-      (n) => n.part === entity && n.def.name === run.back,
-    )
-      ? []
-      : floorLandings(model, entity, by);
+    // On the floor: its places in rows on the floor. Where nothing needs its back, such
+    // as a section with no wall in the model or a table that joins others end to end,
+    // these are where it goes; where a wall needs it, they leave the back open, so the
+    // landing takes them only where no wall has room for it (the owner, 17 Dec 2026).
+    const floor = floorLandings(model, entity, by);
     const mine = (
       l: Landing,
     ): l is Landing & {
@@ -1955,9 +1948,11 @@ export const rowLanding: LandingRules = {
  * the owner 17 Dec 2026, the twelfth slice of "One move for everything"), from those
  * found for `entity`'s back on lines and surfaces (`found`): on each, the row slid along
  * it or turned onto it, `entity`'s back where the landing puts it (`slideRunOn`), or from
- * the floor stood on it (`moveFreeOn`); and, where nothing needs its back, on the floor
- * where it is asked, joining a row as `settleFree` says.
- * Places found for the other parts of the row are left out; others stay as found.
+ * the floor stood on it (`moveFreeOn`); and, for a row on the floor, on the floor where
+ * it is asked, joining a row as `settleFree` says. Where a wall needs its back, that one
+ * leaves the back open, so the landing takes it only where no wall has room for the row
+ * (the owner, 17 Dec 2026). Each moves the whole row (`movesAll`); places found for the
+ * other parts of the row are left out, others stay as found.
  */
 function wholeRowLandings(
   model: Model,
@@ -1990,6 +1985,7 @@ function wholeRowLandings(
     const up = l.up;
     out.push({
       ...l,
+      movesAll: true,
       carry: named((editor, commands) =>
         free
           ? moveFreeOn(editor, commands, entity, [0, 0, 0], { line, along })
@@ -1997,13 +1993,11 @@ function wholeRowLandings(
       ),
     });
   }
-  const needed = neededBy(model, entity).some(
-    (n) => n.part === entity && n.def.name === back,
-  );
-  if (free && !needed) {
+  if (free) {
     out.push({
       part: entity,
       distance: 0,
+      movesAll: true,
       carry: named((editor, commands) =>
         moveFreeOn(editor, commands, entity, [by[0], 0, by[2]]),
       ),
