@@ -462,6 +462,61 @@ describe("edit actions", () => {
     );
   });
 
+  it("moves by the landing: by a distance, turned as it goes, and says where it went", async () => {
+    const model = join(dir, "p.json");
+    await cli("new", model, "--catalog", "demo-shelf");
+    await cli(
+      "apply",
+      model,
+      write("c.json", [
+        {
+          type: "CreateEntity",
+          id: "p",
+          instanceOf: "side-panel@1",
+          transform: { position: [1, 0, 2], yaw: 1 },
+        },
+      ]),
+    );
+    const moved = await cli(
+      "move",
+      model,
+      "p",
+      "--by",
+      "0.5,0,0",
+      "--yaw",
+      "0",
+    );
+    expect(moved.err).toBe("");
+    expect(moved.out).toContain("Moved p to [1.5, 0, 2]");
+    const t = worldTransform(loadModel(model).model, "p");
+    expect(t.position[0]).toBeCloseTo(1.5, 9);
+    expect(t.yaw ?? 0).toBeCloseTo(0, 9);
+    // With something else to move with it that no landing moves as one, it is refused.
+    await cli(
+      "apply",
+      model,
+      write("q.json", [
+        {
+          type: "CreateEntity",
+          id: "q",
+          instanceOf: "side-panel@1",
+          transform: { position: [3, 0, 2], yaw: 0 },
+        },
+      ]),
+    );
+    const together = await cli(
+      "move",
+      model,
+      "p",
+      "--by",
+      "1,0,0",
+      "--with",
+      "q",
+    );
+    expect(together.code).toBe(1);
+    expect(together.err).toContain("apart-from-selection");
+  });
+
   it("moves the whole unit, or a shelf within it with its pins", async () => {
     const model = await newUnit();
     expect((await cli("move", model, "unit", "--to", "1,0,0")).code).toBe(0);
@@ -487,21 +542,24 @@ describe("edit actions", () => {
     );
   });
 
-  it("refuses to put a shelf between hole rows, and writes nothing", async () => {
+  it("lands a shelf put between hole rows on the nearest holes, by the landing", async () => {
     const model = await newUnit();
-    const before = readFileSync(model, "utf8");
     const at = worldTransform(loadModel(model).model, "shelf-1");
+    // A little more than half a row up: the row above is nearer than its own.
     const result = await cli(
       "move",
       model,
       "shelf-1",
       "--to",
-      `${at.position[0]},${at.position[1] + 0.016},${at.position[2]}`,
+      `${at.position[0]},${at.position[1] + 0.017},${at.position[2]}`,
     );
-    expect(result.code).toBe(1);
-    expect(result.err).toContain("support-not-held");
-    expect(result.err).toContain("Nothing was written");
-    expect(readFileSync(model, "utf8")).toBe(before);
+    expect(result.err).toBe("");
+    const text = (await cli("get", model)).out;
+    expect(text).toContain("shelf-1: 0.226 m above the floor");
+    expect(text).toContain("Incomplete: nothing");
+    // Where it landed is said, not where it was asked to go.
+    expect(result.out).toMatch(/^Moved shelf-1 to \[/);
+    expect(result.out).not.toContain(`${at.position[1] + 0.017}`);
   });
 
   it("takes one side panel off on purpose, leaving the pins open", async () => {
@@ -619,6 +677,15 @@ describe("edit actions", () => {
     expect((await cli("delete", model, "ghost")).code).toBe(1);
     expect((await cli("get", model, "--to", "1,2,3")).code).toBe(2);
     expect((await cli("delete", model, "shelf-1", "--yaw", "1")).code).toBe(2);
+    expect(
+      (await cli("move", model, "panel-left", "--to", "1,0,2", "--by", "1,0,0"))
+        .code,
+    ).toBe(2);
+    expect((await cli("move", model, "panel-left", "--by", "1,0")).code).toBe(
+      2,
+    );
+    expect((await cli("get", model, "--by", "1,0,0")).code).toBe(2);
+    expect((await cli("get", model, "--with", "shelf-1")).code).toBe(2);
   });
 
   it("moves a shelf held only by its pins only onto free pins", async () => {
@@ -633,10 +700,12 @@ describe("edit actions", () => {
     expect(
       (await cli("apply", model, write("flat.commands.json", flat))).code,
     ).toBe(0);
-    // Taken off its pins, it has to land on others; there are none in mid-air.
+    // Asked into mid-air, it stays on the free pins nearest there: its own.
+    const before = readFileSync(model, "utf8");
     const result = await cli("move", model, "shelf-1", "--to", "0,0.5,-2");
     expect(result.code).toBe(1);
-    expect(result.err).toContain("support-not-held");
+    expect(result.err).toContain("in-place");
+    expect(readFileSync(model, "utf8")).toBe(before);
   });
 });
 

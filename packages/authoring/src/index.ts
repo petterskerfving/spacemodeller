@@ -57,6 +57,7 @@ export {
   pointGuidesOf,
 } from "./guides.js";
 export {
+  type Frame,
   type Hosting,
   type HostNear,
   heldConnectorOf,

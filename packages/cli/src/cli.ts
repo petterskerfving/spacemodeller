@@ -2,9 +2,12 @@ import { readFileSync } from "node:fs";
 import {
   type ActionResult,
   attach as attachPart,
-  move as moveEntity,
+  type Frame,
+  land,
+  placement,
   remove as removeEntity,
   type Session,
+  worldOf,
 } from "@space-model/authoring";
 import {
   createModels,
@@ -21,6 +24,7 @@ import {
   ParseError,
   parseCommand,
   renderText,
+  type Vec3,
   worldTransform,
 } from "@space-model/core";
 import {
@@ -80,9 +84,11 @@ Commands:
   attach <model> <type> <target>      Add a part of a type at a connector, written
                                       entity/connector[@column,row], with the parts
                                       that support it (such as a shelf's pins)
-  move <model> <entity> --to x,y,z [--yaw r]
-                                      Move an entity and what is in it (relative to its
-                                      parent, if any); pins are plugged in where they land
+  move <model> <entity> (--to x,y,z | --by dx,dy,dz) [--yaw r] [--with a,b]
+                                      Move an entity and what is in it to a point (relative
+                                      to its parent, if any) or by a distance, turned to
+                                      --yaw as it goes, with others as one selection; it
+                                      lands at the nearest place where what it needs mates
   disconnect <model> <a> <b>          Remove the mate between two connectors,
                                       each written entity/connector[@column,row]
   delete <model> <entity>             Delete an entity and the parts that support it
@@ -141,6 +147,7 @@ interface Args {
   concave: boolean;
   along: string | undefined;
   by: string | undefined;
+  with: string | undefined;
   sill: string | undefined;
   alone: boolean;
   depth: string | undefined;
@@ -162,6 +169,7 @@ function parseArgs(args: string[]): Args {
     concave: false,
     along: undefined,
     by: undefined,
+    with: undefined,
     sill: undefined,
     alone: false,
     depth: undefined,
@@ -187,6 +195,7 @@ function parseArgs(args: string[]): Args {
     else if (arg === "--concave") parsed.concave = true;
     else if (arg === "--along") parsed.along = value();
     else if (arg === "--by") parsed.by = value();
+    else if (arg === "--with") parsed.with = value();
     else if (arg === "--sill") parsed.sill = value();
     else if (arg === "--alone") parsed.alone = true;
     else if (arg === "--depth") parsed.depth = value();
@@ -703,42 +712,111 @@ async function join(args: Args, env: Env, io: Io): Promise<void> {
   io.out(`Joined ${aName} and ${bName} in ${target.where}.`);
 }
 
+/** Three numbers, `x,y,z`, given to `option`. */
+function vector(text: string, option: string): Vec3 {
+  const parts = text.split(",");
+  if (parts.length !== 3) {
+    throw new CliError(`${option}: expected x,y,z, got ${text}`, 2);
+  }
+  return parts.map((p) => number(p, option)) as [number, number, number];
+}
+
+/** `entity`'s parent's frame in the world, which `--to` and `--yaw` are given in. */
+function parentFrame(model: Model, entity: string): Frame {
+  const parent = model.entities.get(entity)?.components.parent;
+  if (parent === undefined) return { position: [0, 0, 0], yaw: 0 };
+  try {
+    const t = worldTransform(model, parent);
+    return { position: t.position, yaw: t.yaw ?? 0 };
+  } catch {
+    return { position: [0, 0, 0], yaw: 0 };
+  }
+}
+
 async function move(args: Args, env: Env, io: Io): Promise<void> {
-  const usage = "move <model> <entity> --to x,y,z [--yaw r]";
+  const usage =
+    "move <model> <entity> (--to x,y,z | --by dx,dy,dz) [--yaw r] [--with a,b]";
   expectArgs(args.positional.slice(1), 2, 2, usage);
-  if (args.to === undefined)
+  if ((args.to === undefined) === (args.by === undefined))
     throw new CliError(`usage: space-model ${usage}`, 2);
   const name = args.positional[2] as string;
-  const parts = args.to.split(",");
-  if (parts.length !== 3) {
-    throw new CliError(`--to: expected x,y,z, got ${args.to}`, 2);
-  }
-  const position = parts.map((p) => number(p, "--to")) as [
-    number,
-    number,
-    number,
-  ];
+  const to = args.to === undefined ? undefined : vector(args.to, "--to");
+  const by = args.by === undefined ? undefined : vector(args.by, "--by");
   const yawGiven =
     args.yaw === undefined ? undefined : number(args.yaw, "--yaw");
+  const others =
+    args.with === undefined
+      ? []
+      : args.with.split(",").filter((w) => w.length > 0);
   const target = targetOf(args, env);
-  // The authoring move: what moves is taken off what stays, and pins are plugged in
-  // where they land.
-  kept(
+  // By the landing, as the web view's arrow keys and drags (see "sm move by the landing"
+  // in the spec): from where it is to the point asked (`--to`, in its parent's frame as
+  // its transform is) or by the distance asked (`--by`, in the world), turned to `--yaw`
+  // as it goes, and judged once, at the nearest place where what it needs mates.
+  let entity = "";
+  const done = kept(
     await target.perform((s) => {
-      const entity = resolveEntity(s.editor.model, name);
-      const yaw = yawGiven ?? currentYaw(s.editor.model, entity);
-      return moveEntity(
-        s,
-        entity,
-        yaw === 0 ? { position } : { position, yaw },
-      );
+      const model = s.editor.model;
+      entity = resolveEntity(model, name);
+      const at = placement(model, entity);
+      if (!at)
+        return {
+          ok: false,
+          violations: [
+            { code: "not-placed", message: `${name} is not placed` },
+          ],
+        };
+      const frame = parentFrame(model, entity);
+      const asked = to
+        ? worldOf(frame, { position: to, yaw: 0 }).position
+        : undefined;
+      const delta: Vec3 = asked
+        ? [
+            asked[0] - at.position[0],
+            asked[1] - at.position[1],
+            asked[2] - at.position[2],
+          ]
+        : (by as Vec3);
+      const turn =
+        yawGiven === undefined ? 0 : yawGiven - currentYaw(model, entity);
+      return land(s, entity, delta, undefined, false, {
+        ...(others.length > 0
+          ? { with: others.map((o) => resolveEntity(model, o)) }
+          : {}),
+        ...(turn !== 0 ? { turn } : {}),
+      });
     }),
     target,
     io,
     `move ${name}`,
   );
-  io.out(`Moved ${name} to [${position.join(", ")}] in ${target.where}.`);
+  // Where it landed, which may not be where it was asked to go.
+  const after = done.editor.model;
+  const now = placement(after, entity);
+  const local = now
+    ? rotateAbout(now.position, parentFrame(after, entity))
+    : undefined;
+  io.out(
+    local
+      ? `Moved ${name} to [${local.map(mm).join(", ")}] in ${target.where}.`
+      : `Moved ${name} in ${target.where}.`,
+  );
 }
+
+/** `point` in the world, in `frame`'s axes. */
+function rotateAbout(point: Vec3, frame: Frame): Vec3 {
+  const d: Vec3 = [
+    point[0] - frame.position[0],
+    point[1] - frame.position[1],
+    point[2] - frame.position[2],
+  ];
+  const c = Math.cos(-frame.yaw);
+  const n = Math.sin(-frame.yaw);
+  return [c * d[0] + n * d[2], d[1], -n * d[0] + c * d[2]];
+}
+
+/** A length rounded to the millimetre, as printed. */
+const mm = (v: number): number => Math.round(v * 1000) / 1000 + 0;
 
 async function disconnect(args: Args, env: Env, io: Io): Promise<void> {
   expectArgs(args.positional.slice(1), 3, 3, "disconnect <model> <a> <b>");
@@ -1035,15 +1113,18 @@ export async function run(
     }
     if (
       command !== "opening" &&
-      (args.along !== undefined ||
-        args.by !== undefined ||
-        args.sill !== undefined ||
-        args.alone)
+      (args.along !== undefined || args.sill !== undefined || args.alone)
     ) {
       throw new CliError(
-        "--along, --by, --sill and --alone are options of opening only",
+        "--along, --sill and --alone are options of opening only",
         2,
       );
+    }
+    if (command !== "opening" && command !== "move" && args.by !== undefined) {
+      throw new CliError("--by is an option of move and opening only", 2);
+    }
+    if (command !== "move" && args.with !== undefined) {
+      throw new CliError("--with is an option of move only", 2);
     }
     switch (command) {
       case "new":

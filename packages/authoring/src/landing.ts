@@ -110,6 +110,22 @@ export interface LandingAsk {
    * of it (`Landing.movesAll`); so far only the row behaviour does, for a whole row.
    */
   readonly with?: readonly EntityId[];
+  /**
+   * How far to turn it as it moves (radians, anticlockwise seen from above), about its
+   * origin as the authoring `turn` does: the turn and the move are made together and
+   * judged once, so a turn that would meet something only before the move is not refused
+   * (decided with the owner 17 Dec 2026, for `sm move --yaw`). It is kept only where the
+   * thing keeps its facing: moved as asked, standing on a level surface, or as a set by
+   * an article's place; a place that sets its facing, such as a line on a wall, or one a
+   * behaviour carries out, such as a row's, is passed over (`not-turnable`).
+   */
+  readonly turn?: number;
+}
+
+/** True where a part standing on `target` can face any way: a level surface. */
+function turnsOn(model: Model, target: ConnectorRef): boolean {
+  const def = connectorDefinition(model, target);
+  return def?.surface !== undefined && isLevel(def.surface);
 }
 
 /** `entity` and everything in it, with `others` and everything in them. */
@@ -621,10 +637,16 @@ export function landingsOf(
     step?: number;
     snap?: boolean;
     with?: readonly EntityId[];
+    turn?: number;
   } = {},
 ): Landing[] {
   const at = placement(model, entity);
   if (!at) return [];
+  // Turned as asked, about its origin, before it is placed (see `LandingAsk.turn`).
+  const turned: Frame = {
+    position: at.position,
+    yaw: at.yaw + (options.turn ?? 0),
+  };
   const inside = movingWith(model, entity, options.with);
   // What it needs itself: the rest of what moves with it comes along where it lands.
   const own = partsOf(model, entity);
@@ -641,11 +663,12 @@ export function landingsOf(
   const frames = needed.flatMap((n) => {
     const partAt = placement(model, n.part);
     if (!partAt) return [];
-    const world = worldOf(partAt, frameOf(n.def));
+    const now = worldOf(partAt, frameOf(n.def));
     const local: Frame = {
-      position: toLocal(at, world.position),
-      yaw: world.yaw - at.yaw,
+      position: toLocal(at, now.position),
+      yaw: now.yaw - at.yaw,
     };
+    const world = options.turn ? worldOf(turned, local) : now;
     return [{ ...n, world, local }];
   });
   const middleNow = middleOf(
@@ -1184,6 +1207,15 @@ function landed(
   const label = model.entities.get(entity)?.components.label ?? entity;
   const inside = movingWith(model, entity, ask.with);
   const own = partsOf(model, entity);
+  // The facing it is to have once moved (see `LandingAsk.turn`).
+  const turn = ask.turn ?? 0;
+  const facing = at.yaw + turn;
+  const notTurnable = (): Carried =>
+    fail(
+      "not-turnable",
+      `${label} cannot be turned where it goes: the place sets its facing`,
+      entity,
+    );
   // What stands on a surface, needing nothing, stands on the closest one wherever it goes.
   const standing = standingIn(model, own, inside, neededIn(model, inside));
   const needed = [...neededIn(model, inside), ...standing];
@@ -1214,6 +1246,7 @@ function landed(
     ...(step ? { step } : {}),
     snap: ask.snap === true,
     ...(ask.with ? { with: ask.with } : {}),
+    ...(turn ? { turn } : {}),
   });
   // With more than the thing selected, only landings that move all of it will do.
   const landings = together ? found.filter((l) => l.movesAll) : found;
@@ -1229,8 +1262,10 @@ function landed(
     // what is clamped on it.
     const moving = whatMoves(model, inside, by);
     if (!moving.ok) return fail(moving.code, moving.message, moving.entity);
-    if (moving.inside.size > inside.size)
+    if (moving.inside.size > inside.size) {
+      if (turn) return notTurnable();
       return moveTogether(editor, entity, by, moving.inside, label, model);
+    }
     // Moved as asked, by the authoring move: off what it stood on, and onto the floor
     // where it comes, the set placed from it staying where it is.
     const sent: Command[] = [];
@@ -1241,7 +1276,7 @@ function landed(
       entity,
       transformFor(editor.model, entity, {
         position: add(at.position, by),
-        yaw: at.yaw,
+        yaw: facing,
       }),
     );
     if (!moved.ok) return moved;
@@ -1290,6 +1325,10 @@ function landed(
     const fork = editor.fork();
     const tried: Command[] = [];
     let named: string | undefined;
+    if (turn && (landing.carry || landing.pose)) {
+      refused ??= notTurnable();
+      continue;
+    }
     if (landing.carry) {
       // Carried out as a behaviour it carries, or what offers the place, says, which
       // mates all it needs to itself.
@@ -1332,9 +1371,12 @@ function landed(
       const partAt = placement(fork.model, landing.part);
       const target = landing.target;
       if (!def || !partAt || !target) continue;
-      // Where the move takes that connector, kept facing as it is: the place on the line
-      // or surface nearest to that.
-      const now = worldOf(partAt, frameOf(def)).position;
+      // Where the move takes that connector, kept facing as it is (turned as asked about
+      // its origin): the place on the line or surface nearest to that.
+      const now = add(
+        at.position,
+        rotateY(sub(worldOf(partAt, frameOf(def)).position, at.position), turn),
+      );
       const goes = add(now, by);
       const mine = { entity: landing.part, connector: def.name };
       const along = nearestAlong(
@@ -1350,7 +1392,7 @@ function landed(
       if (!there || !covers(fork.model, target, there.position)) continue;
       const pose: Frame = {
         position: add(at.position, sub(there.position, now)),
-        yaw: at.yaw,
+        yaw: facing,
       };
       const pinned = pinOn(fork, tried, entity);
       if (pinned) {
@@ -1376,6 +1418,10 @@ function landed(
       // On a line or surface, by a connector of the thing itself.
       if (landing.connector === undefined || landing.target === undefined)
         continue;
+      if (turn && !turnsOn(fork.model, landing.target)) {
+        refused ??= notTurnable();
+        continue;
+      }
       let ok = true;
       // What its behaviours tie it to first, such as its row, which closes up.
       for (const r of rules) {
@@ -1395,9 +1441,12 @@ function landed(
         r.connector === target.connector &&
         r.at?.[0] === target.at?.[0] &&
         r.at?.[1] === target.at?.[1];
-      const slides = (
-        fork.model.entities.get(entity)?.components.mates ?? []
-      ).some((m) => m.connector === own && sameRef(m.other));
+      // Turned too, it is taken off and put back facing the new way, judged once.
+      const slides =
+        !turn &&
+        (fork.model.entities.get(entity)?.components.mates ?? []).some(
+          (m) => m.connector === own && sameRef(m.other),
+        );
       for (const m of fork.model.entities.get(entity)?.components.mates ?? []) {
         if (inside.has(m.other.entity)) continue;
         if (slides && m.connector === own && sameRef(m.other)) continue;
@@ -1422,7 +1471,7 @@ function landed(
       // On a level surface, such as a table's top, it keeps its facing in the world.
       const yaw = slides
         ? undefined
-        : yawKeeping(fork.model, target, { entity, connector: own }, at.yaw);
+        : yawKeeping(fork.model, target, { entity, connector: own }, facing);
       const place = {
         from: { entity, connector: own },
         to: target,
