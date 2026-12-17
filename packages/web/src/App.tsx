@@ -97,7 +97,12 @@ import {
   toggled,
   writeClosed,
 } from "./sections.js";
-import { addSelects, clickSelects, levelUp } from "./selection.js";
+import {
+  addSelects,
+  clickSelects,
+  deleteNotOffered,
+  levelUp,
+} from "./selection.js";
 import {
   type ActionResult,
   type AttachResult,
@@ -2599,21 +2604,18 @@ function Builder({
 
   const deleteChosen = useCallback(() => {
     if (!chosen) return;
-    // A group that does not hold its members, such as a dining set, is not offered here
-    // (see "A bookcase is deleted whole" in the spec): a choice of this view's.
-    if (
-      model.entities.get(chosen)?.components.members !== undefined &&
-      !holdsMembers(model, chosen)
-    ) {
+    // One delete for whatever is selected (see "Three intents" in the spec): what else
+    // goes, a row closing up, a wall closing over a door, is the model's to say.
+    const selection = runLevel ? runOf(model, chosen) : [chosen, ...others];
+    // A group that does not hold its members, such as a dining set, is not offered here,
+    // whichever of the selection it is.
+    if (deleteNotOffered(model, selection)) {
       setStatus({
         tone: "info",
         text: "Deleting a whole unit is not offered here; select a part to delete it.",
       });
       return;
     }
-    // One delete for whatever is selected (see "Three intents" in the spec): what else
-    // goes, a row closing up, a wall closing over a door, is the model's to say.
-    const selection = runLevel ? runOf(model, chosen) : [chosen, ...others];
     void act(
       (s) => remove(s, selection),
       undefined,

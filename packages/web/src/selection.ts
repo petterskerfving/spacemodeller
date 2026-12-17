@@ -3,6 +3,7 @@
 // outermost group it is in; each further click on it goes one level down, to a set
 // nested in it, the slot group it is in, and the part itself.
 
+import { holdsMembers } from "@space-model/authoring";
 import type { EntityId, Model } from "@space-model/core";
 import { isSlotGroup } from "@space-model/core";
 import { windowGroupOf } from "@space-model/products/modules";
@@ -83,4 +84,20 @@ function sameLevel(
   const mine = selectionPath(model, current);
   if (mine.length < 2 || mine[0] !== path[0]) return undefined;
   return path[Math.min(mine.length - 1, path.length - 1)];
+}
+
+/**
+ * True if Delete is not offered for `selection` here: any of it a group that does not
+ * hold its members, such as a dining set (see "A bookcase is deleted whole" in the spec),
+ * a choice of this view's.
+ */
+export function deleteNotOffered(
+  model: Model,
+  selection: readonly EntityId[],
+): boolean {
+  return selection.some(
+    (id) =>
+      model.entities.get(id)?.components.members !== undefined &&
+      !holdsMembers(model, id),
+  );
 }

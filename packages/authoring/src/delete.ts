@@ -4,10 +4,10 @@
 // behind a part, a wall takes its openings along, a room its walls. Nothing here asks
 // what a thing is to choose what to do.
 
-import type { Command, EntityId, Violation } from "@space-model/core";
+import type { Command, EntityId, Model, Violation } from "@space-model/core";
 import { heldBy, holdsMembers, wholeOf } from "./assembly.js";
 import { settleOn } from "./ground.js";
-import { releaseHeld } from "./runs.js";
+import { ownRunsOn, releaseHeld } from "./runs.js";
 import {
   labelOf,
   recorded,
@@ -78,10 +78,12 @@ export function remove(
     if (result.ok) commands.push(command);
     return result;
   };
+  // What was mated with what goes, such as the rest of a row it leaves.
+  const touched = new Set<EntityId>();
   let supported = 0;
   let stood = 0;
   let parts = 0;
-  for (const entity of ids) {
+  for (const entity of inTurn(model, ids)) {
     // Taken along already by what went before it.
     if (!editor.model.entities.has(entity)) continue;
     const whole = holdsMembers(editor.model, entity);
@@ -98,6 +100,9 @@ export function remove(
     const members = editor.model.entities.get(entity)?.components.members ?? [];
     for (const target of [...standing, ...own]) {
       if (!editor.model.entities.has(target)) continue;
+      for (const mate of editor.model.entities.get(target)?.components.mates ??
+        [])
+        touched.add(mate.other.entity);
       // What is held on its lines lets go of it and stays.
       const released = releaseHeld(editor, commands, target);
       if (released) return released;
@@ -119,6 +124,9 @@ export function remove(
       }
     }
   }
+  // The rows left behind give up a room as their parts' parent, as after every run action.
+  const owned = ownRunsOn(editor, commands, touched);
+  if (owned) return owned;
   const first = ids[0] as EntityId;
   const step: Step = {
     seq: session.steps.length + 1,
@@ -133,6 +141,44 @@ export function remove(
     commands,
   };
   return { ok: true, ...recorded(session, step) };
+}
+
+/**
+ * The order `ids` are deleted in: each time, of those left, the one mated with the fewest
+ * others left, and of those, the one mated with the fewest things not deleted, so that what
+ * holds the rest goes last. A whole row so goes from its ends in, and no part leaves it
+ * while a part that goes too must close up behind it or take its hold. Otherwise in the
+ * order given.
+ */
+function inTurn(model: Model, ids: readonly EntityId[]): EntityId[] {
+  const mated = new Map<EntityId, Set<EntityId>>();
+  const link = (a: EntityId, b: EntityId) => {
+    const set = mated.get(a) ?? new Set();
+    set.add(b);
+    mated.set(a, set);
+  };
+  for (const [id, entity] of model.entities)
+    for (const mate of entity.components.mates ?? []) {
+      link(id, mate.other.entity);
+      link(mate.other.entity, id);
+    }
+  const left = [...new Set(ids)];
+  const out: EntityId[] = [];
+  while (left.length > 0) {
+    const score = (id: EntityId) => {
+      const others = [...(mated.get(id) ?? [])].filter((o) => o !== id);
+      const within = others.filter((o) => left.includes(o)).length;
+      return [within, others.length - within] as const;
+    };
+    let best = 0;
+    for (let i = 1; i < left.length; i++) {
+      const [w, o] = score(left[i] as EntityId);
+      const [bw, bo] = score(left[best] as EntityId);
+      if (w < bw || (w === bw && o < bo)) best = i;
+    }
+    out.push(...left.splice(best, 1));
+  }
+  return out;
 }
 
 /** How a deleted entity is named in its step: its label, else its type and id. */

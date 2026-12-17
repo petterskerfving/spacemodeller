@@ -392,6 +392,16 @@ describe("the row's reactions", () => {
       expect(neighbours(editor, "h")).toEqual(["perch>rail.line"]);
     });
 
+    it("leaves the gap open where the part holding the row stood the parts before it as it left", () => {
+      // e holds the row, h holds it besides; e's right side cut first stands a where it
+      // is, so the parts before it are held too and do not close up with those after.
+      const editor = perchedRow(["a", "e", "b", "h"], "h", "e");
+      ok(editor, { type: "Disconnect", from: right("e"), to: left("b") });
+      expect(along(editor, "a", "b", "h")).toEqual([1, 2.2, 2.8]);
+      expect(neighbours(editor, "a")).toEqual(["back>wall.base"]);
+      expect(neighbours(editor, "b")).toEqual(["right>h.left"]);
+    });
+
     it("lets the part holding the row in a place of its own leave it", () => {
       // The leaving part keeps its own hold; only the rest needs to close up.
       const editor = perchedRow(["a", "h", "c"], "h", "a");

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   addSelects,
   clickSelects,
+  deleteNotOffered,
   levelUp,
   selectionPath,
 } from "./selection.js";
@@ -102,5 +103,16 @@ describe("selecting a group first, then drilling down", () => {
     expect(selectionPath(model, "panel-left")).toEqual([unit, "panel-left"]);
     expect(clickSelects(model, undefined, "panel-left")).toBe(unit);
     expect(clickSelects(model, unit, "panel-left")).toBe("panel-left");
+  });
+});
+
+describe("what Delete is offered for", () => {
+  it("is not offered for a selection with a dining set in it, wherever it is in it", () => {
+    const { s, set, table, chair } = diningSet();
+    const model = s.editor.model;
+    expect(deleteNotOffered(model, [chair])).toBe(false);
+    expect(deleteNotOffered(model, [chair, table])).toBe(false);
+    expect(deleteNotOffered(model, [set])).toBe(true);
+    expect(deleteNotOffered(model, [chair, set])).toBe(true);
   });
 });

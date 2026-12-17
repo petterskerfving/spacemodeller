@@ -503,10 +503,15 @@ function leaving(
   // in a place of its own stays and the other shifts towards it. Held on both sides, as
   // a row between two corners, the gap stays open and the row is two rows; a gap is no
   // reason to refuse. Held on neither, the left side stays, as below.
-  const leftHolds = holdsAmong(before, left, undefined).length > 0;
-  const rightHolds = holdsAmong(before, right, undefined).length > 0;
+  // A side the cut of its other side stood where it was, because this part held the row,
+  // counts as held too, but only a hold of its own makes the other side shift to it.
+  const stoodOn: Side | undefined = held ? other : undefined;
+  const ownRight = holdsAmong(before, right, undefined).length > 0;
+  const leftHolds =
+    holdsAmong(before, left, undefined).length > 0 || stoodOn === "left";
+  const rightHolds = ownRight || stoodOn === "right";
   if (leftHolds && rightHolds) return out;
-  if (rightHolds) {
+  if (ownRight) {
     out.push({
       type: "Connect",
       from: sideRef(before, lastLeft, "right"),
@@ -516,7 +521,6 @@ function leaving(
   }
   // Where the holds are once the other side is cut: where they were, or, on the side
   // stood where it was by that cut's reaction, the part next to this one.
-  const stoodOn: Side | undefined = held ? other : undefined;
   const leftHeld =
     holder !== undefined && (left.includes(holder) || stoodOn === "left");
   const rightHolder =

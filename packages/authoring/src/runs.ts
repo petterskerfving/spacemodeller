@@ -79,7 +79,7 @@ function touchedBy(commands: readonly Command[]): Set<EntityId> {
  * by its stove (as models made before have it), keeps it. The first part of a free row
  * stands on the floor by itself (see `standFreeOn`).
  */
-function ownRunsOn(
+export function ownRunsOn(
   editor: Editor,
   commands: Command[],
   touched: Iterable<EntityId>,
