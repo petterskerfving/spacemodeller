@@ -23,6 +23,7 @@ import {
 } from "@space-model/authoring";
 import {
   connectorsOf,
+  covers,
   type EntityId,
   type Model,
   type Vec3,
@@ -204,6 +205,84 @@ describe("the world's floor", () => {
         ext: { [WORLD]: { size: 1 } },
       }).ok,
     ).toBe(false);
+  });
+});
+
+describe("the landing on floors, with no check of what a mate is with", () => {
+  const chairIn = (s: Session, x: number) => {
+    const placed = placeArticle(s, installed(s.editor.model, "chair"), {
+      position: [x, 0, 1],
+    });
+    return { s: done(placed), id: placed.ok ? placed.step.entity : "" };
+  };
+
+  it("reaches a room's floor only within its outline, and the world's floor only outside every room", () => {
+    let s = twoRooms();
+    s = chairIn(s, 5).s;
+    const model = s.editor.model;
+    const living = { entity: "living-floor", connector: "floor" };
+    const world = { entity: "world", connector: "floor" };
+    expect(covers(model, living, [1, 0, 1])).toBe(true);
+    expect(covers(model, living, [5, 0, 1])).toBe(false);
+    expect(covers(model, world, [5, 0, 1])).toBe(true);
+    expect(covers(model, world, [1, 0, 1])).toBe(false);
+  });
+
+  it("slides a chair along its room's floor, takes it out onto the world's floor, made in that step, and back", () => {
+    let { s, id } = chairIn(twoRooms(), 3);
+    expect(floorOf(s, id)).toBe("living-floor");
+    s = done(shift(s, id, [0.1, 0, 0]));
+    expect(s.steps.at(-1)?.commands.map((c) => c.type)).toEqual(["Slide"]);
+    near(at(s, id), [3.1, 0, 1]);
+    expect(worldFloorOf(s.editor.model)).toBeUndefined();
+    s = done(shift(s, id, [1.9, 0, 0]));
+    expect(floorOf(s, id)).toBe("world");
+    near(at(s, id), [5, 0, 1]);
+    expect(
+      s.steps
+        .at(-1)
+        ?.commands.filter((c) => c.type === "CreateEntity")
+        .map((c) => c.id),
+    ).toEqual(["world"]);
+    s = done(shift(s, id, [2, 0, 0]));
+    expect(floorOf(s, id)).toBe("hall-floor");
+    near(at(s, id), [7, 0, 1]);
+    s = done(shift(s, id, [-4, 0, 0]));
+    expect(floorOf(s, id)).toBe("living-floor");
+    near(at(s, id), [3, 0, 1]);
+  });
+
+  it("moves a set by all its articles at once, each onto the floor under it", () => {
+    let s = twoRooms();
+    const placed = placeTemplate(s, installed(s.editor.model, "dining-set"), {
+      position: [2, 0, 1.5],
+    });
+    s = done(placed);
+    const set = placed.ok ? placed.step.entity : "";
+    const table = articlesOf(s.editor.model, set).find((m) =>
+      m.startsWith("table"),
+    ) as EntityId;
+    s = done(shift(s, set, [5.5, 0, 0]));
+    expect(floorOf(s, table)).toBe("hall-floor");
+    near(at(s, set), [7.5, 0, 1.5]);
+    // Across the hall's edge, the articles outside stand on the world's floor, not on
+    // the hall's past its outline.
+    s = done(shift(s, set, [-1.3, 0, 0]));
+    // What stands on the table, such as its plant, stays on it.
+    const floors = new Set(
+      articlesOf(s.editor.model, set)
+        .filter((m) => floorOf(s, m) !== undefined && floorOf(s, m) !== table)
+        .map((m) => floorOf(s, m)),
+    );
+    expect(floors).toEqual(new Set(["hall-floor", "world"]));
+    for (const m of articlesOf(s.editor.model, set)) {
+      const floor = floorOf(s, m);
+      if (floor === "hall-floor") expect(at(s, m)[0]).toBeGreaterThan(6);
+      if (floor === "world") expect(at(s, m)[0]).toBeLessThan(6);
+    }
+    expect(s.editor.model.entities.get(set)?.components.transform).toBe(
+      undefined,
+    );
   });
 });
 

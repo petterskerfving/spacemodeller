@@ -36,7 +36,7 @@ import {
   spaceOf,
   WINDOW_GROUP,
 } from "./components.js";
-import { floorUnder, isFloor } from "./floors.js";
+import { floorCovers, floorUnder, isFloor } from "./floors.js";
 import { cross, intersect, junctionEnds, parallel } from "./geometry.js";
 import {
   openingFrame,
@@ -421,6 +421,7 @@ export const architectureModule: DomainModule = {
   ground: floorUnder,
   isGround: isFloor,
   makeGround: makeWorld,
+  covers: floorCovers,
   place(model, id) {
     const ext = model.entities.get(id)?.components.ext;
     if (ext?.[OPENING] !== undefined) return openingFrame(model, id);

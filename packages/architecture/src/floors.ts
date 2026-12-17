@@ -7,6 +7,7 @@
 import { adoptCommands, groundOf, referencePart } from "@space-model/authoring";
 import {
   type Command,
+  type ConnectorRef,
   type EntityId,
   groundAt,
   type Model,
@@ -129,4 +130,18 @@ export function adoptLoose(model: Model, space: EntityId): Command[] {
   return looseIn(model, space).flatMap(({ entity }) =>
     adoptCommands(model, entity),
   );
+}
+
+/**
+ * Whether a floor's surface, or the world's floor's, reaches `point`: where the floor is
+ * the one under it (`floorUnder`), so a room's floor ends at its outline and the world's
+ * floor begins there. Undefined for any other connector.
+ */
+export function floorCovers(
+  model: Model,
+  ref: ConnectorRef,
+  point: Vec3,
+): boolean | undefined {
+  if (!isFloor(model, ref.entity)) return undefined;
+  return floorUnder(model, point) === ref.entity;
 }

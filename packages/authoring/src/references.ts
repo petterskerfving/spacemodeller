@@ -7,6 +7,7 @@ import {
   type Command,
   connectorDefinition,
   connectorsOf,
+  covers,
   type Editor,
   type EntityId,
   isSlotGroup,
@@ -155,6 +156,8 @@ export function fitOn(
             ? nearestUp(model, theirs, world.position)
             : undefined;
           if (def.surface && up === undefined) continue;
+          // Only where it reaches, as a room's floor reaches its outline.
+          if (!covers(model, theirs, world.position)) continue;
           command = {
             type: "Connect",
             from: mine,
