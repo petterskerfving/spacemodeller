@@ -2,6 +2,8 @@
 
 A sketch, drafted 17 December 2026 after the architecture review (`docs/architecture-review.md`), to find the moments an entity's code is called at and to try the vocabulary on real cases. Like every sketch (ground rule 9) it is not truth: what the owner decides from it goes into `docs/spec.md`.
 
+**Superseded in part** (17 Dec 2026): the moments below (gather, offer, leave, carry, after) were taken from today's landing code, not from an entity's life. The owner's direction since is components with lifecycle functions, called at events named by what happens to an entity (created, mated with, let go of, deleted), found as slices need them; see "Components with lifecycle functions" in the spec. The scenarios still stand as findings about today's code.
+
 Words are those of "Vocabulary" in the spec: a **gesture** in a client gives an **intent** (place, transform, delete); `authoring` turns it into **commands**, which the core checks and applies as one **step**; **behaviours** are data on an entity or its type, whose code is called at set moments.
 
 ## The frame
