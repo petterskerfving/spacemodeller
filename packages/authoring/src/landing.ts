@@ -5,13 +5,17 @@
 // their kinds and `required`, never what the thing is.
 
 import {
+  alongLine,
   type Command,
   type ConnectorDef,
   type ConnectorRef,
+  connectorDefinition,
   connectorsOf,
   type Editor,
   type EntityId,
   hasRoom,
+  isLevel,
+  lineSpan,
   type Model,
   metByRow,
   type Transform,
@@ -75,6 +79,15 @@ export type Carried =
   | { ok: true; commands: Command[]; label?: string }
   | { ok: false; violations: readonly Violation[] };
 
+/**
+ * What one that offers places did once a thing landed (see `PlaceOffers.after`): its
+ * commands and, where it changed something worth naming in the step, a note such as
+ * "out of Dining set 1"; or why the landing is refused.
+ */
+export type Kept =
+  | { ok: true; commands: Command[]; note?: string }
+  | { ok: false; violations: readonly Violation[] };
+
 /** How the move is asked for: by a drag, which snaps into places near it, or not. */
 export interface LandingAsk {
   /** Whether places near where it is asked to go draw it in, as slots do while dragging. */
@@ -96,6 +109,18 @@ export interface PlaceOffers {
     by: Vec3,
     ask: LandingAsk,
   ): Landing[];
+  /**
+   * What `offerer` does once `entity` has landed anywhere, sent to `editor`, given the
+   * model before the move (`before`), such as a set letting go of the article in a
+   * mating slot that now stands on another part's top (decided with the owner 17 Dec
+   * 2026). A refusal passes the landing over.
+   */
+  after?(
+    editor: Editor,
+    offerer: EntityId,
+    entity: EntityId,
+    before: Model,
+  ): Kept;
 }
 
 /** What offers places, by the component the offering entity has. */
@@ -144,6 +169,81 @@ export interface LandingRules {
    * which closes up behind it.
    */
   leave(editor: Editor, entity: EntityId): Commands;
+}
+
+/** An entity that offers places and has something to do once a thing has landed. */
+interface Keeper {
+  readonly id: EntityId;
+  readonly offers: PlaceOffers;
+}
+
+/** The entities of `model` other than `entity` whose offers say what they do after. */
+function keepersOf(model: Model, entity: EntityId): Keeper[] {
+  const offerers = Object.entries(offersByComponent()).filter(
+    ([, offers]) => offers.after !== undefined,
+  );
+  const out: Keeper[] = [];
+  if (offerers.length === 0) return out;
+  for (const [id, e] of model.entities) {
+    if (id === entity) continue;
+    const components = e.components as Readonly<Record<string, unknown>>;
+    for (const [component, offers] of offerers)
+      if (components[component] !== undefined) out.push({ id, offers });
+  }
+  return out;
+}
+
+/**
+ * What `keepers` do once `entity` has landed (see `PlaceOffers.after`), sent to
+ * `editor`; the commands and their notes, or the first refusal.
+ */
+function afterLanding(
+  editor: Editor,
+  keepers: readonly Keeper[],
+  entity: EntityId,
+  before: Model,
+):
+  | { ok: true; commands: Command[]; notes: string[] }
+  | { ok: false; violations: readonly Violation[] } {
+  const commands: Command[] = [];
+  const notes: string[] = [];
+  for (const { id, offers } of keepers) {
+    if (!offers.after || !editor.model.entities.has(id)) continue;
+    const done = offers.after(editor, id, entity, before);
+    if (!done.ok) return done;
+    commands.push(...done.commands);
+    if (done.note) notes.push(done.note);
+  }
+  return { ok: true, commands, notes };
+}
+
+/** `name`, the step's label, with `notes` after it, as "Move Vase, out of Set 1". */
+function noted(name: string, notes: readonly string[]): string {
+  return notes.length === 0 ? name : `${name}, ${notes.join(", ")}`;
+}
+
+/**
+ * The yaw relative to `target`, a level surface, that keeps a part standing on it by its
+ * connector `own` facing `world` (radians in the world): the core places the part so
+ * that its connector's frame faces as the surface's frame turned by the mate's yaw.
+ * Undefined for anything else, on which a part takes the facing of what it mates with
+ * (the core lets a part turn only on a level surface), and for none.
+ */
+function yawKeeping(
+  model: Model,
+  target: ConnectorRef,
+  own: ConnectorRef,
+  world: number,
+): number | undefined {
+  const def = connectorDefinition(model, target);
+  const at = placement(model, target.entity);
+  if (!def?.surface || !isLevel(def.surface) || !at) return undefined;
+  const turn = 2 * Math.PI;
+  const ownYaw = connectorDefinition(model, own)?.frame.yaw ?? 0;
+  const yaw = world - at.yaw - (def.frame.yaw ?? 0) + ownYaw;
+  const r = (((yaw + Math.PI) % turn) + turn) % turn;
+  const normal = r === 0 ? Math.PI : r - Math.PI;
+  return Math.abs(normal) < 1e-12 ? undefined : normal;
 }
 
 /** The landing rules of each behaviour that has any, by its type. */
@@ -303,9 +403,21 @@ function matedWithin(
     .every((m) => inside.has(m.other.entity));
 }
 
-/** Rounds `value` to whole `step`s counted from `from`. */
-function stepped(value: number, from: number, step: number): number {
-  return from + Math.round((value - from) / step) * step + 0;
+/**
+ * Rounds `value` to whole `step`s counted from `from`, kept within `span`: at an end, as
+ * where the move asks past it, or a whole step past one, it stops at the end, so a part
+ * pulled off a top stays at its very edge.
+ */
+function stepped(
+  value: number,
+  from: number,
+  step: number,
+  span?: readonly [number, number],
+): number {
+  if (span && (value <= span[0] + 1e-9 || value >= span[1] - 1e-9))
+    return value;
+  const v = from + Math.round((value - from) / step) * step + 0;
+  return span ? Math.min(Math.max(v, span[0]), span[1]) : v;
 }
 
 /**
@@ -436,9 +548,20 @@ export function landingsOf(
                 : frameOnLine(model, target, nowAlong, nowUp);
             const lies =
               there !== undefined && gap(there.position, world.position) < 1e-6;
-            along = stepped(along, lies ? (nowAlong ?? 0) : 0, options.step);
+            const line = alongLine(def);
+            along = stepped(
+              along,
+              lies ? (nowAlong ?? 0) : 0,
+              options.step,
+              line && lineSpan(line),
+            );
             if (up !== undefined)
-              up = stepped(up, lies ? (nowUp ?? 0) : 0, options.step);
+              up = stepped(
+                up,
+                lies ? (nowUp ?? 0) : 0,
+                options.step,
+                def.surface?.upEnds,
+              );
           }
           // How near: from where the move asks its middle to be to the line or surface
           // itself, so it turns onto another wall once its middle is nearer that wall.
@@ -591,10 +714,17 @@ export function landOn(
     sent.push(...moved.commands);
     const grounded = regroundOn(editor, sent, entity);
     if (grounded) return grounded;
-    return { ok: true, commands: [...sent, ...fitAll(editor)] };
+    sent.push(...fitAll(editor));
+    const kept = afterLanding(editor, keepersOf(model, entity), entity, model);
+    if (!kept.ok) return kept;
+    const commands = [...sent, ...kept.commands];
+    return kept.notes.length === 0
+      ? { ok: true, commands }
+      : { ok: true, commands, label: noted(`Move ${label}`, kept.notes) };
   }
+  const keepers = keepersOf(model, entity);
   let refused: Carried | undefined;
-  const commit = (tried: Command[], landed: Model, label?: string): Carried => {
+  const commit = (tried: Command[], landed: Model, name?: string): Carried => {
     const after = placement(landed, entity);
     if (
       after &&
@@ -611,11 +741,13 @@ export function landOn(
       const r = editor.dispatch(command);
       if (!r.ok) return r;
     }
-    return label === undefined
+    return name === undefined
       ? { ok: true, commands: tried }
-      : { ok: true, commands: tried, label };
+      : { ok: true, commands: tried, label: name };
   };
-  let fallback: { tried: Command[]; model: Model } | undefined;
+  let fallback:
+    | { tried: Command[]; model: Model; named: string | undefined }
+    | undefined;
   const rules = rulesOf(model, entity);
   // Tried in turn on a fork, so a landing passed over leaves nothing behind.
   for (const landing of landings) {
@@ -662,8 +794,20 @@ export function landOn(
         tried.push(...left.commands);
       }
       if (!ok) continue;
+      // On the line or surface it already stands on by that connector, it slides there.
+      const target = landing.target;
+      const own = landing.connector;
+      const sameRef = (r: ConnectorRef) =>
+        r.entity === target.entity &&
+        r.connector === target.connector &&
+        r.at?.[0] === target.at?.[0] &&
+        r.at?.[1] === target.at?.[1];
+      const slides = (
+        fork.model.entities.get(entity)?.components.mates ?? []
+      ).some((m) => m.connector === own && sameRef(m.other));
       for (const m of fork.model.entities.get(entity)?.components.mates ?? []) {
         if (inside.has(m.other.entity)) continue;
+        if (slides && m.connector === own && sameRef(m.other)) continue;
         const r = send(
           fork,
           {
@@ -682,16 +826,41 @@ export function landOn(
       if (fork.model.entities.get(entity)?.components.transform) {
         if (!send(fork, { type: "ClearTransform", entity }, tried).ok) continue;
       }
-      const connect: Command = {
-        type: "Connect",
-        from: { entity, connector: landing.connector },
-        to: landing.target,
-        ...(landing.along === undefined ? {} : { along: landing.along }),
+      // On a level surface, such as a table's top, it keeps its facing in the world.
+      const yaw = slides
+        ? undefined
+        : yawKeeping(fork.model, target, { entity, connector: own }, at.yaw);
+      const place = {
+        from: { entity, connector: own },
+        to: target,
+        along: landing.along ?? 0,
         ...(landing.up === undefined ? {} : { up: landing.up }),
+        ...(yaw === undefined ? {} : { yaw }),
       };
+      const connect: Command = slides
+        ? { type: "Slide", ...place }
+        : { type: "Connect", ...place };
       if (!send(fork, connect, tried).ok) continue;
+      // Onto another part, the step names it, as "Move Vase onto Table 2".
+      const was = model.entities
+        .get(entity)
+        ?.components.mates?.find((m) => m.connector === own)?.other.entity;
+      if (!slides && was !== target.entity)
+        named = `Move ${label} onto ${
+          fork.model.entities.get(target.entity)?.components.label ??
+          target.entity
+        }`;
     }
     if (!landing.carry) tried.push(...fitAll(fork));
+    // What offers places keeps up with where it landed, such as a set's mating slots.
+    const kept = afterLanding(fork, keepers, entity, model);
+    if (!kept.ok) {
+      refused ??= kept;
+      continue;
+    }
+    tried.push(...kept.commands);
+    if (kept.notes.length > 0)
+      named = noted(named ?? `Move ${label}`, kept.notes);
     // What it needs where it now is: a hood over a stove needs nothing on the wall.
     const open = openNeeds(fork.model, entity);
     const full = open.length === 0;
@@ -703,12 +872,12 @@ export function landOn(
         fallback === undefined &&
         open.every(({ def }) => def.required === "when-available")
       )
-        fallback = { tried, model: fork.model };
+        fallback = { tried, model: fork.model, named };
       continue;
     }
     return commit(tried, fork.model, named);
   }
-  if (fallback) return commit(fallback.tried, fallback.model);
+  if (fallback) return commit(fallback.tried, fallback.model, fallback.named);
   // With nothing it needs, only places offered were tried: the first refusal says why.
   if (needed.length === 0 && refused) return refused;
   return fail(
