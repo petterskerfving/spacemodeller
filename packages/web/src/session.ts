@@ -24,7 +24,6 @@ import {
   linesNear,
   move,
   moveFree,
-  moveHeld,
   moveOnTop,
   movesAlone,
   type NewId,
@@ -859,6 +858,20 @@ export function movesOnFloor(model: Model, entity: EntityId): boolean {
 }
 
 /**
+ * The status after moving a part that ends up held over another, `over`, such as a hood
+ * over a stove, by the step labelled `label` and moved by `total`: up or down over it,
+ * or onto it, unless the step names it already ("Move Hood onto Stove").
+ */
+export function heldStatus(label: string, over: string, total: Vec3): string {
+  const how = label.includes(` onto ${over}`)
+    ? ""
+    : total[0] === 0 && total[2] === 0 && total[1] !== 0
+      ? ` ${total[1] > 0 ? "up over" : "down over"} ${over}`
+      : ` onto ${over}`;
+  return `${label}${how}; it stays over it wherever ${over} goes.`;
+}
+
+/**
  * A refusal for running past the end of a line, told as the wall it is in this view: the
  * authoring layer names no walls.
  */
@@ -885,9 +898,10 @@ function atTheWall(result: ActionResult): ActionResult {
  * a part in a row to another place in its row, a seam of another or where it is taken;
  * an article where a set offers it a place, snapping into a slot near it while dragging
  * (`snapToSlot`), else where asked, joining or leaving sets by the join distance. Still
- * by mechanisms of their own: an older accessory on a top (`moveOnTop`), an older hood
- * over a stove (`moveHeld`), a row on the floor (`moveFree`) and, with `wholeRun` or
- * raised straight up or down a wall, a whole row (`slideRun`).
+ * by mechanisms of their own: an older accessory on a top (`moveOnTop`), a row on the
+ * floor (`moveFree`) and, with `wholeRun` or raised straight up or down a wall, a whole
+ * row (`slideRun`). A part held over another, such as a hood over a stove, lands too,
+ * staying over it within 30 cm where nothing makes it need it.
  */
 export function shift(
   session: Session,
@@ -904,14 +918,12 @@ export function shift(
     return moveOnTop(session, entity, [by[0], 0, by[2]]);
   }
   if (hostOf(model, entity)) {
-    // Held over another part, such as a hood over a stove. One that needs a stove while
-    // there is one goes where it lands (see "One move for everything" in the spec): up
-    // and down over its stove, over another stove it is moved nearer to, onto the wall
-    // only where no stove has room for it. Any other goes up and down over it, or off it
-    // once taken more than 30 cm aside.
-    return neededBy(model, entity).length > 0
-      ? land(session, entity, by, DRAG_FLOOR_STEP)
-      : atTheWall(moveHeld(session, entity, by, WALL_REACH));
+    // Held over another part, such as a hood over a stove, it lands (see "One move for
+    // everything" in the spec): one that needs a stove while there is one up and down
+    // over its stove, over another stove it is moved nearer to, onto the wall only where
+    // no stove has room for it; any other, whose hold only stands in for its back, over
+    // its stove until taken more than 30 cm aside, then onto the wall (`STAND_IN_REACH`).
+    return atTheWall(land(session, entity, by, DRAG_FLOOR_STEP));
   }
   if (isFreeRun(model, entity)) {
     // On the floor: anywhere, joining a row it is moved by, or onto a wall within reach.

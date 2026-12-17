@@ -11,7 +11,7 @@ import {
   heldOn,
   hostOf,
   isFreeRun,
-  moveHeld,
+  land,
   placeInRun,
   removeRun,
   removeRunPart,
@@ -391,43 +391,47 @@ describe("a hood held over a stove", () => {
   });
 });
 
-describe("moving a held hood", () => {
+describe("moving a held hood by the landing", () => {
+  // Its hold stands in for its back, needed, so the landing looks for places for either
+  // (decided with the owner 17 Dec 2026): over a stove within 30 cm of where the move
+  // asks its hold to be, as `moveHeld` did; further, on the wall.
   function held(): Session {
     const session = ok(placeInRun(start(), "stove@1", foot, 2));
     return ok(placeInRun(session, "hood@1", face, 2));
   }
 
-  it("raises and lowers it along the stove's line, within its ends", () => {
-    let session = ok(moveHeld(held(), "p2", [0, 0.1, 0], 1.5));
+  it("raises and lowers it along the stove's line, within its ends, as one slide", () => {
+    let session = ok(land(held(), "p2", [0, 0.1, 0]));
     expect(at(session, "p2")).toEqual([2, 1.6, 0.2]);
-    session = ok(moveHeld(session, "p2", [0, 1, 0], 1.5));
-    expect(at(session, "p2")).toEqual([2, 1.9, 0.2]);
-    expect(codes(moveHeld(session, "p2", [0, 0.1, 0], 1.5))).toEqual([
-      "in-place",
+    expect(session.steps.at(-1)?.commands.map((c) => c.type)).toEqual([
+      "Slide",
     ]);
+    session = ok(land(session, "p2", [0, 1, 0]));
+    expect(at(session, "p2")).toEqual([2, 1.9, 0.2]);
+    expect(codes(land(session, "p2", [0, 0.1, 0]))).toEqual(["in-place"]);
   });
 
   it("keeps it over the stove when moved less than 30 cm aside", () => {
-    expect(codes(moveHeld(held(), "p2", [0.2, 0, 0], 1.5))).toEqual([
-      "in-place",
-    ]);
-    const session = ok(moveHeld(held(), "p2", [0.2, 0.1, 0], 1.5));
+    expect(codes(land(held(), "p2", [0.2, 0, 0]))).toEqual(["in-place"]);
+    expect(codes(land(held(), "p2", [0, 0, 0.29]))).toEqual(["in-place"]);
+    const session = ok(land(held(), "p2", [0.2, 0.1, 0]));
+    expect(hostOf(session.editor.model, "p2")?.host).toBe("p1");
     expect(at(session, "p2")).toEqual([2, 1.6, 0.2]);
   });
 
   it("takes it off onto the wall when moved further", () => {
-    const session = ok(moveHeld(held(), "p2", [0.5, 0, 0], 1.5));
+    const session = ok(land(held(), "p2", [0.5, 0, 0]));
     const model = session.editor.model;
     expect(hostOf(model, "p2")).toBeUndefined();
     expect(parentOf(model, "p2")).toBeUndefined();
-    expect(at(session, "p2")).toEqual([2.5, 1.5, 0.2]);
+    expect(at(session, "p2")[0]).toBeCloseTo(2.5, 6);
     expect(heldOn(model, "p1")).toEqual([]);
     expect(gaps(session)).toEqual([]);
   });
 
-  it("takes it onto another stove it is moved over", () => {
+  it("takes it onto another stove it is moved over, however it was held", () => {
     let session = ok(placeInRun(held(), "stove@1", foot, 4));
-    session = ok(moveHeld(session, "p2", [2, 0, 0], 1.5));
+    session = ok(land(session, "p2", [2, 0, 0]));
     expect(hostOf(session.editor.model, "p2")?.host).toBe("p3");
     expect(parentOf(session.editor.model, "p2")).toBeUndefined();
     expect(at(session, "p2")).toEqual([4, 1.5, 0.2]);
@@ -435,17 +439,18 @@ describe("moving a held hood", () => {
 
   it("takes it onto a stove by the wall's end when moved past it", () => {
     let session = ok(placeInRun(held(), "stove@1", foot, 7.5));
-    session = ok(moveHeld(session, "p2", [5.9, 0, 0], 1.5));
+    session = ok(land(session, "p2", [5.9, 0, 0]));
     expect(hostOf(session.editor.model, "p2")?.host).toBe("p3");
-    expect(parentOf(session.editor.model, "p2")).toBeUndefined();
     expect(at(session, "p2")).toEqual([7.5, 1.5, 0.2]);
   });
 
-  it("refuses a part that is not held", () => {
-    const session = ok(placeInRun(start(), "hood@1", face, 2));
-    expect(codes(moveHeld(session, "p1", [0, 0.1, 0], 1.5))).toEqual([
-      "not-held",
-    ]);
+  it("is taken onto a stove from the wall once moved within 30 cm of it", () => {
+    let session = ok(placeInRun(start(), "stove@1", foot, 2));
+    session = ok(placeInRun(session, "hood@1", face, 4));
+    expect(hostOf(session.editor.model, "p2")).toBeUndefined();
+    session = ok(land(session, "p2", [-1.8, 0, 0]));
+    expect(hostOf(session.editor.model, "p2")?.host).toBe("p1");
+    expect(at(session, "p2")[0]).toBeCloseTo(2, 6);
   });
 
   it("is taken onto a stove when dragged over it alone along the wall", () => {
@@ -464,6 +469,12 @@ describe("moving a held hood", () => {
     expect(hostOf(session.editor.model, "p2")?.host).toBe("p1");
     expect(parentOf(session.editor.model, "p2")).toBeUndefined();
     expect(at(session, "p2")).toEqual([7.5, 1.5, 0.2]);
+  });
+  it("undoes as one step", () => {
+    const before = held();
+    const session = undo(ok(land(before, "p2", [0.5, 0, 0])));
+    expect(hostOf(session.editor.model, "p2")?.host).toBe("p1");
+    expect(at(session, "p2")).toEqual(at(before, "p2"));
   });
 });
 

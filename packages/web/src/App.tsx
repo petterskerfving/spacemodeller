@@ -121,6 +121,7 @@ import {
   gapsIn,
   heldBy,
   heldOn,
+  heldStatus,
   holdsMembers,
   hostOf,
   howToMove,
@@ -289,10 +290,7 @@ function movedStatus(
   if (host !== undefined) {
     // Held over another part, such as a hood over a stove.
     const over = model.entities.get(host)?.components.label ?? host;
-    return {
-      tone: "ok",
-      text: `${result.step.label} ${total[0] === 0 && total[2] === 0 && total[1] !== 0 ? (total[1] > 0 ? "up over" : "down over") : "onto"} ${over}; it stays over it wherever ${over} goes.`,
-    };
+    return { tone: "ok", text: heldStatus(result.step.label, over, total) };
   }
   if (before && isModelReference(model, entity)) {
     // Moved to the nearest place where what it needs is met: how far it went, and
