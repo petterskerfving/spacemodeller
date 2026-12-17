@@ -421,8 +421,9 @@ interface Sought extends Needed {
  * The either-or needs of `entity` and everything in it besides `needed` (decided with the
  * owner 17 Dec 2026): a needed connector that another stands in for (`instead`), such as
  * a hood's `back`, is met by either, so the landing looks for places for both. The one
- * stood in for, while its stand-in is mated and so not in `needed`; and the stand-in,
- * unless needed itself, within `STAND_IN_REACH` only.
+ * stood in for, while its stand-in is mated with something that does not move with it
+ * and so not in `needed`; and the stand-in, unless needed itself, within
+ * `STAND_IN_REACH` only.
  */
 function eitherOr(
   model: Model,
@@ -448,7 +449,15 @@ function eitherOr(
       if (!required) continue;
       const matedInside = (name: string) =>
         mates.some((m) => m.connector === name && inside.has(m.other.entity));
-      if (!has(part, def.name) && !matedInside(def.name))
+      const matedOutside = (name: string) =>
+        mates.some((m) => m.connector === name && !inside.has(m.other.entity));
+      // Stood in for by a mate within what moves, such as a hood's hold on a stove in
+      // its group, it is met there and needs no place.
+      if (
+        !has(part, def.name) &&
+        !matedInside(def.name) &&
+        matedOutside(standIn.name)
+      )
         out.push({ part, def });
       if (!has(part, standIn.name) && !matedInside(standIn.name))
         out.push({ part, def: standIn, reach: STAND_IN_REACH });
@@ -757,6 +766,38 @@ function transformFor(model: Model, entity: EntityId, pose: Frame): Transform {
 }
 
 /**
+ * Why `entity`, labelled `label`, with everything `inside` it, stays where it is when
+ * moved by `by`. Held by a stand-in (`instead`) mated with something that does not move
+ * with it, such as a hood over its stove: moved aside, that it comes off only when taken
+ * further than `STAND_IN_REACH`; moved straight up or down, that it goes no further there.
+ */
+function stays(
+  model: Model,
+  entity: EntityId,
+  label: string,
+  inside: ReadonlySet<EntityId>,
+  by: Vec3,
+): string {
+  const standIns = connectorsOf(model, entity).filter(
+    (d) => d.instead !== undefined,
+  );
+  const holder = (model.entities.get(entity)?.components.mates ?? []).find(
+    (m) =>
+      standIns.some((d) => d.name === m.connector) &&
+      !inside.has(m.other.entity),
+  )?.other.entity;
+  if (holder !== undefined) {
+    const host = model.entities.get(holder)?.components.label ?? holder;
+    const sideways = Math.hypot(by[0], by[2]) > 0;
+    if (sideways && by[1] === 0)
+      return `${label} stays held by ${host}; it comes off only when taken more than ${Math.round(STAND_IN_REACH * 100)} cm aside`;
+    if (!sideways && by[1] !== 0)
+      return `${label} is as ${by[1] > 0 ? "high" : "low"} as it goes, held by ${host}`;
+  }
+  return `${label} stays where it is: nowhere nearer has what it needs`;
+}
+
+/**
  * Moves `entity` by `by`, with everything in it, to the nearest place where all it needs
  * mates (see `landingsOf`), dispatching on `editor`. A landing a behaviour carries out
  * (`carry`, such as a seam of a row) is carried out so, and fits nothing more. On a line
@@ -835,11 +876,7 @@ export function landOn(
       gap(after.position, at.position) < 1e-9 &&
       Math.abs(after.yaw - at.yaw) < 1e-9
     ) {
-      return fail(
-        "in-place",
-        `${label} stays where it is: nowhere nearer has what it needs`,
-        entity,
-      );
+      return fail("in-place", stays(model, entity, label, inside, by), entity);
     }
     for (const command of tried) {
       const r = editor.dispatch(command);
@@ -944,7 +981,21 @@ export function landOn(
       const connect: Command = slides
         ? { type: "Slide", ...place }
         : { type: "Connect", ...place };
-      if (!send(fork, connect, tried).ok) continue;
+      const sent = send(fork, connect, tried);
+      if (!sent.ok) {
+        // A stand-in (`instead`) moving along what holds it, such as a hood up over its
+        // stove, is refused where that is refused, not taken off onto what it stands in
+        // for, as a hood onto the wall beside the stove: within its reach it stays held,
+        // as `moveHeld` kept it (fixed 17 Dec 2026, after review).
+        if (
+          slides &&
+          connectorsOf(model, entity).some(
+            (d) => d.name === own && d.instead !== undefined,
+          )
+        )
+          return { ok: false, violations: sent.violations };
+        continue;
+      }
       // Onto another part, the step names it, as "Move Vase onto Table 2".
       const was = model.entities
         .get(entity)
