@@ -22,6 +22,7 @@ import {
   undo,
 } from "@space-model/authoring";
 import {
+  connectorsOf,
   type EntityId,
   type Model,
   type Vec3,
@@ -36,9 +37,18 @@ import {
   isFloor,
   looseIn,
   removeSpace,
+  WORLD,
+  worldFloorOf,
 } from "@space-model/products/modules";
 import { describe, expect, it } from "vitest";
-import { dragAxis, nudge, rotate, shift, startDemoSession } from "./session.js";
+import {
+  bookcaseSeed,
+  dragAxis,
+  nudge,
+  rotate,
+  shift,
+  startDemoSession,
+} from "./session.js";
 
 function done(result: ActionResult): Session {
   if (!result.ok)
@@ -125,6 +135,77 @@ function twoRooms(): Session {
   s = box(s, "living", 4, 3, [0, 0, 0]);
   return box(s, "hall", 3, 3, [6, 0, 0]);
 }
+
+describe("the world's floor", () => {
+  const worlds = (s: Session) =>
+    [...s.editor.model.entities.values()].filter(
+      (e) => e.components.ext?.[WORLD] !== undefined,
+    );
+
+  it("is made in the step that first stands something in it, once, and goes with it on undo", () => {
+    let s = twoRooms();
+    expect(worldFloorOf(s.editor.model)).toBeUndefined();
+    const chair = installed(s.editor.model, "chair");
+    s = done(placeArticle(s, chair, { position: [5, 0, 1] }));
+    expect(worldFloorOf(s.editor.model)).toBe("world");
+    const first = s.steps.at(-1);
+    expect(
+      first?.commands.filter((c) => c.type === "CreateEntity").map((c) => c.id),
+    ).toContain("world");
+    s = done(placeArticle(s, chair, { position: [5, 0, 2] }));
+    expect(worlds(s)).toHaveLength(1);
+    s = undo(undo(s));
+    expect(worldFloorOf(s.editor.model)).toBeUndefined();
+  });
+
+  it("offers a level surface at height 0, of the kind a floor offers", () => {
+    let s = twoRooms();
+    s = done(
+      placeArticle(s, installed(s.editor.model, "chair"), {
+        position: [5, 0, 1],
+      }),
+    );
+    const [surface] = connectorsOf(s.editor.model, "world");
+    const [floor] = connectorsOf(s.editor.model, "living-floor");
+    expect(surface?.kind).toBe(floor?.kind);
+    expect(surface?.surface).toBeDefined();
+    expect(surface?.frame.position).toEqual([0, 0, 0]);
+    expect(isFloor(s.editor.model, "world")).toBe(true);
+  });
+
+  it("is under a point only where no room's floor is", () => {
+    let s = twoRooms();
+    s = done(
+      placeArticle(s, installed(s.editor.model, "chair"), {
+        position: [5, 0, 1],
+      }),
+    );
+    const model = s.editor.model;
+    expect(floorUnder(model, [1, 0, 1])).toBe("living-floor");
+    expect(floorUnder(model, [7, 0, 1])).toBe("hall-floor");
+    expect(floorUnder(model, [5, 0, 1])).toBe("world");
+    expect(floorUnder(model, [-20, 0, 40])).toBe("world");
+  });
+
+  it("is not made for what does not stand on a floor", () => {
+    const s = startDemoSession({ seed: bookcaseSeed });
+    expect(worldFloorOf(s.editor.model)).toBeUndefined();
+    const moved = done(shift(s, "unit", [0.5, 0, 0], true));
+    expect(worldFloorOf(moved.editor.model)).toBeUndefined();
+  });
+
+  it("takes only an empty world component", () => {
+    const s = twoRooms();
+    expect(
+      s.editor.dispatch({
+        type: "CreateEntity",
+        id: "world",
+        transform: { position: [0, 0, 0] },
+        ext: { [WORLD]: { size: 1 } },
+      }).ok,
+    ).toBe(false);
+  });
+});
 
 describe("which floor is under a point", () => {
   it("is the closed room's floor whose outline holds it", () => {
@@ -285,7 +366,7 @@ describe("a part standing free in a room", () => {
     });
     s = done(placed);
     expect(parentOf(s, placed.ok ? placed.step.entity : "")).toBeUndefined();
-    expect(floorOf(s, placed.ok ? placed.step.entity : "")).toBeUndefined();
+    expect(floorOf(s, placed.ok ? placed.step.entity : "")).toBe("world");
   });
 
   it("goes onto the floor of the room it is moved into, and off it outside", () => {
@@ -305,7 +386,7 @@ describe("a part standing free in a room", () => {
     near(at(s, id), [7.5, 0, 2.5]);
     s = done(moveMember(s, id, { position: [5, 0, 1] }));
     expect(parentOf(s, id)).toBeUndefined();
-    expect(floorOf(s, id)).toBeUndefined();
+    expect(floorOf(s, id)).toBe("world");
     near(at(s, id), [5, 0, 1]);
   });
 
@@ -417,7 +498,7 @@ describe("a set standing in a room", () => {
     const outside = standing(s, set).filter((m) => at(s, m)[0] > 4);
     const inside = standing(s, set).filter((m) => at(s, m)[0] < 4);
     expect(outside.length).toBeGreaterThan(0);
-    for (const m of outside) expect(floorOf(s, m)).toBeUndefined();
+    for (const m of outside) expect(floorOf(s, m)).toBe("world");
     for (const m of inside) expect(floorOf(s, m)).toBe("living-floor");
   });
 });
@@ -487,7 +568,7 @@ describe("a free row of kitchen sections", () => {
     const second = placeFree(s, type, [2.2, 0, 1.5]);
     s = done(second);
     const b = second.ok ? second.step.entity : "";
-    expect(floorOf(s, a)).toBeUndefined();
+    expect(floorOf(s, a)).toBe("world");
     s = box(s, "kitchen", 4, 4, [0, 0, 0]);
     s = done(shift(s, a, [0.1, 0, 0], true));
     // On the junction of the wall along z = 0 and the floor, moved 10 cm along it.
@@ -530,7 +611,7 @@ describe("a free row of kitchen sections", () => {
     ).toBeUndefined();
     s = done(shift(s, a, [6, 0, 0], true));
     expect(isFreeRun(s.editor.model, a)).toBe(true);
-    expect(floorOf(s, a)).toBeUndefined();
+    expect(floorOf(s, a)).toBe("world");
     expect(parentOf(s, a)).toBeUndefined();
   });
 });
@@ -640,7 +721,7 @@ describe("a set nudged in its room", () => {
     near(at(s, set), [2, 0, 1.5]);
   });
 
-  it("stands free once its table is moved past the wall, and on the floor again once back", () => {
+  it("stands on the world once its table is moved past the wall, and on the floor again once back", () => {
     let s = twoRooms();
     const placed = placeTemplate(s, installed(s.editor.model, "dining-set"), {
       position: [0.3, 0, 1.5],
@@ -652,10 +733,12 @@ describe("a set nudged in its room", () => {
     ).find((m) => m.startsWith("table")) as EntityId;
     expect(floorOf(s, table)).toBe("living-floor");
     s = done(nudge(s, set, [-0.6, 0, 0]));
-    expect(floorOf(s, table)).toBe(undefined);
-    expect(
-      s.editor.model.entities.get(set)?.components.transform?.position,
-    ).toEqual([-0.3, 0, 1.5]);
+    // On the world's floor, which places it as a room's floor does.
+    expect(floorOf(s, table)).toBe("world");
+    expect(s.editor.model.entities.get(set)?.components.transform).toBe(
+      undefined,
+    );
+    near(at(s, set), [-0.3, 0, 1.5]);
     s = done(nudge(s, set, [0.6, 0, 0]));
     expect(floorOf(s, table)).toBe("living-floor");
     expect(s.editor.model.entities.get(set)?.components.transform).toBe(

@@ -4,7 +4,7 @@
 // floor's surface, so it moves wherever the room moves. The architecture module answers
 // the core's `ground` hook with these. Pure.
 
-import { adoptCommands } from "@space-model/authoring";
+import { adoptCommands, groundOf, referencePart } from "@space-model/authoring";
 import {
   type Command,
   type EntityId,
@@ -17,6 +17,7 @@ import { planeOf } from "./components.js";
 import { spacesIn } from "./describe.js";
 import { insideOutline, type P2, spaceFrame } from "./storeys.js";
 import { spaceView } from "./view.js";
+import { isWorld, worldFloorOf } from "./world.js";
 
 const rotateY = (v: Vec3, yaw: number): Vec3 => {
   const c = Math.cos(yaw);
@@ -58,8 +59,8 @@ function floorsOf(model: Model, space: EntityId): PlacedFloor[] {
 /**
  * The floor a part standing free at `point` (in the world) stands on: the closed floor
  * whose outline holds it seen from above, the one nearest in height where floors lie
- * over each other, the lower id on a tie. Undefined outside every closed room, where it
- * stands on the world's floor.
+ * over each other, the lower id on a tie. Outside every closed room, the world's floor
+ * (see `world.ts`), or undefined in a model that has none yet.
  */
 export function floorUnder(model: Model, point: Vec3): EntityId | undefined {
   let best: { floor: EntityId; off: number } | undefined;
@@ -76,19 +77,20 @@ export function floorUnder(model: Model, point: Vec3): EntityId | undefined {
       }
     }
   }
-  return best?.floor;
+  return best?.floor ?? worldFloorOf(model);
 }
 
-/** True for a floor plane, which parts standing free in its room mate with. */
+/** True for a floor plane, which parts standing free in its room mate with, or the world's floor. */
 export function isFloor(model: Model, id: EntityId): boolean {
-  return planeOf(model, id)?.role === "floor";
+  return planeOf(model, id)?.role === "floor" || isWorld(model, id);
 }
 
 /**
- * The parts standing free in the world, not on a floor, whose place is over a floor of
- * `space`, with that floor: entities with a transform of their own and no parent that
- * are not part of the architecture, such as a chair, a dining set or the first part of a
- * free row.
+ * The parts standing free but not on the floor under them, whose place is over a floor
+ * of `space`, with that floor: entities with no parent that are not part of the
+ * architecture, with a transform of their own in the world or standing on another
+ * ground, such as the world's floor, by their own mates or, for a group, its reference
+ * member's: a chair, a dining set or the first part of a free row.
  */
 export function looseIn(
   model: Model,
@@ -98,9 +100,11 @@ export function looseIn(
   const out: { entity: EntityId; floor: EntityId }[] = [];
   for (const e of model.entities.values()) {
     const c = e.components;
-    if (c.parent !== undefined || c.transform === undefined) continue;
+    if (c.parent !== undefined) continue;
     if (Object.keys(c.ext ?? {}).some((k) => k.startsWith("architecture/")))
       continue;
+    const on = groundOf(model, referencePart(model, e.id) ?? e.id);
+    if (c.transform === undefined && on === undefined) continue;
     let at: Vec3 | undefined;
     try {
       at = worldTransform(model, e.id)?.position;
@@ -108,7 +112,7 @@ export function looseIn(
       at = undefined;
     }
     const floor = at ? groundAt(model, at) : undefined;
-    if (floor !== undefined && floors.has(floor))
+    if (floor !== undefined && floor !== on && floors.has(floor))
       out.push({ entity: e.id, floor });
   }
   return out.sort((a, b) => (a.entity < b.entity ? -1 : 1));

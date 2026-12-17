@@ -1,4 +1,4 @@
-import type { EntityId, Model, Vec3 } from "./api.js";
+import type { Command, EntityId, Model, Vec3 } from "./api.js";
 
 /**
  * What a part standing free at `point` (in the world) stands on, as the model's domain
@@ -16,4 +16,16 @@ export function groundAt(model: Model, point: Vec3): EntityId | undefined {
 /** True for an entity a domain module stands free parts on (see `groundAt`). Pure. */
 export function isGround(model: Model, id: EntityId): boolean {
   return (model.modules ?? []).some((m) => m.isGround?.(model, id) === true);
+}
+
+/**
+ * The commands that make the ground at `point` where none is yet, as the model's domain
+ * modules say (see `DomainModule.makeGround`): the first that makes one. Pure.
+ */
+export function makeGroundAt(model: Model, point: Vec3): readonly Command[] {
+  for (const module of model.modules ?? []) {
+    const made = module.makeGround?.(model, point) ?? [];
+    if (made.length > 0) return made;
+  }
+  return [];
 }

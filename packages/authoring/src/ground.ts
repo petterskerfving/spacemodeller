@@ -2,13 +2,15 @@
 // the spec, decided with the owner 15 Dec 2026). A part on the floor, such as a chair,
 // mates with it: its point connector (a `bottom`) with a level surface the floor offers,
 // and that mate alone places it, with no parent and no transform of its own, so it moves
-// with its room. Outside every room a part stands in the world, with a transform and no
-// mate. A part whose type has no connector for the floor, such as an older version,
+// with its room. Outside every room a part stands on the world's floor in the same way,
+// made in the step that first stands something there where a domain module makes one
+// (`makeGroundAt`); in a model with no such module it keeps a transform and no mate. A part whose type has no connector for the floor, such as an older version,
 // keeps a transform in the world. A group never mates and has no parent: its members
 // are its children, with transforms relative to it, and mate with the floor; standing on
 // a floor, the group has no transform of its own and is placed from its reference member
 // (the anchor, else the first slot's article; see `referenceOf` in the core), so it too
-// moves with its room. Outside every room it keeps a transform in the world. The authoring layer knows no rooms: it
+// moves with its room, or with the world's floor outside every room. The authoring layer
+// knows no rooms: it
 // asks the core what stands under a point (`groundAt`) and what is a ground
 // (`isGround`). Pure.
 
@@ -23,6 +25,7 @@ import {
   isGround,
   isLevel,
   type Model,
+  makeGroundAt,
   referenceMember,
   referenceOf,
   type Transform,
@@ -238,34 +241,47 @@ function standersOf(model: Model, entity: EntityId): EntityId[] {
  * The commands that stand the loose `entity` (a part or a group) on the floor it is over,
  * without moving it: a part's floor mate, which then places it alone; or, for a group,
  * the floor mates of its members, and no transform of its own once its reference member
- * is mated, so the floor places it too. No parent is given. Empty over no floor. For
- * what stands loose in a room as it is shaped or connected.
+ * is mated, so the floor places it too. A part standing on another ground, such as the
+ * world's floor, lets go of it first. No parent is given. Empty over no floor. For what
+ * stands loose in a room as it is shaped or connected.
  */
 export function adoptCommands(model: Model, entity: EntityId): Command[] {
   const at = frameAt(model, entity);
   const ground = at && groundAt(model, at.position);
   if (!at || ground === undefined || !frameAt(model, ground)) return [];
+  /** The part mated with the ground under it, letting go of any other first. */
+  const adopt = (part: EntityId, p: Frame, under: EntityId) => {
+    const mates = floorMatesOf(model, part);
+    if (mates.some((m) => m.other.entity === under)) return undefined;
+    const mate = floorConnect(model, part, under, p);
+    if (!mate) return undefined;
+    const off: Command[] = mates.map((m) => ({
+      type: "Disconnect",
+      from: { entity: part, connector: m.connector },
+      to: m.other,
+    }));
+    return [...off, mate];
+  };
   if (!isGroup(model, entity)) {
-    if (floorMatesOf(model, entity).length > 0) return [];
-    const mate = floorConnect(model, entity, ground, at);
+    const mate = adopt(entity, at, ground);
     if (!mate) return [];
     return model.entities.get(entity)?.components.transform
-      ? [mate, { type: "ClearTransform", entity }]
-      : [mate];
+      ? [...mate, { type: "ClearTransform", entity }]
+      : mate;
   }
   const out: Command[] = [];
   const mated = new Set<EntityId>();
   for (const part of standersOf(model, entity)) {
-    if (floorMatesOf(model, part).length > 0) {
+    const p = frameAt(model, part);
+    const under = p && groundAt(model, p.position);
+    if (!p || under === undefined) continue;
+    if (floorMatesOf(model, part).some((m) => m.other.entity === under)) {
       mated.add(part);
       continue;
     }
-    const p = frameAt(model, part);
-    const under = p && groundAt(model, p.position);
-    const mate =
-      p && under !== undefined && floorConnect(model, part, under, p);
+    const mate = adopt(part, p, under);
     if (mate) {
-      out.push(mate);
+      out.push(...mate);
       mated.add(part);
     }
   }
@@ -377,9 +393,11 @@ export function lowerOn(
     const model = editor.model;
     if (floorMatesOf(model, part).length > 0) continue;
     const at = frameAt(model, part);
-    const ground = at && groundAt(model, at.position);
-    if (!at || ground === undefined) continue;
-    const mate = floorConnect(model, part, ground, at);
+    if (!at) continue;
+    const ground = groundOn(editor, commands, part, at.position);
+    if (typeof ground === "object") return ground;
+    if (ground === undefined) continue;
+    const mate = floorConnect(editor.model, part, ground, at);
     if (!mate) continue;
     const failed = send(editor, commands, mate);
     if (failed) return failed;
@@ -422,13 +440,14 @@ export function standFreeOn(
   entity: EntityId,
   world?: Transform,
 ): Failure | undefined {
-  const model = editor.model;
-  const here = frameAt(model, entity);
+  const here = frameAt(editor.model, entity);
   const at: Frame | undefined = world
     ? { position: world.position, yaw: normalizeYaw(world.yaw ?? 0) }
     : here;
   if (!at) return refuse("not-placed", `${entity} is not placed`, entity);
-  const ground = groundAt(model, at.position);
+  const ground = groundOn(editor, commands, entity, at.position);
+  if (typeof ground === "object") return ground;
+  const model = editor.model;
   if (ground !== undefined && !frameAt(model, ground))
     return refuse("not-placed", "The floor there is not placed", entity);
   const lifted = liftOn(editor, commands, entity);
@@ -464,6 +483,40 @@ export function standFreeOn(
     if (failed) return failed;
   }
   return lowerOn(editor, commands, entity);
+}
+
+/**
+ * The ground under `point` for `entity`, made first where the model has none there yet,
+ * such as the world's floor (see `makeGroundAt` in the core), when what stands on the
+ * floor for `entity` (itself, or a group's members) would stand on it: the commands that
+ * make it are sent to `editor` and added to `commands`. Undefined where there is none.
+ */
+function groundOn(
+  editor: Editor,
+  commands: Command[],
+  entity: EntityId,
+  point: Vec3,
+): EntityId | undefined | Failure {
+  const ground = groundAt(editor.model, point);
+  if (ground !== undefined) return ground;
+  const made = makeGroundAt(editor.model, point);
+  if (made.length === 0) return undefined;
+  // Tried on a fork first, so nothing is made that it would not stand on.
+  const fork = editor.fork();
+  for (const command of made) if (!fork.dispatch(command).ok) return undefined;
+  const there = groundAt(fork.model, point);
+  if (
+    there === undefined ||
+    !standersOf(fork.model, entity).some(
+      (part) => floorConnectorOf(fork.model, part, there) !== undefined,
+    )
+  )
+    return undefined;
+  for (const command of made) {
+    const failed = send(editor, commands, command);
+    if (failed) return failed;
+  }
+  return there;
 }
 
 /**

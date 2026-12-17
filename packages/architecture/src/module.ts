@@ -52,6 +52,7 @@ import {
   roomViolations,
   storeyRule,
 } from "./storeys.js";
+import { makeWorld, parseWorld, WORLD, worldConnectorsOf } from "./world.js";
 
 /** The kind of the line where a wall meets a floor; storage mates with it by name. */
 export const WALL_FLOOR_JUNCTION = "wall-floor-junction";
@@ -382,6 +383,7 @@ export const architectureModule: DomainModule = {
     [BUILDING]: parseBuilding,
     [STOREY]: parseStorey,
     [DOOR_MATCH]: parseDoorMatch,
+    [WORLD]: parseWorld,
   },
   behaviours: [
     spaceRule,
@@ -409,11 +411,16 @@ export const architectureModule: DomainModule = {
     [DOOR_MATCH]: [{ type: DOOR_MATCH }],
   },
   connectors(model, id) {
-    return [...wallConnectorsOf(model, id), ...floorConnectorsOf(model, id)];
+    return [
+      ...wallConnectorsOf(model, id),
+      ...floorConnectorsOf(model, id),
+      ...worldConnectorsOf(model, id, FLOOR_SURFACE, FLOOR),
+    ];
   },
   together: matchedTogether,
   ground: floorUnder,
   isGround: isFloor,
+  makeGround: makeWorld,
   place(model, id) {
     const ext = model.entities.get(id)?.components.ext;
     if (ext?.[OPENING] !== undefined) return openingFrame(model, id);

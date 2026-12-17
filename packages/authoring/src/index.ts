@@ -43,6 +43,7 @@ export {
   offGroundOn,
   ownerOf,
   ownsGround,
+  referencePart,
   regroundOn,
   standFreeOn,
   standsFree,
