@@ -1,0 +1,151 @@
+// The delete intent (see "Three intents, and where behaviour code lives" in the spec):
+// one function every client calls with what is selected, whatever it is. What else goes
+// is said by the data and by the lifecycle functions of what is deleted: a row closes up
+// behind a part, a wall takes its openings along, a room its walls. Nothing here asks
+// what a thing is to choose what to do.
+
+import type { Command, EntityId, Violation } from "@space-model/core";
+import { heldBy, holdsMembers, wholeOf } from "./assembly.js";
+import { settleOn } from "./ground.js";
+import { releaseHeld } from "./runs.js";
+import {
+  labelOf,
+  recorded,
+  type Session,
+  type Step,
+  supportingParts,
+  withStanding,
+  withSupports,
+} from "./session.js";
+import { parentOnTop, standingOn, topOf } from "./tops.js";
+
+export type RemoveResult =
+  | { ok: true; session: Session; step: Step }
+  | { ok: false; violations: readonly Violation[] };
+
+/**
+ * Deletes what is selected, one entity or several, as one step. Each goes with what the
+ * data says goes with it: a group that holds its members, such as a bookcase, goes whole;
+ * the parts that only support it go too, and what stands on it (decided with the owner).
+ * A part held on its lines, such as a hood on a stove, is let go of first and stays. The
+ * core calls each entity's `deleted` lifecycle function as it goes, which takes the rest
+ * along: a row closes up behind a part leaving it, a wall's openings and edges go with
+ * it, a room's walls. A part a set holds is not deleted on its own (`held-by-template`).
+ * Other parts that rested on what goes stay where their other mates hold them, or become
+ * unplaced; the incomplete status says which.
+ */
+export function remove(
+  session: Session,
+  selection: EntityId | readonly EntityId[],
+): RemoveResult {
+  const model = session.editor.model;
+  const ids = typeof selection === "string" ? [selection] : [...selection];
+  const name = (id: EntityId) => model.entities.get(id)?.components.label ?? id;
+  for (const entity of ids) {
+    if (!model.entities.has(entity)) {
+      return {
+        ok: false,
+        violations: [
+          {
+            code: "unknown-entity",
+            message: `Entity ${entity} does not exist`,
+            entity,
+          },
+        ],
+      };
+    }
+    // A panel a bookcase holds is deleted only with its bookcase: on its own it would
+    // take every shelf pin in it off its peg.
+    const holder = heldBy(model, entity);
+    if (holder !== undefined && !ids.includes(holder)) {
+      return {
+        ok: false,
+        violations: [
+          {
+            code: "held-by-template",
+            message: `${name(entity)} is not deleted on its own: it is part of ${name(holder)}`,
+            entity,
+          },
+        ],
+      };
+    }
+  }
+  // A fork, so the session's own editor is never changed.
+  const editor = session.editor.fork();
+  const commands: Command[] = [];
+  const send = (command: Command) => {
+    const result = editor.dispatch(command);
+    if (result.ok) commands.push(command);
+    return result;
+  };
+  let supported = 0;
+  let stood = 0;
+  let parts = 0;
+  for (const entity of ids) {
+    // Taken along already by what went before it.
+    if (!editor.model.entities.has(entity)) continue;
+    const whole = holdsMembers(editor.model, entity);
+    const supports = whole ? [] : supportingParts(editor.model, entity);
+    const own = whole ? wholeOf(editor.model, entity) : [entity, ...supports];
+    // What stands on a part, such as a vase on a table, goes with it; deleted first, so
+    // nothing is left unplaced along the way.
+    const standing = own
+      .flatMap((p) => standingOn(editor.model, p))
+      .filter((p) => !own.includes(p));
+    supported += supports.length;
+    stood += standing.length;
+    parts += whole ? own.length - 1 : 0;
+    const members = editor.model.entities.get(entity)?.components.members ?? [];
+    for (const target of [...standing, ...own]) {
+      if (!editor.model.entities.has(target)) continue;
+      // What is held on its lines lets go of it and stays.
+      const released = releaseHeld(editor, commands, target);
+      if (released) return released;
+      const result = send({ type: "DeleteEntity", entity: target });
+      if (!result.ok) return result;
+    }
+    // The core keeps a deleted group's members where they were, each with a transform
+    // in the world; one standing on a floor gives it up again, so its floor mate alone
+    // places it and it moves with its room (see "The tree is composition; mates give the
+    // place").
+    if (!whole) {
+      for (const member of members) {
+        if (!editor.model.entities.has(member)) continue;
+        // One on another's top, such as the plant on the table, is placed by that mate.
+        const failed = topOf(editor.model, member)
+          ? parentOnTop(editor, commands, member)
+          : settleOn(editor, commands, member);
+        if (failed) return failed;
+      }
+    }
+  }
+  const first = ids[0] as EntityId;
+  const step: Step = {
+    seq: session.steps.length + 1,
+    label:
+      ids.length > 1
+        ? `Delete ${several(ids.map((id) => what(session, id)))}`
+        : parts > 0
+          ? `Delete ${what(session, first)} with its ${parts} parts`
+          : `Delete ${what(session, first)}${withSupports(supported)}${withStanding(stood)}`,
+    entity: first,
+    created: [],
+    commands,
+  };
+  return { ok: true, ...recorded(session, step) };
+}
+
+/** How a deleted entity is named in its step: its label, else its type and id. */
+function what(session: Session, entity: EntityId): string {
+  const c = session.editor.model.entities.get(entity)?.components;
+  if (c?.label) return c.label;
+  if (c?.instanceOf)
+    return `${labelOf(session.editor, c.instanceOf)} ${entity}`;
+  return c?.members !== undefined ? `group ${entity}` : entity;
+}
+
+/** Names for a step: "A, B and C", or "A and 4 more" past three. */
+function several(names: readonly string[]): string {
+  if (names.length > 3) return `${names[0]} and ${names.length - 1} more`;
+  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}

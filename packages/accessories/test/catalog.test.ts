@@ -7,7 +7,6 @@ import {
   placeFree,
   placeOnTop,
   remove,
-  removeRunPart,
   type Session,
   standsOnTops,
   startSession,
@@ -217,7 +216,7 @@ describe("accessories on tables and counters", () => {
     const onCounter = topAt(session.editor.model, PLANT, [3, 0, 0]);
     if (!onCounter) throw new Error("no counter");
     session = ok(placeOnTop(session, PLANT, onCounter));
-    const removed = removeRunPart(session, "base-cabinet-2");
+    const removed = remove(session, "base-cabinet-2");
     expect(removed.ok).toBe(true);
     if (!removed.ok) return;
     const model = removed.session.editor.model;

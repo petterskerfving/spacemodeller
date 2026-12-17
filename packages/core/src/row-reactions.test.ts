@@ -160,13 +160,15 @@ describe("the row's reactions", () => {
       expect(neighbours(editor, "c")).toEqual(["left>b.right"]);
     });
 
-    it("closes up the same when the part's right side is the one cut", () => {
+    it("closes up towards the side that holds the row, here the right", () => {
+      // Held at its right end (the owner, 17 Dec 2026, as by a corner): the right side
+      // stays and the left side shifts towards it.
       const editor = rowOn(["a", "b", "c", "d"], "d");
       ok(editor, { type: "Disconnect", from: right("b"), to: left("c") });
-      // The left side lost its hold: it stands where it stood; the right one lets go.
-      expect(along(editor, "a", "c", "d")).toEqual([1, 1.6, 2.2]);
-      expect(neighbours(editor, "a")).toContain("back>wall.base");
-      expect(neighbours(editor, "d")).not.toContain("back>wall.base");
+      expect(along(editor, "a", "c", "d")).toEqual([1.6, 2.2, 2.8]);
+      expect(neighbours(editor, "d")).toContain("back>wall.base");
+      expect(neighbours(editor, "a")).toContain("right>c.left");
+      expect(neighbours(editor, "b")).toEqual([]);
     });
 
     it("stands the left side on the line where it stood when the part held the row", () => {
@@ -369,20 +371,25 @@ describe("the row's reactions", () => {
       refused(editor, { type: "Disconnect", from: right("h"), to: left("a") });
     });
 
-    it("refuses a part leaving when the parts before it cannot take the hold of those after", () => {
+    it("shifts the parts before it towards the hold of those after, which they need not share", () => {
+      // It used to stand the parts before it by a hold like h's, which they lack, and so
+      // refused; now the side held stays (the owner, 17 Dec 2026).
       const editor = perchedRow(["a", "b", "h"], "h");
-      refused(editor, { type: "Disconnect", from: left("b"), to: right("a") });
+      ok(editor, { type: "Disconnect", from: left("b"), to: right("a") });
+      expect(along(editor, "a", "h")).toEqual([1.6, 2.2]);
+      expect(neighbours(editor, "a")).toEqual(["right>h.left"]);
     });
 
-    it("refuses a part leaving a row held in more than one place between its holds", () => {
+    it("leaves the gap open where the row is held on both sides of the part leaving", () => {
+      // A gap is not illegal (the owner, 17 Dec 2026): the row becomes two rows.
       const editor = perchedRow(["a", "b", "h", "c"], "h", "a");
-      refused(editor, { type: "Disconnect", from: left("b"), to: right("a") });
+      ok(editor, { type: "Disconnect", from: left("b"), to: right("a") });
+      expect(along(editor, "a", "h", "c")).toEqual([1, 2.2, 2.8]);
+      expect(neighbours(editor, "b")).toEqual([]);
+      expect(neighbours(editor, "a")).toEqual(["back>wall.base"]);
       // Past both holds, a part leaves as ever.
       ok(editor, { type: "Disconnect", from: left("c"), to: right("h") });
-      expect(neighbours(editor, "h").sort()).toEqual([
-        "left>b.right",
-        "perch>rail.line",
-      ]);
+      expect(neighbours(editor, "h")).toEqual(["perch>rail.line"]);
     });
 
     it("lets the part holding the row in a place of its own leave it", () => {
@@ -407,6 +414,58 @@ describe("the row's reactions", () => {
     it("refuses opening a row whose hold beyond the seam its part cannot take", () => {
       const editor = perchedRow(["a", "h"], "h");
       refused(editor, { type: "Connect", from: left("x"), to: right("a") });
+    });
+  });
+
+  describe("deleted: a part leaves its row before it goes", () => {
+    const del = (entity: EntityId): Command => ({
+      type: "DeleteEntity",
+      entity,
+    });
+
+    it("closes the row up behind a part deleted from its middle, the left side staying", () => {
+      const editor = rowOn(["a", "b", "c", "d"], "a");
+      ok(editor, del("b"));
+      expect(editor.model.entities.has("b")).toBe(false);
+      expect(along(editor, "a", "c", "d")).toEqual([1, 1.6, 2.2]);
+      expect(neighbours(editor, "c")).toContain("left>a.right");
+    });
+
+    it("hands the hold of a part holding its row alone to its left neighbour", () => {
+      const editor = rowOn(["a", "b", "c", "d"], "b");
+      ok(editor, del("b"));
+      expect(along(editor, "a", "c", "d")).toEqual([1, 1.6, 2.2]);
+      expect(neighbours(editor, "a")).toContain("back>wall.base");
+    });
+
+    it("leaves the rest where it stood when the end part holding it is deleted", () => {
+      const editor = rowOn(["a", "b", "c"], "a");
+      ok(editor, del("a"));
+      expect(along(editor, "b", "c")).toEqual([1.6, 2.2]);
+      expect(neighbours(editor, "b")).toContain("back>wall.base");
+    });
+
+    it("closes up towards the right where the row is held at its right end", () => {
+      const editor = rowOn(["a", "b", "c", "d"], "d");
+      ok(editor, del("b"));
+      expect(along(editor, "a", "c", "d")).toEqual([1.6, 2.2, 2.8]);
+    });
+
+    it("leaves the gap open where the row is held on both sides", () => {
+      const editor = rowOn(["a", "b", "c"], "a");
+      ok(editor, { type: "Connect", from: back("c"), to: line, along: 2.2 });
+      ok(editor, del("b"));
+      expect(along(editor, "a", "c")).toEqual([1, 2.2]);
+      expect(neighbours(editor, "a")).toEqual(["back>wall.base"]);
+      expect(neighbours(editor, "c")).toEqual(["back>wall.base"]);
+    });
+
+    it("is one command, undone at once", () => {
+      const editor = rowOn(["a", "b", "c"], "a");
+      const before = editor.model;
+      ok(editor, del("b"));
+      editor.undo();
+      expect(editor.model.entities).toEqual(before.entities);
     });
   });
 });

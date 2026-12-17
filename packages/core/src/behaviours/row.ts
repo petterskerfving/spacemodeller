@@ -85,7 +85,70 @@ export const row: Behaviour<RunConnectors> = {
       return opening(command, entity.id, model, params, before);
     return [];
   },
+
+  deleted(entity, model) {
+    return departing(model, entity.id);
+  },
 };
+
+/**
+ * Deleted: a part about to be deleted leaves its row first, so the row closes up behind
+ * it whatever deletes it (see "Should a row close up when a part is deleted by any path"
+ * in the spec). A part holding its row alone hands its hold to its neighbour (on its
+ * left, else its right), which is stood where it stands; any other hold of its own it
+ * lets go of, so the rest can close up into its place. Then one of its sides is cut, and
+ * the row's leaving reaction does the rest. Nothing for a part alone.
+ */
+function departing(model: Model, entity: EntityId): Reaction {
+  const next =
+    neighbour(model, entity, "left") ?? neighbour(model, entity, "right");
+  if (!next) return [];
+  const own = partRow(model, entity) as RunConnectors;
+  const side = mateSide(model, entity, own, next);
+  if (!side) return [];
+  const out: Command[] = [];
+  let stand: Command | undefined;
+  if (holdOf(model, entity)) {
+    const holds = holdsAmong(model, rowParts(model, entity), undefined);
+    if (holds.length === 1) {
+      stand = holdLike(model, entity, next.entity);
+      if (!stand)
+        return cannot(
+          model,
+          entity,
+          "the rest of its row cannot be held where it stands once it goes",
+        );
+    }
+    const letGo = release(model, entity, entity);
+    if (!letGo)
+      return cannot(model, entity, "it cannot let go of where it stands");
+    out.push(letGo);
+  }
+  out.push({
+    type: "Disconnect",
+    from: { entity, connector: own[side] },
+    to: next,
+  });
+  if (stand) out.push(stand);
+  return out;
+}
+
+/** The side of `entity` mated with `other`. */
+function mateSide(
+  model: Model,
+  entity: EntityId,
+  own: RunConnectors,
+  other: ConnectorRef,
+): Side | undefined {
+  for (const mate of model.entities.get(entity)?.components.mates ?? []) {
+    if (
+      mate.other.entity === other.entity &&
+      mate.other.connector === other.connector
+    )
+      return sideOf(own, mate.connector);
+  }
+  return undefined;
+}
 
 /** A row's refusal of a command it cannot follow through (`row-cannot-close`). */
 function cannot(model: Model, entity: EntityId, message: string): Reaction {
@@ -436,13 +499,21 @@ function leaving(
   const lastLeft = left.at(-1);
   const firstRight = right[0];
   if (lastLeft === undefined || firstRight === undefined) return out;
-  // The right side shifts along: held in a place of its own, it cannot.
-  if (holdsAmong(before, right, holder).length > 0)
-    return cannot(
-      before,
-      entity,
-      "its row is held in more than one place, so it cannot close up behind it",
-    );
+  // Which way it closes follows what holds the row (the owner, 17 Dec 2026): a side held
+  // in a place of its own stays and the other shifts towards it. Held on both sides, as
+  // a row between two corners, the gap stays open and the row is two rows; a gap is no
+  // reason to refuse. Held on neither, the left side stays, as below.
+  const leftHolds = holdsAmong(before, left, undefined).length > 0;
+  const rightHolds = holdsAmong(before, right, undefined).length > 0;
+  if (leftHolds && rightHolds) return out;
+  if (rightHolds) {
+    out.push({
+      type: "Connect",
+      from: sideRef(before, lastLeft, "right"),
+      to: sideRef(before, firstRight, "left"),
+    });
+    return out;
+  }
   // Where the holds are once the other side is cut: where they were, or, on the side
   // stood where it was by that cut's reaction, the part next to this one.
   const stoodOn: Side | undefined = held ? other : undefined;

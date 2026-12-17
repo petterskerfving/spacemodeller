@@ -258,6 +258,15 @@ export interface Behaviour<P = unknown> {
     params: P,
     before: Model,
   ): Reaction;
+  /**
+   * A lifecycle function (see "Components with lifecycle functions" in the spec): called
+   * when `entity` is about to be deleted, and only for it, with the model as it still
+   * is. Its commands run first, while the entity and its mates are there, so it can let
+   * go of what it holds through commands others already react to, or delete what goes
+   * with it; then the entity is deleted. Or a refusal of the delete. It must not delete
+   * `entity` itself.
+   */
+  deleted?(entity: Entity, model: Model, params: P): Reaction;
 }
 
 /**

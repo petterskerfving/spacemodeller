@@ -517,6 +517,36 @@ describe("edit actions", () => {
     expect(together.err).toContain("apart-from-selection");
   });
 
+  it("deletes a section from the middle of a row, the row closing up behind it", async () => {
+    // One delete for every client (see "Three intents" in the spec): the row's own
+    // `deleted` lifecycle function closes it up, which `sm delete` used to skip.
+    const model = join(dir, "row.json");
+    await cli("new", model, "--catalog", "kitchen");
+    const side = (id: string, connector: string) => ({ entity: id, connector });
+    await cli(
+      "apply",
+      model,
+      write("row-cmds.json", [
+        ...["k1", "k2", "k3"].map((id) => ({
+          type: "CreateEntity",
+          id,
+          instanceOf: "base-cabinet@1",
+          ...(id === "k1" ? { transform: { position: [0, 0, 0] } } : {}),
+        })),
+        { type: "Connect", from: side("k2", "left"), to: side("k1", "right") },
+        { type: "Connect", from: side("k3", "left"), to: side("k2", "right") },
+      ]),
+    );
+    const before = worldTransform(loadModel(model).model, "k3").position[0];
+    const deleted = await cli("delete", model, "k2");
+    expect(deleted.err).toBe("");
+    expect(deleted.out).toContain("Deleted k2 from");
+    const m = loadModel(model).model;
+    expect(m.entities.has("k2")).toBe(false);
+    expect(worldTransform(m, "k1").position[0]).toBeCloseTo(0, 9);
+    expect(worldTransform(m, "k3").position[0]).toBeCloseTo(before / 2, 9);
+  });
+
   it("keeps the facing given with --yaw where a mate places a part, not a yaw of its own", async () => {
     // A pin of the right panel is the shelf's child, placed by its peg facing the other
     // way (yaw pi), with no transform: given that facing, it is not turned.
@@ -1213,7 +1243,7 @@ describe("connecting rooms from the CLI", () => {
     const model = await rooms();
     await cli("connect", model, "d1", "d2");
     const deleted = await cli("delete", model, "d2");
-    expect(deleted.out).toContain("Deleted d2 and d1~d2, d1");
+    expect(deleted.out).toContain("Deleted d2 and d1, d1~d2");
   });
 
   it("takes a room out of its storey", async () => {

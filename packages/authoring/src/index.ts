@@ -24,6 +24,7 @@ export {
   supportedAttachments,
   supportsFor,
 } from "./connectors.js";
+export { type RemoveResult, remove } from "./delete.js";
 export {
   canExchange,
   canExchangeSlotType,
@@ -116,9 +117,6 @@ export {
   RUN_SNAP,
   type RunRoot,
   type RunTarget,
-  removeFreeRunPart,
-  removeRun,
-  removeRunPart,
   runConnectorsOf,
   runOf,
   runPartAlong,
@@ -141,9 +139,7 @@ export {
   move,
   type NewId,
   nextId,
-  type RemoveResult,
   redo,
-  remove,
   SCENE_LABEL,
   type Session,
   type Step,

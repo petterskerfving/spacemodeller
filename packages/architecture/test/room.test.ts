@@ -1,5 +1,6 @@
 import {
   type ActionResult,
+  remove,
   type Session,
   startSession,
   undo,
@@ -24,8 +25,6 @@ import {
   FLOOR_SURFACE,
   joinPlanes,
   PLANE,
-  removePlane,
-  removeSpace,
   reportSpace,
   WALL,
   WALL_SURFACE,
@@ -271,22 +270,20 @@ describe("the rules", () => {
     ).toEqual(["edge-not-in-space"]);
   });
 
-  it("refuse deleting a plane its edges still join, and its space", () => {
+  it("take a deleted plane's edges along, and a deleted space's planes and edges", () => {
+    // Its `deleted` lifecycle function, decided 17 Dec 2026: before, the plane and the
+    // space were refused until those were removed first.
     const editor = corner().editor.fork();
-    expect(
-      codes(editor.dispatch({ type: "DeleteEntity", entity: "w1" })),
-    ).toEqual(["plane-has-edges"]);
-    expect(
-      codes(editor.dispatch({ type: "DeleteEntity", entity: "living" })),
-    ).toEqual(["space-has-planes"]);
-    for (const edge of ["w2~w1", "w1~living-floor"]) {
-      expect(editor.dispatch({ type: "DeleteEntity", entity: edge }).ok).toBe(
-        true,
-      );
-    }
     expect(editor.dispatch({ type: "DeleteEntity", entity: "w1" }).ok).toBe(
       true,
     );
+    for (const id of ["w1", "w2~w1", "w1~living-floor"])
+      expect(editor.model.entities.has(id)).toBe(false);
+    expect(editor.model.entities.has("w2")).toBe(true);
+    expect(editor.dispatch({ type: "DeleteEntity", entity: "living" }).ok).toBe(
+      true,
+    );
+    expect(editor.model.entities.size).toBe(0);
   });
 
   it("refuse turning a plane parallel to one it is joined to", () => {
@@ -558,7 +555,7 @@ describe("the floor's surface", () => {
 
 describe("removing", () => {
   it("takes a plane's edges with it, in one step", () => {
-    const s = done(removePlane(room(), "w1"));
+    const s = done(remove(room(), "w1"));
     const model = s.editor.model;
     for (const id of ["w1", "w1~living-floor", "w2~w1", "w4~w1"]) {
       expect(model.entities.has(id)).toBe(false);
@@ -568,12 +565,13 @@ describe("removing", () => {
   });
 
   it("takes a space's planes and edges with it", () => {
-    const model = done(removeSpace(room(), "living")).editor.model;
+    const model = done(remove(room(), "living")).editor.model;
     expect(model.entities.size).toBe(0);
   });
 
-  it("refuses what is not a plane or a space", () => {
-    expect(codes(removePlane(room(), "living"))).toEqual(["no-plane"]);
-    expect(codes(removeSpace(room(), "w1"))).toEqual(["no-space"]);
+  it("refuses what is not there", () => {
+    // One delete takes a plane or a space alike, so neither is refused for being the
+    // other any more.
+    expect(codes(remove(room(), "ghost"))).toEqual(["unknown-entity"]);
   });
 });

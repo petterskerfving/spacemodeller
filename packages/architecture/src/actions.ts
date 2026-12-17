@@ -35,14 +35,11 @@ import {
   windowGroupOf,
 } from "./components.js";
 import { adoptLoose } from "./floors.js";
-import { edgesOf, planesOf } from "./geometry.js";
-import { edgesJoining } from "./module.js";
+import { planesOf } from "./geometry.js";
 import {
   DEFAULT_WINDOW,
   isDoor,
   openingSize,
-  openingsIn,
-  openingsNaming,
   wallLine,
   windowGroupIdOf,
   windowsIn,
@@ -331,63 +328,6 @@ export function moveWall(
     },
     room,
   );
-}
-
-/** Deletes a plane and, in the same step, the edges that join it. */
-export function removePlane(session: Session, plane: EntityId): ActionResult {
-  return step(session, `Remove ${plane}`, plane, (editor) => {
-    const model = editor.model;
-    if (!planeOf(model, plane)) {
-      return {
-        code: "no-plane",
-        message: `${plane} is not a plane`,
-        entity: plane,
-      };
-    }
-    const openings = openingsNaming(model, plane);
-    return [
-      ...matchesOf(model, openings).map(
-        (match): Command => ({ type: "DeleteEntity", entity: match }),
-      ),
-      ...openings.map(
-        (opening): Command => ({ type: "DeleteEntity", entity: opening }),
-      ),
-      ...edgesJoining(model, plane).map(
-        (edge): Command => ({ type: "DeleteEntity", entity: edge }),
-      ),
-      { type: "DeleteEntity", entity: plane },
-    ];
-  });
-}
-
-/** Deletes a space with its edges and planes, in one step. */
-export function removeSpace(session: Session, space: EntityId): ActionResult {
-  return step(session, `Remove ${space}`, space, (editor) => {
-    const model = editor.model;
-    if (!spaceOf(model, space)) {
-      return {
-        code: "no-space",
-        message: `${space} is not a space`,
-        entity: space,
-      };
-    }
-    const remove = (id: EntityId): Command => ({
-      type: "DeleteEntity",
-      entity: id,
-    });
-    const planes = planesOf(model, space);
-    const group = windowGroupIdOf(space);
-    return [
-      ...matchesOfRoom(model, space).map(remove),
-      ...openingsIn(model)
-        .filter((id) => planes.has(openingOf(model, id)?.plane ?? ""))
-        .map(remove),
-      ...(windowGroupOf(model, group) ? [remove(group)] : []),
-      ...[...edgesOf(model, space).keys()].map(remove),
-      ...[...planes.keys()].map(remove),
-      remove(space),
-    ];
-  });
 }
 
 // Doors and windows (see "Doors and windows" in the spec).
@@ -719,47 +659,10 @@ function moveWindowGroupIn(
   });
 }
 
-/**
- * Deletes a door, a window or a room's window group, whichever `opening` names (decided
- * with the owner 15 Dec 2026, so clients need not tell them apart). A door or a window
- * goes alone, and its window group stays, empty or not; a window group goes with all its
- * windows, in one step.
- */
-export function removeOpening(
-  session: Session,
-  opening: EntityId,
-): ActionResult {
-  return step(session, `Remove ${opening}`, opening, (editor) => {
-    const model = editor.model;
-    const remove = (id: EntityId): Command => ({
-      type: "DeleteEntity",
-      entity: id,
-    });
-    if (windowGroupOf(model, opening)) {
-      return [...windowsIn(model, opening).map(remove), remove(opening)];
-    }
-    if (!openingOf(model, opening)) {
-      return {
-        code: "no-opening",
-        message: `${opening} is not a door, a window or a window group`,
-        entity: opening,
-      };
-    }
-    // A matched door is one door seen from two rooms: both sides go, with the match,
-    // and both walls close (see "Connecting rooms through doors" in the spec).
-    const match = matchOfDoor(model, opening);
-    const partner = otherSide(model, opening);
-    if (match !== undefined && partner !== undefined) {
-      return [remove(match), remove(opening), remove(partner)];
-    }
-    return [remove(opening)];
-  });
-}
-
 const dot3 = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 /** The door matches of any of `doors`, each once. */
-function matchesOf(model: Editor["model"], doors: readonly EntityId[]) {
+function _matchesOf(model: Editor["model"], doors: readonly EntityId[]) {
   return [
     ...new Set(
       doors.flatMap((d) => {

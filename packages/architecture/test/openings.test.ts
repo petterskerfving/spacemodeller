@@ -1,5 +1,6 @@
 import {
   type ActionResult,
+  remove,
   type Session,
   startSession,
   undo,
@@ -20,9 +21,6 @@ import {
   openingRect,
   openingSize,
   openingsOn,
-  removeOpening,
-  removePlane,
-  removeSpace,
   windowGroupOf,
   windowsIn,
 } from "../src/index.js";
@@ -422,20 +420,20 @@ describe("removing", () => {
     );
     const before = s;
     // The same action as for a door or a window.
-    s = done(removeOpening(s, "living-windows"));
+    s = done(remove(s, "living-windows"));
     const m = s.editor.model;
     expect(
       ["win1", "win2", "living-windows"].some((id) => m.entities.has(id)),
     ).toBe(false);
     expect(undo(s).editor.model).toEqual(before.editor.model);
-    expect(codes(removeOpening(s, "living-windows"))).toEqual(["no-opening"]);
+    expect(codes(remove(s, "living-windows"))).toEqual(["unknown-entity"]);
   });
 
   it("an opening deletes it, its group staying", () => {
     let s = done(
       addOpening(room(), { wall: "w2", id: "win1", along: 1, kind: window }),
     );
-    s = done(removeOpening(s, "win1"));
+    s = done(remove(s, "win1"));
     expect(s.editor.model.entities.has("win1")).toBe(false);
     expect(windowGroupOf(s.editor.model, "living-windows")).toBeDefined();
   });
@@ -445,7 +443,7 @@ describe("removing", () => {
       addOpening(room(), { wall: "w2", id: "d1", along: 1, kind: door }),
     );
     s = done(addOpening(s, { wall: "w2", id: "win1", along: 3, kind: window }));
-    s = done(removePlane(s, "w2"));
+    s = done(remove(s, "w2"));
     expect(openingsOn(s.editor.model, "w2")).toEqual([]);
     s = undo(s);
     expect(openingsOn(s.editor.model, "w2")).toEqual(["d1", "win1"]);
@@ -455,26 +453,52 @@ describe("removing", () => {
     let s = done(
       addOpening(room(), { wall: "w2", id: "win1", along: 1, kind: window }),
     );
-    s = done(removeSpace(s, "living"));
+    s = done(remove(s, "living"));
     expect(s.editor.model.entities.size).toBe(0);
   });
 
-  it("a wall with openings is refused without the action", () => {
+  it("deletes a selection of a wall and its door, the door taken along by the wall", () => {
     const s = done(
       addOpening(room(), { wall: "w1", id: "d1", along: -1.5, kind: door }),
     );
-    const edges = [...s.editor.model.entities.keys()].filter(
-      (id) => id.startsWith("w1~") || id.endsWith("~w1"),
+    const after = done(remove(s, ["w1", "d1"]));
+    const m = after.editor.model;
+    expect(m.entities.has("w1")).toBe(false);
+    expect(m.entities.has("d1")).toBe(false);
+    expect(after.steps.at(-1)?.label).toBe("Delete w1 and door d1");
+  });
+
+  it("a window group deleted with a bare DeleteEntity takes its windows along", () => {
+    let s = done(
+      addOpening(room(), { wall: "w2", id: "win1", along: 1, kind: window }),
+    );
+    s = done(
+      addOpening(s, { wall: "w4", id: "win2", along: -2, kind: window }),
     );
     const editor = s.editor;
-    for (const edge of edges) {
-      expect(editor.dispatch({ type: "DeleteEntity", entity: edge }).ok).toBe(
-        true,
-      );
-    }
     expect(
-      codes(editor.dispatch({ type: "DeleteEntity", entity: "w1" })),
-    ).toEqual(["plane-has-openings"]);
+      editor.dispatch({ type: "DeleteEntity", entity: "living-windows" }).ok,
+    ).toBe(true);
+    for (const id of ["living-windows", "win1", "win2"])
+      expect(editor.model.entities.has(id)).toBe(false);
+    expect(editor.model.entities.has("w2")).toBe(true);
+  });
+
+  it("a wall deleted with a bare DeleteEntity takes its openings along", () => {
+    // Its `deleted` lifecycle function (17 Dec 2026): it used to be refused.
+    const s = done(
+      addOpening(room(), { wall: "w1", id: "d1", along: -1.5, kind: door }),
+    );
+    const editor = s.editor;
+    expect(editor.dispatch({ type: "DeleteEntity", entity: "w1" }).ok).toBe(
+      true,
+    );
+    expect(editor.model.entities.has("d1")).toBe(false);
+    expect(
+      [...editor.model.entities.keys()].some(
+        (id) => id.startsWith("w1~") || id.endsWith("~w1"),
+      ),
+    ).toBe(false);
   });
 });
 

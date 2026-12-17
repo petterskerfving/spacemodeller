@@ -20,6 +20,7 @@ import {
   type Edge,
   edgeOf,
   OPENING,
+  openingOf,
   PLANE,
   type Plane,
   parseBuilding,
@@ -35,20 +36,34 @@ import {
   STOREY,
   spaceOf,
   WINDOW_GROUP,
+  windowGroupOf,
 } from "./components.js";
 import { floorCovers, floorUnder, isFloor } from "./floors.js";
-import { cross, intersect, junctionEnds, parallel } from "./geometry.js";
+import {
+  cross,
+  edgesOf,
+  intersect,
+  junctionEnds,
+  parallel,
+  planesOf,
+} from "./geometry.js";
 import {
   openingFrame,
   openingRule,
+  openingsIn,
   openingsNaming,
+  windowGroupIdOf,
   windowGroupRule,
+  windowsIn,
 } from "./openings.js";
 import {
   buildingRule,
   doorDeleteViolations,
   doorMatchRule,
   matchedTogether,
+  matchesOfRoom,
+  matchOfDoor,
+  otherSide,
   roomViolations,
   storeyRule,
 } from "./storeys.js";
@@ -204,6 +219,7 @@ const edgeRule: Behaviour<null> = {
 const planeRule: Behaviour<null> = {
   type: "architecture/plane",
   parse: () => ({ ok: true, params: null }),
+  deleted: (entity, model) => planeDeleted(model, entity.id),
   validate(command, entity, model) {
     const id = entity.id;
     const change = given(command, entity, PLANE);
@@ -269,6 +285,7 @@ const planeRule: Behaviour<null> = {
 const spaceRule: Behaviour<null> = {
   type: "architecture/space",
   parse: () => ({ ok: true, params: null }),
+  deleted: (entity, model) => spaceDeleted(model, entity.id),
   validate(command, entity, model) {
     if (command.type !== "DeleteEntity" || command.entity !== entity.id)
       return [];
@@ -303,7 +320,79 @@ const matchedDoorRule: Behaviour<null> = {
   type: "architecture/matched-door",
   parse: () => ({ ok: true, params: null }),
   validate: doorDeleteViolations,
+  deleted: (entity, model) => doorDeleted(model, entity.id),
 };
+
+// What goes with a deleted room's parts (their `deleted` lifecycle function, decided with
+// the owner 17 Dec 2026; see "Components with lifecycle functions" in the spec): called
+// for the entity being deleted, before it goes, so that every client's delete takes the
+// same things along and none of them asks what it is deleting.
+
+const deleteOf = (entity: EntityId): Command => ({
+  type: "DeleteEntity",
+  entity,
+});
+
+/** The door matches of any of `doors`, each once. */
+function matchesOf(model: Model, doors: readonly EntityId[]): EntityId[] {
+  return [
+    ...new Set(
+      doors.flatMap((d) => {
+        const m = matchOfDoor(model, d);
+        return m === undefined ? [] : [m];
+      }),
+    ),
+  ];
+}
+
+/**
+ * A wall or floor goes with its openings, their matches with doors in other rooms
+ * (whose doors stay), and the edges that join it.
+ */
+export function planeDeleted(model: Model, plane: EntityId): Command[] {
+  const openings = openingsNaming(model, plane);
+  return [
+    ...matchesOf(model, openings),
+    ...openings,
+    ...edgesJoining(model, plane),
+  ].map(deleteOf);
+}
+
+/**
+ * A room goes with its door matches, the openings in its planes, its window group, its
+ * edges and its planes, in that order, so that each of them, called in turn, finds
+ * nothing left to take along.
+ */
+export function spaceDeleted(model: Model, space: EntityId): Command[] {
+  const planes = planesOf(model, space);
+  const group = windowGroupIdOf(space);
+  return [
+    ...matchesOfRoom(model, space),
+    ...openingsIn(model).filter((id) =>
+      planes.has(openingOf(model, id)?.plane ?? ""),
+    ),
+    ...(windowGroupOf(model, group) ? [group] : []),
+    ...edgesOf(model, space).keys(),
+    ...planes.keys(),
+  ].map(deleteOf);
+}
+
+/** A window group goes with its windows. */
+export function windowGroupDeleted(model: Model, group: EntityId): Command[] {
+  return windowsIn(model, group).map(deleteOf);
+}
+
+/**
+ * A matched door is one door seen from two rooms: its match and its other side go with
+ * it, and both walls close (see "Connecting rooms through doors" in the spec).
+ */
+export function doorDeleted(model: Model, door: EntityId): Command[] {
+  const match = matchOfDoor(model, door);
+  const partner = otherSide(model, door);
+  return match !== undefined && partner !== undefined
+    ? [deleteOf(match), deleteOf(partner)]
+    : [];
+}
 
 /**
  * What a wall–floor edge offers: its junction, a line running left to right as you face
@@ -392,7 +481,10 @@ export const architectureModule: DomainModule = {
     edgeRule,
     openingRule,
     matchedDoorRule,
-    windowGroupRule,
+    {
+      ...windowGroupRule,
+      deleted: (entity, model) => windowGroupDeleted(model, entity.id),
+    },
     buildingRule,
     storeyRule,
     doorMatchRule,

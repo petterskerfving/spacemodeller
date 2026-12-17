@@ -46,7 +46,6 @@ import type { Carried, Landing, LandingRules } from "./landing.js";
 import { lineMatesOf, nearestAlong, nearestUp, surfaceHit } from "./lines.js";
 import type { ActionResult, Maker, Session } from "./session.js";
 import { act } from "./session.js";
-import { deleteStandingOn } from "./tops.js";
 
 /** The entities `commands` name. */
 function touchedBy(commands: readonly Command[]): Set<EntityId> {
@@ -884,7 +883,7 @@ function single(
  * there would, joining a row it touches. With no such surface within `RUN_SNAP` it keeps
  * where it is in the world, standing on its own.
  */
-function releaseHeld(
+export function releaseHeld(
   editor: Editor,
   commands: Command[],
   host: EntityId,
@@ -2097,39 +2096,6 @@ function holdOn(
   return undefined;
 }
 
-/**
- * Deletes a part of a run, as one step. The parts on either side stay where they are: a
- * side that lost its hold on the line stands on it by its nearest part.
- */
-export function removeRunPart(
-  session: Session,
-  entity: EntityId,
-): ActionResult {
-  const model = session.editor.model;
-  if (!isRunPart(model, entity)) {
-    return refuse(
-      "not-a-run-part",
-      `${nameOf(model, entity)} does not line up in runs`,
-      entity,
-    );
-  }
-  return actRun(session, (editor) => {
-    const commands: Command[] = [];
-    const failed =
-      releaseHeld(editor, commands, entity) ??
-      leaveRun(editor, commands, entity) ??
-      deleteStandingOn(editor, commands, entity) ??
-      apply(editor, commands, { type: "DeleteEntity", entity });
-    if (failed) return failed;
-    return {
-      ok: true,
-      commands,
-      label: `Delete ${nameOf(model, entity)}`,
-      entity,
-    };
-  });
-}
-
 /** A line a part of a run could stand on, and where along it a point is. */
 export interface LineNear {
   readonly line: ConnectorRef;
@@ -2230,45 +2196,6 @@ export function placeInRunNear(
     );
   }
   return placeInRun(session, type, near.line, near.along, up);
-}
-
-/** Deletes every part of `entity`'s run, as one step. */
-export function removeRun(session: Session, entity: EntityId): ActionResult {
-  const model = session.editor.model;
-  const parts = runOf(model, entity);
-  if (parts.length === 0) {
-    return refuse(
-      "not-a-run-part",
-      `${nameOf(model, entity)} does not line up in runs`,
-      entity,
-    );
-  }
-  return actRun(session, (editor) => {
-    const commands: Command[] = [];
-    // What the parts hold, such as a hood over a stove, stays on the wall.
-    for (const part of parts) {
-      const failed = releaseHeld(editor, commands, part);
-      if (failed) return failed;
-    }
-    for (const part of parts) {
-      const failed =
-        deleteStandingOn(editor, commands, part) ??
-        apply(editor, commands, {
-          type: "DeleteEntity",
-          entity: part,
-        });
-      if (failed) return failed;
-    }
-    return {
-      ok: true,
-      commands,
-      label:
-        parts.length === 1
-          ? `Delete ${nameOf(model, entity)}`
-          : `Delete the run of ${parts.length} with ${nameOf(model, entity)}`,
-      entity,
-    };
-  });
 }
 
 /** Where a part of a run is to go: the line it is to stand on and where along it. */
@@ -3375,44 +3302,6 @@ export function turnFree(
       };
     }),
   );
-}
-
-/**
- * Deletes `entity` from its row on the floor, keeping the parts on either side where they
- * are: those after it stand on their own as a row of their own. One step.
- */
-export function removeFreeRunPart(
-  session: Session,
-  entity: EntityId,
-): ActionResult {
-  const model = session.editor.model;
-  const row = freeRowOf(model, entity);
-  if (!row) {
-    return refuse(
-      "not-in-a-run",
-      `${nameOf(model, entity)} does not stand free on the floor`,
-      entity,
-    );
-  }
-  return actRun(session, (editor) => {
-    const commands: Command[] = [];
-    const released = releaseHeld(editor, commands, entity);
-    if (released) return released;
-    const failed =
-      leaveRow(editor, commands, entity) ??
-      deleteStandingOn(editor, commands, entity) ??
-      apply(editor, commands, {
-        type: "DeleteEntity",
-        entity,
-      });
-    if (failed) return failed;
-    return {
-      ok: true,
-      commands,
-      label: `Delete ${nameOf(model, entity)}`,
-      entity,
-    };
-  });
 }
 
 type Vec2 = readonly [number, number];

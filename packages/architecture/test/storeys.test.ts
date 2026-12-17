@@ -1,6 +1,7 @@
 import {
   type ActionResult,
   act,
+  remove,
   type Session,
   startSession,
   undo,
@@ -30,8 +31,6 @@ import {
   moveWall,
   openingOf,
   type P2,
-  removeOpening,
-  removeSpace,
   reportStorey,
   roomsIn,
   STOREY,
@@ -481,7 +480,7 @@ describe("a matched door", () => {
   });
 
   it("is deleted with both its sides and its match, the rooms staying", () => {
-    const s = done(removeOpening(connected(), "d2"));
+    const s = done(remove(connected(), "d2"));
     const m = s.editor.model;
     for (const id of ["d1", "d2", "d1~d2"]) {
       expect(m.entities.has(id)).toBe(false);
@@ -489,15 +488,18 @@ describe("a matched door", () => {
     expect(roomsIn(m, "storey-1").sort()).toEqual(["hall", "living"]);
   });
 
-  it("is not deleted on its own", () => {
+  it("takes its match and its other side along when deleted with a bare DeleteEntity", () => {
+    // Its `deleted` lifecycle function (17 Dec 2026): it used to be refused.
     const editor = connected().editor.fork();
-    expect(
-      codes(editor.dispatch({ type: "DeleteEntity", entity: "d1" })),
-    ).toEqual(["door-matched"]);
+    expect(editor.dispatch({ type: "DeleteEntity", entity: "d1" }).ok).toBe(
+      true,
+    );
+    for (const id of ["d1", "d2", "d1~d2"])
+      expect(editor.model.entities.has(id)).toBe(false);
   });
 
   it("goes with its match when its room is deleted", () => {
-    const s = done(removeSpace(connected(), "hall"));
+    const s = done(remove(connected(), "hall"));
     const m = s.editor.model;
     expect(m.entities.has("d1~d2")).toBe(false);
     expect(openingOf(m, "d1")).toBeDefined();

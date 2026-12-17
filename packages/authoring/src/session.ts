@@ -17,14 +17,7 @@ import {
   type TypeRef,
   type Violation,
 } from "@space-model/core";
-import {
-  addToAssemblyOn,
-  type Commands,
-  heldBy,
-  holdsMembers,
-  moveOn,
-  wholeOf,
-} from "./assembly.js";
+import { addToAssemblyOn, type Commands, moveOn } from "./assembly.js";
 import {
   attachingConnectors,
   compatibleKinds,
@@ -37,9 +30,8 @@ import {
   supportedAttachments,
   supportsFor,
 } from "./connectors.js";
-import { pinOn, settleOn, regroundOn as standAgainOn } from "./ground.js";
+import { pinOn, regroundOn as standAgainOn } from "./ground.js";
 import { articlesOf } from "./templates.js";
-import { parentOnTop, standingOn, topOf } from "./tops.js";
 
 /** One action, such as "attach a shelf", and the commands it became. */
 export interface Step {
@@ -156,7 +148,7 @@ export function redo(session: Session): Session {
  * run, of the commands kept only.
  */
 /** `step` recorded in `session`: the session after it, and the step as recorded. */
-function recorded(
+export function recorded(
   session: Session,
   step: Step,
 ): { session: Session; step: Step } {
@@ -341,7 +333,7 @@ function creating(attempt: Attempt, id: EntityId, type: TypeRef): Command {
     : { type: "CreateEntity", id, instanceOf: type };
 }
 
-function labelOf(editor: Editor, type: TypeRef): string {
+export function labelOf(editor: Editor, type: TypeRef): string {
   return (editor.model.types.get(type)?.label ?? type).toLowerCase();
 }
 
@@ -643,12 +635,12 @@ function parentParts(attempt: Attempt, group: EntityId | undefined): Tried {
   return { ok: true, attempt };
 }
 
-function withStanding(count: number): string {
+export function withStanding(count: number): string {
   if (count === 0) return "";
   return ` and ${count === 1 ? "what stands" : `the ${count} things standing`} on it`;
 }
 
-function withSupports(count: number): string {
+export function withSupports(count: number): string {
   if (count === 0) return "";
   return ` with ${count} supporting part${count === 1 ? "" : "s"}`;
 }
@@ -697,83 +689,6 @@ export function supportingParts(model: Model, entity: EntityId): EntityId[] {
     }
   }
   return out;
-}
-
-export type RemoveResult =
-  | { ok: true; session: Session; step: Step }
-  | { ok: false; violations: readonly Violation[] };
-
-/**
- * Deletes an entity and the parts that support it, one `DeleteEntity` each, as one step.
- * Other parts that rested on them stay where their other mates hold them, or become
- * unplaced; the incomplete status says which.
- */
-export function remove(session: Session, entity: EntityId): RemoveResult {
-  // A panel a bookcase holds is deleted only with its bookcase: on its own it would take
-  // every shelf pin in it off its peg.
-  const model = session.editor.model;
-  const holder = heldBy(model, entity);
-  if (holder !== undefined) {
-    const name = (id: EntityId) =>
-      model.entities.get(id)?.components.label ?? id;
-    return {
-      ok: false,
-      violations: [
-        {
-          code: "held-by-template",
-          message: `${name(entity)} is not deleted on its own: it is part of ${name(holder)}`,
-          entity,
-        },
-      ],
-    };
-  }
-  // A fork, so the session's own editor is never changed.
-  const editor = session.editor.fork();
-  const typeRef = editor.model.entities.get(entity)?.components.instanceOf;
-  const what = typeRef ? labelOf(editor, typeRef) : "group";
-  // A group that holds its members, such as a bookcase, goes whole: its panels, shelves
-  // and pins with it. Any other group leaves its parts standing.
-  const whole = holdsMembers(model, entity);
-  const supports = whole ? [] : supportingParts(editor.model, entity);
-  const parts = whole ? wholeOf(model, entity) : [entity, ...supports];
-  // What stands on a part, such as a vase on a table, goes with it (decided with the
-  // owner); deleted first, so nothing is left unplaced along the way.
-  const standing = parts
-    .flatMap((p) => standingOn(editor.model, p))
-    .filter((p) => !parts.includes(p));
-  const targets = [...standing, ...parts];
-  const commands: Command[] = targets.map((e) => ({
-    type: "DeleteEntity",
-    entity: e,
-  }));
-  for (const command of commands) {
-    const result = editor.dispatch(command);
-    if (!result.ok) return result;
-  }
-  // The core keeps a deleted group's members where they were, each with a transform in
-  // the world; one standing on a floor gives it up again, so its floor mate alone places
-  // it and it moves with its room (see "The tree is composition; mates give the place").
-  if (!whole) {
-    for (const member of model.entities.get(entity)?.components.members ?? []) {
-      if (!editor.model.entities.has(member)) continue;
-      // One on another's top, such as the plant on the table, is placed by that mate.
-      const failed = topOf(editor.model, member)
-        ? parentOnTop(editor, commands, member)
-        : settleOn(editor, commands, member);
-      if (failed) return failed;
-    }
-  }
-  const name = session.editor.model.entities.get(entity)?.components.label;
-  const step: Step = {
-    seq: session.steps.length + 1,
-    label: whole
-      ? `Delete ${name ?? `${what} ${entity}`} with its ${targets.length - 1} parts`
-      : `Delete ${name ?? `${what} ${entity}`}${withSupports(supports.length)}${withStanding(standing.length)}`,
-    entity,
-    created: [],
-    commands,
-  };
-  return { ok: true, ...recorded(session, step) };
 }
 
 export type ActionResult =
