@@ -574,6 +574,68 @@ describe("edit actions", () => {
     ).toContain("--at is an option of place and space only");
   });
 
+  it("lists the places an item could be added, and picks one by its number", async () => {
+    // Click to add (see "Click to add" in the spec): `sm add` numbers the places, best
+    // first; `sm pick` adds it at one, worked out again, refused with --seen where the
+    // model changed so that the option is no longer the same place.
+    const model = join(dir, "add.json");
+    await cli("new", model, "--catalog", "kitchen");
+    await cli("space", model, "room");
+    await cli(
+      "wall",
+      model,
+      "room",
+      "w1",
+      "--through",
+      "0,-2",
+      "--facing",
+      "0,1",
+    );
+    await cli("place", model, "base-cabinet@1", "--at", "1,0,-1");
+    await cli("place", model, "base-cabinet@1", "--at", "1.6,0,-1");
+    const listed = await cli("add", model, "base-cabinet@1");
+    expect(listed.err).toBe("");
+    const lines = listed.out.split("\n");
+    const version = /\(version (\d+)\)/.exec(lines[0] ?? "")?.[1];
+    expect(version).toBeDefined();
+    // The seam between the two, and each end of the row, before standing alone.
+    expect(lines.filter((l) => /^ +\d+\. Add /.test(l)).length).toBe(4);
+    expect(lines[1]).toMatch(
+      /^ {2}1\. Add base-cabinet-3, at [\d.,-]+ facing 0°$/,
+    );
+    expect(lines.at(-1)).toBe(
+      `Pick one: sm pick ${model} base-cabinet@1 <n> --seen ${version}`,
+    );
+    const first = /at ([\d.,-]+) facing/.exec(lines[1] ?? "")?.[1];
+    const picked = await cli(
+      "pick",
+      model,
+      "base-cabinet@1",
+      "1",
+      "--seen",
+      version as string,
+    );
+    expect(picked.err).toBe("");
+    expect(picked.out).toBe(`Add base-cabinet-3 at ${first} in ${model}.`);
+    // The model has changed: option 1 of the old list is a different place now.
+    const stale = await cli(
+      "pick",
+      model,
+      "base-cabinet@1",
+      "1",
+      "--seen",
+      version as string,
+    );
+    expect(stale.code).toBe(1);
+    expect(stale.err).toContain("options-changed");
+    expect((await cli("pick", model, "base-cabinet@1", "9")).err).toContain(
+      "no-such-option",
+    );
+    expect(
+      (await cli("add", model, "base-cabinet@1", "--seen", "1")).err,
+    ).toContain("--seen is an option of pick only");
+  });
+
   it("deletes a section from the middle of a row, the row closing up behind it", async () => {
     // One delete for every client (see "Three intents" in the spec): the row's own
     // `deleted` lifecycle function closes it up, which `sm delete` used to skip.

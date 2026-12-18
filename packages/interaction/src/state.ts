@@ -4,6 +4,7 @@
 
 import type { Ray, Session } from "@space-model/authoring";
 import type { Catalog, EntityId, Model, TypeRef } from "@space-model/core";
+import { type Adding, offerIn } from "./adding.js";
 import {
   type DragAsk,
   type DragPreview,
@@ -38,6 +39,8 @@ export interface InteractionState {
   readonly drag?: PaletteDrag;
   /** The last drag dropped onto the scene, for the client to commit. */
   readonly dropped?: PaletteDrop;
+  /** Click to add under way, if any: the places offered for an item (see `Adding`). */
+  readonly adding?: Adding;
 }
 
 export type InteractionAction =
@@ -61,7 +64,11 @@ export type InteractionAction =
   /** Ends the drag where it is aimed: a drop, or nothing where it has no ray. */
   | { readonly type: "drop" }
   /** Ends the drag, changing nothing (Esc). */
-  | { readonly type: "cancel" };
+  | { readonly type: "cancel" }
+  /** Click to add: offers the places `item`, installed in the model, could go. */
+  | { readonly type: "offer"; readonly item: TypeRef }
+  /** Click to add ends: picked, or let go of (Esc). */
+  | { readonly type: "stop-offering" };
 
 /** The state for `session`, with nothing selected and the palette of `catalogs`. */
 export function initialState(
@@ -123,11 +130,31 @@ export function reduce(
   switch (action.type) {
     case "session": {
       if (action.session === state.session) return state;
+      const selection = selectionIn(
+        action.session.editor.model,
+        state.selection,
+      );
       return {
         ...state,
         session: action.session,
-        selection: selectionIn(action.session.editor.model, state.selection),
+        selection,
+        // Offered again on the model as it is now.
+        ...(state.adding
+          ? {
+              adding: offerIn(action.session, state.adding.item, selection),
+            }
+          : {}),
       };
+    }
+    case "offer":
+      return {
+        ...state,
+        adding: offerIn(state.session, action.item, state.selection),
+      };
+    case "stop-offering": {
+      if (!state.adding) return state;
+      const { adding: _, ...rest } = state;
+      return rest;
     }
     case "choose": {
       const chosen = withKey(state.selection, "chosen", action.entity);

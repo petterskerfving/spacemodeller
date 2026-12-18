@@ -350,6 +350,7 @@ export function slotsNear(
   categories: readonly string[],
   point: Vec3,
   own?: EntityId,
+  reach = SLOT_SNAP,
 ): (SlotTarget & { readonly d: number })[] {
   const template = templateOf(model, group);
   const frame = placement(model, group);
@@ -362,7 +363,7 @@ export function slotsNear(
     if (by !== undefined && by !== own) continue;
     const at = inWorld(frame, slot.transform.position);
     const d = Math.hypot(at[0] - point[0], at[2] - point[2]);
-    if (d > SLOT_SNAP) continue;
+    if (d > reach) continue;
     out.push({
       group,
       slot: slot.id,
@@ -410,13 +411,15 @@ export const setOffers: PlaceOffers = {
       yaw: normaliseYaw((at.yaw ?? 0) + (ask.turn ?? 0)),
     };
     const out: Landing[] = [];
-    if (ask.snap)
+    // Every free slot it fits, however far, where every place is asked for.
+    if (ask.snap || ask.everywhere)
       for (const slot of slotsNear(
         model,
         set,
         categories,
         asked.position,
         entity,
+        ask.everywhere ? Number.POSITIVE_INFINITY : SLOT_SNAP,
       ))
         out.push({
           part: entity,

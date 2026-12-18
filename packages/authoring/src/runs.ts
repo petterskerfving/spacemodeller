@@ -1591,6 +1591,12 @@ export const rowLanding: LandingRules = {
     return leaveRow(editor, commands, entity) ?? { ok: true, commands };
   },
 
+  // Click to add offers a part joining a row, at a seam or an end, before one standing
+  // alone (decided with the owner 18 Dec 2026, see "Click to add" in the spec).
+  optionRank(model, entity) {
+    return [runOf(model, entity).length > 1 ? 0 : 1];
+  },
+
   landings(model, entity, by, found, moving, turn) {
     const run = runConnectorsOf(model, entity);
     const type = model.entities.get(entity)?.components.instanceOf;

@@ -77,6 +77,7 @@ export {
   type Needed,
   neededBy,
   openNeeds,
+  optionRankOf,
   requiredOf,
 } from "./landing.js";
 export {
@@ -89,6 +90,13 @@ export {
   slideOn,
   surfaceHit,
 } from "./lines.js";
+export {
+  addOptions,
+  type OptionsAsk,
+  type PlaceOption,
+  pickOption,
+  samePlace,
+} from "./options.js";
 export { type PlaceAsk, place, type Ray } from "./place.js";
 export {
   copyOn,

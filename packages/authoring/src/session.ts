@@ -758,7 +758,7 @@ function freeName(model: Model, name: string, taken: ReadonlySet<string>) {
   for (let n = 1; ; n++) if (!used.has(`${name} ${n}`)) return `${name} ${n}`;
 }
 
-function makerFor(session: Session, editor: Editor): Maker {
+export function makerFor(session: Session, editor: Editor): Maker {
   // Ids and labels handed out but perhaps not yet sent, so two in a row differ.
   const ids = new Set<EntityId>();
   const labels = new Set<string>();

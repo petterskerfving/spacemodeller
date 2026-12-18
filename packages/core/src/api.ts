@@ -654,6 +654,13 @@ export interface DomainModule {
    * does not say. Pure.
    */
   covers?(model: Model, ref: ConnectorRef, point: Vec3): boolean | undefined;
+  /**
+   * The middle of the line or surface connector `ref` (in the world), for one whose
+   * extent its bounds do not say, such as a room's floor at the middle of its outline;
+   * undefined where the module does not say. Click to add offers a free place there
+   * (see "Click to add" in the spec). Pure.
+   */
+  middle?(model: Model, ref: ConnectorRef): Vec3 | undefined;
 }
 
 /** One side's view of a connection between two connectors. */

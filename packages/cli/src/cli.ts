@@ -1,12 +1,16 @@
 import { readFileSync } from "node:fs";
 import {
   type ActionResult,
+  addOptions,
   attach as attachPart,
   type Frame,
+  type PlaceOption,
+  pickOption,
   place as placeItem,
   placement,
   remove as removeEntity,
   type Session,
+  startSession,
   transform,
   worldOf,
 } from "@space-model/authoring";
@@ -19,6 +23,7 @@ import {
 import {
   billOfMaterials,
   type Command,
+  createEditor,
   type Editor,
   type LogEntry,
   type Model,
@@ -34,6 +39,7 @@ import {
   connectDoors,
   describeSpace,
   describeStorey,
+  domainModules,
   doorMatchOf,
   joinPlanes,
   leaveStorey,
@@ -82,6 +88,11 @@ Commands:
                                       Add a part of a type, or a set of a template, asked
                                       to go at a point in the world, facing --yaw; it
                                       lands at the nearest place where what it needs mates
+  add <model> <item>                  List the places an item (a type or a template, by its
+                                      id or label) could be added, numbered, best first
+  pick <model> <item> <n> [--seen v]  Add the item at option n of that list, worked out
+                                      again; with --seen, the model's version the list was
+                                      made at, refused if option n is no longer the same
   move <model> <entity> (--to x,y,z | --by dx,dy,dz) [--yaw r] [--with a,b]
                                       Move an entity and what is in it to a point (relative
                                       to its parent, if any) or by a distance, turned to
@@ -144,6 +155,7 @@ interface Args {
   sill: string | undefined;
   depth: string | undefined;
   server: string | undefined;
+  seen: string | undefined;
   help: boolean;
 }
 
@@ -165,6 +177,7 @@ function parseArgs(args: string[]): Args {
     sill: undefined,
     depth: undefined,
     server: undefined,
+    seen: undefined,
     help: false,
   };
   for (let i = 0; i < args.length; i++) {
@@ -190,6 +203,7 @@ function parseArgs(args: string[]): Args {
     else if (arg === "--sill") parsed.sill = value();
     else if (arg === "--depth") parsed.depth = value();
     else if (arg === "--server") parsed.server = value();
+    else if (arg === "--seen") parsed.seen = value();
     else if (arg.startsWith("-"))
       throw new CliError(`unknown option ${arg}`, 2);
     else parsed.positional.push(arg);
@@ -408,6 +422,91 @@ async function place(args: Args, env: Env, io: Io): Promise<void> {
     target,
     io,
     `place ${name}`,
+  );
+  const model = done.editor.model;
+  const id = done.step.entity;
+  const where = worldTransform(model, id).position.map(
+    (v) => +v.toFixed(3) + 0,
+  );
+  const named = called(model, id) === id ? "" : ` (${id})`;
+  io.out(
+    `${done.step.label}${named} at ${where.join(",")} in ${target.where}.`,
+  );
+}
+
+/** A session on `editor`, for working out what an action would do. */
+function sessionFor(editor: Editor): Session {
+  return startSession({ name: "cli", connectorKinds: {}, types: [] }, [], {
+    actor: "cli",
+    editor,
+  });
+}
+
+/** The model's version: how many entries its log has. */
+function versionOf(editor: Editor): number {
+  return editor.log.length;
+}
+
+/** The model as it was at `version`, from its log. */
+function editorAt(editor: Editor, version: number): Editor {
+  const old = createEditor({ actor: "cli", modules: domainModules });
+  const followed = old.follow(editor.log.slice(0, version));
+  if (!followed.ok) throw new CliError(`the model has no version ${version}`);
+  return old;
+}
+
+/** An option as a line of the numbered list. */
+function optionLine(option: PlaceOption, n: number): string {
+  const at = option.pose.position.map((v) => +v.toFixed(3) + 0).join(",");
+  const deg = +((option.pose.yaw * 180) / Math.PI).toFixed(1) + 0;
+  return `${String(n).padStart(3)}. ${option.label}, at ${at} facing ${deg}°`;
+}
+
+// Click to add (see "Click to add" in the spec): the places an item could go, numbered,
+// best first; `sm pick` adds it at one of them.
+async function addList(args: Args, env: Env, io: Io): Promise<void> {
+  const usage = "add <model> <item>";
+  expectArgs(args.positional.slice(1), 2, 2, usage);
+  const [, modelName, name] = args.positional as [string, string, string];
+  const target = targetOf(args, env);
+  const editor = await target.load();
+  const item = resolveItem(editor.model, name);
+  const options = addOptions(sessionFor(editor), item);
+  if (options.length === 0) {
+    io.out(`Nowhere to add ${name} in ${target.where}.`);
+    return;
+  }
+  const version = versionOf(editor);
+  io.out(`Places for ${name} in ${target.where} (version ${version}):`);
+  options.forEach((o, i) => {
+    io.out(optionLine(o, i + 1));
+  });
+  io.out(`Pick one: sm pick ${modelName} ${name} <n> --seen ${version}`);
+}
+
+async function pick(args: Args, env: Env, io: Io): Promise<void> {
+  const usage = "pick <model> <item> <n> [--seen v]";
+  expectArgs(args.positional.slice(1), 3, 3, usage);
+  const [, , name, index] = args.positional as [string, string, string, string];
+  const n = number(index, "<n>");
+  const seen =
+    args.seen === undefined ? undefined : number(args.seen, "--seen");
+  if (seen !== undefined && (!Number.isInteger(seen) || seen < 0))
+    throw new CliError(`--seen: expected a version, got ${args.seen}`, 2);
+  const target = targetOf(args, env);
+  const done = kept(
+    await target.perform((s) => {
+      const item = resolveItem(s.editor.model, name);
+      // Where the model has changed since the list, the list it was then.
+      const offered =
+        seen === undefined || seen === versionOf(s.editor)
+          ? undefined
+          : addOptions(sessionFor(editorAt(s.editor, seen)), item);
+      return pickOption(s, item, n, {}, offered);
+    }),
+    target,
+    io,
+    `pick ${name} ${index}`,
   );
   const model = done.editor.model;
   const id = done.step.entity;
@@ -1073,6 +1172,9 @@ export async function run(
         2,
       );
     }
+    if (command !== "pick" && args.seen !== undefined) {
+      throw new CliError("--seen is an option of pick only", 2);
+    }
     if (command !== "connect" && args.depth !== undefined) {
       throw new CliError("--depth is an option of connect only", 2);
     }
@@ -1109,6 +1211,12 @@ export async function run(
         break;
       case "place":
         await place(args, env, io);
+        break;
+      case "add":
+        await addList(args, env, io);
+        break;
+      case "pick":
+        await pick(args, env, io);
         break;
       case "move":
         await move(args, env, io);

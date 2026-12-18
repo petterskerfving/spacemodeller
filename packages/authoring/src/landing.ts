@@ -139,6 +139,19 @@ export interface LandingAsk {
    * `in-place` (18 Dec 2026, see "The place intent" in the spec).
    */
   readonly made?: boolean;
+  /**
+   * The connector it is asked to mate with: where the landing offers places mating
+   * with it, such as a row's seam beside a section, only those are tried (decided with
+   * the owner 18 Dec 2026, so click to add can ask for a seam, see "Click to add" in
+   * the spec); where it offers none, every place is.
+   */
+  readonly onto?: ConnectorRef;
+  /**
+   * Whether every place offered is listed, however far from where it is asked to go,
+   * such as each free slot of every set (18 Dec 2026, for click to add's options, see
+   * "Click to add" in the spec); a drag draws in only those near it.
+   */
+  readonly everywhere?: boolean;
 }
 
 /** True where a part standing on `target` can face any way: a level surface. */
@@ -236,6 +249,14 @@ export interface LandingRules {
    * which closes up behind it.
    */
   leave(editor: Editor, entity: EntityId): Commands;
+  /**
+   * Where click to add ranks a place it offers (see `addOptions`), once `entity` has
+   * landed there in `model`: compared number by number, lowest first, after whether the
+   * place is by the selection and offered (decided with the owner 18 Dec 2026, see
+   * "Click to add" in the spec), such as a row ranking a section joining a row before one
+   * standing alone.
+   */
+  optionRank?(model: Model, entity: EntityId): readonly number[];
 }
 
 /** An entity that offers places and has something to do once a thing has landed. */
@@ -328,6 +349,16 @@ function rulesOf(model: Model, entity: EntityId): LandingRules[] {
     const r = rules[b.type];
     return r ? [r] : [];
   });
+}
+
+/**
+ * How the behaviours `entity` carries rank the place it stands at in `model` among click
+ * to add's options (see `LandingRules.optionRank`): their ranks one after another.
+ */
+export function optionRankOf(model: Model, entity: EntityId): number[] {
+  return rulesOf(model, entity).flatMap((r) => [
+    ...(r.optionRank?.(model, entity) ?? []),
+  ]);
 }
 
 /** Lowest first by distance, then by rank (see `Landing`). */
@@ -681,6 +712,7 @@ export function landingsOf(
     with?: readonly EntityId[];
     turn?: number;
     made?: boolean;
+    everywhere?: boolean;
   } = {},
 ): Landing[] {
   const at = placement(model, entity);
@@ -925,6 +957,7 @@ export function landingsOf(
       ...offeredTo(model, entity, by, {
         snap: options.snap === true,
         ...(options.turn ? { turn: options.turn } : {}),
+        ...(options.everywhere ? { everywhere: true } : {}),
       }),
     );
   out.sort(nearestFirst);
@@ -1315,7 +1348,17 @@ function landed(
     ...(ask.made ? { made: true } : {}),
   });
   // With more than the thing selected, only landings that move all of it will do.
-  const landings = together ? found.filter((l) => l.movesAll) : found;
+  const all = together ? found.filter((l) => l.movesAll) : found;
+  // Asked onto a connector, the places mating with it, where there are any.
+  const onto = ask.onto;
+  const ontoIt = onto
+    ? all.filter(
+        (l) =>
+          l.target?.entity === onto.entity &&
+          l.target.connector === onto.connector,
+      )
+    : [];
+  const landings = ontoIt.length > 0 ? ontoIt : all;
   if (together && landings.length === 0)
     return fail(
       "apart-from-selection",

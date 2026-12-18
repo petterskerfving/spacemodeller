@@ -7,6 +7,7 @@
 import type {
   Command,
   ConnectorDef,
+  ConnectorRef,
   EntityId,
   TypeRef,
   Vec3,
@@ -42,6 +43,12 @@ export interface PlaceAsk {
   readonly step?: number;
   /** Whether places near where it goes draw it in, as a set's free slot does. */
   readonly snap?: boolean;
+  /**
+   * The connector it is asked to mate with, such as the side of a section to go into
+   * the row's seam beside it (see `LandingAsk.onto`): where the landing offers places
+   * mating with it, it goes to the nearest of those.
+   */
+  readonly onto?: ConnectorRef;
 }
 
 /**
@@ -108,6 +115,7 @@ export function place(
     const by: Vec3 = fits ? [at[0] - away, 0, 0] : [0, 0, 0];
     const landed = landOn(editor, id, by, ask.step, false, {
       ...(ask.snap ? { snap: true } : {}),
+      ...(ask.onto ? { onto: ask.onto } : {}),
       made: true,
     });
     if (!landed.ok) return landed;
