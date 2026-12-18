@@ -486,6 +486,32 @@ describe("wall cabinets in the web view", () => {
     ]);
   });
 
+  it("drags a wall cabinet placed with no room onto a wall drawn later, and up it", () => {
+    // A wall cabinet has no height of its own: the user drags it where it goes (the
+    // owner, 18 Dec 2026).
+    let s = startSession(kitchenCatalog, [], {
+      actor: "test",
+      modules: domainModules,
+      newId: (() => {
+        let n = 0;
+        return () => `k${++n}`;
+      })(),
+    });
+    s = done(placeOnFloorAt(s, "wall-cabinet@1", [0, 0, 0]));
+    const id = s.steps.at(-1)?.entity as string;
+    s = done(addSpace(s, { id: "room" }));
+    s = done(
+      addWall(s, { space: "room", id: "w1", through: [0, -2], facing: [0, 1] }),
+    );
+    expect(incomplete(s.editor.model).map((g) => g.entity)).toEqual([id]);
+    s = done(shift(s, id, [0, 0, -1.5]));
+    expect(incomplete(s.editor.model)).toEqual([]);
+    expect(dragAxis(s.editor.model, id)?.along).toBe("wall");
+    s = done(shift(s, id, [0, 1.45, 0]));
+    expect([x(s, id), y(s, id)]).toEqual([0, 1.45]);
+    expect(incomplete(s.editor.model)).toEqual([]);
+  });
+
   it("hangs a wall cabinet on the nearest wall at the pointer, as high as asked", () => {
     // With the pointer on the floor, it hangs at the floor's height: a wall cabinet has
     // no height of its own (the owner, 18 Dec 2026).
