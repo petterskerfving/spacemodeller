@@ -16,6 +16,7 @@ import { compatibleKinds, placement } from "./connectors.js";
 import { normalizeYaw, rotateY, unit } from "./hosts.js";
 import { landOn } from "./landing.js";
 import { surfaceHit } from "./lines.js";
+import { holdUnderMade } from "./runs.js";
 import { type ActionResult, act, type Session } from "./session.js";
 import { fillTemplate } from "./templates.js";
 
@@ -109,11 +110,15 @@ export function place(
       made: true,
     });
     if (!landed.ok) return landed;
+    // What it can hold and was there first, such as a hood over a stove placed under it,
+    // it takes as one moved there would.
+    const held: Command[] = [];
+    holdUnderMade(editor, held, created);
     const label = editor.model.entities.get(id)?.components.label ?? id;
     // Named as the landing names where it went, as "Add Chair 3 to Dining set 1".
     return {
       ok: true,
-      commands: [...commands, ...landed.commands],
+      commands: [...commands, ...landed.commands, ...held],
       label: landed.label?.replace(/^Move /, "Add ") ?? `Add ${label}`,
       entity: id,
       created,

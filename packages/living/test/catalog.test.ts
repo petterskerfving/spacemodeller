@@ -1,10 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import {
-  moveMember,
-  placeTemplate,
-  startSession,
-} from "@space-model/authoring";
+import { moveMember, startSession } from "@space-model/authoring";
+import { placeAt } from "@space-model/authoring/testing";
 import { createEditor } from "@space-model/core";
 import { diningCatalog } from "@space-model/dining";
 // The GLB reader is the dining package's tooling, used here by tests only.
@@ -87,7 +84,7 @@ describe("the lounge template", () => {
   const start = () => startSession(livingCatalog, [], { actor: "test" });
 
   it("places the coffee table, sofa, armchair and lamp without overlapping", () => {
-    const result = placeTemplate(start(), "lounge@1", { position: [0, 0, 0] });
+    const result = placeAt(start(), "lounge@1", { position: [0, 0, 0] });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.step.label).toBe("Add Lounge 1");
@@ -103,7 +100,7 @@ describe("the lounge template", () => {
 
   it("keeps every article within its join distance of the coffee table", () => {
     // Each placed article can be nudged without leaving the lounge.
-    const placed = placeTemplate(start(), "lounge@1", { position: [0, 0, 0] });
+    const placed = placeAt(start(), "lounge@1", { position: [0, 0, 0] });
     if (!placed.ok) throw new Error("not placed");
     const moved = moveMember(placed.session, "floor-lamp-1", {
       position: [1.6, 0, -1.45],
@@ -112,7 +109,7 @@ describe("the lounge template", () => {
   });
 
   it("lets the armchair leave and come back to its slot", () => {
-    const placed = placeTemplate(start(), "lounge@1", { position: [0, 0, 0] });
+    const placed = placeAt(start(), "lounge@1", { position: [0, 0, 0] });
     if (!placed.ok) throw new Error("not placed");
     const away = moveMember(placed.session, "armchair-1", {
       position: [4, 0, 0],
@@ -140,7 +137,7 @@ describe("the rug", () => {
   });
 
   it("is in the third lounge, under its sofa, table and armchair", () => {
-    const result = placeTemplate(start(), "lounge@3", { position: [0, 0, 0] });
+    const result = placeAt(start(), "lounge@3", { position: [0, 0, 0] });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(
@@ -155,9 +152,9 @@ describe("the rug", () => {
   });
 
   it("takes no second rug over it", () => {
-    const placed = placeTemplate(start(), "lounge@3", { position: [0, 0, 0] });
+    const placed = placeAt(start(), "lounge@3", { position: [0, 0, 0] });
     if (!placed.ok) throw new Error("not placed");
-    const over = placeTemplate(placed.session, "lounge@3", {
+    const over = placeAt(placed.session, "lounge@3", {
       position: [2, 0, 6],
     });
     expect(over.ok).toBe(true); // apart
@@ -180,7 +177,7 @@ describe("living and dining", () => {
       [{ type: "InstallCatalog", catalog: diningCatalog }],
       { actor: "test" },
     );
-    const result = placeTemplate(session, "living-dining@1", {
+    const result = placeAt(session, "living-dining@1", {
       position: [0, 0, 0],
     });
     expect(result.ok).toBe(true);
@@ -214,7 +211,7 @@ describe("living and dining", () => {
       [{ type: "InstallCatalog", catalog: diningCatalog }],
       { actor: "test" },
     );
-    const result = placeTemplate(session, "living-dining@2", {
+    const result = placeAt(session, "living-dining@2", {
       position: [0, 0, 0],
     });
     expect(result.ok).toBe(true);
@@ -227,7 +224,7 @@ describe("living and dining", () => {
   });
 
   it("leaves the dining set's slot empty without the dining catalog", () => {
-    const result = placeTemplate(
+    const result = placeAt(
       startSession(livingCatalog, [], { actor: "test" }),
       "living-dining@1",
       { position: [0, 0, 0] },

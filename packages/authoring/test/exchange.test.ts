@@ -13,15 +13,13 @@ import {
   exchangeable,
   exchangesFor,
   hostOf,
-  placeArticle,
-  placeFree,
-  placeInRun,
   runOf,
   runPartSpan,
   type Session,
   startSession,
   undo,
 } from "../src/index.js";
+import { placeAlong, placeAt } from "./placing.js";
 
 type V = [number, number, number];
 
@@ -214,7 +212,7 @@ function row(...types: string[]): Session {
   let along = 0;
   for (const type of types) {
     const width = type === "wide@1" ? 0.9 : type === "narrow@1" ? 0.3 : 0.6;
-    s = ok(placeInRun(s, type, foot, along + width / 2));
+    s = ok(placeAlong(s, type, foot, along + width / 2));
     along += width;
   }
   return s;
@@ -243,9 +241,9 @@ describe("which articles may be exchanged for which", () => {
 
   it("enables a type for a selection only if every article may become it", () => {
     let s = start(false);
-    s = ok(placeArticle(s, "chair@1", { position: [0, 0, 0] }));
-    s = ok(placeArticle(s, "armchair@1", { position: [3, 0, 0] }));
-    s = ok(placeArticle(s, "lamp@1", { position: [6, 0, 0] }));
+    s = ok(placeAt(s, "chair@1", { position: [0, 0, 0] }));
+    s = ok(placeAt(s, "armchair@1", { position: [3, 0, 0] }));
+    s = ok(placeAt(s, "lamp@1", { position: [6, 0, 0] }));
     const model = s.editor.model;
     expect(canExchange(model, ["p1"], "armchair@1")).toBe(true);
     // Nothing to change: a chair is not enabled for itself.
@@ -260,7 +258,7 @@ describe("which articles may be exchanged for which", () => {
 describe("exchanging free articles", () => {
   it("exchanges an article where it stands, as one step undone as one", () => {
     let s = start(false);
-    s = ok(placeArticle(s, "chair@1", { position: [1, 0, 2], yaw: 0.5 }));
+    s = ok(placeAt(s, "chair@1", { position: [1, 0, 2], yaw: 0.5 }));
     const result = exchange(s, ["p1"], "armchair@1");
     const after = ok(result);
     expect(result.ok && result.step.label).toBe(
@@ -278,7 +276,7 @@ describe("exchanging free articles", () => {
 
   it("refuses an article outside the type's exchange groups", () => {
     let s = start(false);
-    s = ok(placeArticle(s, "chair@1", { position: [0, 0, 0] }));
+    s = ok(placeAt(s, "chair@1", { position: [0, 0, 0] }));
     expect(codes(exchange(s, ["p1"], "lamp@1"))).toEqual(["not-exchangeable"]);
     expect(codes(exchange(s, ["p1"], "chair@1"))).toEqual(["in-place"]);
     expect(codes(exchange(s, [], "chair@1"))).toEqual(["nothing-to-exchange"]);
@@ -286,9 +284,9 @@ describe("exchanging free articles", () => {
 
   it("exchanges several in one step, leaving those already of the type", () => {
     let s = start(false);
-    s = ok(placeArticle(s, "chair@1", { position: [0, 0, 0] }));
-    s = ok(placeArticle(s, "armchair@1", { position: [3, 0, 0] }));
-    s = ok(placeArticle(s, "chair@1", { position: [6, 0, 0] }));
+    s = ok(placeAt(s, "chair@1", { position: [0, 0, 0] }));
+    s = ok(placeAt(s, "armchair@1", { position: [3, 0, 0] }));
+    s = ok(placeAt(s, "chair@1", { position: [6, 0, 0] }));
     const result = exchange(s, ["p1", "p2", "p3"], "armchair@1");
     const after = ok(result);
     expect(result.ok && result.step.label).toBe(
@@ -304,8 +302,8 @@ describe("exchanging free articles", () => {
 
   it("refuses the whole step if one of them may not be exchanged", () => {
     let s = start(false);
-    s = ok(placeArticle(s, "chair@1", { position: [0, 0, 0] }));
-    s = ok(placeArticle(s, "lamp@1", { position: [3, 0, 0] }));
+    s = ok(placeAt(s, "chair@1", { position: [0, 0, 0] }));
+    s = ok(placeAt(s, "lamp@1", { position: [3, 0, 0] }));
     expect(codes(exchange(s, ["p1", "p2"], "armchair@1"))).toEqual([
       "not-exchangeable",
     ]);
@@ -313,8 +311,8 @@ describe("exchanging free articles", () => {
 
   it("refuses the whole step if a new article would overlap", () => {
     let s = start(false);
-    s = ok(placeArticle(s, "chair@1", { position: [0, 0, 0] }));
-    s = ok(placeArticle(s, "chair@1", { position: [0.6, 0, 0] }));
+    s = ok(placeAt(s, "chair@1", { position: [0, 0, 0] }));
+    s = ok(placeAt(s, "chair@1", { position: [0.6, 0, 0] }));
     expect(codes(exchange(s, ["p1"], "armchair@1"))).toContain("parts-overlap");
   });
 });
@@ -358,7 +356,7 @@ describe("exchanging parts of a run on a line", () => {
     // Up against the wall's end at 3 m: those before it yield instead.
     let s = start();
     for (const along of [0.9, 1.5, 2.1, 2.7])
-      s = ok(placeInRun(s, "cabinet@1", foot, along));
+      s = ok(placeAlong(s, "cabinet@1", foot, along));
     expect(laid(ok(exchange(s, ["p2"], "wide@1")), "p1")).toEqual([
       ["cabinet@1", 0.3, 0.9],
       ["wide@1", 0.9, 1.8],
@@ -391,7 +389,7 @@ describe("exchanging parts of a run on a line", () => {
 
   it("keeps a hood over a stove exchanged for another stove", () => {
     let s = row("cabinet@1", "stove@1");
-    s = ok(placeInRun(s, "hood@1", face, 0.9, 2.2));
+    s = ok(placeAlong(s, "hood@1", face, 0.9, 2.2));
     expect(hostOf(s.editor.model, "p3")?.host).toBe("p2");
     const result = exchange(s, ["p2"], "stove-gas@1");
     const after = ok(result);
@@ -402,7 +400,7 @@ describe("exchanging parts of a run on a line", () => {
 
   it("exchanges a hood held over a stove for one held at the same place", () => {
     let s = row("stove@1");
-    s = ok(placeInRun(s, "hood@1", face, 0.3, 2.2));
+    s = ok(placeAlong(s, "hood@1", face, 0.3, 2.2));
     const before = hostOf(s.editor.model, "p2");
     const result = exchange(s, ["p2"], "hood-glass@1");
     const after = ok(result);
@@ -425,7 +423,7 @@ describe("exchanging parts of a row on the floor", () => {
     let x = 1;
     for (const type of types) {
       const width = type === "wide@1" ? 0.9 : 0.6;
-      s = ok(placeFree(s, type, [x + width / 2, 0, 0]));
+      s = ok(placeAt(s, type, { position: [x + width / 2, 0, 0] }));
       x += width;
     }
     return s;

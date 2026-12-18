@@ -43,9 +43,8 @@ import {
   isHost,
 } from "./hosts.js";
 import type { Carried, Landing, LandingRules } from "./landing.js";
-import { lineMatesOf, nearestAlong, nearestUp, surfaceHit } from "./lines.js";
-import type { ActionResult, Maker, Session } from "./session.js";
-import { act } from "./session.js";
+import { lineMatesOf, nearestAlong, nearestUp } from "./lines.js";
+import type { Maker } from "./session.js";
 
 /** The entities `commands` name. */
 function touchedBy(commands: readonly Command[]): Set<EntityId> {
@@ -105,20 +104,6 @@ export function ownRunsOn(
     }
   }
   return undefined;
-}
-
-/** A run action as one step (see `act`), its runs' parts given their parents after. */
-function actRun(
-  session: Session,
-  run: Parameters<typeof act>[1],
-): ActionResult {
-  return act(session, (editor, make) => {
-    const result = run(editor, make);
-    if (!result.ok) return result;
-    const commands = [...result.commands];
-    const failed = ownRunsOn(editor, commands, touchedBy(result.commands));
-    return failed ?? { ...result, commands };
-  });
 }
 
 /**
@@ -1052,6 +1037,23 @@ function holdUnder(
   }
 }
 
+/**
+ * Takes onto the lines of `made`, parts just made, what they can hold, as `holdUnder`
+ * does for a part moved under it: a stove placed under a hood takes it (decided with the
+ * owner 14 Dec 2026). What offers no line to hold on takes nothing.
+ */
+export function holdUnderMade(
+  editor: Editor,
+  commands: Command[],
+  made: readonly EntityId[],
+): void {
+  holdUnder(
+    editor,
+    commands,
+    made.filter((id) => isHost(editor.model, id)),
+  );
+}
+
 /** Where a part's connector is in the world, as a frame facing its way. */
 function connectorPositionFrame(
   model: Model,
@@ -1086,25 +1088,6 @@ function movedHosts(before: Model, after: Model): EntityId[] {
     }
   }
   return out;
-}
-
-type Acting = Parameters<typeof act>[1];
-
-/**
- * `run`, followed by taking onto the lines of the parts it placed or moved what they can
- * hold, such as a stove placed under a hood (see `holdUnder`), in the same step.
- */
-function holding(run: Acting): Acting {
-  return (editor, make) => {
-    const before = editor.model;
-    const result = run(editor, make);
-    if (!result.ok) return result;
-    const more: Command[] = [];
-    holdUnder(editor, more, movedHosts(before, editor.model));
-    return more.length === 0
-      ? result
-      : { ...result, commands: [...result.commands, ...more] };
-  };
 }
 
 /**
@@ -1434,103 +1417,6 @@ function ontoLine(
       ? { offsetLeft: offsets.left, offsetRight: offsets.right }
       : {}),
   };
-}
-
-/**
- * Places a new part of `type`, which lines up in runs, with its back `along` metres from
- * the start of `line`, such as a room's wall–floor junction. On a surface, such as the wall
- * above it, its back goes `up` metres up it, or as high as its type's `run.up` says. Near
- * the free end of a run on the line (on a surface, one about as high) it snaps to it and
- * joins it. One step labelled "Add …".
- */
-export function placeInRun(
-  session: Session,
-  type: TypeRef,
-  line: ConnectorRef,
-  along: number,
-  up?: number,
-): ActionResult {
-  const model = session.editor.model;
-  const run = rowOf(model, type);
-  if (!run) {
-    return refuse(
-      model.types.has(type) ? "not-a-run-part" : "unknown-type",
-      model.types.has(type)
-        ? `${type} does not line up in runs`
-        : `Type ${type} is not installed`,
-    );
-  }
-  const lineDef = connectorDefinition(model, line);
-  if (!lineDef || !alongLine(lineDef)) {
-    return refuse(
-      "not-a-line",
-      `${line.entity}/${line.connector} is not a line`,
-    );
-  }
-  const height = lineDef.surface ? (up ?? run.up) : undefined;
-  if (lineDef.surface && height === undefined) {
-    return refuse(
-      "up-required",
-      `${type} hangs on a surface: say how high, or give its type a run height`,
-    );
-  }
-  return actRun(
-    session,
-    holding((editor, make) => {
-      const offsets = sideOffsets(editor.model, type, line);
-      if (!offsets) return refuse("no-line", "The line is not placed");
-      const part = make.part(type);
-      const created = editor.dispatch(part);
-      if (!created.ok) return created;
-      // Over a part that can hold it, such as a hood over a stove, it is held there.
-      const host = hostFor(
-        editor.model,
-        part.id,
-        line,
-        along,
-        height,
-        new Set([part.id]),
-      );
-      if (host) {
-        const commands: Command[] = [part];
-        const failed = hang(editor, commands, part.id, host.line, host.along);
-        if (failed) return failed;
-        return {
-          ok: true,
-          commands,
-          label: `Add ${part.label ?? part.id}`,
-          entity: part.id,
-          created: [part.id],
-        };
-      }
-      const settled = settle(
-        editor,
-        {
-          parts: new Set([part.id]),
-          root: part.id,
-          back: { entity: part.id, connector: run.back },
-          left: { entity: part.id, connector: run.left },
-          right: { entity: part.id, connector: run.right },
-          offsetLeft: offsets.left,
-          offsetRight: offsets.right,
-          onLine: false,
-          depth: depthOf(editor.model, [type]),
-          ...upField(height),
-        },
-        line,
-        along,
-        {},
-      );
-      if (!settled.ok) return settled;
-      return {
-        ok: true,
-        commands: [part, ...settled.commands],
-        label: `Add ${part.label ?? part.id}`,
-        entity: part.id,
-        created: [part.id],
-      };
-    }),
-  );
 }
 
 /**
@@ -2206,28 +2092,6 @@ function pointAlong(
     at.position[1] + start[1] + (d[1] / size) * along,
     at.position[2] + start[2] + (d[2] / size) * along,
   ];
-}
-
-/**
- * Places a new part of `type` against the nearest line it can stand on within `reach`
- * metres of `point` on the floor, square to where `point` is (see `placeInRun`). Refused
- * as `no-line-near` when there is none, such as with no wall drawn.
- */
-export function placeInRunNear(
-  session: Session,
-  type: TypeRef,
-  point: Vec3,
-  reach: number,
-  up?: number,
-): ActionResult {
-  const near = linesNear(session.editor.model, type, point)[0];
-  if (!near || near.distance > reach) {
-    return refuse(
-      "no-line-near",
-      `${session.editor.model.types.get(type)?.label ?? type} stands against a wall; there is none within ${reach} m`,
-    );
-  }
-  return placeInRun(session, type, near.line, near.along, up);
 }
 
 /** Where a part of a run is to go: the line it is to stand on and where along it. */
@@ -3133,61 +2997,6 @@ function settleFree(
 }
 
 /**
- * Places a new part of `type`, which lines up in runs, on the floor with its origin at
- * `position`, facing `yaw`: it joins a row it is dropped into or next to (see
- * `settleFree`). For a model with no line it could stand on. One step labelled "Add …".
- */
-export function placeFree(
-  session: Session,
-  type: TypeRef,
-  position: Vec3,
-  yaw = 0,
-): ActionResult {
-  const model = session.editor.model;
-  const shape = runShape(model, type);
-  if (!shape) {
-    return refuse(
-      model.types.has(type) ? "not-a-run-part" : "unknown-type",
-      model.types.has(type)
-        ? `${type} does not line up in runs`
-        : `Type ${type} is not installed`,
-    );
-  }
-  if (needsALine(model, type)) {
-    return refuse(
-      "needs-a-line",
-      `${model.types.get(type)?.label ?? type} cannot stand on the floor: it hangs on a line or surface, and there is none`,
-    );
-  }
-  return actRun(
-    session,
-    holding((editor, make) => {
-      const part = make.part(type);
-      const created = editor.dispatch(part);
-      if (!created.ok) return created;
-      const commands: Command[] = [part];
-      const left = add(position, rotateY(shape.left, yaw));
-      const failed = settleFree(
-        editor,
-        commands,
-        [part.id],
-        new Set([part.id]),
-        left,
-        yaw,
-      );
-      if (failed) return failed;
-      return {
-        ok: true,
-        commands,
-        label: `Add ${part.label ?? part.id}`,
-        entity: part.id,
-        created: [part.id],
-      };
-    }),
-  );
-}
-
-/**
  * Moves the whole row on the floor of `entity`, a part of it, by `by` in the world, the
  * row keeping together. Where it lands it joins a row as `settleFree` says. Given `onto`,
  * a line, it stands on that line instead, `entity`'s back `onto.along` along it, as a run
@@ -3346,54 +3155,6 @@ function overlaps(a: readonly Vec2[], b: readonly Vec2[]): boolean {
     }
   }
   return true;
-}
-
-/** A place on a surface, such as a wall, that a pointer aims at. */
-export interface SurfaceAim {
-  readonly line: ConnectorRef;
-  readonly along: number;
-  /** How far up the surface the part's back connector goes. */
-  readonly up: number;
-  /** Metres from the ray's origin to where it meets the surface. */
-  readonly distance: number;
-}
-
-/**
- * The surface, such as a wall, that a part of `type` can hang on by its back and that a
- * ray from `origin` along `direction` meets first from its front, within its ends: where
- * a pointer aims at a wall. `along` is where the ray meets it, and `up` puts the part's
- * middle there, so a part placed there is drawn round the pointer. Undefined when the ray
- * meets no such surface.
- */
-export function surfaceAimedAt(
-  model: Model,
-  type: TypeRef,
-  origin: Vec3,
-  direction: Vec3,
-): SurfaceAim | undefined {
-  const height = heightOf(model, [type]);
-  let best: SurfaceAim | undefined;
-  for (const near of linesNear(model, type, origin)) {
-    if (near.up === undefined) continue;
-    const def = connectorDefinition(model, near.line);
-    const hit = surfaceHit(model, near.line, origin, direction);
-    if (!def?.surface || !hit?.fromFront) continue;
-    const [lo, hi] = def.surface.ends ?? [-Infinity, Infinity];
-    const [low, high] = def.surface.upEnds ?? [-Infinity, Infinity];
-    if (hit.along < lo || hit.along > hi || hit.up < low || hit.up > high) {
-      continue;
-    }
-    if (best && best.distance <= hit.distance) continue;
-    const middle = height ? (height[0] + height[1]) / 2 : 0;
-    const rise = upwards(def) || 1;
-    best = {
-      line: near.line,
-      along: hit.along,
-      up: Math.max(low, Math.min(high, hit.up - middle / rise)),
-      distance: hit.distance,
-    };
-  }
-  return best;
 }
 
 /**

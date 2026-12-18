@@ -10,9 +10,6 @@ import {
   landingsOf,
   linesNear,
   place,
-  placeFree,
-  placeInRun,
-  placeInRunNear,
   remove,
   requiredConnectors,
   runOf,
@@ -24,6 +21,7 @@ import {
   undo,
 } from "../src/index.js";
 import { landAlong, landRow, landRowAlong } from "./land-along.js";
+import { placeAlong, placeAt } from "./placing.js";
 
 // A wall whose foot is a line without end along its x axis, and sections 0.6 m wide and
 // deep that stand on it by their back and line up side by side.
@@ -153,6 +151,28 @@ function start(wall: Transform = { position: [0, 0, 0] }): Session {
   });
 }
 
+/**
+ * A row of sections at each x on the floor, and then a wall at `wall` drawn behind it:
+ * placed with the wall there, they would go onto it.
+ */
+function freeRowThenWall(wall: Transform, ...xs: number[]): Session {
+  let n = 0;
+  let session = startSession(catalog, [], {
+    actor: "test",
+    newId: () => `s${++n}`,
+  });
+  for (const x of xs)
+    session = ok(placeAt(session, "section@1", { position: [x, 0, 0] }));
+  const drawn = session.editor.dispatch({
+    type: "CreateEntity",
+    id: "wall",
+    instanceOf: "wall@1",
+    transform: wall,
+  });
+  if (!drawn.ok) throw new Error("the wall is not drawn");
+  return session;
+}
+
 function ok(result: ActionResult): Session {
   if (!result.ok) {
     throw new Error(result.violations.map((v) => v.message).join("; "));
@@ -164,7 +184,7 @@ function ok(result: ActionResult): Session {
 function withSections(...alongs: number[]): Session {
   let session = start();
   for (const along of alongs) {
-    session = ok(placeInRun(session, "section@1", foot, along));
+    session = ok(placeAlong(session, "section@1", foot, along));
   }
   return session;
 }
@@ -220,12 +240,12 @@ describe("runs along a line", () => {
 
   it("puts a part placed over a run's end in front of it or behind it", () => {
     // s1 spans 0.7..1.3. Placed at 0.9, before s1's back, s2 goes in front of it.
-    let session = ok(placeInRun(withSections(1), "section@1", foot, 0.9));
+    let session = ok(placeAlong(withSections(1), "section@1", foot, 0.9));
     expect(runOf(session.editor.model, "s1")).toEqual(["s2", "s1"]);
     expect(x(session, "s2")).toBeCloseTo(0.4, 9);
     expect(x(session, "s1")).toBeCloseTo(1, 9);
     // Placed at 1.2, past s1's back, it goes behind it.
-    session = ok(placeInRun(withSections(1), "section@1", foot, 1.2));
+    session = ok(placeAlong(withSections(1), "section@1", foot, 1.2));
     expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2"]);
     expect(x(session, "s2")).toBeCloseTo(1.6, 9);
   });
@@ -243,7 +263,7 @@ describe("runs along a line", () => {
       expect.closeTo(2.8, 9),
     ]);
     // A new part placed in the middle yields the same way.
-    session = ok(placeInRun(withSections(1, 1.6), "section@1", foot, 1.35));
+    session = ok(placeAlong(withSections(1, 1.6), "section@1", foot, 1.35));
     expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s3", "s2"]);
     expect(x(session, "s2")).toBeCloseTo(2.2, 9);
   });
@@ -288,7 +308,7 @@ describe("runs along a line", () => {
     // The plugged section shows under Incomplete before and after: the landing does not
     // ask the move to meet what nothing could meet, nor another part's need.
     let session = withSections(1);
-    session = ok(placeInRun(session, "plugged-section@1", foot, 1.6));
+    session = ok(placeAlong(session, "plugged-section@1", foot, 1.6));
     expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2"]);
     const plugged = (s: Session) =>
       incomplete(s.editor.model).map((g) => g.entity);
@@ -510,8 +530,8 @@ describe("runs along a line", () => {
   it("follows a turned line, the parts facing away from it", () => {
     // Turned a quarter anticlockwise: the line runs along -z, and parts face +x.
     let session = start({ position: [5, 0, 5], yaw: Math.PI / 2 });
-    session = ok(placeInRun(session, "section@1", foot, 1));
-    session = ok(placeInRun(session, "section@1", foot, 1.62));
+    session = ok(placeAlong(session, "section@1", foot, 1));
+    session = ok(placeAlong(session, "section@1", foot, 1.62));
     const model = session.editor.model;
     expect(runOf(model, "s1")).toEqual(["s1", "s2"]);
     const at = worldTransform(model, "s2");
@@ -527,14 +547,15 @@ describe("runs along a line", () => {
     ]);
   });
 
-  it("places a part against the nearest line within reach of a point", () => {
-    const session = ok(placeInRunNear(start(), "section@1", [2, 0, 0.3], 1));
+  it("places a part against the nearest line however far from it", () => {
+    const session = ok(
+      placeAt(start(), "section@1", { position: [2, 0, 0.3] }),
+    );
     expect(x(session, "s1")).toBeCloseTo(2, 9);
-    const far = placeInRunNear(start(), "section@1", [2, 0, 3], 1);
-    expect(far.ok).toBe(false);
-    if (!far.ok) {
-      expect(far.violations.map((v) => v.code)).toEqual(["no-line-near"]);
-    }
+    // As a moved one goes (the place intent, 18 Dec 2026): no reach.
+    const far = ok(placeAt(start(), "section@1", { position: [2, 0, 3] }));
+    expect(runRootOf(far.editor.model, "s1")?.line).toEqual(foot);
+    expect(x(far, "s1")).toBeCloseTo(2, 9);
   });
 
   it("deletes a whole run in one step", () => {
@@ -591,7 +612,7 @@ describe("runs round a corner", () => {
   };
 
   it("targets the other wall once the part's middle is nearer to it", () => {
-    const model = ok(placeInRun(corner(), "section@1", foot, 2)).editor.model;
+    const model = ok(placeAlong(corner(), "section@1", foot, 2)).editor.model;
     // The first line its back lands on, and where along it, as the landing lists them.
     const first = (by: [number, number, number]) => {
       const l = landingsOf(model, "s1", by).find((l) => l.connector === "back");
@@ -610,7 +631,7 @@ describe("runs round a corner", () => {
   });
 
   it("turns a part onto the other wall, facing away from it", () => {
-    let session = ok(placeInRun(corner(), "section@1", foot, 2));
+    let session = ok(placeAlong(corner(), "section@1", foot, 2));
     session = ok(landAlong(session, "s1", 3.5, wallB));
     expect(at(session, "s1")).toEqual([
       0.3,
@@ -625,8 +646,8 @@ describe("runs round a corner", () => {
 
   it("stops against the front of a part on the other wall", () => {
     // s1 stands in the corner on wall A, over x 0..0.6 and z 0..0.6, facing +z.
-    let session = ok(placeInRun(corner(), "section@1", foot, 0.3));
-    session = ok(placeInRun(session, "section@1", foot, 3));
+    let session = ok(placeAlong(corner(), "section@1", foot, 0.3));
+    session = ok(placeAlong(session, "section@1", foot, 3));
     // Asked to stand 0.4 m from the corner on wall B, nearer to it than to wall A, s2
     // would be in s1: it stops at s1's front instead, its middle 0.9 m from the corner.
     session = ok(landAlong(session, "s2", 4.6, wallB));
@@ -634,8 +655,8 @@ describe("runs round a corner", () => {
   });
 
   it("turns a whole row onto the other wall, keeping it together", () => {
-    let session = ok(placeInRun(corner(), "section@1", foot, 2));
-    session = ok(placeInRun(session, "section@1", foot, 2.6));
+    let session = ok(placeAlong(corner(), "section@1", foot, 2));
+    session = ok(placeAlong(session, "section@1", foot, 2.6));
     session = ok(landRowAlong(session, "s1", 3, wallB));
     const model = session.editor.model;
     expect(runOf(model, "s1")).toEqual(["s1", "s2"]);
@@ -662,7 +683,7 @@ function short(...alongs: number[]): Session {
     newId: () => `s${++n}`,
   });
   for (const along of alongs) {
-    session = ok(placeInRun(session, "section@1", foot, along));
+    session = ok(placeAlong(session, "section@1", foot, along));
   }
   return session;
 }
@@ -731,7 +752,7 @@ describe("moving a part by the landing", () => {
       transform: { position: [0, 0, 3], yaw: Math.PI },
     });
     const far = { entity: "far", connector: "foot" };
-    session = ok(placeInRun(session, "section@1", far, -1.2));
+    session = ok(placeAlong(session, "section@1", far, -1.2));
     expect(x(session, "s5")).toBeCloseTo(1.2, 9);
     // Moved to the middle of the full row's seam at x = 1.2, it would fit nowhere there:
     // it stays on its own wall, as near to there as it can be.
@@ -767,7 +788,7 @@ describe("runs at the ends of a line", () => {
     // middle goes in, the section before it yielding towards the start.
     const session = short(0.3, 0.9, 1.5);
     expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2", "s3"]);
-    const result = ok(placeInRun(session, "section@1", foot, 0.8));
+    const result = ok(placeAlong(session, "section@1", foot, 0.8));
     const model = result.editor.model;
     expect(runOf(model, "s1")).toEqual(["s1", "s4", "s2", "s3"]);
     expect(worldTransform(model, "s1").position[0]).toBeCloseTo(0.3, 6);
@@ -779,7 +800,7 @@ describe("runs at the ends of a line", () => {
   it("makes room after an inserted part where it can, the parts before it staying", () => {
     // Three sections from x = 0 leave 0.6 m at the end: the later ones yield there.
     const session = short(-0.3, 0.3, 0.9);
-    const result = ok(placeInRun(session, "section@1", foot, 0.2));
+    const result = ok(placeAlong(session, "section@1", foot, 0.2));
     const model = result.editor.model;
     expect(runOf(model, "s1")).toEqual(["s1", "s4", "s2", "s3"]);
     expect(worldTransform(model, "s1").position[0]).toBeCloseTo(0.3, 6);
@@ -790,10 +811,11 @@ describe("runs at the ends of a line", () => {
     // Four sections fill the whole wall.
     const session = short(0.3, 0.9, 1.5, -0.3);
     expect(runOf(session.editor.model, "s1")).toHaveLength(4);
-    const result = placeInRun(session, "section@1", foot, 0.8);
+    const result = placeAlong(session, "section@1", foot, 0.8);
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.violations.map((v) => v.code)).toEqual(["past-line-end"]);
+      // As a moved one is: there is nowhere on the wall for it.
+      expect(result.violations.map((v) => v.code)).toEqual(["nowhere-to-mate"]);
     }
   });
 });
@@ -815,7 +837,7 @@ describe("runs standing free on the floor", () => {
   function row(...xs: number[]): Session {
     let session = floor();
     for (const v of xs)
-      session = ok(placeFree(session, "section@1", [v, 0, 0]));
+      session = ok(placeAt(session, "section@1", { position: [v, 0, 0] }));
     return session;
   }
 
@@ -841,7 +863,9 @@ describe("runs standing free on the floor", () => {
 
   it("turns a part placed by a row's end to face the row's way", () => {
     let session = row(1);
-    session = ok(placeFree(session, "section@1", [1.7, 0, 0.05], 0.3));
+    session = ok(
+      placeAt(session, "section@1", { position: [1.7, 0, 0.05], yaw: 0.3 }),
+    );
     expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2"]);
     expect(at(session, "s2").yaw).toBeCloseTo(0, 9);
     expect(at(session, "s2").position[2]).toBeCloseTo(0, 9);
@@ -866,7 +890,9 @@ describe("runs standing free on the floor", () => {
 
   it("puts a part dropped into a row in at the seam nearest its middle", () => {
     // Sections at 1, 1.6 and 2.2; a fourth on the seam at 1.3 goes in after the first.
-    const session = ok(placeFree(row(1, 1.6, 2.2), "section@1", [1.35, 0, 0]));
+    const session = ok(
+      placeAt(row(1, 1.6, 2.2), "section@1", { position: [1.35, 0, 0] }),
+    );
     expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s4", "s2", "s3"]);
     expect(at(session, "s1").position[0]).toBeCloseTo(1, 9);
     expect(at(session, "s4").position[0]).toBeCloseTo(1.6, 9);
@@ -876,9 +902,9 @@ describe("runs standing free on the floor", () => {
   it("makes room before an inserted part where there is none after it", () => {
     // A loose section just past the row's right end leaves no room after.
     let session = row(1, 1.6);
-    session = ok(placeFree(session, "section@1", [2.6, 0, 0]));
+    session = ok(placeAt(session, "section@1", { position: [2.6, 0, 0] }));
     expect(runOf(session.editor.model, "s3")).toEqual(["s3"]);
-    session = ok(placeFree(session, "section@1", [1.3, 0, 0]));
+    session = ok(placeAt(session, "section@1", { position: [1.3, 0, 0] }));
     expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s4", "s2"]);
     expect(at(session, "s1").position[0]).toBeCloseTo(0.4, 9);
     expect(at(session, "s2").position[0]).toBeCloseTo(1.6, 9);
@@ -889,12 +915,12 @@ describe("runs standing free on the floor", () => {
     // Row s1, s2 along z = 0, hemmed in by loose s3 and s4 at either end; s5 stands
     // apart in front of it at z = 0.65.
     let session = row(1, 1.6, 2.6, 0);
-    session = ok(placeFree(session, "section@1", [1.3, 0, 0.65]));
+    session = ok(placeAt(session, "section@1", { position: [1.3, 0, 0.65] }));
     expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2"]);
     expect(runOf(session.editor.model, "s5")).toEqual(["s5"]);
     // Dropped between the two rows, within reach of the first's line and overlapping
     // both: the first has no room, so it goes into the second, which makes room.
-    session = ok(placeFree(session, "section@1", [1.3, 0, 0.3]));
+    session = ok(placeAt(session, "section@1", { position: [1.3, 0, 0.3] }));
     expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2"]);
     expect(runOf(session.editor.model, "s5")).toEqual(["s6", "s5"]);
     expect(at(session, "s6").position[2]).toBeCloseTo(0.65, 9);
@@ -923,7 +949,7 @@ describe("runs standing free on the floor", () => {
     // back along its row keeps its place, rather than being taken out and put back.
     let session = floor();
     for (const v of [1, 1.6, 2.2]) {
-      session = ok(placeFree(session, "deep-section@1", [v, 0, 0]));
+      session = ok(placeAt(session, "deep-section@1", { position: [v, 0, 0] }));
     }
     expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2", "s3"]);
     const moved = land(session, "s2", [-0.1, 0, 0.4]);
@@ -979,11 +1005,9 @@ describe("runs standing free on the floor", () => {
   });
 
   it("takes a part onto the nearest wall however far, once the model has one", () => {
-    // A wall 2 m behind, put there before the row: its back is needed, so a part moved
+    // A wall 2 m behind, drawn after the row: its back is needed, so a part moved
     // alone, even away from the wall, goes onto it (the owner, 17 Dec 2026).
-    let walled = start({ position: [0, 0, -2] });
-    walled = ok(placeFree(walled, "section@1", [1, 0, 0]));
-    walled = ok(placeFree(walled, "section@1", [1.6, 0, 0]));
+    const walled = freeRowThenWall({ position: [0, 0, -2] }, 1, 1.6);
     const session = ok(land(walled, "s2", [0, 0, 1]));
     const model = session.editor.model;
     expect(runRootOf(model, "s2")).toEqual({ root: "s2", line: foot });
@@ -997,7 +1021,7 @@ describe("runs standing free on the floor", () => {
     // tables end to end, and a third dragged onto the seam between them goes in there.
     let session = start({ position: [0, 0, -2] });
     for (const v of [1, 2.2, 5]) {
-      session = ok(placeFree(session, "table@1", [v, 0, 0]));
+      session = ok(placeAt(session, "table@1", { position: [v, 0, 0] }));
     }
     expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2"]);
     session = ok(land(session, "s3", [-3.4, 0, 0.1]));
@@ -1010,11 +1034,9 @@ describe("runs standing free on the floor", () => {
   });
 
   it("takes a whole row onto the nearest wall however far, as one step", () => {
-    // A wall 2 m behind, put there before the row: the whole row selected and moved away
+    // A wall 2 m behind, drawn after the row: the whole row selected and moved away
     // from it still goes onto it, its parts together (the owner, 17 Dec 2026).
-    let walled = start({ position: [0, 0, -2] });
-    walled = ok(placeFree(walled, "section@1", [1, 0, 0]));
-    walled = ok(placeFree(walled, "section@1", [1.6, 0, 0]));
+    const walled = freeRowThenWall({ position: [0, 0, -2] }, 1, 1.6);
     const session = ok(landRow(walled, "s1", [0.2, 0, 1]));
     const model = session.editor.model;
     expect(runRootOf(model, "s2")).toEqual({ root: "s1", line: foot });
@@ -1035,7 +1057,7 @@ describe("runs standing free on the floor", () => {
     // taken, and joins another row at the end it comes to.
     let session = start({ position: [0, 0, -2] });
     for (const v of [1, 2.2, 5]) {
-      session = ok(placeFree(session, "table@1", [v, 0, 0]));
+      session = ok(placeAt(session, "table@1", { position: [v, 0, 0] }));
     }
     expect(runOf(session.editor.model, "s1")).toEqual(["s1", "s2"]);
     session = ok(landRow(session, "s1", [1.55, 0, 0.1]));
@@ -1051,8 +1073,8 @@ describe("runs standing free on the floor", () => {
   it("moves a whole row on the floor where no wall has room for it, and a part of it", () => {
     // Four sections fill the short wall; a row of two stands on the floor 3 m off it.
     let session = short(0.3, 0.9, 1.5, -0.3);
-    session = ok(placeFree(session, "section@1", [1, 0, 3]));
-    session = ok(placeFree(session, "section@1", [1.6, 0, 3]));
+    session = ok(placeAt(session, "section@1", { position: [1, 0, 3] }));
+    session = ok(placeAt(session, "section@1", { position: [1.6, 0, 3] }));
     expect(runOf(session.editor.model, "s5")).toEqual(["s5", "s6"]);
     // Where a wall had room it would go there (see above); here it stays on the floor,
     // its back still open (the owner, 17 Dec 2026).
@@ -1068,7 +1090,7 @@ describe("runs standing free on the floor", () => {
 
   it("refuses to move a thing with others selected where no landing moves them all", () => {
     let session = row(1, 1.6, 2.2);
-    session = ok(placeFree(session, "table@1", [1, 0, 3]));
+    session = ok(placeAt(session, "table@1", { position: [1, 0, 3] }));
     for (const others of [["s2"], ["s4"]]) {
       const result = land(session, "s1", [0.5, 0, 0], undefined, false, {
         with: others,
@@ -1115,7 +1137,9 @@ describe("runs standing free on the floor", () => {
   it("turns a row, or a part alone, where it stands, joining no row it comes near", () => {
     // A part alone at z = 0.95, off the row's line; turned, the row's end comes within
     // reach of it, and a turn only turns (after review, 17 Dec 2026).
-    const base = ok(placeFree(row(1, 1.6), "section@1", [1.3, 0, 0.95]));
+    const base = ok(
+      placeAt(row(1, 1.6), "section@1", { position: [1.3, 0, 0.95] }),
+    );
     expect(runOf(base.editor.model, "s3")).toEqual(["s3"]);
     const turned = ok(
       transform(base, runOf(base.editor.model, "s1"), { turn: Math.PI / 2 }),
@@ -1141,10 +1165,8 @@ describe("runs standing free on the floor", () => {
   });
 
   it("stands a row from the floor on a line it is taken to", () => {
-    // A wall 2 m behind, put there before the row: its backs are missing until it is on it.
-    let walled = start({ position: [0, 0, -2] });
-    walled = ok(placeFree(walled, "section@1", [1, 0, 0]));
-    walled = ok(placeFree(walled, "section@1", [1.6, 0, 0]));
+    // A wall 2 m behind, drawn after the row: its backs are missing until it is on it.
+    const walled = freeRowThenWall({ position: [0, 0, -2] }, 1, 1.6);
     expect(runOf(walled.editor.model, "s1")).toEqual(["s1", "s2"]);
     expect(incomplete(walled.editor.model).map((g) => g.entity)).toEqual([
       "s1",

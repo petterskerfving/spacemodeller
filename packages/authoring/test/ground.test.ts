@@ -23,14 +23,13 @@ import {
   move,
   moveMember,
   ownerOf,
-  placeArticle,
-  placeTemplate,
   remove,
   type Session,
   startSession,
   topOf,
   transform,
 } from "../src/index.js";
+import { placeAt } from "./placing.js";
 
 const FLOOR = "test/floor";
 
@@ -69,6 +68,12 @@ const rooms: DomainModule = {
   },
   isGround: (model, id) =>
     model.entities.get(id)?.components.ext?.[FLOOR] !== undefined,
+  // A room's floor reaches only within its 4 by 3 m outline, as `ground` says.
+  covers(model, ref, point) {
+    if (model.entities.get(ref.entity)?.components.ext?.[FLOOR] === undefined)
+      return undefined;
+    return rooms.ground?.(model, point) === ref.entity;
+  },
 };
 
 const centred = (w: number, h: number, d: number) => ({
@@ -198,7 +203,7 @@ function near(a: readonly number[] | undefined, b: readonly number[]) {
 }
 
 function placed(s: Session, type: string, position: Vec3, yaw = 0) {
-  const result = placeArticle(s, type, { position, yaw });
+  const result = placeAt(s, type, { position, yaw });
   return { s: done(result), id: result.ok ? result.step.entity : "" };
 }
 
@@ -229,12 +234,6 @@ describe("a part on the floor", () => {
     expect(parentOf(s, id)).toBeUndefined();
     expect(floorMate(s, id)).toBeUndefined();
     near(at(s, id)?.position ?? [], [11, 0, 7]);
-  });
-
-  it("stands in the world outside every room, with no mate", () => {
-    const { s, id } = placed(withRoom(), "chair@2", [0, 0, 0]);
-    expect(parentOf(s, id)).toBeUndefined();
-    expect(floorMate(s, id)).toBeUndefined();
   });
 
   it("moves with its room, the mate keeping it on the floor", () => {
@@ -298,7 +297,7 @@ describe("a part on the floor", () => {
 
 describe("a group on the floor", () => {
   function withSet(position: Vec3 = [12, 0, 6.5]) {
-    const result = placeTemplate(withRoom(), "set@1", { position });
+    const result = placeAt(withRoom(), "set@1", { position });
     const s = done(result);
     const set = result.ok ? result.step.entity : "";
     const members = s.editor.model.entities.get(set)?.components.members ?? [];
@@ -377,7 +376,7 @@ describe("a group on the floor", () => {
   it("stands on the floor of a room made around it once a member is moved", () => {
     // Placed before the room is made, as a set a room is drawn around: in the world.
     let s = startSession(catalog, [], { actor: "test", modules: [rooms] });
-    const result = placeTemplate(s, "set@1", { position: [12, 0, 6.5] });
+    const result = placeAt(s, "set@1", { position: [12, 0, 6.5] });
     s = done(result);
     const set = result.ok ? result.step.entity : "";
     for (const command of [
@@ -461,12 +460,14 @@ describe("adopting what stands loose", () => {
 describe("what is in a room", () => {
   it("is what stands on its floor, with the sets they are in, and nothing outside", () => {
     let s = withRoom();
-    const set = placeTemplate(s, "set@1", { position: [12, 0, 6.5] });
+    const set = placeAt(s, "set@1", { position: [12, 0, 6.5] });
     s = done(set);
     const setId = set.ok ? set.step.entity : "";
     const inside = placed(s, "chair@2", [10.2, 0, 7.8]);
     s = inside.s;
-    const outside = placed(s, "chair@2", [0, 0, 0]);
+    // This catalog has no world's floor: what stands outside every room has no floor
+    // connector.
+    const outside = placed(s, "chair@1", [0, 0, 0]);
     s = outside.s;
     const members =
       s.editor.model.entities.get(setId)?.components.members ?? [];
@@ -480,7 +481,7 @@ describe("what is in a room", () => {
 describe("the article a set is placed from", () => {
   /** A pair of chairs on the room's floor, placed from its left chair. */
   function withPair() {
-    const placedPair = placeTemplate(withRoom(), "pair@1", {
+    const placedPair = placeAt(withRoom(), "pair@1", {
       position: [12, 0, 6.5],
     });
     const s = done(placedPair);
@@ -523,7 +524,7 @@ describe("the article a set is placed from", () => {
 
 describe("a set deleted on its own", () => {
   it("leaves its articles where they were, placed by the floor alone", () => {
-    const placedSet = placeTemplate(withRoom(), "set@1", {
+    const placedSet = placeAt(withRoom(), "set@1", {
       position: [12, 0, 6.5],
     });
     const s = done(placedSet);

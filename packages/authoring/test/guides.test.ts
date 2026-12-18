@@ -7,12 +7,12 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   type ActionResult,
-  placeInRun,
   runOf,
   type Session,
   startSession,
 } from "../src/index.js";
 import { landAlong, landRowAlong } from "./land-along.js";
+import { placeAlong } from "./placing.js";
 
 // A wall along x, facing +z: its foot (a line) and its face above it (a surface).
 // Sections 0.6 m wide stand on the foot, with a guide line up the wall from the middle
@@ -144,8 +144,8 @@ const at = (session: Session, id: string) =>
 
 describe("a wall cabinet lined up over a base section by guides", () => {
   it("snaps along the wall over a section within 30 cm, and is not mated to it", () => {
-    let session = ok(placeInRun(start(), "section@1", foot, 2));
-    session = ok(placeInRun(session, "cabinet@1", face, 2.25));
+    let session = ok(placeAlong(start(), "section@1", foot, 2));
+    session = ok(placeAlong(session, "cabinet@1", face, 2.25));
     expect(at(session, "p2")).toEqual([2, 1.5, 0.2]);
     const model = session.editor.model;
     expect(parentOf(model, "p2")).toBeUndefined();
@@ -157,60 +157,60 @@ describe("a wall cabinet lined up over a base section by guides", () => {
   });
 
   it("stays where it is put further than 30 cm from a section's middle", () => {
-    let session = ok(placeInRun(start(), "section@1", foot, 2));
-    session = ok(placeInRun(session, "cabinet@1", face, 2.35));
+    let session = ok(placeAlong(start(), "section@1", foot, 2));
+    session = ok(placeAlong(session, "cabinet@1", face, 2.35));
     expect(at(session, "p2")).toEqual([2.35, 1.5, 0.2]);
   });
 
   it("takes the height of the nearest wall row within 30 cm", () => {
-    let session = ok(placeInRun(start(), "section@1", foot, 2));
-    session = ok(placeInRun(session, "cabinet@1", face, 5));
-    session = ok(placeInRun(session, "cabinet@1", face, 2.1, 2.4));
+    let session = ok(placeAlong(start(), "section@1", foot, 2));
+    session = ok(placeAlong(session, "cabinet@1", face, 5));
+    session = ok(placeAlong(session, "cabinet@1", face, 2.1, 2.4));
     expect(at(session, "p3")).toEqual([2, 1.5, 0.2]);
     // A row of its own: the other is far along the wall.
     expect(runOf(session.editor.model, "p3")).toEqual(["p3"]);
   });
 
   it("stays over the section rather than closing a gap to a row", () => {
-    let session = ok(placeInRun(start(), "section@1", foot, 2));
+    let session = ok(placeAlong(start(), "section@1", foot, 2));
     // A cabinet whose right side is 15 cm short of the section's left side.
-    session = ok(placeInRun(session, "cabinet@1", face, 1.25));
-    session = ok(placeInRun(session, "cabinet@1", face, 2.1));
+    session = ok(placeAlong(session, "cabinet@1", face, 1.25));
+    session = ok(placeAlong(session, "cabinet@1", face, 2.1));
     expect(at(session, "p3")).toEqual([2, 1.5, 0.2]);
     expect(runOf(session.editor.model, "p3")).toEqual(["p3"]);
   });
 
   it("joins a row whose end it touches once over the section", () => {
-    let session = ok(placeInRun(start(), "section@1", foot, 2));
-    session = ok(placeInRun(session, "cabinet@1", face, 1.4));
-    session = ok(placeInRun(session, "cabinet@1", face, 2.2));
+    let session = ok(placeAlong(start(), "section@1", foot, 2));
+    session = ok(placeAlong(session, "cabinet@1", face, 1.4));
+    session = ok(placeAlong(session, "cabinet@1", face, 2.2));
     expect(at(session, "p3")).toEqual([2, 1.5, 0.2]);
     expect(runOf(session.editor.model, "p3")).toHaveLength(2);
   });
 
   it("stays put when the section moves later: only a snap", () => {
-    let session = ok(placeInRun(start(), "section@1", foot, 2));
-    session = ok(placeInRun(session, "cabinet@1", face, 2.1));
+    let session = ok(placeAlong(start(), "section@1", foot, 2));
+    session = ok(placeAlong(session, "cabinet@1", face, 2.1));
     session = ok(landRowAlong(session, "p1", 4));
     expect(at(session, "p1")).toEqual([4, 0, 0.3]);
     expect(at(session, "p2")).toEqual([2, 1.5, 0.2]);
   });
 
   it("snaps when dragged along, but not when only raised", () => {
-    let session = ok(placeInRun(start(), "section@1", foot, 2));
-    session = ok(placeInRun(session, "cabinet@1", face, 5));
+    let session = ok(placeAlong(start(), "section@1", foot, 2));
+    session = ok(placeAlong(session, "cabinet@1", face, 5));
     session = ok(landAlong(session, "p2", 2.2));
     expect(at(session, "p2")).toEqual([2, 1.5, 0.2]);
     // Raised straight up, it keeps the height asked for, though a row hangs 20 cm lower.
-    session = ok(placeInRun(session, "cabinet@1", face, 6));
+    session = ok(placeAlong(session, "cabinet@1", face, 6));
     session = ok(landRowAlong(session, "p2", 2, undefined, 2.4));
     expect(at(session, "p2")).toEqual([2, 1.7, 0.2]);
   });
 
   it("steps off its guide in small moves, drawn to the next one within 30 cm", () => {
-    let session = ok(placeInRun(start(), "section@1", foot, 2));
-    session = ok(placeInRun(session, "section@1", foot, 2.6));
-    session = ok(placeInRun(session, "cabinet@1", face, 2));
+    let session = ok(placeAlong(start(), "section@1", foot, 2));
+    session = ok(placeAlong(session, "section@1", foot, 2.6));
+    session = ok(placeAlong(session, "cabinet@1", face, 2));
     // 10 cm at a time, as the arrow keys do: off the first section's guide…
     session = ok(landRowAlong(session, "p3", 2.1));
     expect(at(session, "p3")).toEqual([2.1, 1.5, 0.2]);
@@ -220,9 +220,9 @@ describe("a wall cabinet lined up over a base section by guides", () => {
   });
 
   it("snaps a whole row dragged along by its nearest part", () => {
-    let session = ok(placeInRun(start(), "section@1", foot, 3));
-    session = ok(placeInRun(session, "cabinet@1", face, 0.5));
-    session = ok(placeInRun(session, "cabinet@1", face, 1.1));
+    let session = ok(placeAlong(start(), "section@1", foot, 3));
+    session = ok(placeAlong(session, "cabinet@1", face, 0.5));
+    session = ok(placeAlong(session, "cabinet@1", face, 1.1));
     expect(runOf(session.editor.model, "p2")).toHaveLength(2);
     // Dragged so the second cabinet is 20 cm short of the section's middle.
     session = ok(landRowAlong(session, "p2", 2.2));

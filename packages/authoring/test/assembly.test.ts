@@ -18,8 +18,6 @@ import {
   exchangeSlotType,
   move,
   moveMember,
-  placeArticle,
-  placeTemplate,
   pushSlotType,
   type RemoveResult,
   remove,
@@ -30,6 +28,7 @@ import {
   undo,
 } from "../src/index.js";
 import { beamCatalog, shelfCatalog } from "./catalogs.js";
+import { placeAt } from "./placing.js";
 
 /** The bookcase as an assembly: the unit is anchored, the panels are its children. */
 const seed: readonly Command[] = [
@@ -169,8 +168,8 @@ const framed: Catalog = {
 describe("attaching to a frame placed from a template", () => {
   it("puts the part in the frame its target is in, not the session's group", () => {
     let session = startSession(framed, [], { actor: "test", group: "none" });
-    session = ok(placeTemplate(session, "frame@1", { position: [0, 0, 0] }));
-    session = ok(placeTemplate(session, "frame@1", { position: [2, 0, 0] }));
+    session = ok(placeAt(session, "frame@1", { position: [0, 0, 0] }));
+    session = ok(placeAt(session, "frame@1", { position: [2, 0, 0] }));
     const model0 = session.editor.model;
     const [, second] = ["frame-1", "frame-2"].map(
       (g) => model0.entities.get(g)?.components.slots?.left ?? "",
@@ -196,7 +195,7 @@ describe("attaching to a frame placed from a template", () => {
 
   it("moves the frame with its shelves", () => {
     let session = startSession(framed, [], { actor: "test" });
-    session = ok(placeTemplate(session, "frame@1", { position: [0, 0, 0] }));
+    session = ok(placeAt(session, "frame@1", { position: [0, 0, 0] }));
     const panel =
       session.editor.model.entities.get("frame-1")?.components.slots?.left ??
       "";
@@ -217,8 +216,8 @@ describe("attaching to a frame placed from a template", () => {
 describe("attaching to a side panel standing on its own", () => {
   it("leaves the part free, so the session's frame still moves", () => {
     let session = startSession(framed, [], { actor: "test", group: "frame-1" });
-    session = ok(placeTemplate(session, "frame@1", { position: [0, 0, 0] }));
-    const placed = placeArticle(session, "side-panel@1", {
+    session = ok(placeAt(session, "frame@1", { position: [0, 0, 0] }));
+    const placed = placeAt(session, "side-panel@1", {
       position: [3, 0, 0],
     });
     session = ok(placed);
@@ -240,7 +239,7 @@ describe("a frame that holds its panels", () => {
   /** A frame with a shelf on the holes of row 6 of its left panel. */
   function framedShelf() {
     let session = startSession(framed, [], { actor: "test" });
-    session = ok(placeTemplate(session, "frame@1", { position: [0, 0, 0] }));
+    session = ok(placeAt(session, "frame@1", { position: [0, 0, 0] }));
     const panel =
       session.editor.model.entities.get("frame-1")?.components.slots?.left ??
       "";
@@ -282,7 +281,7 @@ describe("a frame that holds its panels", () => {
   it("deletes the frame whole, panels, shelf and pins, as one undoable step", () => {
     const { session } = framedShelf();
     // A side panel standing on its own, which the frame does not take with it.
-    const placed = placeArticle(session, "side-panel@1", {
+    const placed = placeAt(session, "side-panel@1", {
       position: [3, 0, 0],
     });
     if (!placed.ok) throw new Error(placed.violations[0]?.message);

@@ -833,6 +833,23 @@ describe("a hood in a row of wall cabinets", () => {
     expect(incomplete(s.editor.model)).toEqual([]);
   });
 
+  it("is taken by a stove placed under it later", () => {
+    // As a stove moved under it takes it (decided with the owner 14 Dec 2026): placed
+    // there from the palette, the stove takes the hood too.
+    // Clicked where it stands against the wall, so the landing leaves it there.
+    const against = worldTransform(
+      done(placeOnFloorAt(kitchen(), "stove@4", [1, 0, -1])).editor.model,
+      "k1",
+    ).position;
+    let s = done(
+      placeOnFloorAt(kitchen(), "hood-modern@2", [0, 0, 0], 0, aim(1, 2)),
+    );
+    s = done(placeOnFloorAt(s, "stove@4", against));
+    expect(hostOf(s.editor.model, "k1")?.host).toBe("k2");
+    expect(x(s, "k1")).toBeCloseTo(x(s, "k2"), 6);
+    expect(incomplete(s.editor.model)).toEqual([]);
+  });
+
   it("leaves its row for a stove with room, the row closing up behind it", () => {
     // On the wall a row of a cabinet, a hood and a cabinet, and then a stove at x 3:
     // placed with a stove there, the hood would go over it (since the place intent).
