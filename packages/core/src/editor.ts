@@ -14,7 +14,7 @@ import { builtInBehaviours, row } from "./behaviours/index.js";
 import { checkModules } from "./domains.js";
 import { historyOf, installsTypes, restore } from "./history.js";
 import { applyChanges, emptyModel } from "./model.js";
-import { execute, moving } from "./pipeline.js";
+import { execute, movesBy, moving } from "./pipeline.js";
 
 /**
  * Every change to a model goes through `dispatch`: the one command pipeline.
@@ -188,6 +188,7 @@ function editorFrom(
     },
     fork: () => editorFrom(actor, registry, model, log),
     moving: (selection, ask) => moving(model, registry, selection, ask),
+    movedBy: (entity, ask) => movesBy(model, registry, entity, ask),
   };
 
   function dispatch(command: Command): DispatchResult {

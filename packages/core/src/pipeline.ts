@@ -6,6 +6,7 @@ import type {
   Entity,
   EntityId,
   Model,
+  Reaction,
   Transform,
   TransformAsk,
   Violation,
@@ -208,6 +209,31 @@ export function moving(
         if (!out.includes(id)) out.push(id);
   }
   return out;
+}
+
+/**
+ * How `id` moves when transformed as `ask` says, by the `moved` lifecycle functions of
+ * its behaviours: their commands in turn, or the first refusal; `undefined` where none
+ * says (see `Editor.movedBy`).
+ */
+export function movesBy(
+  model: Model,
+  registry: Registry,
+  id: EntityId,
+  ask: TransformAsk,
+): Reaction | undefined {
+  const entity = model.entities.get(id);
+  if (!entity) return undefined;
+  const attached = behavioursOf(model, registry, entity);
+  if (attached.some(isViolation)) return undefined;
+  let commands: Command[] | undefined;
+  for (const { behaviour, params } of attached as Attached[]) {
+    const said = behaviour.moved?.(entity, model, params, ask);
+    if (said === undefined) continue;
+    if ("refuse" in said) return said;
+    commands = [...(commands ?? []), ...(said as readonly Command[])];
+  }
+  return commands;
 }
 
 /**

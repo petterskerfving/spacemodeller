@@ -146,3 +146,46 @@ describe("transformed: what moves with what is transformed", () => {
     expect(editor.moving(["a"], { by: [1, 0, 0] })).toEqual(["a", "b", "c"]);
   });
 });
+
+describe("moved: how a thing moves that the landing does not move", () => {
+  /** Says a move of what holds it is a `SetContainer`, and refuses a turn. */
+  const offset: Behaviour = {
+    type: "test/offset",
+    parse: () => ({ ok: true, params: null }),
+    moved: (entity, _model, _params, ask) =>
+      ask.turn
+        ? {
+            refuse: [
+              { code: "not-turnable", message: "no", entity: entity.id },
+            ],
+          }
+        : [{ type: "SetContainer", entity: entity.id }],
+  };
+
+  it("says the commands that move it, a refusal, or nothing for the landing", () => {
+    const editor = rowOn("foot", ["a"], [offset]);
+    ok(editor, {
+      type: "InstallCatalog",
+      catalog: parseCatalog({
+        name: "moved",
+        connectorKinds: {},
+        types: [{ id: "panel@1", behaviours: [{ type: "test/offset" }] }],
+      }),
+    });
+    ok(editor, {
+      type: "CreateEntity",
+      id: "p",
+      instanceOf: "panel@1",
+      transform: { position: [0, 0, 0] },
+    });
+    expect(editor.movedBy("p", { by: [1, 0, 0] })).toEqual([
+      { type: "SetContainer", entity: "p" },
+    ]);
+    expect(editor.movedBy("p", { by: [0, 0, 0], turn: 1 })).toEqual({
+      refuse: [{ code: "not-turnable", message: "no", entity: "p" }],
+    });
+    // A cabinet has no such function: the landing moves it.
+    expect(editor.movedBy("a", { by: [1, 0, 0] })).toBeUndefined();
+    expect(editor.movedBy("nobody", { by: [1, 0, 0] })).toBeUndefined();
+  });
+});

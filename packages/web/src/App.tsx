@@ -34,7 +34,6 @@ import {
   joinPlanes,
   matchOfDoor,
   moveOpening,
-  moveWall,
   openingOf,
   opensAWall,
   planeOf,
@@ -143,6 +142,7 @@ import {
   partsIn,
   placeOnFloorAt,
   pushSlotType,
+  pushWall,
   type Ray,
   RUN_SNAP,
   redo,
@@ -1957,7 +1957,7 @@ function Builder({
       if (!chosenWall) return;
       const wall = chosenWall;
       void act(
-        (s) => moveWall(s, { wall, by }),
+        (s) => pushWall(s, wall, by),
         undefined,
         "Not moved",
         (result, redone) =>
@@ -2010,10 +2010,7 @@ function Builder({
       setWallDrag({
         ...d,
         along,
-        result:
-          along === 0
-            ? undefined
-            : moveWall(d.base, { wall: d.wall, by: along }),
+        result: along === 0 ? undefined : pushWall(d.base, d.wall, along),
       });
     },
     [setWallDrag],
@@ -2028,7 +2025,7 @@ function Builder({
     }
     const { wall, along } = d;
     void act(
-      (s) => moveWall(s, { wall, by: along }),
+      (s) => pushWall(s, wall, along),
       remote ? undefined : d.result,
       "Not moved",
       (result) =>

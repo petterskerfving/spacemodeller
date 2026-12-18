@@ -29,15 +29,21 @@ import {
   leaveStorey,
   matchOfDoor,
   moveOpening,
-  moveWall,
   openingOf,
   type P2,
+  planeFacing,
   reportStorey,
   roomsIn,
   STOREY,
   separateDoors,
   storeyOfRoom,
 } from "../src/index.js";
+
+/** Moves `wall` `by` metres the way it faces, by the transform intent. */
+const pushWall = (s: Session, wall: string, by: number) => {
+  const f = planeFacing(s.editor.model, wall) ?? [0, 0, 0];
+  return transform(s, wall, { by: [f[0] * by, f[1] * by, f[2] * by] });
+};
 
 function session(): Session {
   return startSession(architectureCatalog, [], {
@@ -584,7 +590,7 @@ describe("a storey's warnings", () => {
   });
 
   it("tells a matched door whose sides drifted apart when a wall moved", () => {
-    const s = done(moveWall(connected(), { wall: "living-w4", by: 0.05 }));
+    const s = done(pushWall(connected(), "living-w4", 0.05));
     const r = reportStorey(s.editor.model, "storey-1");
     expect(r.drifts).toHaveLength(1);
     expect(r.drifts[0]?.apart).toBeCloseTo(0.05);
@@ -592,7 +598,7 @@ describe("a storey's warnings", () => {
   });
 
   it("tells rooms whose walls cut into each other", () => {
-    const s = done(moveWall(connected(), { wall: "living-w4", by: -0.3 }));
+    const s = done(pushWall(connected(), "living-w4", -0.3));
     const r = reportStorey(s.editor.model, "storey-1");
     expect(r.overlaps).toEqual([{ rooms: ["living", "hall"] }]);
   });
@@ -762,7 +768,7 @@ describe("a room drawn around furniture", () => {
   it("mates what a wall moved out brings onto its floor", () => {
     let s = box(withChairs([4.5, 0, 1]), "living", 4, 3);
     expect(floorMate(s, "c1")).toBeUndefined();
-    s = done(moveWall(s, { wall: "living-w3", by: -1 }));
+    s = done(pushWall(s, "living-w3", -1));
     expect(parentOf(s, "c1")).toBeUndefined();
     expect(floorMate(s, "c1")).toBeDefined();
   });

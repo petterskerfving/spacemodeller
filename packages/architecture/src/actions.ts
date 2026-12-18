@@ -26,7 +26,6 @@ import {
   JUNCTION,
   OPENING,
   PLANE,
-  planeOf,
   type Role,
   SPACE,
   STOREY,
@@ -289,50 +288,6 @@ export function addWall(
       return commands;
     },
     space,
-  );
-}
-
-/**
- * Moves a wall `by` metres along the way it faces (negative: back), keeping the edges
- * that join it, so its corners move and the walls it meets stretch. What is mated to its
- * junction moves with it.
- */
-export function moveWall(
-  session: Session,
-  options: { wall: EntityId; by: number },
-): ActionResult {
-  const { wall, by } = options;
-  const room = session.editor.model.entities.get(wall)?.components.parent;
-  return step(
-    session,
-    `Move wall ${wall}`,
-    wall,
-    (editor) => {
-      const plane = planeOf(editor.model, wall);
-      if (plane?.role !== "wall") {
-        return {
-          code: "no-wall",
-          message: `${wall} is not a wall`,
-          entity: wall,
-        };
-      }
-      if (!Number.isFinite(by)) {
-        return {
-          code: "invalid-distance",
-          message: `Wall ${wall} must move a finite distance`,
-          entity: wall,
-        };
-      }
-      return [
-        {
-          type: "SetDomainComponent",
-          entity: wall,
-          component: PLANE,
-          value: { ...plane, offset: plane.offset + by },
-        },
-      ];
-    },
-    room,
   );
 }
 

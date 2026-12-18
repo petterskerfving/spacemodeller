@@ -11,8 +11,12 @@ import type {
   Entity,
   EntityId,
   Model,
+  Reaction,
+  TransformAsk,
+  Vec3,
   Violation,
 } from "@space-model/core";
+import { worldTransform } from "@space-model/core";
 import {
   BUILDING,
   DOOR_MATCH,
@@ -43,7 +47,7 @@ import {
   WINDOW_GROUP,
   windowGroupOf,
 } from "./components.js";
-import { floorCovers, floorUnder, isFloor } from "./floors.js";
+import { adoptLoose, floorCovers, floorUnder, isFloor } from "./floors.js";
 import {
   cross,
   edgesOf,
@@ -219,6 +223,19 @@ const planeRule: Behaviour<null> = {
   type: "architecture/plane",
   parse: () => ({ ok: true, params: null }),
   deleted: (entity, model) => planeDeleted(model, entity.id),
+  moved: (entity, model, _params, ask) => planeMoved(model, entity.id, ask),
+  // Moved, what now stands loose over its room's floor, as furniture a wall moved out
+  // brings in, becomes the room's (see "Parts mate, groups never do" in the spec).
+  react(command, entity, model) {
+    if (
+      command.type !== "SetDomainComponent" ||
+      command.entity !== entity.id ||
+      command.component !== PLANE
+    )
+      return [];
+    const space = entity.components.parent;
+    return space === undefined ? [] : adoptLoose(model, space);
+  },
   validate(command, entity, model) {
     const id = entity.id;
     const change = given(command, entity, PLANE);
@@ -306,6 +323,68 @@ const spaceRule: Behaviour<null> = {
       : [];
   },
 };
+
+/**
+ * Which way a plane faces in the world: its normal turned by its space's yaw.
+ */
+export function planeFacing(model: Model, id: EntityId): Vec3 | undefined {
+  const plane = planeOf(model, id);
+  const space = model.entities.get(id)?.components.parent;
+  if (!plane || space === undefined || !model.entities.has(space))
+    return undefined;
+  const yaw = worldTransform(model, space).yaw;
+  const [x, y, z] = plane.normal;
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  return [c * x + s * z, y, -s * x + c * z];
+}
+
+/**
+ * How a plane moves in a transform (decided with the owner 18 Dec 2026): along the way it
+ * faces, by the part of `by` that way, keeping the edges that join it, so its corners
+ * move and the planes it meets stretch, as a wall dragged does; a part across it is left
+ * out, since its corners give its ends. It does not turn (`not-turnable`), and a move
+ * with no part along its facing is no move (`in-place`).
+ */
+function planeMoved(
+  model: Model,
+  id: EntityId,
+  ask: TransformAsk,
+): Reaction | undefined {
+  const plane = planeOf(model, id);
+  const facing = planeFacing(model, id);
+  if (!plane || !facing) return undefined;
+  const refuse = (code: string, message: string): Reaction => ({
+    refuse: [{ code, message, entity: id }],
+  });
+  if (ask.turn)
+    return refuse(
+      "not-turnable",
+      `${id} does not turn: it moves only along the way it faces`,
+    );
+  if (!ask.by.every(Number.isFinite))
+    return refuse("invalid-distance", `${id} must move a finite distance`);
+  const along =
+    Math.round(
+      (ask.by[0] * facing[0] + ask.by[1] * facing[1] + ask.by[2] * facing[2]) *
+        1e9,
+    ) /
+      1e9 +
+    0;
+  if (along === 0)
+    return refuse(
+      "in-place",
+      `${id} moves only along the way it faces, and this move has no part that way`,
+    );
+  return [
+    {
+      type: "SetDomainComponent",
+      entity: id,
+      component: PLANE,
+      value: { ...plane, offset: plane.offset + along },
+    },
+  ];
+}
 
 /** A room is in a storey or in nothing, and stays in place once it shares a door. */
 const roomRule: Behaviour<null> = {

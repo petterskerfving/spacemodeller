@@ -30,6 +30,7 @@ export {
   FLOOR,
   FLOOR_SURFACE,
   JUNCTION,
+  planeFacing,
   WALL,
   WALL_FLOOR_JUNCTION,
   WALL_SURFACE,

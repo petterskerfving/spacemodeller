@@ -1090,6 +1090,48 @@ describe("doors and windows from the CLI", () => {
   });
 });
 
+describe("moving a wall from the CLI", () => {
+  it("moves a wall along the way it faces, as any part is moved, and refuses a turn", async () => {
+    const model = join(dir, "walls.json");
+    for (const args of [
+      ["new", model, "--catalog", "architecture"],
+      ["space", model, "living"],
+      ["wall", model, "living", "w1", "--through", "0,0", "--facing", "1,0"],
+      [
+        "wall",
+        model,
+        "living",
+        "w2",
+        "--through",
+        "0,0",
+        "--facing",
+        "0,1",
+        "--meets",
+        "w1",
+      ],
+    ])
+      expect((await cli(...args)).code).toBe(0);
+    // w2 is z = 0, facing +z: the part along x is across it and left out.
+    const moved = await cli("move", model, "w2", "--by", "0.3,0,0.5");
+    expect(moved.err).toBe("");
+    expect(moved.out).toContain("Moved w2 in ");
+    const plane = loadModel(model).model.entities.get("w2")?.components.ext?.[
+      "architecture/plane"
+    ] as { offset: number };
+    expect(plane.offset).toBeCloseTo(0.5, 9);
+    const turned = await cli(
+      "move",
+      model,
+      "w2",
+      "--by",
+      "0,0,0",
+      "--yaw",
+      "1",
+    );
+    expect(turned.err).toContain("not-turnable");
+  });
+});
+
 describe("connecting rooms from the CLI", () => {
   /**
    * The commands that put door `id` of `type` in `wall` of `space`, mated with its
