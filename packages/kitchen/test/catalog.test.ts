@@ -106,7 +106,11 @@ describe("the kitchen catalog", () => {
   });
 
   it("installs beside the architecture catalog, sharing the wall's back kind", () => {
-    const editor = createEditor({ actor: "test" });
+    // Its door types carry the architecture module's behaviours.
+    const editor = createEditor({
+      actor: "test",
+      modules: [architectureModule],
+    });
     expect(editor.install(architectureCatalog).ok).toBe(true);
     expect(editor.install(kitchenCatalog).ok).toBe(true);
   });

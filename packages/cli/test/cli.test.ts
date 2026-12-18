@@ -979,62 +979,46 @@ describe("doors and windows from the CLI", () => {
     return model;
   }
 
-  it("adds a door and windows, listed with their wall", async () => {
+  it("places a door and windows, listed with their wall", async () => {
     const model = await room();
-    const door = await cli(
-      "opening",
-      "door",
-      model,
-      "w2",
-      "d1",
-      "--along",
-      "1",
-    );
+    // Placed as any part (since 18 Dec 2026): onto the wall nearest the point.
+    const door = await cli("place", model, "door", "--at", "1,0,0.3");
     expect(door.err).toBe("");
-    expect(door.out).toContain("Added door d1 to w2 at 1 m");
+    expect(door.out).toContain("Add door-1");
+    expect(door.out).toContain(" at 1,0,0 ");
     expect(
-      (await cli("opening", "window", model, "w2", "win1", "--along", "3"))
-        .code,
+      (await cli("place", model, "window", "--at", "3,1.5,0.3")).code,
     ).toBe(0);
-    const alone = await cli(
-      "opening",
-      "window",
-      model,
-      "w1",
-      "win2",
-      "--along",
-      "-2",
-      "--alone",
-    );
-    expect(alone.out).toContain("Added window on its own win2");
+    expect(
+      (await cli("place", model, "window", "--at", "0.3,1.5,2")).code,
+    ).toBe(0);
+    expect((await cli("opening", "leave", model, "window-2")).code).toBe(0);
     const text = (await cli("get", model)).out;
     expect(text).toContain(
       [
         "  wall w1: open",
-        "    window on its own win2 at -2 m: 0.879 m by 1.319 m, 0.7 m up",
+        "    window on its own window-2 at -2 m: 0.879 m by 1.319 m, 0.7 m up",
         "  wall w2: open",
-        "    door door@1 d1 at 1 m: 0.972 m by 2.019 m, 0 m up",
-        "    window win1 at 3 m: 0.879 m by 1.319 m, 0.7 m up",
+        "    door door@2 door-1 at 1 m: 0.972 m by 2.019 m, 0 m up",
+        "    window window-1 at 3 m: 0.879 m by 1.319 m, 0.7 m up",
       ].join("\n"),
     );
-    // Openings are told with their space, not as entities of their own.
-    expect(text).not.toContain("door@1 d1\n");
   });
 
   it("moves a window group up or down, and a window out of it", async () => {
     const model = await room();
-    for (const id of ["win1", "win2", "win3"]) {
-      const along = { win1: "1", win2: "3", win3: "2" }[id] as string;
+    for (const x of ["1", "3", "2"]) {
       expect(
-        (await cli("opening", "window", model, "w2", id, "--along", along))
-          .code,
+        (await cli("place", model, "window", "--at", `${x},1.5,0.3`)).code,
       ).toBe(0);
     }
+    const [win1, win2, win3] = ["window-1", "window-2", "window-3"];
+    const id = (name: string) => name;
     const group = "living-windows";
     const moved = await cli("opening", "move", model, group, "--sill", "0.9");
     expect(moved.err).toBe("");
     expect(
-      worldTransform(loadModel(model).model, "win2").position[1],
+      worldTransform(loadModel(model).model, id(win2)).position[1],
     ).toBeCloseTo(0.9);
     expect(
       (await cli("opening", "move", model, group, "--along", "1")).err,
@@ -1044,122 +1028,96 @@ describe("doors and windows from the CLI", () => {
     expect(slid.err).toBe("");
     expect(slid.out).toContain(`Moved ${group}`);
     const after = loadModel(model).model;
-    expect(worldTransform(after, "win1").position[0]).toBeCloseTo(1.2);
-    expect(worldTransform(after, "win2").position[0]).toBeCloseTo(3.2);
+    expect(worldTransform(after, id(win1)).position[0]).toBeCloseTo(1.2);
+    expect(worldTransform(after, id(win2)).position[0]).toBeCloseTo(3.2);
     expect(
       (await cli("opening", "move", model, group, "--by", "-0.2")).code,
     ).toBe(0);
     expect(
-      (await cli("opening", "move", model, "win1", "--along", "1", "--by", "1"))
+      (await cli("opening", "move", model, win1, "--along", "1", "--by", "1"))
         .code,
     ).toBe(2);
     // One window moved up or down leaves the group; the others stay.
     expect(
-      (await cli("opening", "move", model, "win3", "--sill", "1.2")).code,
+      (await cli("opening", "move", model, win3, "--sill", "1.2")).code,
     ).toBe(0);
     expect(
-      worldTransform(loadModel(model).model, "win1").position[1],
+      worldTransform(loadModel(model).model, id(win1)).position[1],
     ).toBeCloseTo(0.9);
     expect((await cli("get", model)).out).toContain(
-      "    window on its own win3 at 2 m",
+      "    window on its own window-3 at 2 m",
     );
-    const left2 = await cli("opening", "leave", model, "win2");
-    expect(left2.err).toBe("");
-    expect(
-      (
-        await cli(
-          "opening",
-          "move",
-          model,
-          "win2",
-          "--sill",
-          "1",
-          "--along",
-          "3.2",
-        )
-      ).code,
-    ).toBe(0);
+    // Moved as any part, up the wall, a window leaves its group too.
+    expect((await cli("move", model, win2, "--by", "0.2,0.1,0")).code).toBe(0);
     const m = loadModel(model).model;
-    expect(worldTransform(m, "win1").position[1]).toBeCloseTo(0.9);
-    expect(worldTransform(m, "win2").position).toEqual([3.2, 1, 0]);
+    expect(worldTransform(m, id(win1)).position[1]).toBeCloseTo(0.9);
+    expect(worldTransform(m, id(win2)).position[0]).toBeCloseTo(3.2);
+    expect(worldTransform(m, id(win2)).position[1]).toBeCloseTo(1);
     expect((await cli("get", model)).out).toContain(
-      "    window on its own win2 at 3.2 m",
+      "    window on its own window-2 at 3.2 m",
     );
     // Deleting the group deletes the windows still in it.
     expect((await cli("delete", model, group)).code).toBe(0);
     const left = loadModel(model).model;
-    expect(left.entities.has("win1")).toBe(false);
-    expect(left.entities.has("win2")).toBe(true);
+    expect(left.entities.has(win1)).toBe(false);
+    expect(left.entities.has(win2)).toBe(true);
   });
 
   it("refuses what the rules refuse, and deletes an opening", async () => {
     const model = await room();
-    expect(
-      (await cli("opening", "door", model, "w2", "d1", "--along", "1")).code,
-    ).toBe(0);
-    const over = await cli(
-      "opening",
-      "window",
-      model,
-      "w2",
-      "win1",
-      "--along",
-      "1.2",
+    expect((await cli("place", model, "door", "--at", "1,0,0.3")).code).toBe(0);
+    // A window over the door's place goes nowhere on the wall.
+    const over = await cli("place", model, "window", "--at", "1.2,1.5,0.3");
+    expect(over.code).toBe(0);
+    expect((await cli("get", model)).out).not.toContain(
+      "window window-1 at 1.2 m",
     );
-    expect(over.code).toBe(1);
-    expect(over.err).toContain("openings-overlap");
     expect(
-      (await cli("opening", "move", model, "d1", "--sill", "0.5")).err,
+      (await cli("opening", "move", model, "door-1", "--sill", "0.5")).err,
     ).toContain("door-on-floor");
-    expect((await cli("delete", model, "d1")).out).toContain("Deleted d1");
-    expect((await cli("get", model)).out).not.toContain("door@1");
+    expect((await cli("delete", model, "door-1")).out).toContain("Deleted");
+    expect((await cli("get", model)).out).not.toContain("door@2");
   });
 
   it("checks its arguments", async () => {
     const model = await room();
     expect(
-      (await cli("opening", "hatch", model, "w2", "x", "--along", "1")).err,
-    ).toContain("unknown opening type hatch");
-    expect((await cli("opening", "door", model, "w2", "x")).err).toContain(
-      "usage: space-model opening",
-    );
-    expect(
-      (
-        await cli(
-          "opening",
-          "door",
-          model,
-          "w2",
-          "x",
-          "--along",
-          "1",
-          "--alone",
-        )
-      ).err,
-    ).toContain("--alone is for windows only");
+      (await cli("opening", "door", model, "w2", "x", "--along", "1")).err,
+    ).toContain("place a door or a window with place");
     expect((await cli("move", model, "w1", "--along", "1")).err).toContain(
       "options of opening only",
     );
-    const bare = join(dir, "bare.json");
-    await cli("new", bare);
-    await cli("space", bare, "living");
-    await cli(
-      "wall",
-      bare,
-      "living",
-      "w1",
-      "--through",
-      "0,0",
-      "--facing",
-      "1,0",
-    );
-    expect(
-      (await cli("opening", "door", bare, "w1", "d1", "--along", "1")).err,
-    ).toContain("door types come with the architecture catalog");
   });
 });
 
 describe("connecting rooms from the CLI", () => {
+  /**
+   * The commands that put door `id` of `type` in `wall` of `space`, mated with its
+   * junction with the floor `along` it: as placing one does, with the id given.
+   */
+  const door = (
+    model: string,
+    id: string,
+    type: string,
+    space: string,
+    wall: string,
+    along: number,
+  ) => [
+    "apply",
+    model,
+    write(`${id}.json`, {
+      commands: [
+        { type: "CreateEntity", id, instanceOf: type },
+        {
+          type: "Connect",
+          from: { entity: id, connector: "wall" },
+          to: { entity: `${wall}~${space}-floor`, connector: "junction" },
+          along,
+        },
+      ],
+    }),
+  ];
+
   /**
    * The living room's corner at the origin with door d1 in w2 (z = 0), and a hall's
    * corner far off with door d2 in h2.
@@ -1182,7 +1140,7 @@ describe("connecting rooms from the CLI", () => {
         "--meets",
         "w1",
       ],
-      ["opening", "door", model, "w2", "d1", "--along", "1"],
+      door(model, "d1", "door@2", "living", "w2", 1),
       ["space", model, "hall", "--at", "10,0,10"],
       ["wall", model, "hall", "h1", "--through", "0,0", "--facing", "1,0"],
       [
@@ -1197,7 +1155,7 @@ describe("connecting rooms from the CLI", () => {
         "--meets",
         "h1",
       ],
-      ["opening", "door-glass", model, "h2", "d2", "--along", "1"],
+      door(model, "d2", "door-glass@2", "hall", "h2", 1),
     ];
     for (const args of steps) {
       const result = await cli(...args);
@@ -1225,8 +1183,8 @@ describe("connecting rooms from the CLI", () => {
         "--meets",
         "s1",
       ],
-      ["opening", "door", model, "s2", "d3", "--along", "1"],
-      ["opening", "door", model, "w1", "d4", "--along", "-1"],
+      door(model, "d3", "door@2", "study", "s2", 1),
+      door(model, "d4", "door@2", "living", "w1", -1),
     ]) {
       expect((await cli(...args)).code).toBe(0);
     }

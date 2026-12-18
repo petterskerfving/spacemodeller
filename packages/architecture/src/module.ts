@@ -19,8 +19,10 @@ import {
   EDGE,
   type Edge,
   edgeOf,
+  FLOOR,
+  FLOOR_SURFACE,
+  JUNCTION,
   OPENING,
-  openingOf,
   PLANE,
   type Plane,
   parseBuilding,
@@ -35,6 +37,9 @@ import {
   SPACE,
   STOREY,
   spaceOf,
+  WALL,
+  WALL_FLOOR_JUNCTION,
+  WALL_SURFACE,
   WINDOW_GROUP,
   windowGroupOf,
 } from "./components.js";
@@ -48,7 +53,10 @@ import {
   planesOf,
 } from "./geometry.js";
 import {
+  movesMate,
+  openingConnectorsOf,
   openingFrame,
+  openingOf,
   openingRule,
   openingsIn,
   openingsNaming,
@@ -64,29 +72,20 @@ import {
   matchesOfRoom,
   matchOfDoor,
   otherSide,
+  partnerFollows,
   roomViolations,
   storeyRule,
 } from "./storeys.js";
 import { makeWorld, parseWorld, WORLD, worldConnectorsOf } from "./world.js";
 
-/** The kind of the line where a wall meets a floor; storage mates with it by name. */
-export const WALL_FLOOR_JUNCTION = "wall-floor-junction";
-/** The name of that line connector on its edge. */
-export const JUNCTION = "junction";
-/**
- * The kind of the wall above a wall–floor junction, a surface connector; wall cabinets
- * hang on it by name.
- */
-export const WALL_SURFACE = "wall-surface";
-/** The name of that surface connector on its edge, beside the junction. */
-export const WALL = "wall";
-/**
- * The kind of a level floor, a surface connector; parts standing on the floor mate with
- * it by name (see "Parts mate, groups never do" in the spec).
- */
-export const FLOOR_SURFACE = "floor-surface";
-/** The name of that surface connector on its floor plane. */
-export const FLOOR = "floor";
+export {
+  FLOOR,
+  FLOOR_SURFACE,
+  JUNCTION,
+  WALL,
+  WALL_FLOOR_JUNCTION,
+  WALL_SURFACE,
+} from "./components.js";
 
 function violation(code: string, message: string, entity: EntityId): Violation {
   return { code, message, entity };
@@ -321,6 +320,11 @@ const matchedDoorRule: Behaviour<null> = {
   parse: () => ({ ok: true, params: null }),
   validate: doorDeleteViolations,
   deleted: (entity, model) => doorDeleted(model, entity.id),
+  // Its other side slides along its own wall to face it wherever its mate with its wall
+  // is made or moved, however it was moved (see "Connecting rooms through doors" in the
+  // spec).
+  react: (command, entity, model) =>
+    movesMate(command, entity.id) ? partnerFollows(model, entity.id) : [],
 };
 
 // What goes with a deleted room's parts (their `deleted` lifecycle function, decided with
@@ -507,6 +511,7 @@ export const architectureModule: DomainModule = {
       ...wallConnectorsOf(model, id),
       ...floorConnectorsOf(model, id),
       ...worldConnectorsOf(model, id, FLOOR_SURFACE, FLOOR),
+      ...openingConnectorsOf(model, id),
     ];
   },
   together: matchedTogether,
@@ -516,7 +521,8 @@ export const architectureModule: DomainModule = {
   covers: floorCovers,
   place(model, id) {
     const ext = model.entities.get(id)?.components.ext;
-    if (ext?.[OPENING] !== undefined) return openingFrame(model, id);
+    const opening = openingFrame(model, id);
+    if (opening) return opening;
     return ext?.[PLANE] !== undefined ||
       ext?.[EDGE] !== undefined ||
       ext?.[WINDOW_GROUP] !== undefined ||

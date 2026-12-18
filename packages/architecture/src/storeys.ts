@@ -25,14 +25,19 @@ import {
   DOOR_MATCH,
   type DoorMatch,
   doorMatchOf,
-  openingOf,
   parseDoorMatch,
   STOREY,
   spaceOf,
   storeyOf,
 } from "./components.js";
 import { planesOf } from "./geometry.js";
-import { isDoor, wallLine } from "./openings.js";
+import {
+  isDoor,
+  mateAsItIs,
+  openingOf,
+  wallHoldOf,
+  wallLine,
+} from "./openings.js";
 import { spaceView } from "./view.js";
 
 /** The depth of a door match unless said: the wall's thickness at the door, 10 cm. */
@@ -710,6 +715,36 @@ export function doorDeleteViolations(
           entity.id,
         ),
       ];
+}
+
+/**
+ * What brings a matched door's other side to face it again: a slide along the other
+ * side's own wall to where it faces the door, to 0.1 mm, mating it first if it was made
+ * before doors mated their walls; none where it does already.
+ */
+export function partnerFollows(model: Model, door: EntityId): Command[] {
+  const partner = otherSide(model, door);
+  if (partner === undefined) return [];
+  const hold = wallHoldOf(model, partner);
+  const plane = openingOf(model, partner)?.plane;
+  const line = plane === undefined ? undefined : wallLine(model, plane);
+  const at = line && spaceFrame(model, line.space);
+  const mine = doorFrame(model, door);
+  if (!hold || !line || !at || !mine) return [];
+  const local = rotateY(sub(mine.position, at.position), -at.yaw);
+  const along =
+    Math.round(
+      (local[0] - line.point[0]) * line.direction[0] * 1e4 +
+        (local[1] - line.point[1]) * line.direction[1] * 1e4 +
+        (local[2] - line.point[2]) * line.direction[2] * 1e4,
+    ) /
+      1e4 +
+    0;
+  if (Math.abs(along - hold.along) < 1e-4) return [];
+  return [
+    ...mateAsItIs(model, partner),
+    { type: "Slide", from: hold.mine, to: hold.theirs, along },
+  ];
 }
 
 /** Whether two parts are the two sides of one matched door, for the core's no-overlap. */

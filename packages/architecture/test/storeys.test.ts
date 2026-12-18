@@ -4,6 +4,7 @@ import {
   remove,
   type Session,
   startSession,
+  transform,
   undo,
 } from "@space-model/authoring";
 import {
@@ -166,7 +167,7 @@ describe("connecting rooms through doors", () => {
     });
     expect(matchOfDoor(m, "d2")).toBe("d1~d2");
     expect(m.entities.get("d2")?.components.instanceOf).toBe("door@1");
-    expect(openingOf(m, "d2")).toEqual({ plane: "hall-w2", along: 1 });
+    expect(openingOf(m, "d2")).toEqual({ plane: "hall-w2", along: 1, sill: 0 });
   });
 
   it("puts both rooms in a new storey of a new building", () => {
@@ -462,6 +463,15 @@ describe("a door taking the other side's type", () => {
 });
 
 describe("a matched door", () => {
+  it("takes its other side along when moved by the transform intent", () => {
+    const s = done(transform(connected(), "d1", { by: [-0.5, 0, 0] }));
+    const a = position(s, "d1");
+    const b = position(s, "d2");
+    expect(a[0]).toBeCloseTo(1.5);
+    expect(b[0]).toBeCloseTo(a[0]);
+    expect(reportStorey(s.editor.model, "storey-1").drifts).toEqual([]);
+  });
+
   it("slides both its sides along their walls", () => {
     const s = done(moveOpening(connected(), { opening: "d1", by: 0.5 }));
     expect(position(s, "d1")[0]).toBeCloseTo(2 - 0.5 * 1);
@@ -475,8 +485,9 @@ describe("a matched door", () => {
 
   it("does not slide where its other side would leave its wall", () => {
     // The hall's wall is 2 m: its side would go 1.2 m past the middle, off the wall.
+    // Its middle leaves the line its door is mated with.
     const result = moveOpening(connected(), { opening: "d1", by: 1.2 });
-    expect(codes(result)).toContain("opening-off-wall");
+    expect(codes(result)).toContain("off-the-line");
   });
 
   it("is deleted with both its sides and its match, the rooms staying", () => {

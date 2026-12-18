@@ -10,7 +10,6 @@ import {
   partsIn,
   splitOpenings,
   startDemoSession,
-  WINDOW_ITEM,
 } from "./session.js";
 
 const shelves: Catalog = {
@@ -112,10 +111,10 @@ describe("the palette's sections", () => {
       "Accessories",
     ]);
     expect(split.openings.map((o) => o.id)).toEqual([
-      "door@1",
-      "door-glass@1",
-      "doorway@1",
-      WINDOW_ITEM,
+      "door@2",
+      "door-glass@2",
+      "doorway@2",
+      "window@1",
     ]);
     const [storage, diningSection, living, kitchen] = sections;
     expect(storage?.parts.map((p) => p.id)).toEqual(["shelf-pin@1", "shelf@1"]);

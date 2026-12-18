@@ -23,14 +23,15 @@ import {
   DOOR_MATCH,
   doorMatchOf,
   EDGE,
+  JUNCTION,
   OPENING,
-  openingOf,
   PLANE,
   planeOf,
   type Role,
   SPACE,
   STOREY,
   spaceOf,
+  WALL,
   WINDOW_GROUP,
   windowGroupOf,
 } from "./components.js";
@@ -39,19 +40,24 @@ import { planesOf } from "./geometry.js";
 import {
   DEFAULT_WINDOW,
   isDoor,
-  openingSize,
+  isOpening,
+  mateAsItIs,
+  OPENING_CONNECTOR,
+  openingOf,
+  type WallHold,
+  WINDOW_TYPE,
+  wallEdgeOf,
+  wallHoldOf,
   wallLine,
   windowGroupIdOf,
   windowsIn,
 } from "./openings.js";
 import {
   DEFAULT_DOOR_DEPTH,
-  doorDirection,
   doorFrame,
   freeId,
   matchesOfRoom,
   matchOfDoor,
-  otherSide,
   roomFacing,
   roomOfDoor,
   storeyOfRoom,
@@ -330,16 +336,20 @@ export function moveWall(
   );
 }
 
-// Doors and windows (see "Doors and windows" in the spec).
+// Doors and windows (see "Doors and windows" in the spec). Clients place, move and delete
+// them by the three intents, as any part (decided with the owner 18 Dec 2026); these
+// actions remain for what the intents do not say, such as a window group's move, and for
+// tests and the CLI to put an opening at a place along a wall.
 
 /** What `addOpening` adds: a door of a door type, or a window. */
 export type OpeningKind = { door: TypeRef } | { window: true };
 
 /**
  * A door or a window in a wall, its middle `along` the wall as its junction with the
- * floor measures it. A window goes into its room's window group, made with the first
- * window, unless `alone`: then its parent is the wall and it holds the group's size, or
- * the default one, itself.
+ * floor measures it, mated with the wall: a door with its junction, a window with the
+ * wall above it, at its room's window group's sill, joining the group (made with the
+ * first window) unless `alone`: then it holds the group's size, or the default one,
+ * itself, and is at `sill` if given.
  */
 export function addOpening(
   session: Session,
@@ -349,6 +359,7 @@ export function addOpening(
     along: number;
     kind: OpeningKind;
     alone?: boolean;
+    sill?: number;
   },
 ): ActionResult {
   const { wall, id, along, kind, alone = false } = options;
@@ -356,7 +367,8 @@ export function addOpening(
   return step(session, `Add ${what} ${id}`, id, (editor) => {
     const model = editor.model;
     const line = wallLine(model, wall);
-    if (!line) {
+    const edge = wallEdgeOf(model, wall);
+    if (!line || edge === undefined) {
       return {
         code: "no-wall",
         message: `${wall} is not a wall standing on a floor`,
@@ -370,48 +382,48 @@ export function addOpening(
         entity: id,
       };
     }
+    const mine = { entity: id, connector: OPENING_CONNECTOR };
     if ("door" in kind) {
+      // A door type made before doors mated their walls has no connector to mate with:
+      // the opening component gives it one (`openingConnectorsOf`).
+      const connects = model.types
+        .get(kind.door)
+        ?.connectors?.some((c) => c.name === OPENING_CONNECTOR);
       return [
         {
           type: "CreateEntity",
           id,
-          parent: wall,
           instanceOf: kind.door,
-          ext: { [OPENING]: { plane: wall, along } },
+          ...(connects ? {} : { ext: { [OPENING]: {} } }),
         },
-      ];
-    }
-    const groupId = windowGroupIdOf(line.space);
-    const group = windowGroupOf(model, groupId);
-    if (alone) {
-      return [
         {
-          type: "CreateEntity",
-          id,
-          parent: wall,
-          ext: {
-            [OPENING]: { plane: wall, along, ...(group ?? DEFAULT_WINDOW) },
-          },
+          type: "Connect",
+          from: mine,
+          to: { entity: edge, connector: JUNCTION },
+          along,
         },
       ];
     }
+    const group = windowGroupOf(model, windowGroupIdOf(line.space));
+    const size = group ?? DEFAULT_WINDOW;
+    const sill = options.sill ?? size.sill;
     return [
-      ...(group
-        ? []
-        : [
-            {
-              type: "CreateEntity",
-              id: groupId,
-              parent: line.space,
-              label: `Windows of ${line.space}`,
-              ext: { [WINDOW_GROUP]: { ...DEFAULT_WINDOW } },
-            } as Command,
-          ]),
       {
         type: "CreateEntity",
         id,
-        parent: groupId,
-        ext: { [OPENING]: { plane: wall, along } },
+        instanceOf: WINDOW_TYPE,
+        ...(alone
+          ? {
+              ext: { [OPENING]: { width: size.width, height: size.height } },
+            }
+          : {}),
+      },
+      {
+        type: "Connect",
+        from: mine,
+        to: { entity: edge, connector: WALL },
+        along,
+        up: sill,
       },
     ];
   });
@@ -421,9 +433,10 @@ export function addOpening(
  * Moves a door, a window or a room's window group, whichever `opening` names (decided
  * with the owner 15 Dec 2026, so clients need not tell them apart):
  * - a door or a window along its wall, to `along` or `by` a distance from where it is,
- *   and a window up or down to `sill`. A window in a group stays in it when moved along
- *   its wall; moved up or down it leaves the group first, keeping the group's size as
- *   its own (decided with the owner 14 Dec 2026).
+ *   and a window up or down to `sill`, by sliding its mate. A window in a group stays in
+ *   it when moved along its wall; moved up or down it leaves the group, keeping the
+ *   group's size as its own (decided with the owner 14 Dec 2026). One made before
+ *   openings mated their walls is mated where it is first.
  * - a window group up or down to `sill`, all its windows with it, and each of its windows
  *   `by` along its own wall. A group has no place along a wall, so `along` is refused.
  * Where `by` takes an opening is kept to 0.1 mm.
@@ -445,11 +458,11 @@ export function moveOpening(
   }
   return step(session, `Move ${id}`, id, (editor) => {
     const model = editor.model;
-    const opening = openingOf(model, id);
-    if (!opening) {
+    const hold = isOpening(model, id) ? wallHoldOf(model, id) : undefined;
+    if (!hold) {
       return {
         code: "no-opening",
-        message: `${id} is not a door, a window or a window group`,
+        message: `${id} is not a door, a window or a window group in a wall`,
         entity: id,
       };
     }
@@ -469,75 +482,47 @@ export function moveOpening(
         entity: id,
       };
     }
-    const commands: Command[] = [];
-    let own = opening;
-    if (sill !== undefined && sill !== openingSize(model, id)?.sill) {
-      if (isDoor(model, id)) {
-        return {
-          code: "door-on-floor",
-          message: `Door ${id} stands on the floor; only windows move up or down`,
-          entity: id,
-        };
-      }
-      // A window in a group leaves it, keeping the group's size as its own.
-      const parent = model.entities.get(id)?.components.parent;
-      const group =
-        parent === undefined ? undefined : windowGroupOf(model, parent);
-      own =
-        group && opening.sill === undefined
-          ? { ...own, ...group, sill }
-          : { ...own, sill };
-    }
-    if (along !== undefined) own = { ...own, along };
-    if (by !== undefined) own = { ...own, along: slid(opening.along, by) };
-    if (own.along !== opening.along || own.sill !== opening.sill) {
-      commands.push({
-        type: "SetDomainComponent",
+    const up = hold.up;
+    if (sill !== undefined && sill !== (up ?? 0) && up === undefined) {
+      return {
+        code: "door-on-floor",
+        message: `Door ${id} stands on the floor; only windows move up or down`,
         entity: id,
-        component: OPENING,
-        value: { ...own },
-      });
+      };
     }
-    // A matched door's other side slides with it along its own wall, so the two keep
-    // facing each other (see "Connecting rooms through doors" in the spec).
-    const partner = otherSide(model, id);
-    const theirs =
-      partner === undefined ? undefined : openingOf(model, partner);
-    if (partner !== undefined && theirs && own.along !== opening.along) {
-      const mine = doorDirection(model, id);
-      const other = doorDirection(model, partner);
-      const turn = mine && other ? dot3(mine, other) : -1;
-      const along = slid(theirs.along, (own.along - opening.along) * turn);
-      if (along !== theirs.along) {
-        commands.push({
-          type: "SetDomainComponent",
-          entity: partner,
-          component: OPENING,
-          value: { ...theirs, along },
-        });
-      }
-    }
-    if (
-      own.sill !== undefined &&
-      model.entities.get(id)?.components.parent !== opening.plane
-    ) {
-      commands.push({ type: "SetParent", entity: id, parent: opening.plane });
-    }
-    if (commands.length === 0) {
+    const to =
+      along !== undefined
+        ? along
+        : by !== undefined
+          ? slid(hold.along, by)
+          : hold.along;
+    const height = sill !== undefined && up !== undefined ? sill : up;
+    if (to === hold.along && height === up) {
       return {
         code: "in-place",
         message: `${id} is already there`,
         entity: id,
       };
     }
+    const commands: Command[] = [
+      ...mateAsItIs(model, id),
+      {
+        type: "Slide",
+        from: hold.mine,
+        to: hold.theirs,
+        along: to,
+        ...(height !== undefined ? { up: height } : {}),
+      },
+    ];
+    // A matched door's other side slides with it along its own wall, so the two keep
+    // facing each other: its rule's doing (`partnerFollows`), however it is moved.
     return commands;
   });
 }
 
 /**
  * Takes a window out of its room's window group, to be sized and moved on its own: it
- * keeps its place and the group's size and sill as its own, and its wall becomes its
- * parent.
+ * keeps its place and the group's size as its own, and its wall becomes its parent.
  */
 export function leaveWindowGroup(
   session: Session,
@@ -557,11 +542,12 @@ export function leaveWindowGroup(
       };
     }
     return [
+      ...mateAsItIs(model, window),
       {
         type: "SetDomainComponent",
         entity: window,
         component: OPENING,
-        value: { plane: opening.plane, along: opening.along, ...group },
+        value: { width: group.width, height: group.height },
       },
       { type: "SetParent", entity: window, parent: opening.plane },
     ];
@@ -618,6 +604,12 @@ function moveWindowGroupIn(
         };
       }
     }
+    const windows = windowsIn(model, id).flatMap((w) => {
+      const hold = wallHoldOf(model, w);
+      return hold ? [{ id: w, hold }] : [];
+    });
+    // Those made before openings mated their walls are mated where they are first.
+    const mating = windows.flatMap((w) => mateAsItIs(model, w.id));
     const height: Command[] = [];
     if (sill !== undefined && sill !== group.sill) {
       height.push({
@@ -627,28 +619,42 @@ function moveWindowGroupIn(
         value: { ...group, sill },
       });
     }
-    const slide: Command[] = [];
-    if (by !== undefined && by !== 0) {
-      // The windows that lead the way move first, so none passes through where a
-      // neighbour on its wall still is.
-      const ahead = (w: EntityId) => (openingOf(model, w)?.along ?? 0) * by;
-      const windows = windowsIn(model, id).sort((a, b) => ahead(b) - ahead(a));
-      for (const window of windows) {
-        const opening = openingOf(model, window);
-        if (!opening) continue;
-        const along = slid(opening.along, by);
-        if (along === opening.along) continue;
-        slide.push({
-          type: "SetDomainComponent",
-          entity: window,
-          component: OPENING,
-          value: { ...opening, along },
-        });
+    const moving = by !== undefined && by !== 0;
+    // The windows that lead the way move first, so none passes through where a
+    // neighbour on its wall still is.
+    const ahead = (w: { hold: WallHold }) => w.hold.along * (by ?? 0);
+    const ordered = [...windows].sort((a, b) => ahead(b) - ahead(a));
+    const slideTo = (w: { hold: WallHold }, along: number, up?: number) =>
+      ({
+        type: "Slide",
+        from: w.hold.mine,
+        to: w.hold.theirs,
+        along,
+        ...(up !== undefined ? { up } : {}),
+      }) as Command;
+    const commands: Command[] = [...mating];
+    if (order === "sill-first") {
+      commands.push(...height);
+      for (const w of ordered) {
+        const along = moving ? slid(w.hold.along, by) : w.hold.along;
+        const up = height.length > 0 ? sill : undefined;
+        if (along === w.hold.along && up === undefined) continue;
+        commands.push(slideTo(w, along, up));
+      }
+    } else {
+      for (const w of ordered) {
+        const along = moving ? slid(w.hold.along, by) : w.hold.along;
+        if (along !== w.hold.along) commands.push(slideTo(w, along));
+      }
+      commands.push(...height);
+      if (height.length > 0) {
+        for (const w of ordered) {
+          const along = moving ? slid(w.hold.along, by) : w.hold.along;
+          commands.push(slideTo(w, along, sill));
+        }
       }
     }
-    const commands =
-      order === "sill-first" ? [...height, ...slide] : [...slide, ...height];
-    if (commands.length === 0) {
+    if (commands.length === mating.length) {
       return {
         code: "in-place",
         message: `${id} is already there`,
@@ -659,7 +665,7 @@ function moveWindowGroupIn(
   });
 }
 
-const dot3 = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const _dot3 = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 /** The door matches of any of `doors`, each once. */
 function _matchesOf(model: Editor["model"], doors: readonly EntityId[]) {
@@ -799,6 +805,20 @@ export function connectDoors(
       const held = [...model.entities.values()]
         .filter((e) => e.components.parent === b)
         .map((e) => e.id);
+      // Mated with its wall again where it was. A door type made before doors mated
+      // their walls has no connector to mate with, so the door is given the opening
+      // component, which gives it one (`openingConnectorsOf`).
+      const hold = wallHoldOf(model, b);
+      const connects = model.types
+        .get(typeA)
+        ?.connectors?.some((c) => c.name === OPENING_CONNECTOR);
+      const ext =
+        hold?.mated && !connects
+          ? {
+              ...own.ext,
+              [OPENING]: { ...(own.ext?.[OPENING] as object | undefined) },
+            }
+          : own.ext;
       commands.push(
         { type: "DeleteEntity", entity: b },
         {
@@ -807,10 +827,20 @@ export function connectDoors(
           ...(own.label !== undefined ? { label: own.label } : {}),
           ...(own.transform !== undefined ? { transform: own.transform } : {}),
           ...(own.container !== undefined ? { container: own.container } : {}),
-          parent: own.parent as EntityId,
+          ...(own.parent !== undefined ? { parent: own.parent } : {}),
           instanceOf: typeA,
-          ext: { ...own.ext, [OPENING]: { ...openingOf(model, b) } },
+          ...(ext !== undefined ? { ext } : {}),
         },
+        ...(hold?.mated
+          ? [
+              {
+                type: "Connect",
+                from: { entity: b, connector: OPENING_CONNECTOR },
+                to: hold.theirs,
+                along: hold.along,
+              } as Command,
+            ]
+          : []),
         ...held.map(
           (entity): Command => ({ type: "SetParent", entity, parent: b }),
         ),

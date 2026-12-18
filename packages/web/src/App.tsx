@@ -36,7 +36,7 @@ import {
   moveOpening,
   moveWall,
   openingOf,
-  openingSize,
+  opensAWall,
   planeOf,
   roomOfDoor,
   separateDoors,
@@ -130,10 +130,11 @@ import {
   howToMove,
   isArticle,
   isFreeRun,
-  isOpeningItem,
   isRunPart,
   isTemplateGroup,
+  isWindowItem,
   linesNear,
+  moveOpeningTo,
   movesOnFloor,
   needsALine,
   onEmptyFloor,
@@ -165,7 +166,6 @@ import {
   topOf,
   turnSlotType,
   undo,
-  WINDOW_ITEM,
 } from "./session.js";
 import { type FrameRequest, Viewport } from "./Viewport.js";
 
@@ -882,7 +882,7 @@ function Builder({
   const runPlacement =
     placement?.ok === true &&
     placing !== undefined &&
-    (rowOf(model, placing) !== undefined || isOpeningItem(model, placing))
+    (rowOf(model, placing) !== undefined || opensAWall(model, placing))
       ? placement
       : undefined;
   // While a wall is dragged, the model as it would be, so rooms and what is mated to the
@@ -1174,7 +1174,7 @@ function Builder({
           if (openingOf(made, result.step.entity)) {
             setStatus({
               tone: "ok",
-              text: `Added: ${openingSummary(made, result.step.entity) ?? result.step.label} Click it to select it and drag it along the wall${made.entities.get(result.step.entity)?.components.instanceOf ? "" : ", or up and down with the other windows of its room"}.${redone ? REDONE : ""}`,
+              text: `Added: ${openingSummary(made, result.step.entity) ?? result.step.label} Click it to select it and drag it along the wall${isDoor(made, result.step.entity) ? "" : ", or up and down with the other windows of its room"}.${redone ? REDONE : ""}`,
             });
             return;
           }
@@ -2089,7 +2089,7 @@ function Builder({
       setOpeningDrag({
         ...d,
         to,
-        result: moveOpening(d.base, { opening: d.opening, ...to }),
+        result: moveOpeningTo(d.base, d.opening, to),
       });
     },
     [setOpeningDrag],
@@ -2104,7 +2104,7 @@ function Builder({
     }
     const { opening, to } = d;
     void act(
-      (s) => moveOpening(s, { opening, ...to }),
+      (s) => moveOpeningTo(s, opening, to),
       remote ? undefined : d.result,
       "Not moved",
       (result) => {
@@ -2150,8 +2150,7 @@ function Builder({
       if (!value) return;
       const step = fine ? FINE_STEP : FLOOR_STEP;
       const sideways = key === "ArrowLeft" || key === "ArrowRight";
-      const door = model.entities.get(opening)?.components.instanceOf;
-      if (!sideways && door) {
+      if (!sideways && isDoor(model, opening)) {
         setStatus({
           tone: "info",
           text: "A door stands on the floor: ←/→ move it along its wall.",
@@ -2162,15 +2161,11 @@ function Builder({
       const to = sideways
         ? { along: Math.round((value.along + by) * 100) / 100 }
         : {
-            sill: Math.max(
-              0,
-              Math.round(
-                ((openingSize(model, opening)?.sill ?? 0) + by) * 100,
-              ) / 100,
-            ),
+            along: value.along,
+            sill: Math.max(0, Math.round((value.sill + by) * 100) / 100),
           };
       void act(
-        (s) => moveOpening(s, { opening, ...to }),
+        (s) => moveOpeningTo(s, opening, to),
         undefined,
         "Not moved",
         (result, redone) =>
@@ -3094,7 +3089,7 @@ function Builder({
                       text: picking
                         ? rooms(model).length === 0
                           ? `${item.label} goes in a wall: draw a room first. Esc puts it down.`
-                          : `${item.label}: point at a wall from inside its room; its middle goes where you point${item.id === WINDOW_ITEM ? ", at the height the other windows of its room have" : ", on the floor"}. Click to place it; Esc puts it down.`
+                          : `${item.label}: point at a wall from inside its room; its middle goes where you point${isWindowItem(model, item.id) ? ", at the height the other windows of its room have" : ", on the floor"}. Click to place it; Esc puts it down.`
                         : "Put down.",
                     });
                   }}
@@ -3102,8 +3097,9 @@ function Builder({
                   <span
                     className="swatch"
                     style={{
-                      background:
-                        item.id === WINDOW_ITEM ? "#bcd7e6" : colourOf(item.id),
+                      background: isWindowItem(model, item.id)
+                        ? "#bcd7e6"
+                        : colourOf(item.id),
                     }}
                   />
                   <span className="name">{item.label}</span>

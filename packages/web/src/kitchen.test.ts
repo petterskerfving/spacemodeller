@@ -886,7 +886,7 @@ describe("wall cabinets lined up over base sections in the web view", () => {
       placeOnFloorAt(kitchen(), "wall-cabinet@1", undefined, 0, up),
     );
     expect(x(s, "k1")).toBe(1);
-    // Aimed at no wall, nothing goes; nor does a part that stands on the floor.
+    // Aimed at no wall, nothing goes.
     const away = {
       origin: [1, 1.5, 2] as Vec3,
       direction: [0, 0.2, 1] as Vec3,
@@ -896,9 +896,14 @@ describe("wall cabinets lined up over base sections in the web view", () => {
     expect(
       codes(placeOnFloorAt(kitchen(), "wall-cabinet@1", undefined, 0, away)),
     ).toEqual(["nowhere-asked"]);
-    expect(
-      codes(placeOnFloorAt(kitchen(), "base-cabinet@1", undefined, 0, up)),
-    ).toEqual(["nowhere-asked"]);
+    // A base section, which stands on the wall's foot, goes there below the pointer.
+    const base = done(
+      placeOnFloorAt(kitchen(), "base-cabinet@1", undefined, 0, up),
+    );
+    const id = [...base.editor.model.entities.keys()].find(
+      (e) => !kitchen().editor.model.entities.has(e),
+    ) as string;
+    expect(x(base, id)).toBe(1);
   });
 
   it("hangs a wall cabinet aimed beside a base section over it, and steps it off with ←/→", () => {

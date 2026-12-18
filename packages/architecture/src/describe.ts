@@ -2,9 +2,9 @@
 // the widths between facing walls, whether it is closed, and corner flags to check.
 
 import type { EntityId, Model } from "@space-model/core";
-import { doorMatchOf, openingOf, spaceOf } from "./components.js";
+import { doorMatchOf, spaceOf, windowGroupOf } from "./components.js";
 import { reportSpace } from "./geometry.js";
-import { isDoor, openingSize, openingsOn } from "./openings.js";
+import { isDoor, openingOf, openingSize, openingsOn } from "./openings.js";
 import { reportStorey, roomOfDoor, TURN_TOLERANCE } from "./storeys.js";
 
 const metres = (value: number): string => `${Number(value.toFixed(3))} m`;
@@ -35,9 +35,9 @@ export function describeSpace(model: Model, space: EntityId): string {
       if (!opening || !size) continue;
       const what = isDoor(model, id)
         ? `door ${model.entities.get(id)?.components.instanceOf}`
-        : model.entities.get(id)?.components.parent === wall.wall
-          ? "window on its own"
-          : "window";
+        : windowGroupOf(model, model.entities.get(id)?.components.parent ?? "")
+          ? "window"
+          : "window on its own";
       lines.push(
         `    ${what} ${nameOf(model, id)} at ${metres(opening.along)}: ${metres(size.width)} by ${metres(size.height)}, ${metres(size.sill)} up`,
       );

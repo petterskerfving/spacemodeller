@@ -1,41 +1,42 @@
 // Doors and windows in walls: where an opening is on its wall, how big it is, and the
 // rules every opening obeys whoever sends the command. See "Doors and windows" in the
-// spec. Pure.
+// spec. Since 18 Dec 2026 a door or a window mates its wall, as a kitchen section does:
+// a door its wall's junction with the floor, a window the wall above it, so it is
+// placed, moved and deleted by the same three intents as any part. Pure.
 
 import {
   type Behaviour,
   type Command,
+  type ConnectorRef,
+  connectorsOf,
+  type DerivedConnector,
   type Entity,
   type EntityId,
+  type Mate,
   type Model,
   type Transform,
   type TypeRef,
   type Vec3,
   type Violation,
-  worldTransform,
 } from "@space-model/core";
 import catalogJson from "../catalogs/architecture.json" with { type: "json" };
 import {
+  edgeOf,
+  JUNCTION,
   OPENING,
   type Opening,
-  openingOf,
-  parseOpening,
+  openingComponentOf,
   parseWindowGroup,
   planeOf,
   spaceOf,
+  WALL,
+  WALL_FLOOR_JUNCTION,
   WINDOW_GROUP,
   type WindowGroup,
   type WindowSize,
   windowGroupOf,
 } from "./components.js";
-import {
-  cross,
-  dot,
-  edgesOf,
-  intersect,
-  junctionEnds,
-  planesOf,
-} from "./geometry.js";
+import { cross, edgesOf, intersect, junctionEnds } from "./geometry.js";
 
 /** The door type whose top windows line up with, for now (see the spec). */
 export const DOOR_FOR_WINDOWS: TypeRef = "door@1";
@@ -64,6 +65,12 @@ export const DEFAULT_WINDOW: WindowSize = {
 /** A room's window group, `<space>-windows`. */
 export const windowGroupIdOf = (space: EntityId): EntityId =>
   `${space}-windows`;
+
+/**
+ * The connector a door or a window mates its wall with: on its type, or, for one made
+ * before openings mated their walls, derived (see `openingConnectorsOf`).
+ */
+export const OPENING_CONNECTOR = "wall";
 
 /** Where a wall meets its floor, in its space's frame: what openings are measured on. */
 export interface WallLine {
@@ -113,6 +120,81 @@ export function wallLine(model: Model, wall: EntityId): WallLine | undefined {
   return undefined;
 }
 
+/** The window type `addOpening` makes a window of. */
+export const WINDOW_TYPE: TypeRef = "window@1";
+
+/** The wall–floor edge of a wall: what its openings mate, its junction or the wall above. */
+export function wallEdgeOf(model: Model, wall: EntityId): EntityId | undefined {
+  if (planeOf(model, wall)?.role !== "wall") return undefined;
+  const space = model.entities.get(wall)?.components.parent;
+  if (space === undefined) return undefined;
+  for (const [edgeId, edge] of edgesOf(model, space)) {
+    if (!edge.planes.includes(wall)) continue;
+    const other = edge.planes[0] === wall ? edge.planes[1] : edge.planes[0];
+    if (planeOf(model, other)?.role === "floor") return edgeId;
+  }
+  return undefined;
+}
+
+/**
+ * How an opening is mated with its wall, or would be: its own connector, the edge's
+ * junction (a door) or wall (a window), and where along and up it is. For one made before
+ * openings mated their walls, where its own place says, so it can be mated there
+ * (`mateAsItIs`).
+ */
+export interface WallHold {
+  readonly mine: ConnectorRef;
+  readonly theirs: ConnectorRef;
+  readonly along: number;
+  readonly up?: number;
+  /** Whether it is mated so already. */
+  readonly mated: boolean;
+}
+
+/** How opening `id` is held in its wall, or undefined while it is in none. */
+export function wallHoldOf(model: Model, id: EntityId): WallHold | undefined {
+  const mated = wallMateOf(model, id);
+  const mine = { entity: id, connector: OPENING_CONNECTOR };
+  if (mated) {
+    return {
+      mine: { entity: id, connector: mated.mate.connector },
+      theirs: mated.mate.other,
+      along: mated.along,
+      ...(mated.up !== undefined ? { up: mated.up } : {}),
+      mated: true,
+    };
+  }
+  const at = openingOf(model, id);
+  const edge = at && wallEdgeOf(model, at.plane);
+  if (!at || edge === undefined) return undefined;
+  const door = isDoor(model, id);
+  return {
+    mine,
+    theirs: { entity: edge, connector: door ? JUNCTION : WALL },
+    along: at.along,
+    ...(door ? {} : { up: at.sill }),
+    mated: false,
+  };
+}
+
+/**
+ * The commands that mate an opening made before openings mated their walls where it is,
+ * so it is moved as any other; none for one mated already.
+ */
+export function mateAsItIs(model: Model, id: EntityId): Command[] {
+  const hold = wallHoldOf(model, id);
+  if (!hold || hold.mated) return [];
+  return [
+    {
+      type: "Connect",
+      from: hold.mine,
+      to: hold.theirs,
+      along: hold.along,
+      ...(hold.up !== undefined ? { up: hold.up } : {}),
+    },
+  ];
+}
+
 /** An opening's place on its wall: across from `from` to `to`, up from `bottom` to `top`. */
 export interface OpeningRect {
   readonly plane: EntityId;
@@ -122,77 +204,144 @@ export interface OpeningRect {
   readonly top: number;
 }
 
-/** What an entity would be, for judging a command before it applies. */
-interface Would {
-  readonly opening: Opening;
-  readonly parent: EntityId | undefined;
-  readonly type: TypeRef | undefined;
+/**
+ * Whether an entity is a door or a window: its type gives it the opening behaviour
+ * (`architecture/opening`), or it holds the opening component, as one made before
+ * openings mated their walls does.
+ */
+export function isOpening(model: Model, id: EntityId): boolean {
+  const c = model.entities.get(id)?.components;
+  if (!c) return false;
+  if (c.ext?.[OPENING] !== undefined) return true;
+  return c.instanceOf !== undefined && opensAWall(model, c.instanceOf);
 }
 
-function sizeOf(model: Model, would: Would): WindowSize | undefined {
-  if (would.type !== undefined) {
-    const size = model.types.get(would.type)?.envelope?.size;
-    return size ? { width: size[0], height: size[1], sill: 0 } : undefined;
-  }
-  const { width, height, sill } = would.opening;
-  if (width !== undefined && height !== undefined && sill !== undefined) {
-    return { width, height, sill };
-  }
-  return would.parent === undefined
-    ? undefined
-    : windowGroupOf(model, would.parent);
+/** Whether a type makes its parts openings: it gives them the opening behaviour. */
+export function opensAWall(model: Model, type: TypeRef): boolean {
+  return (model.types.get(type)?.behaviours ?? []).some(
+    (b) => b.type === OPENING,
+  );
 }
 
-function rectOf(model: Model, would: Would): OpeningRect | undefined {
-  const size = sizeOf(model, would);
-  if (!size) return undefined;
-  const { along, plane } = would.opening;
+/** The mate that puts an opening in a wall: with a wall–floor edge's junction or wall. */
+export interface WallMate {
+  readonly plane: EntityId;
+  readonly edge: EntityId;
+  readonly mate: Mate;
+  readonly along: number;
+  /** Up the wall, for a window; a door on the junction has none. */
+  readonly up?: number;
+}
+
+/** The mate that puts `id` in a wall, if it has one. */
+export function wallMateOf(model: Model, id: EntityId): WallMate | undefined {
+  for (const mate of model.entities.get(id)?.components.mates ?? []) {
+    const { entity, connector } = mate.other;
+    if (connector !== JUNCTION && connector !== WALL) continue;
+    const edge = edgeOf(model, entity);
+    const plane = edge?.planes.find((p) => planeOf(model, p)?.role === "wall");
+    if (plane === undefined || mate.along === undefined) continue;
+    return {
+      plane,
+      edge: entity,
+      mate,
+      along: mate.along,
+      ...(mate.up !== undefined ? { up: mate.up } : {}),
+    };
+  }
+  return undefined;
+}
+
+/** The window group `id` is in, if it is in one. */
+function groupOf(
+  model: Model,
+  id: EntityId,
+): { id: EntityId; group: WindowGroup } | undefined {
+  const parent = model.entities.get(id)?.components.parent;
+  const group = parent === undefined ? undefined : windowGroupOf(model, parent);
+  return parent !== undefined && group ? { id: parent, group } : undefined;
+}
+
+/**
+ * Whether an opening is a door: one that stands on its wall's junction with the floor,
+ * its connector mating that line, rather than hanging on the wall above it.
+ */
+export function isDoor(model: Model, id: EntityId): boolean {
+  if (!isOpening(model, id)) return false;
+  return connectorsOf(model, id).some(
+    (c) =>
+      !c.line &&
+      !c.surface &&
+      (model.connectorKinds.get(c.kind)?.matesWith ?? []).includes(
+        WALL_FLOOR_JUNCTION,
+      ),
+  );
+}
+
+/** Where an opening is in its wall, or undefined while it is in none. */
+export function openingOf(model: Model, id: EntityId): Opening | undefined {
+  if (!isOpening(model, id)) return undefined;
+  const mated = wallMateOf(model, id);
+  if (mated)
+    return { plane: mated.plane, along: mated.along, sill: mated.up ?? 0 };
+  // Made before openings mated their walls: its place is its own.
+  const own = openingComponentOf(model, id);
+  if (own?.plane === undefined || own.along === undefined) return undefined;
   return {
-    plane,
-    from: along - size.width / 2,
-    to: along + size.width / 2,
-    bottom: size.sill,
-    top: size.sill + size.height,
+    plane: own.plane,
+    along: own.along,
+    sill: own.sill ?? groupOf(model, id)?.group.sill ?? 0,
   };
 }
 
-function current(model: Model, id: EntityId): Would | undefined {
-  const opening = openingOf(model, id);
-  const c = model.entities.get(id)?.components;
-  return opening
-    ? { opening, parent: c?.parent, type: c?.instanceOf }
-    : undefined;
-}
-
-/** Where an opening is on its wall, or undefined if it has no size. */
-export function openingRect(
-  model: Model,
-  id: EntityId,
-): OpeningRect | undefined {
-  const would = current(model, id);
-  return would ? rectOf(model, would) : undefined;
-}
-
-/** An opening's size and sill: its door type's, its own, or its window group's. */
+/**
+ * An opening's size and sill: its own (a window outside a group), its window group's, or
+ * its type's (a door, or a window not yet in a group); the sill where it is in its wall,
+ * or, in none, its group's.
+ */
 export function openingSize(
   model: Model,
   id: EntityId,
 ): WindowSize | undefined {
-  const would = current(model, id);
-  return would ? sizeOf(model, would) : undefined;
+  if (!isOpening(model, id)) return undefined;
+  const own = openingComponentOf(model, id);
+  const group = groupOf(model, id)?.group;
+  const type = model.entities.get(id)?.components.instanceOf;
+  const envelope =
+    type === undefined ? undefined : model.types.get(type)?.envelope?.size;
+  const size =
+    own?.width !== undefined && own.height !== undefined
+      ? { width: own.width, height: own.height }
+      : group
+        ? { width: group.width, height: group.height }
+        : envelope
+          ? { width: envelope[0], height: envelope[1] }
+          : undefined;
+  if (!size) return undefined;
+  const sill = openingOf(model, id)?.sill ?? group?.sill ?? 0;
+  return { ...size, sill };
 }
 
-/** Whether an opening is a door, an entity of a door type. */
-export function isDoor(model: Model, id: EntityId): boolean {
-  return (
-    openingOf(model, id) !== undefined &&
-    model.entities.get(id)?.components.instanceOf !== undefined
-  );
+/** Where an opening is on its wall, or undefined if it is in none or has no size. */
+export function openingRect(
+  model: Model,
+  id: EntityId,
+): OpeningRect | undefined {
+  const at = openingOf(model, id);
+  const size = openingSize(model, id);
+  if (!at || !size) return undefined;
+  return {
+    plane: at.plane,
+    from: at.along - size.width / 2,
+    to: at.along + size.width / 2,
+    bottom: at.sill,
+    top: at.sill + size.height,
+  };
 }
 
 /** The openings of a model, by id. */
 export function openingsIn(model: Model): EntityId[] {
-  return [...model.entities.keys()].filter((id) => openingOf(model, id));
+  return [...model.entities.keys()].filter((id) => isOpening(model, id));
 }
 
 /** The openings in a wall, in order along it. */
@@ -213,91 +362,51 @@ export function windowsIn(model: Model, group: EntityId): EntityId[] {
 }
 
 /**
- * Where an opening is, in its space's frame (planes and window groups are at its
- * origin): its bottom middle on the wall, facing into the room.
+ * Where an opening is, in its space's frame (planes and window groups are at its origin):
+ * its bottom middle on the wall, facing into the room. For one with a parent, its window
+ * group or its wall: where its mate puts it, so the two agree, or where one made before
+ * openings mated their walls says it is.
  */
 export function openingFrame(
   model: Model,
   id: EntityId,
 ): Transform | undefined {
   const opening = openingOf(model, id);
-  const size = openingSize(model, id);
-  if (!opening || !size) return undefined;
+  if (!opening) return undefined;
   const line = wallLine(model, opening.plane);
   if (!line) return undefined;
   const position: Vec3 = [0, 1, 2].map(
     (i) =>
       (line.point[i] as number) +
       (line.direction[i] as number) * opening.along +
-      (line.up[i] as number) * size.sill,
+      (line.up[i] as number) * opening.sill,
   ) as unknown as Vec3;
   return { position, yaw: line.yaw };
 }
 
-/** Where a ray meets a wall from inside its room. */
-export interface WallAim {
-  readonly wall: EntityId;
-  /** Along the wall as its junction measures it, and up it from the floor. */
-  readonly along: number;
-  readonly up: number;
-  /** How far along the ray. */
-  readonly distance: number;
-}
-
-const rotateY = (v: Vec3, yaw: number): Vec3 => {
-  const c = Math.cos(yaw);
-  const s = Math.sin(yaw);
-  return [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c];
-};
-
 /**
- * The nearest wall a ray from `origin` along `direction` (in the world) meets from inside
- * its room, between its ends and from the floor up to `height`: where a door or window
- * placed with the pointer goes.
+ * The connector an opening made before openings mated their walls is given, so it can
+ * be mated when next moved: what its type would have, on the junction for a door (one of
+ * a type) and on the wall above it for a window (one with none). Required, as on the
+ * types since, so the landing mates it. Nothing for an opening whose type has it.
  */
-export function wallAimedAt(
+export function openingConnectorsOf(
   model: Model,
-  origin: Vec3,
-  direction: Vec3,
-  height: number,
-): WallAim | undefined {
-  let best: WallAim | undefined;
-  for (const [space] of model.entities) {
-    if (!spaceOf(model, space)) continue;
-    const at = worldTransform(model, space);
-    if (!at) continue;
-    const yaw = at.yaw ?? 0;
-    const o = rotateY(
-      [
-        origin[0] - at.position[0],
-        origin[1] - at.position[1],
-        origin[2] - at.position[2],
-      ],
-      -yaw,
-    );
-    const d = rotateY(direction, -yaw);
-    for (const [wall, plane] of planesOf(model, space)) {
-      if (plane.role !== "wall") continue;
-      const facing = dot(plane.normal, d);
-      if (facing > -1e-9) continue; // Seen from behind, or edge on.
-      const t = (plane.offset - dot(plane.normal, o)) / facing;
-      if (!(t > 0) || (best && best.distance <= t)) continue;
-      const line = wallLine(model, wall);
-      if (!line) continue;
-      const hit: Vec3 = [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t];
-      const rel: Vec3 = [
-        hit[0] - line.point[0],
-        hit[1] - line.point[1],
-        hit[2] - line.point[2],
-      ];
-      const along = dot(rel, line.direction);
-      const up = dot(rel, line.up);
-      if (up < 0 || up > height) continue;
-      if (line.ends && (along < line.ends[0] || along > line.ends[1])) continue;
-      best = { wall, along, up, distance: t };
-    }
-  }
-  return best;
+  id: EntityId,
+): DerivedConnector[] {
+  const own = openingComponentOf(model, id);
+  if (own === undefined) return [];
+  const type = model.entities.get(id)?.components.instanceOf;
+  const def = type === undefined ? undefined : model.types.get(type);
+  if (def?.connectors?.some((c) => c.name === OPENING_CONNECTOR)) return [];
+  return [
+    {
+      name: OPENING_CONNECTOR,
+      kind: type === undefined ? "wall-surface-back" : "wall-floor-back",
+      frame: { position: [0, 0, 0] },
+      required: own.plane === undefined,
+    },
+  ];
 }
 
 // The rules.
@@ -316,27 +425,17 @@ const overlaps = (a: OpeningRect, b: OpeningRect) =>
   b.bottom < a.top - 1e-9;
 
 /**
- * What is wrong with openings that would be as `changed` says: each on a wall, within its
- * ends, overlapping no other opening on it.
+ * What is wrong with openings `ids` in `model`: each in a wall of its own room, within its
+ * ends, overlapping no other opening on it (a door under a window set high enough does
+ * not), and in its wall, its room's window group (a window) or nothing. One in no wall,
+ * such as one just made and standing free, is not judged.
  */
-function judge(
-  model: Model,
-  changed: ReadonlyMap<EntityId, Would>,
-): Violation[] {
-  const rects = new Map<EntityId, OpeningRect>();
-  for (const id of openingsIn(model)) {
-    const would = changed.get(id) ?? current(model, id);
-    const rect = would && rectOf(model, would);
-    if (rect) rects.set(id, rect);
-  }
-  for (const [id, would] of changed) {
-    if (rects.has(id)) continue;
-    const rect = rectOf(model, would);
-    if (rect) rects.set(id, rect);
-  }
+function judge(model: Model, ids: Iterable<EntityId>): Violation[] {
   const found: Violation[] = [];
-  for (const [id, would] of changed) {
-    const { plane } = would.opening;
+  for (const id of ids) {
+    const at = openingOf(model, id);
+    if (!at) continue;
+    const { plane } = at;
     const line = wallLine(model, plane);
     if (!line) {
       found.push(
@@ -348,24 +447,25 @@ function judge(
       );
       continue;
     }
-    const parent = would.parent;
+    const door = isDoor(model, id);
+    const parent = model.entities.get(id)?.components.parent;
     const inGroup =
       parent !== undefined &&
       windowGroupOf(model, parent) !== undefined &&
       model.entities.get(parent)?.components.parent === line.space;
-    if (parent !== plane && !(inGroup && would.type === undefined)) {
+    if (parent !== undefined && parent !== plane && !(inGroup && !door)) {
       found.push(
         violation(
           "opening-parent",
-          would.type === undefined
-            ? `Window ${id} must be in ${plane} or in the window group of its room`
-            : `Door ${id} must be in ${plane}`,
+          door
+            ? `Door ${id} must be in ${plane}`
+            : `Window ${id} must be in ${plane} or in the window group of its room`,
           id,
         ),
       );
       continue;
     }
-    const rect = rects.get(id);
+    const rect = openingRect(model, id);
     if (!rect) {
       found.push(violation("opening-no-size", `Opening ${id} has no size`, id));
       continue;
@@ -383,8 +483,10 @@ function judge(
       );
       continue;
     }
-    for (const [other, r] of rects) {
-      if (other === id || r.plane !== rect.plane) continue;
+    for (const other of openingsIn(model)) {
+      if (other === id) continue;
+      const r = openingRect(model, other);
+      if (!r || r.plane !== rect.plane) continue;
       if (overlaps(rect, r)) {
         found.push(
           violation(
@@ -400,53 +502,139 @@ function judge(
   return found;
 }
 
-function read<T>(
-  parse: (v: unknown) => unknown,
-  value: unknown,
-): T | undefined {
-  try {
-    return parse(value) as T;
-  } catch {
-    return undefined; // The core refuses it as invalid-component.
-  }
+/** The other side of a mate's command, if `id` is one side of it. */
+function otherOf(
+  command: Command,
+  id: EntityId,
+): { mine: ConnectorRef; theirs: ConnectorRef } | undefined {
+  if (command.type !== "Connect") return undefined;
+  if (command.from.entity === id)
+    return { mine: command.from, theirs: command.to };
+  if (command.to.entity === id)
+    return { mine: command.to, theirs: command.from };
+  return undefined;
 }
 
-/** Openings stay on a wall of their room, within its ends, apart from each other. */
+/** Whether `command` makes or moves a mate of `id`'s: a `Connect` or a `Slide`. */
+export function movesMate(command: Command, id: EntityId): boolean {
+  return (
+    otherOf(command, id) !== undefined ||
+    (command.type === "Slide" &&
+      [command, ...(command.with ?? [])].some(
+        (s) => s.from.entity === id || s.to.entity === id,
+      ))
+  );
+}
+
+/**
+ * A window that joins its room's window group when it comes onto a wall: one in no group
+ * that holds no size of its own (decided with the owner 18 Dec 2026).
+ */
+function joins(model: Model, id: EntityId): boolean {
+  if (isDoor(model, id) || groupOf(model, id)) return false;
+  const own = openingComponentOf(model, id);
+  return own?.width === undefined && own?.plane === undefined;
+}
+
+/**
+ * The commands that keep an opening as the spec says once its mate with its wall is made
+ * or moved (`model` is as it is then): one made before openings mated their walls holds
+ * its place no longer, and its window group's size if it had it of its own; a window
+ * comes into its room's window group, made with the first, at the group's sill (see
+ * `adjust`), and a window in a group moved up or down leaves it, keeping the group's size
+ * as its own, its wall its parent; an opening moved onto another wall of its room takes
+ * that wall as its parent where its wall was.
+ */
+function keep(model: Model, id: EntityId): Command[] {
+  const mated = wallMateOf(model, id);
+  if (!mated) return [];
+  const commands: Command[] = [];
+  const own = openingComponentOf(model, id);
+  const parent = model.entities.get(id)?.components.parent;
+  if (own?.plane !== undefined) {
+    const sized =
+      own.width !== undefined && own.height !== undefined
+        ? { width: own.width, height: own.height }
+        : {};
+    commands.push({
+      type: "SetDomainComponent",
+      entity: id,
+      component: OPENING,
+      value: sized,
+    });
+  }
+  const space = model.entities.get(mated.plane)?.components.parent;
+  const groupId = space === undefined ? undefined : windowGroupIdOf(space);
+  const inGroup = groupOf(model, id);
+  if (joins(model, id) && space !== undefined && groupId !== undefined) {
+    if (!windowGroupOf(model, groupId)) {
+      commands.push({
+        type: "CreateEntity",
+        id: groupId,
+        parent: space,
+        label: `Windows of ${space}`,
+        ext: { [WINDOW_GROUP]: { ...DEFAULT_WINDOW, sill: mated.up ?? 0 } },
+      });
+    }
+    commands.push({ type: "SetParent", entity: id, parent: groupId });
+  } else if (
+    inGroup &&
+    (inGroup.id !== groupId ||
+      Math.abs((mated.up ?? 0) - inGroup.group.sill) > 1e-6)
+  ) {
+    commands.push(
+      {
+        type: "SetDomainComponent",
+        entity: id,
+        component: OPENING,
+        value: { width: inGroup.group.width, height: inGroup.group.height },
+      },
+      { type: "SetParent", entity: id, parent: mated.plane },
+    );
+  } else if (
+    parent !== undefined &&
+    parent !== mated.plane &&
+    planeOf(model, parent) !== undefined
+  ) {
+    commands.push({ type: "SetParent", entity: id, parent: mated.plane });
+  }
+  return commands;
+}
+
+/**
+ * Openings stay on a wall of their room, within its ends, apart from each other, judged
+ * where they end up. A window coming onto a wall is put at its group's sill, and a mate
+ * made or moved is followed by what keeps the opening as the spec says (`keep`).
+ */
 export const openingRule: Behaviour<null> = {
   type: OPENING,
   parse: () => ({ ok: true, params: null }),
-  validate(command: Command, entity: Entity, model: Model) {
-    const id = entity.id;
-    let would: Would | undefined;
-    if (command.type === "CreateEntity" && command.id === id) {
-      const opening = read<Opening>(parseOpening, command.ext?.[OPENING]);
-      if (opening) {
-        would = {
-          opening,
-          parent: command.parent,
-          type: command.instanceOf,
-        };
-      }
-    } else if (
-      command.type === "SetDomainComponent" &&
-      command.entity === id &&
-      command.component === OPENING &&
-      command.value !== undefined
-    ) {
-      const opening = read<Opening>(parseOpening, command.value);
-      const now = current(model, id);
-      if (opening) {
-        would = {
-          opening,
-          parent: entity.components.parent,
-          type: now?.type ?? entity.components.instanceOf,
-        };
-      }
-    } else if (command.type === "SetParent" && command.entity === id) {
-      const now = current(model, id);
-      if (now) would = { ...now, parent: command.parent };
-    }
-    return would ? judge(model, new Map([[id, would]])) : [];
+  adjust(command: Command, entity: Entity, model: Model) {
+    const sides = otherOf(command, entity.id);
+    if (!sides || sides.theirs.connector !== WALL) return command;
+    if (!edgeOf(model, sides.theirs.entity)) return command;
+    if (!joins(model, entity.id)) return command;
+    const space = model.entities.get(sides.theirs.entity)?.components.parent;
+    const group =
+      space === undefined
+        ? undefined
+        : windowGroupOf(model, windowGroupIdOf(space));
+    const sill = group?.sill ?? DEFAULT_WINDOW.sill;
+    return command.type === "Connect" && command.up !== sill
+      ? { ...command, up: sill }
+      : command;
+  },
+  react(command: Command, entity: Entity, model: Model) {
+    return movesMate(command, entity.id) ? keep(model, entity.id) : [];
+  },
+  validate(
+    _command: Command,
+    entity: Entity,
+    _model: Model,
+    _params: null,
+    after: Model,
+  ) {
+    return after.entities.has(entity.id) ? judge(after, [entity.id]) : [];
   },
 };
 
@@ -454,7 +642,13 @@ export const openingRule: Behaviour<null> = {
 export const windowGroupRule: Behaviour<null> = {
   type: WINDOW_GROUP,
   parse: () => ({ ok: true, params: null }),
-  validate(command: Command, entity: Entity, model: Model) {
+  validate(
+    command: Command,
+    entity: Entity,
+    model: Model,
+    _params: null,
+    after: Model,
+  ) {
     const id = entity.id;
     let value: unknown;
     let parent = entity.components.parent;
@@ -489,31 +683,17 @@ export const windowGroupRule: Behaviour<null> = {
         ),
       ];
     }
-    const group = read<WindowGroup>(parseWindowGroup, value);
-    if (!group) return [];
-    // Its windows, judged with the group's new size: a model with the group changed.
-    const entities = new Map(model.entities);
-    const old = entities.get(id);
-    if (old) {
-      entities.set(id, {
-        ...old,
-        components: {
-          ...old.components,
-          ext: { ...old.components.ext, [WINDOW_GROUP]: { ...group } },
-        },
-      });
+    try {
+      parseWindowGroup(value);
+    } catch {
+      return []; // The core refuses it as invalid-component.
     }
-    const after: Model = { ...model, entities };
-    const changed = new Map<EntityId, Would>();
-    for (const w of windowsIn(model, id)) {
-      const now = current(after, w);
-      if (now) changed.set(w, now);
-    }
-    return judge(after, changed);
+    // Its windows, judged with the group's new size.
+    return judge(after, windowsIn(after, id));
   },
 };
 
-/** The openings that name a plane. */
+/** The openings in a plane. */
 export function openingsNaming(model: Model, plane: EntityId): EntityId[] {
   return openingsIn(model).filter(
     (id) => openingOf(model, id)?.plane === plane,
