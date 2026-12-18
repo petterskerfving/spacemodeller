@@ -6,19 +6,17 @@ import {
   exchange,
   land,
   place,
-  placeArticle,
-  placeOnTop,
   remove,
   type Session,
   standingOn,
   standsOnTops,
   startSession,
-  topAimedAt,
   topAt,
   topOf,
   transform,
   undo,
 } from "../src/index.js";
+import { placeAt, placeOnTopAt } from "./placing.js";
 
 // Two tables with a level top 0.75 m up, 1.6 × 0.8 m, measured from their middle, and an
 // envelope 0.9 m high (taller than the top, as a kitchen base behind its counter). A vase
@@ -130,11 +128,9 @@ function room(): Session {
     actor: "test",
     newId: (type) => `${type.split("@")[0]}-${++n}`,
   });
-  session = ok(
-    placeArticle(session, "table@1", { position: [0, 0, 0], yaw: 0 }),
-  );
+  session = ok(placeAt(session, "table@1", { position: [0, 0, 0], yaw: 0 }));
   return ok(
-    placeArticle(session, "table@1", {
+    placeAt(session, "table@1", {
       position: [3, 0, 0],
       yaw: Math.PI / 2,
     }),
@@ -155,7 +151,7 @@ describe("standing on tops", () => {
 
   it("places a part on a top, facing the way asked, placed by its mate alone", () => {
     const session = ok(
-      placeOnTop(
+      placeOnTopAt(
         room(),
         "vase@1",
         { top: top("table-1"), along: 0.5, up: 0.1 },
@@ -180,12 +176,17 @@ describe("standing on tops", () => {
     ]);
     expect(where.yaw).toBeCloseTo(0.3, 9);
     expect(standingOn(model, "table-1")).toEqual(["vase-3"]);
-    expect(session.steps.at(-1)?.label).toBe("Add Vase 1 on Table 1");
+    expect(session.steps.at(-1)?.label).toBe("Add Vase 1 onto Table 1");
   });
 
   it("keeps the facing in the world on a turned host", () => {
     const session = ok(
-      placeOnTop(room(), "vase@1", { top: top("table-2"), along: 0, up: 0 }, 0),
+      placeOnTopAt(
+        room(),
+        "vase@1",
+        { top: top("table-2"), along: 0, up: 0 },
+        0,
+      ),
     );
     expect(at(session, "vase-3").yaw).toBeCloseTo(0, 9);
     expect(topOf(session.editor.model, "vase-3")?.yaw).toBeCloseTo(
@@ -208,19 +209,11 @@ describe("standing on tops", () => {
       up: expect.closeTo(0.1, 9),
     });
     expect(topAt(model, "vase@1", [1.5, 0, 0])).toBeUndefined();
-    // Looking straight down at the first table, then down past its edge.
-    expect(topAimedAt(model, "vase@1", [0.2, 3, 0], [0, -1, 0])).toMatchObject({
-      top: top("table-1"),
-      along: expect.closeTo(0.2, 9),
-    });
-    expect(
-      topAimedAt(model, "vase@1", [1.2, 3, 0], [0, -1, 0]),
-    ).toBeUndefined();
   });
 
   it("moves along its top, and onto another top keeping its facing", () => {
     let session = ok(
-      placeOnTop(
+      placeOnTopAt(
         room(),
         "vase@1",
         { top: top("table-1"), along: 0.5, up: 0 },
@@ -254,7 +247,11 @@ describe("standing on tops", () => {
     // wherever it is moved, at the place on it closest to where it is asked (the owner,
     // 17 Dec 2026), never floating off the tops.
     const session = ok(
-      placeOnTop(room(), "vase@1", { top: top("table-1"), along: 0.7, up: 0 }),
+      placeOnTopAt(room(), "vase@1", {
+        top: top("table-1"),
+        along: 0.7,
+        up: 0,
+      }),
     );
     const moved = ok(land(session, "vase-3", [0.3, 0, 0.6]));
     expect(topOf(moved.editor.model, "vase-3")).toMatchObject({
@@ -269,11 +266,13 @@ describe("standing on tops", () => {
     // A shelf whose top is 1.2 m up stands between the tables: moved off the first table
     // towards it, the vase goes onto the shelf, nearer than either table's top.
     let session = ok(
-      placeOnTop(room(), "vase@1", { top: top("table-1"), along: 0.7, up: 0 }),
+      placeOnTopAt(room(), "vase@1", {
+        top: top("table-1"),
+        along: 0.7,
+        up: 0,
+      }),
     );
-    session = ok(
-      placeArticle(session, "shelf@1", { position: [2, 0, 0], yaw: 0 }),
-    );
+    session = ok(placeAt(session, "shelf@1", { position: [2, 0, 0], yaw: 0 }));
     session = ok(land(session, "vase-3", [1.2, 0, 0]));
     expect(topOf(session.editor.model, "vase-3")).toMatchObject({
       host: "shelf-4",
@@ -284,7 +283,11 @@ describe("standing on tops", () => {
 
   it("leaves its host as its parent once on another top, as models before 15 Dec had it", () => {
     let session = ok(
-      placeOnTop(room(), "vase@1", { top: top("table-1"), along: 0.5, up: 0 }),
+      placeOnTopAt(room(), "vase@1", {
+        top: top("table-1"),
+        along: 0.5,
+        up: 0,
+      }),
     );
     // The host as its parent, as an accessory was placed on 14 Dec 2026.
     session = ok(
@@ -319,7 +322,11 @@ describe("standing on tops", () => {
 
   it("stays where it is at the edge pulled further off, with no other top nearer", () => {
     let session = ok(
-      placeOnTop(room(), "vase@1", { top: top("table-1"), along: 0.8, up: 0 }),
+      placeOnTopAt(room(), "vase@1", {
+        top: top("table-1"),
+        along: 0.8,
+        up: 0,
+      }),
     );
     session = ok(remove(session, "table-2"));
     const stays = land(session, "vase-3", [5, 0, 0]);
@@ -332,7 +339,11 @@ describe("standing on tops", () => {
 
   it("turns on its top, and with its host", () => {
     let session = ok(
-      placeOnTop(room(), "vase@1", { top: top("table-1"), along: 0.5, up: 0 }),
+      placeOnTopAt(room(), "vase@1", {
+        top: top("table-1"),
+        along: 0.5,
+        up: 0,
+      }),
     );
     session = ok(transform(session, "vase-3", { turn: 0.25 }));
     session = ok(transform(session, "vase-3", { turn: 0.25 }));
@@ -346,27 +357,32 @@ describe("standing on tops", () => {
     expect(where.yaw).toBeCloseTo(Math.PI / 2 + 0.5, 9);
   });
 
-  it("keeps parts on a top apart", () => {
+  it("keeps parts on a top apart, one asked where another stands landing clear of it", () => {
     const session = ok(
-      placeOnTop(room(), "vase@1", { top: top("table-1"), along: 0, up: 0 }),
+      placeOnTopAt(room(), "vase@1", { top: top("table-1"), along: 0, up: 0 }),
     );
-    expect(
-      codes(
-        placeOnTop(session, "vase@1", {
-          top: top("table-1"),
-          along: 0.1,
-          up: 0,
-        }),
-      ),
-    ).toEqual(["parts-overlap"]);
+    // As a moved one lands: on the nearest place on a top where nothing is in the way.
+    const second = ok(
+      placeOnTopAt(session, "vase@1", {
+        top: top("table-1"),
+        along: 0.1,
+        up: 0,
+      }),
+    );
+    expect(second.steps.at(-1)?.label).toBe("Add Vase 2 onto Table 2");
+    expect(standingOn(second.editor.model, "table-1")).toEqual(["vase-3"]);
   });
 
   it("deletes what stands on a part with it, as one step undo takes back", () => {
     let session = ok(
-      placeOnTop(room(), "vase@1", { top: top("table-1"), along: 0.5, up: 0 }),
+      placeOnTopAt(room(), "vase@1", {
+        top: top("table-1"),
+        along: 0.5,
+        up: 0,
+      }),
     );
     session = ok(
-      placeOnTop(session, "vase@1", {
+      placeOnTopAt(session, "vase@1", {
         top: top("table-1"),
         along: -0.5,
         up: 0,
@@ -387,7 +403,11 @@ describe("standing on tops", () => {
 
   it("refuses to exchange a part with things on it, for now", () => {
     const session = ok(
-      placeOnTop(room(), "vase@1", { top: top("table-1"), along: 0.5, up: 0 }),
+      placeOnTopAt(room(), "vase@1", {
+        top: top("table-1"),
+        along: 0.5,
+        up: 0,
+      }),
     );
     expect(codes(exchange(session, ["table-1"], "desk@1"))).toEqual([
       "has-parts-on-top",
@@ -395,12 +415,11 @@ describe("standing on tops", () => {
     expect(exchange(session, ["table-2"], "desk@1").ok).toBe(true);
   });
 
-  it("refuses to place what does not stand on tops", () => {
-    expect(
-      codes(
-        placeOnTop(room(), "stool@1", { top: top("table-1"), along: 0, up: 0 }),
-      ),
-    ).toEqual(["not-on-tops"]);
+  it("stands what does not stand on tops on the floor, asked on a top", () => {
+    const placed = ok(placeAt(room(), "stool@1", { position: [0, 0.75, 0] }));
+    const stool = placed.steps.at(-1)?.entity ?? "";
+    expect(topOf(placed.editor.model, stool)).toBeUndefined();
+    expect(standingOn(placed.editor.model, "table-1")).toEqual([]);
   });
 });
 

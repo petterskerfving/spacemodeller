@@ -3,15 +3,13 @@ import { resolve } from "node:path";
 import {
   type ActionResult,
   exchangesFor,
-  placeArticle,
-  placeFree,
-  placeOnTop,
   remove,
   type Session,
   standsOnTops,
   startSession,
   topAt,
 } from "@space-model/authoring";
+import { placeAt, placeOnTopAt } from "@space-model/authoring/testing";
 import { type Catalog, createEditor, worldTransform } from "@space-model/core";
 import { diningCatalog } from "@space-model/dining";
 // The GLB reader is the dining package's tooling, used here by tests only.
@@ -182,11 +180,9 @@ describe("accessories on tables and counters", () => {
       actor: "test",
       newId: (type) => `${type.split("@")[0]}-${++n}`,
     });
-    session = ok(
-      placeArticle(session, "table@2", { position: [0, 0, 0], yaw: 0 }),
-    );
-    session = ok(placeFree(session, "base-cabinet@2", [3, 0, 0]));
-    return ok(placeFree(session, "stove@1", [3.86, 0, 0]));
+    session = ok(placeAt(session, "table@2", { position: [0, 0, 0], yaw: 0 }));
+    session = ok(placeAt(session, "base-cabinet@2", { position: [3, 0, 0] }));
+    return ok(placeAt(session, "stove@1", { position: [3.86, 0, 0] }));
   }
 
   it("stands on a dining table at its top, and on a cabinet at its counter", () => {
@@ -197,8 +193,8 @@ describe("accessories on tables and counters", () => {
     expect(onTable?.top.entity).toBe("table-1");
     expect(onCounter?.top.entity).toBe("base-cabinet-2");
     if (!onTable || !onCounter) return;
-    session = ok(placeOnTop(session, PLANT, onTable));
-    session = ok(placeOnTop(session, PLANT, onCounter));
+    session = ok(placeOnTopAt(session, PLANT, onTable));
+    session = ok(placeOnTopAt(session, PLANT, onCounter));
     expect(
       worldTransform(session.editor.model, "plant-small-1-4").position[1],
     ).toBeCloseTo(0.735, 9);
@@ -215,7 +211,7 @@ describe("accessories on tables and counters", () => {
     let session = scene();
     const onCounter = topAt(session.editor.model, PLANT, [3, 0, 0]);
     if (!onCounter) throw new Error("no counter");
-    session = ok(placeOnTop(session, PLANT, onCounter));
+    session = ok(placeOnTopAt(session, PLANT, onCounter));
     const removed = remove(session, "base-cabinet-2");
     expect(removed.ok).toBe(true);
     if (!removed.ok) return;
@@ -228,7 +224,7 @@ describe("accessories on tables and counters", () => {
     let session = scene();
     const onTable = topAt(session.editor.model, PLANT, [0, 0, 0]);
     if (!onTable) throw new Error("no table top");
-    session = ok(placeOnTop(session, PLANT, onTable));
+    session = ok(placeOnTopAt(session, PLANT, onTable));
     const removed = remove(session, "table-1");
     expect(removed.ok).toBe(true);
     if (!removed.ok) return;

@@ -6,9 +6,9 @@ import {
   exchangesFor,
   missingFrom,
   moveMember,
-  placeTemplate,
   startSession,
 } from "@space-model/authoring";
+import { placeAt } from "@space-model/authoring/testing";
 import {
   type Catalog,
   createEditor,
@@ -269,7 +269,7 @@ describe.each(diningCatalog.templates ?? [])("template $id", (template) => {
 
   it("places as a whole, without overlapping, with every slot filled", () => {
     const session = startSession(withPlants, [], { actor: "test" });
-    const result = placeTemplate(session, template.id, {
+    const result = placeAt(session, template.id, {
       position: [0, 0, 0],
     });
     if (!result.ok) throw new Error(result.violations[0]?.message);
@@ -392,7 +392,7 @@ describe("the articles", () => {
   });
 
   it("lets any chair take a dining set's chair slot, but not a stool", () => {
-    const placed = placeTemplate(
+    const placed = placeAt(
       startSession(withPlants, [], { actor: "test" }),
       "dining-set@1",
       { position: [0, 0, 0] },
@@ -459,7 +459,7 @@ describe("the dining set template", () => {
 
   it("places as a whole, without overlapping, with every slot filled", () => {
     const session = startSession(withPlants, [], { actor: "test" });
-    const result = placeTemplate(session, "dining-set@1", {
+    const result = placeAt(session, "dining-set@1", {
       position: [0, 0, 0],
     });
     expect(result.ok).toBe(true);
@@ -470,7 +470,7 @@ describe("the dining set template", () => {
   });
 
   it("lets a chair leave beyond 1 m of the table and come back", () => {
-    const placed = placeTemplate(
+    const placed = placeAt(
       startSession(withPlants, [], { actor: "test" }),
       "dining-set@1",
       { position: [0, 0, 0] },
@@ -492,7 +492,7 @@ describe("the dining set template", () => {
 
 describe("exchanging in a dining set", () => {
   it("exchanges all six chairs for modern ones as one step", () => {
-    const placed = placeTemplate(
+    const placed = placeAt(
       startSession(withPlants, [], { actor: "test" }),
       "dining-set@1",
       { position: [0, 0, 0] },
@@ -517,7 +517,7 @@ describe("exchanging in a dining set", () => {
   });
 
   it("exchanges one chair of a set for another chair, never for a table or a bench", () => {
-    const placed = placeTemplate(
+    const placed = placeAt(
       startSession(withPlants, [], { actor: "test" }),
       "dining-set@1",
       { position: [0, 0, 0] },
@@ -535,7 +535,7 @@ describe("exchanging in a dining set", () => {
   });
 
   it("refuses benches in the chair slots", () => {
-    const placed = placeTemplate(
+    const placed = placeAt(
       startSession(withPlants, [], { actor: "test" }),
       "dining-set@1",
       { position: [0, 0, 0] },

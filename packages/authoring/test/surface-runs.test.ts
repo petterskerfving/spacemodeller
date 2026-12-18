@@ -1,4 +1,4 @@
-import type { Catalog, Command } from "@space-model/core";
+import type { Catalog, Command, Vec3 } from "@space-model/core";
 import { worldTransform } from "@space-model/core";
 import { describe, expect, it } from "vitest";
 import {
@@ -6,17 +6,16 @@ import {
   landingsOf,
   linesNear,
   needsALine,
-  placeFree,
-  placeInRun,
-  placeInRunNear,
+  place,
   remove,
   runOf,
   runPartUp,
+  runRootOf,
   type Session,
   startSession,
-  surfaceAimedAt,
 } from "../src/index.js";
 import { landAlong, landRowAlong } from "./land-along.js";
+import { placeAlong, placeAt } from "./placing.js";
 
 // A wall along x, facing +z, offering both its foot (a line) and its face above the foot
 // (a surface, rising 3 m). Sections stand on the foot; cabinets 0.6 m wide, 0.7 m high and
@@ -144,41 +143,41 @@ const at = (session: Session, id: string) =>
 
 describe("runs on a surface", () => {
   it("hangs a part at its type's height, its top on that line", () => {
-    const session = ok(placeInRun(start(), "cabinet@1", face, 1));
+    const session = ok(placeAlong(start(), "cabinet@1", face, 1));
     // Its top at 2.2 m, so its bottom (its origin) at 1.5 m.
     expect(at(session, "c1")).toEqual([1, 1.5, 0.2]);
     expect(runPartUp(session.editor.model, "c1")).toBeCloseTo(2.2, 9);
   });
 
   it("hangs a part as high as it is told", () => {
-    const session = ok(placeInRun(start(), "cabinet@1", face, 1, 2));
+    const session = ok(placeAlong(start(), "cabinet@1", face, 1, 2));
     expect(at(session, "c1")).toEqual([1, 1.3, 0.2]);
   });
 
   it("snaps a part near a row's end and about as high, taking the row's height", () => {
-    let session = ok(placeInRun(start(), "cabinet@1", face, 1));
-    session = ok(placeInRun(session, "cabinet@1", face, 1.7, 2.0));
+    let session = ok(placeAlong(start(), "cabinet@1", face, 1));
+    session = ok(placeAlong(session, "cabinet@1", face, 1.7, 2.0));
     expect(runOf(session.editor.model, "c1")).toEqual(["c1", "c2"]);
     expect(at(session, "c2")).toEqual([1.6, 1.5, 0.2]);
   });
 
   it("keeps a part further off in height a row of its own", () => {
-    let session = ok(placeInRun(start(), "cabinet@1", face, 1));
-    session = ok(placeInRun(session, "cabinet@1", face, 1.6, 1.4));
+    let session = ok(placeAlong(start(), "cabinet@1", face, 1));
+    session = ok(placeAlong(session, "cabinet@1", face, 1.6, 1.4));
     expect(runOf(session.editor.model, "c2")).toEqual(["c2"]);
     expect(at(session, "c2")).toEqual([1.6, 0.7, 0.2]);
   });
 
   it("lines up parts of different heights by their tops", () => {
-    let session = ok(placeInRun(start(), "cabinet@1", face, 1));
-    session = ok(placeInRun(session, "short-cabinet@1", face, 1.6));
+    let session = ok(placeAlong(start(), "cabinet@1", face, 1));
+    session = ok(placeAlong(session, "short-cabinet@1", face, 1.6));
     expect(runOf(session.editor.model, "c1")).toEqual(["c1", "c2"]);
     expect(at(session, "c2")).toEqual([1.6, 1.85, 0.2]);
   });
 
   it("slides a row along the wall at its height, and raises it as a whole", () => {
-    let session = ok(placeInRun(start(), "cabinet@1", face, 1));
-    session = ok(placeInRun(session, "cabinet@1", face, 1.6));
+    let session = ok(placeAlong(start(), "cabinet@1", face, 1));
+    session = ok(placeAlong(session, "cabinet@1", face, 1.6));
     session = ok(landRowAlong(session, "c2", 2.6));
     expect(at(session, "c1")).toEqual([2, 1.5, 0.2]);
     expect(at(session, "c2")).toEqual([2.6, 1.5, 0.2]);
@@ -188,8 +187,8 @@ describe("runs on a surface", () => {
   });
 
   it("takes a part out of its row when it is moved well up or down", () => {
-    let session = ok(placeInRun(start(), "cabinet@1", face, 1));
-    session = ok(placeInRun(session, "cabinet@1", face, 1.6));
+    let session = ok(placeAlong(start(), "cabinet@1", face, 1));
+    session = ok(placeAlong(session, "cabinet@1", face, 1.6));
     session = ok(landAlong(session, "c2", 1.6, undefined, 1.4));
     expect(runOf(session.editor.model, "c1")).toEqual(["c1"]);
     expect(at(session, "c2")).toEqual([1.6, 0.7, 0.2]);
@@ -198,31 +197,31 @@ describe("runs on a surface", () => {
   });
 
   it("inserts a part into a row about as high, at the row's height", () => {
-    let session = ok(placeInRun(start(), "cabinet@1", face, 1));
-    session = ok(placeInRun(session, "cabinet@1", face, 1.6));
-    session = ok(placeInRun(session, "cabinet@1", face, 1.35, 2.1));
+    let session = ok(placeAlong(start(), "cabinet@1", face, 1));
+    session = ok(placeAlong(session, "cabinet@1", face, 1.6));
+    session = ok(placeAlong(session, "cabinet@1", face, 1.35, 2.1));
     expect(runOf(session.editor.model, "c1")).toEqual(["c1", "c3", "c2"]);
     expect(at(session, "c3")).toEqual([1.6, 1.5, 0.2]);
     expect(at(session, "c2")).toEqual([2.2, 1.5, 0.2]);
   });
 
   it("keeps hanging rows and the rows on the foot below apart", () => {
-    let session = ok(placeInRun(start(), "section@1", foot, 1));
-    session = ok(placeInRun(session, "cabinet@1", face, 1.2));
-    session = ok(placeInRun(session, "section@1", foot, 1.6));
+    let session = ok(placeAlong(start(), "section@1", foot, 1));
+    session = ok(placeAlong(session, "cabinet@1", face, 1.2));
+    session = ok(placeAlong(session, "section@1", foot, 1.6));
     expect(runOf(session.editor.model, "c1")).toEqual(["c1", "c3"]);
     expect(runOf(session.editor.model, "c2")).toEqual(["c2"]);
-    // A cabinet hung low enough to meet the sections is refused by no-overlap.
-    expect(codes(placeInRun(session, "cabinet@1", face, 3, 1.2))).toEqual([]);
-    expect(codes(placeInRun(session, "cabinet@1", face, 1, 1.2))).toContain(
-      "parts-overlap",
-    );
+    // A cabinet hung low enough to meet the sections has nowhere to go there.
+    expect(codes(placeAlong(session, "cabinet@1", face, 3, 1.2))).toEqual([]);
+    expect(codes(placeAlong(session, "cabinet@1", face, 1, 1.2))).toEqual([
+      "nowhere-to-mate",
+    ]);
   });
 
   it("closes up behind a deleted root, at the row's height", () => {
-    let session = ok(placeInRun(start(), "cabinet@1", face, 1));
-    session = ok(placeInRun(session, "cabinet@1", face, 1.6));
-    session = ok(placeInRun(session, "cabinet@1", face, 0.4));
+    let session = ok(placeAlong(start(), "cabinet@1", face, 1));
+    session = ok(placeAlong(session, "cabinet@1", face, 1.6));
+    session = ok(placeAlong(session, "cabinet@1", face, 0.4));
     session = ok(remove(session, "c1"));
     expect(at(session, "c3")).toEqual([0.4, 1.5, 0.2]);
     expect(at(session, "c2")).toEqual([1, 1.5, 0.2]);
@@ -235,14 +234,14 @@ describe("runs on a surface", () => {
     expect(near[0]?.line).toEqual(face);
     expect(near[0]?.along).toBeCloseTo(2, 9);
     expect(near[0]?.up).toBeCloseTo(1.8, 9);
-    const placed = ok(
-      placeInRunNear(session, "cabinet@1", [2, 0, 0.5], 1.5, 2.0),
-    );
-    expect(at(placed, "c1")).toEqual([2, 1.3, 0.2]);
+    // Placed by a point on the floor, it hangs as low as the surface goes: it has no
+    // height of its own (the owner, 18 Dec 2026).
+    const placed = ok(placeAt(session, "cabinet@1", { position: [2, 0, 0.5] }));
+    expect(at(placed, "c1")).toEqual([2, 0, 0.2]);
   });
 
   it("tells how high a move in the world takes a part", () => {
-    const session = ok(placeInRun(start(), "cabinet@1", face, 1));
+    const session = ok(placeAlong(start(), "cabinet@1", face, 1));
     const target = landingsOf(session.editor.model, "c1", [0.5, -0.3, 0]).find(
       (l) => l.connector === "back",
     );
@@ -250,34 +249,16 @@ describe("runs on a surface", () => {
     expect(target?.up).toBeCloseTo(1.9, 9);
   });
 
-  it("refuses to stand a part that must hang on the floor", () => {
+  it("places a part that must hang on a surface where it is asked, incomplete away from one", () => {
     const session = start();
     expect(needsALine(session.editor.model, "cabinet@1")).toBe(true);
     expect(needsALine(session.editor.model, "section@1")).toBe(false);
-    expect(codes(placeFree(session, "cabinet@1", [0, 0, 2]))).toEqual([
-      "needs-a-line",
-    ]);
+    // Nothing here offers a surface it can hang on but the wall's face, which it goes to.
+    const placed = ok(placeAt(session, "cabinet@1", { position: [0, 0, 2] }));
+    expect(runRootOf(placed.editor.model, "c1")?.line).toEqual(face);
   });
 
-  it("refuses a surface part with no height when its type gives none", () => {
-    const session = start();
-    const plain = {
-      ...catalog,
-      name: "plain",
-      types: [
-        {
-          ...cabinet("bare@1", "Bare", 0.7),
-          run: { back: "back", left: "left", right: "right" },
-        },
-      ],
-    };
-    session.editor.install(plain);
-    expect(codes(placeInRun(session, "bare@1", face, 1))).toEqual([
-      "up-required",
-    ]);
-  });
-
-  it("passes over the front of a section round the corner, which a section stops against", () => {
+  it("passes over the front of a section round the corner, where a section lands as a moved one does", () => {
     // A second wall along z at x = 0, facing +x, running from z = 6 to the corner at z = 0,
     // with a section in the corner, its front facing along wall1.
     const corner = () => {
@@ -289,7 +270,7 @@ describe("runs on a surface", () => {
         transform: { position: [0, 0, 6], yaw: Math.PI / 2 },
       });
       return ok(
-        placeInRun(
+        placeAlong(
           session,
           "section@1",
           { entity: "wall2", connector: "foot" },
@@ -298,9 +279,13 @@ describe("runs on a surface", () => {
       );
     };
     // On wall1 a section stops against that front; a cabinet hangs over it.
-    const section = ok(placeInRun(corner(), "section@1", foot, 0.3));
-    expect(at(section, "c2")[0]).toBeCloseTo(0.9, 6);
-    const cab = ok(placeInRun(corner(), "cabinet@1", face, 0.3));
+    // Asked there, a section lands as one moved there does.
+    const section = ok(placeAlong(corner(), "section@1", foot, 0.3));
+    const moved = ok(
+      landAlong(ok(placeAlong(corner(), "section@1", foot, 3)), "c2", 0.3),
+    );
+    expect(at(section, "c2")).toEqual(at(moved, "c2"));
+    const cab = ok(placeAlong(corner(), "cabinet@1", face, 0.3));
     expect(at(cab, "c2")).toEqual([0.3, 1.5, 0.2]);
   });
 
@@ -313,7 +298,7 @@ describe("runs on a surface", () => {
       transform: { position: [0, 0, 6], yaw: Math.PI / 2 },
     });
     const face2 = { entity: "wall2", connector: "face" };
-    session = ok(placeInRun(session, "cabinet@1", face, 2, 2.0));
+    session = ok(placeAlong(session, "cabinet@1", face, 2, 2.0));
     session = ok(landAlong(session, "c1", 4, face2));
     // On wall2, 4 m from its start at z = 6: z = 2, facing +x.
     expect(at(session, "c1")).toEqual([0.2, 1.3, 2]);
@@ -325,51 +310,74 @@ describe("runs on a surface", () => {
 });
 
 describe("aiming at a surface", () => {
-  const near = (v: number | undefined) =>
-    v === undefined ? undefined : Number(v.toFixed(6));
-
-  it("finds where the pointer's ray meets the wall, with the part's middle there", () => {
-    const aim = surfaceAimedAt(
-      start().editor.model,
-      "cabinet@1",
-      [1, 1.5, 3],
-      [0, 0, -1],
+  /** Where `type` goes, aimed at by the ray from `origin` along `direction`. */
+  const aimed = (type: string, origin: Vec3, direction: Vec3) =>
+    place(start(), type, { aim: { origin, direction } });
+  /** Its middle, where it went. */
+  const middle = (result: ActionResult) => {
+    if (!result.ok) throw new Error(result.violations[0]?.message);
+    const model = result.session.editor.model;
+    const id = result.step.entity;
+    const w = worldTransform(model, id);
+    const type = model.types.get(
+      model.entities.get(id)?.components.instanceOf ?? "",
     );
-    expect(aim?.line).toEqual(face);
-    expect(near(aim?.along)).toBe(1);
-    // The cabinet hangs by its top, 0.35 m above its middle.
-    expect(near(aim?.up)).toBe(1.85);
-    expect(near(aim?.distance)).toBe(3);
+    const e = type?.envelope;
+    if (!e) throw new Error("no envelope");
+    const min = e.min ?? [0, 0, 0];
+    return [0, 1, 2].map((i) =>
+      Number(
+        (
+          (w.position[i] as number) +
+          (min[i] as number) +
+          (e.size[i] as number) / 2
+        ).toFixed(6),
+      ),
+    );
+  };
+
+  it("places a part where the pointer's ray meets the wall, with its middle there", () => {
+    const result = aimed("cabinet@1", [1, 1.5, 3], [0, 0, -1]);
+    expect(
+      result.ok &&
+        runRootOf(result.session.editor.model, result.step.entity)?.line,
+    ).toEqual(face);
+    expect(middle(result).slice(0, 2)).toEqual([1, 1.5]);
   });
 
   it("takes a slanting ray where it meets the wall", () => {
-    const aim = surfaceAimedAt(
-      start().editor.model,
-      "short-cabinet@1",
-      [0, 3, 2],
-      [1, -1, -2],
-    );
-    expect(near(aim?.along)).toBe(1);
-    expect(near(aim?.up)).toBe(2 + 0.175);
+    // Down and in, it meets the wall's face 1 m along, 2 m up.
+    const result = aimed("short-cabinet@1", [0, 3, 2], [1, -1, -2]);
+    expect(middle(result).slice(0, 2)).toEqual([1, 2]);
   });
 
   it("meets nothing from behind the wall, past its ends, or parallel to it", () => {
-    const model = start().editor.model;
-    expect(
-      surfaceAimedAt(model, "cabinet@1", [1, 1.5, -3], [0, 0, 1]),
-    ).toBeUndefined();
-    expect(
-      surfaceAimedAt(model, "cabinet@1", [7, 1.5, 3], [0, 0, -1]),
-    ).toBeUndefined();
-    expect(
-      surfaceAimedAt(model, "cabinet@1", [1, 3.5, 3], [0, 0, -1]),
-    ).toBeUndefined();
-    expect(
-      surfaceAimedAt(model, "cabinet@1", [1, 1.5, 3], [1, 0, 0]),
-    ).toBeUndefined();
+    const codes = (result: ActionResult) =>
+      result.ok ? [] : result.violations.map((v) => v.code);
+    for (const [origin, direction] of [
+      [
+        [1, 1.5, -3],
+        [0, 0, 1],
+      ],
+      [
+        [7, 1.5, 3],
+        [0, 0, -1],
+      ],
+      [
+        [1, 3.5, 3],
+        [0, 0, -1],
+      ],
+      [
+        [1, 1.5, 3],
+        [1, 0, 0],
+      ],
+    ] as [Vec3, Vec3][])
+      expect(codes(aimed("cabinet@1", origin, direction))).toEqual([
+        "nowhere-asked",
+      ]);
     // A section stands on the foot, not the face: nothing to aim at.
-    expect(
-      surfaceAimedAt(model, "section@1", [1, 0.5, 3], [0, 0, -1]),
-    ).toBeUndefined();
+    expect(codes(aimed("section@1", [1, 0.5, 3], [0, 0, -1]))).toEqual([
+      "nowhere-asked",
+    ]);
   });
 });

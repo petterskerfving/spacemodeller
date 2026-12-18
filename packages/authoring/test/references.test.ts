@@ -12,12 +12,12 @@ import {
   copyOn,
   land,
   offeredConnectors,
-  placeInRun,
   replaceWithReference,
   type Session,
   startSession,
   updateReference,
 } from "../src/index.js";
+import { placeAlong } from "./placing.js";
 
 // A wall whose foot is a line along its x axis, and sections 0.6 m wide that stand on it
 // by their back and line up side by side: a small kitchen, placed in a room by reference.
@@ -85,7 +85,7 @@ function room(): Session {
     newId: () => `e${++n}`,
   });
   for (const along of [1, 1.6, 2.2])
-    session = ok(placeInRun(session, "section@1", foot, along));
+    session = ok(placeAlong(session, "section@1", foot, along));
   return session;
 }
 

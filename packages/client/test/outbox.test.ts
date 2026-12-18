@@ -1,11 +1,8 @@
 // The outbox against the real server app in-process. Answers can be held back by a gate,
 // so a test decides what others write while an action waits for its answer.
 
-import {
-  placeArticle,
-  type Session,
-  startSession,
-} from "@space-model/authoring";
+import { type Session, startSession } from "@space-model/authoring";
+import { placeAt } from "@space-model/authoring/testing";
 import type { Catalog, Command, LogEntry, Violation } from "@space-model/core";
 import { createApp, createHub, memoryStore } from "@space-model/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -113,7 +110,7 @@ async function setUp(listener: Parameters<typeof createOutbox>[2] = {}) {
 }
 
 const place = (x: number) => (s: Session) =>
-  placeArticle(s, "box@1", { position: [x, 0, 0] });
+  placeAt(s, "box@1", { position: [x, 0, 0] });
 const entities = (o: Outbox) => [...o.view().editor.model.entities.keys()];
 const labels = (entries: readonly LogEntry[]) => [
   ...new Set(entries.map((e) => e.label)),
@@ -230,7 +227,8 @@ describe("the outbox", () => {
     await vi.waitFor(async () => {
       const res = await app.request("/api/models/m");
       const { entries } = (await res.json()) as { entries: LogEntry[] };
-      expect(entries).toHaveLength(2);
+      // One entry for each command of the action, all written at once.
+      expect(labels(entries)).toContain("Add Box 1");
     });
     const res = await app.request("/api/models/m");
     const { entries } = (await res.json()) as { entries: LogEntry[] };

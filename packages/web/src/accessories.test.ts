@@ -1,10 +1,10 @@
 import { accessoriesCatalog } from "@space-model/accessories";
 import {
   type ActionResult,
-  placeArticle,
   type Session,
   startSession,
 } from "@space-model/authoring";
+import { placeAt } from "@space-model/authoring/testing";
 import { type Catalog, worldTransform } from "@space-model/core";
 import { diningCatalog } from "@space-model/dining";
 import { describe, expect, it } from "vitest";
@@ -41,8 +41,8 @@ function tables(): Session {
     actor: "test",
     newId: (type) => `${type.split("@")[0]}-${++n}`,
   });
-  s = done(placeArticle(s, "table@2", { position: [0, 0, 0], yaw: 0 }));
-  return done(placeArticle(s, "table@2", { position: [3, 0, 0], yaw: 0 }));
+  s = done(placeAt(s, "table@2", { position: [0, 0, 0], yaw: 0 }));
+  return done(placeAt(s, "table@2", { position: [3, 0, 0], yaw: 0 }));
 }
 
 /** Looking straight down at a point. */

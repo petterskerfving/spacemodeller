@@ -1,11 +1,8 @@
 // The model inspector (see "Model inspector" in the spec): the parent tree, the components
 // of an entity, and what it is tied to by mates and groups.
 
-import {
-  type ActionResult,
-  placeTemplate,
-  type Session,
-} from "@space-model/authoring";
+import type { ActionResult, Session } from "@space-model/authoring";
+import { placeAt } from "@space-model/authoring/testing";
 import type { Model, Vec3 } from "@space-model/core";
 import {
   addOpening,
@@ -92,7 +89,7 @@ function house() {
     }),
   );
   s = done(connectDoors(s, { doors: ["d1", "d2"] }));
-  const placed = placeTemplate(s, installed(s.editor.model, "dining-set"), {
+  const placed = placeAt(s, installed(s.editor.model, "dining-set"), {
     position: [2, 0, 1.5],
   });
   s = done(placed);

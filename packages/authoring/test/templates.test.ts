@@ -1,6 +1,7 @@
 import {
   type Catalog,
   type Transform,
+  type Vec3,
   worldTransform,
 } from "@space-model/core";
 import { describe, expect, it } from "vitest";
@@ -19,13 +20,10 @@ import {
   moveMember,
   movesAlone,
   place,
-  placeArticle,
-  placeTemplate,
   pushSlotType,
   remove,
   type Session,
   SLOT_SNAP,
-  slotNear,
   slotOf,
   slotTypeArticle,
   slotTypeMembers,
@@ -35,6 +33,7 @@ import {
   turnSlotType,
   undo,
 } from "../src/index.js";
+import { placeAt } from "./placing.js";
 
 // A nook: a table anchoring it, a seat on each long side, and a spare seat slot at the
 // +x end that starts empty. Generic data; no domain package.
@@ -179,7 +178,7 @@ function codes(result: ActionResult): string[] {
 const start = () => startSession(catalog, [], { actor: "test" });
 
 const withNook = (transform: Transform = { position: [0, 0, 0] }) =>
-  ok(placeTemplate(start(), "nook@1", transform));
+  ok(placeAt(start(), "nook@1", transform));
 
 function expectAt(session: Session, id: string, world: Transform) {
   const at = worldTransform(session.editor.model, id);
@@ -194,7 +193,7 @@ const group = (s: Session, id: string) =>
 
 describe("placeTemplate", () => {
   it("adds the group and an article in each filled slot, in one step", () => {
-    const result = placeTemplate(start(), "nook@1", {
+    const result = placeAt(start(), "nook@1", {
       position: [3, 0, 2],
       yaw: Math.PI / 2,
     });
@@ -222,13 +221,13 @@ describe("placeTemplate", () => {
   });
 
   it("refuses an unknown template, and one that would overlap", () => {
-    expect(
-      codes(placeTemplate(start(), "booth@1", { position: [0, 0, 0] })),
-    ).toEqual(["unknown-template"]);
+    expect(codes(placeAt(start(), "booth@1", { position: [0, 0, 0] }))).toEqual(
+      ["unknown-type"],
+    );
     const s = withNook();
-    expect(
-      codes(placeTemplate(s, "nook@1", { position: [1, 0, 0] })),
-    ).toContain("parts-overlap");
+    expect(codes(placeAt(s, "nook@1", { position: [1, 0, 0] }))).toContain(
+      "parts-overlap",
+    );
   });
 });
 
@@ -310,9 +309,7 @@ describe("moveMember", () => {
   });
 
   it("moves an article from one group straight to another", () => {
-    const two = ok(
-      placeTemplate(withNook(), "nook@1", { position: [6, 0, 0] }),
-    );
+    const two = ok(placeAt(withNook(), "nook@1", { position: [6, 0, 0] }));
     const result = moveMember(two, "seat-1", { position: [4.5, 0, 0.3] });
     const moved = ok(result);
     expect(result.ok && result.step.label).toBe("Move seat-1 to Nook 2");
@@ -321,9 +318,7 @@ describe("moveMember", () => {
   });
 
   it("keeps an article with its own group while near it, even if another is nearer", () => {
-    const two = ok(
-      placeTemplate(withNook(), "nook@1", { position: [0, 0, 2.6] }),
-    );
+    const two = ok(placeAt(withNook(), "nook@1", { position: [0, 0, 2.6] }));
     // 0.85 m from its own table's side and 0.75 m from the other's.
     const moved = ok(moveMember(two, "seat-1", { position: [0.5, 0, 1.35] }));
     expect(templateGroupOf(moved.editor.model, "seat-1")).toBe("nook-1");
@@ -345,7 +340,7 @@ describe("moveMember", () => {
 
 describe("placeArticle", () => {
   it("places an article free on the floor, as one step", () => {
-    const result = placeArticle(start(), "seat@1", {
+    const result = placeAt(start(), "seat@1", {
       position: [5, 0, 5],
       yaw: 1,
     });
@@ -359,7 +354,7 @@ describe("placeArticle", () => {
   });
 
   it("puts an article dropped near a group into the nearest empty slot it fits", () => {
-    const result = placeArticle(withNook(), "seat@1", {
+    const result = placeAt(withNook(), "seat@1", {
       position: [1.4, 0, 0],
     });
     const s = ok(result);
@@ -369,13 +364,11 @@ describe("placeArticle", () => {
   });
 
   it("leaves an article no slot accepts free, and refuses an unknown type", () => {
-    const s = ok(
-      placeArticle(withNook(), "crate@1", { position: [1.4, 0, 0] }),
-    );
+    const s = ok(placeAt(withNook(), "crate@1", { position: [1.4, 0, 0] }));
     expect(templateGroupOf(s.editor.model, "crate-1")).toBeUndefined();
-    expect(
-      codes(placeArticle(start(), "sofa@1", { position: [0, 0, 0] })),
-    ).toEqual(["unknown-type"]);
+    expect(codes(placeAt(start(), "sofa@1", { position: [0, 0, 0] }))).toEqual([
+      "unknown-type",
+    ]);
   });
 });
 
@@ -462,7 +455,7 @@ describe("a group whose anchor is gone", () => {
 
   it("is filled again by a table dropped within the join distance", () => {
     const s = ok(
-      placeArticle(withoutTable(), "round-table@1", { position: [0.3, 0, 0] }),
+      placeAt(withoutTable(), "round-table@1", { position: [0.3, 0, 0] }),
     );
     const table = s.steps.at(-1)?.entity ?? "";
     expect(slotOf(s.editor.model, "nook-1", table)).toBe("table");
@@ -471,16 +464,14 @@ describe("a group whose anchor is gone", () => {
   });
 
   it("takes a free article into a slot it fits, measured the same way", () => {
-    const s = ok(
-      placeArticle(withoutTable(), "stool@1", { position: [1.4, 0, 0] }),
-    );
+    const s = ok(placeAt(withoutTable(), "stool@1", { position: [1.4, 0, 0] }));
     const stool = s.steps.at(-1)?.entity ?? "";
     expect(slotOf(s.editor.model, "nook-1", stool)).toBe("end");
   });
 
   it("takes no second table while its anchor slot is filled", () => {
     const s = ok(
-      placeArticle(withNook(), "round-table@1", { position: [0, 0, 2.2] }),
+      placeAt(withNook(), "round-table@1", { position: [0, 0, 2.2] }),
     );
     const table = s.steps.at(-1)?.entity ?? "";
     expect(templateGroupOf(s.editor.model, table)).toBeUndefined();
@@ -580,9 +571,7 @@ describe("exchanging", () => {
 
 describe("the anchor slot", () => {
   it("takes no extra member, so a second table dropped near stays free", () => {
-    const s = ok(
-      placeArticle(withNook(), "table@1", { position: [0, 0, 2.2] }),
-    );
+    const s = ok(placeAt(withNook(), "table@1", { position: [0, 0, 2.2] }));
     expect(templateGroupOf(s.editor.model, "table-2")).toBeUndefined();
   });
 
@@ -590,7 +579,7 @@ describe("the anchor slot", () => {
     const s = withNook();
     s.editor.dispatch({ type: "DeleteEntity", entity: "table-1" });
     // With no table the nook has no anchor to measure from, so nothing joins by distance.
-    const after = ok(placeArticle(s, "table@1", { position: [0, 0, 0] }));
+    const after = ok(placeAt(s, "table@1", { position: [0, 0, 0] }));
     expect(templateGroupOf(after.editor.model, "table-2")).toBeUndefined();
   });
 });
@@ -632,7 +621,7 @@ describe("exchanging, after review", () => {
   it("detaches an article of another type joining a slot, so replacing all passes it by", () => {
     const s = ok(moveMember(withNook(), "seat-1", { position: [5, 0, 5] }));
     const joined = ok(
-      placeArticle(s, "stool@1", { position: [0, 0, 0.8], yaw: Math.PI }),
+      placeAt(s, "stool@1", { position: [0, 0, 0.8], yaw: Math.PI }),
     );
     expect(typeOf(joined, slotted(joined, "front"))).toBe("stool@1");
     expect(follows(model(joined), "nook-1", "front")).toBe(false);
@@ -657,7 +646,7 @@ describe("membersMoveAlone", () => {
   it("lets articles move alone when left out, with or without an anchor", () => {
     expect(movesAlone(withNook().editor.model, "seat-1")).toBe(true);
     const anchorless = ok(
-      placeTemplate(
+      placeAt(
         variant({ anchor: undefined, joinDistance: undefined }),
         "nook@1",
         { position: [0, 0, 0] },
@@ -668,7 +657,7 @@ describe("membersMoveAlone", () => {
 
   it("holds the members when false: they neither move nor turn alone", () => {
     const s = ok(
-      placeTemplate(variant({ membersMoveAlone: false }), "nook@1", {
+      placeAt(variant({ membersMoveAlone: false }), "nook@1", {
         position: [0, 0, 0],
       }),
     );
@@ -718,15 +707,15 @@ describe("turn", () => {
   });
 
   it("refuses an overlap and an unknown entity, and turns a part in no set", () => {
-    let s = ok(placeArticle(start(), "lounger@1", { position: [3, 0, 0] }));
-    s = ok(placeArticle(s, "seat@1", { position: [3.5, 0, 0] }));
+    let s = ok(placeAt(start(), "lounger@1", { position: [3, 0, 0] }));
+    s = ok(placeAt(s, "seat@1", { position: [3.5, 0, 0] }));
     const lounger = [...s.editor.model.entities.keys()].find((id) =>
       id.startsWith("lounger"),
     );
     expect(codes(transform(s, lounger ?? "", { turn: Math.PI / 2 }))).toContain(
       "parts-overlap",
     );
-    s = ok(placeArticle(s, "crate@1", { position: [6, 0, 0] }));
+    s = ok(placeAt(s, "crate@1", { position: [6, 0, 0] }));
     const crate = [...s.editor.model.entities.keys()].find((id) =>
       id.startsWith("crate"),
     );
@@ -919,14 +908,14 @@ describe("a member that is not its set's child", () => {
 describe("a set nested in a set", () => {
   const withCorner = () =>
     ok(
-      placeTemplate(start(), "corner@1", {
+      placeAt(start(), "corner@1", {
         position: [3, 0, 2],
         yaw: Math.PI / 2,
       }),
     );
 
   it("places the inner set in its slot, filled, in one step", () => {
-    const result = placeTemplate(start(), "corner@1", {
+    const result = placeAt(start(), "corner@1", {
       position: [3, 0, 2],
       yaw: Math.PI / 2,
     });
@@ -1010,7 +999,7 @@ describe("a set with no members left", () => {
   });
 
   it("takes the set it is nested in along when that one is left empty too", () => {
-    let s = ok(placeTemplate(start(), "corner@1", { position: [0, 0, 0] }));
+    let s = ok(placeAt(start(), "corner@1", { position: [0, 0, 0] }));
     for (const id of ["table-1", "seat-1", "seat-2"]) {
       const r = remove(s, id);
       if (!r.ok) throw new Error(r.violations[0]?.message);
@@ -1021,36 +1010,47 @@ describe("a set with no members left", () => {
   });
 
   it("stays when placed with nothing in its slots", () => {
-    const s = ok(placeTemplate(start(), "bare@1", { position: [0, 0, 0] }));
+    const s = ok(placeAt(start(), "bare@1", { position: [0, 0, 0] }));
     expect(s.editor.model.entities.has("bare-1")).toBe(true);
   });
 });
 
 describe("snapping into a slot", () => {
-  const seat = ["seat"];
+  /** The nook's end slot, with the nook at the origin. */
+  const end = {
+    group: "nook-1",
+    slot: "end",
+    transform: { position: [1.3, 0, 0] as Vec3, yaw: -Math.PI / 2 },
+  };
 
-  it("finds the empty slot it fits within half a metre, at the slot's place and facing", () => {
-    const model = withNook({ position: [2, 0, 0] }).editor.model;
+  it("draws a new article into the empty slot it fits within half a metre, at the slot's place and facing", () => {
     expect(SLOT_SNAP).toBe(0.5);
-    const near = slotNear(model, seat, [3.1, 0, 0.2]);
-    expect(near).toMatchObject({ group: "nook-1", slot: "end" });
-    expect(near?.transform.position).toEqual([3.3, 0, 0]);
-    expect(near?.transform.yaw).toBeCloseTo(-Math.PI / 2, 9);
-    expect(slotNear(model, seat, [4, 0, 0])).toBeUndefined();
-    expect(slotNear(model, ["table"], [3.1, 0, 0.2])).toBeUndefined();
-  });
-
-  it("finds a filled slot only for the article filling it", () => {
-    const model = withNook().editor.model;
-    expect(slotNear(model, seat, [0.1, 0, 0.9])).toBeUndefined();
-    expect(slotNear(model, seat, [0.1, 0, 0.9], "seat-1")?.slot).toBe("front");
+    const near = ok(
+      placeAt(
+        withNook({ position: [2, 0, 0] }),
+        "stool@1",
+        { position: [3.1, 0, 0.2] },
+        true,
+      ),
+    );
+    const stool = near.steps.at(-1)?.entity ?? "";
+    expect(slotOf(near.editor.model, "nook-1", stool)).toBe("end");
+    expectAt(near, stool, { position: [3.3, 0, 0], yaw: -Math.PI / 2 });
+    const far = ok(
+      placeAt(
+        withNook({ position: [2, 0, 0] }),
+        "stool@1",
+        { position: [4.5, 0, 0] },
+        true,
+      ),
+    );
+    expect(
+      slotOf(far.editor.model, "nook-1", far.steps.at(-1)?.entity ?? ""),
+    ).toBeUndefined();
   });
 
   it("moves an article into another slot of its own set", () => {
-    const s = withNook();
-    const target = slotNear(s.editor.model, seat, [1.2, 0, 0.1], "seat-1");
-    if (!target) throw new Error("no slot");
-    const moved = ok(moveMember(s, "seat-1", target.transform, target));
+    const moved = ok(moveMember(withNook(), "seat-1", end.transform, end));
     expect(group(moved, "nook-1")?.slots).toEqual({
       table: "table-1",
       back: "seat-2",
@@ -1061,17 +1061,13 @@ describe("snapping into a slot", () => {
   });
 
   it("moves a free article into the slot, and places a new one there", () => {
-    const s = ok(placeArticle(withNook(), "stool@1", { position: [4, 0, 4] }));
+    const s = ok(placeAt(withNook(), "stool@1", { position: [4, 0, 4] }));
     const stool = s.steps.at(-1)?.entity ?? "";
-    const target = slotNear(s.editor.model, seat, [1.5, 0, 0.3]);
-    if (!target) throw new Error("no slot");
-    const moved = ok(moveMember(s, stool, target.transform, target));
+    const moved = ok(moveMember(s, stool, end.transform, end));
     expect(slotOf(moved.editor.model, "nook-1", stool)).toBe("end");
     expectAt(moved, stool, { position: [1.3, 0, 0], yaw: -Math.PI / 2 });
 
-    const placed = ok(
-      placeArticle(withNook(), "stool@1", target.transform, target),
-    );
+    const placed = ok(placeAt(withNook(), "stool@1", end.transform, true));
     const added = placed.steps.at(-1)?.entity ?? "";
     expect(slotOf(placed.editor.model, "nook-1", added)).toBe("end");
   });
@@ -1121,7 +1117,7 @@ describe("moving an article by the landing", () => {
   });
 
   it("joins another set in the slot it is dragged near", () => {
-    const s = ok(placeArticle(withNook(), "stool@1", { position: [4, 0, 4] }));
+    const s = ok(placeAt(withNook(), "stool@1", { position: [4, 0, 4] }));
     const stool = s.steps.at(-1)?.entity ?? "";
     const result = land(s, stool, [-2.6, 0, -3.8], undefined, false, drag);
     const moved = ok(result);
@@ -1132,8 +1128,8 @@ describe("moving an article by the landing", () => {
 
   it("passes over a slot something is in the way of, for where it is asked", () => {
     const s = ok(
-      placeArticle(
-        ok(placeArticle(withNook(), "crate@1", { position: [1.45, 0, -0.25] })),
+      placeAt(
+        ok(placeAt(withNook(), "crate@1", { position: [1.45, 0, -0.25] })),
         "stool@1",
         { position: [4, 0, 4] },
       ),
@@ -1147,7 +1143,7 @@ describe("moving an article by the landing", () => {
   });
 
   it("moves an article no set offers anything as asked", () => {
-    const s = ok(placeArticle(start(), "stool@1", { position: [4, 0, 4] }));
+    const s = ok(placeAt(start(), "stool@1", { position: [4, 0, 4] }));
     const stool = s.steps.at(-1)?.entity ?? "";
     const moved = ok(land(s, stool, [1, 0, 0], undefined, false, drag));
     expectAt(moved, stool, { position: [5, 0, 4], yaw: 0 });
@@ -1190,7 +1186,7 @@ describe("slot groups in a placed set", () => {
     });
     expect(articlesOf(s.editor.model, "nook-1")).toEqual(["table-1"]);
     // An article dropped by an empty slot joins the slot group.
-    const placed = ok(placeArticle(s, "seat@1", { position: [0, 0, 0.9] }));
+    const placed = ok(placeAt(s, "seat@1", { position: [0, 0, 0.9] }));
     expect(held(placed)).toEqual([placed.steps.at(-1)?.entity]);
   });
 

@@ -14,10 +14,7 @@ import {
   land,
   move,
   moveMember,
-  placeArticle,
-  placeFree,
   placement,
-  placeTemplate,
   remove,
   runOf,
   runRootOf,
@@ -25,6 +22,7 @@ import {
   transform,
   undo,
 } from "@space-model/authoring";
+import { placeAt } from "@space-model/authoring/testing";
 import {
   connectorsOf,
   covers,
@@ -151,13 +149,13 @@ describe("the world's floor", () => {
     let s = twoRooms();
     expect(worldFloorOf(s.editor.model)).toBeUndefined();
     const chair = installed(s.editor.model, "chair");
-    s = done(placeArticle(s, chair, { position: [5, 0, 1] }));
+    s = done(placeAt(s, chair, { position: [5, 0, 1] }));
     expect(worldFloorOf(s.editor.model)).toBe("world");
     const first = s.steps.at(-1);
     expect(
       first?.commands.filter((c) => c.type === "CreateEntity").map((c) => c.id),
     ).toContain("world");
-    s = done(placeArticle(s, chair, { position: [5, 0, 2] }));
+    s = done(placeAt(s, chair, { position: [5, 0, 2] }));
     expect(worlds(s)).toHaveLength(1);
     s = undo(undo(s));
     expect(worldFloorOf(s.editor.model)).toBeUndefined();
@@ -166,7 +164,7 @@ describe("the world's floor", () => {
   it("offers a level surface at height 0, of the kind a floor offers", () => {
     let s = twoRooms();
     s = done(
-      placeArticle(s, installed(s.editor.model, "chair"), {
+      placeAt(s, installed(s.editor.model, "chair"), {
         position: [5, 0, 1],
       }),
     );
@@ -181,7 +179,7 @@ describe("the world's floor", () => {
   it("is under a point only where no room's floor is", () => {
     let s = twoRooms();
     s = done(
-      placeArticle(s, installed(s.editor.model, "chair"), {
+      placeAt(s, installed(s.editor.model, "chair"), {
         position: [5, 0, 1],
       }),
     );
@@ -215,7 +213,7 @@ describe("the world's floor", () => {
 describe("the landing on floors, with no check of what a mate is with", () => {
   it("takes a turn round to where it faces as no turn", () => {
     let s = startDemoSession({ seed: [] });
-    const placed = placeArticle(s, installed(s.editor.model, "chair"), {
+    const placed = placeAt(s, installed(s.editor.model, "chair"), {
       position: [10, 0, 0],
     });
     s = done(placed);
@@ -232,9 +230,9 @@ describe("the landing on floors, with no check of what a mate is with", () => {
     // half a metre away, it does not (the owner, 17 Dec 2026).
     let s = startDemoSession({ seed: [] });
     const table = installed(s.editor.model, "table");
-    const a = placeArticle(s, table, { position: [10, 0, 0] });
+    const a = placeAt(s, table, { position: [10, 0, 0] });
     s = done(a);
-    const b = placeArticle(s, table, { position: [10, 0, 1.057] });
+    const b = placeAt(s, table, { position: [10, 0, 1.057] });
     s = done(b);
     const id = b.ok ? b.step.entity : "";
     const quarter = Math.PI / 2;
@@ -247,7 +245,7 @@ describe("the landing on floors, with no check of what a mate is with", () => {
   });
 
   const chairIn = (s: Session, x: number) => {
-    const placed = placeArticle(s, installed(s.editor.model, "chair"), {
+    const placed = placeAt(s, installed(s.editor.model, "chair"), {
       position: [x, 0, 1],
     });
     return { s: done(placed), id: placed.ok ? placed.step.entity : "" };
@@ -351,7 +349,7 @@ describe("the landing on floors, with no check of what a mate is with", () => {
 
   it("moves the table a set is placed from alone, the set staying where it is", () => {
     let s = twoRooms();
-    const placed = placeTemplate(s, installed(s.editor.model, "dining-set"), {
+    const placed = placeAt(s, installed(s.editor.model, "dining-set"), {
       position: [2, 0, 1.5],
     });
     s = done(placed);
@@ -366,13 +364,9 @@ describe("the landing on floors, with no check of what a mate is with", () => {
     expect(articlesOf(s.editor.model, set)).toContain(table);
     // Into another article, the refusal says what it would overlap.
     let full = twoRooms();
-    const again = placeTemplate(
-      full,
-      installed(full.editor.model, "dining-set"),
-      {
-        position: [2, 0, 1.5],
-      },
-    );
+    const again = placeAt(full, installed(full.editor.model, "dining-set"), {
+      position: [2, 0, 1.5],
+    });
     full = done(again);
     const other = articlesOf(
       full.editor.model,
@@ -385,7 +379,7 @@ describe("the landing on floors, with no check of what a mate is with", () => {
 
   it("moves a set by all its articles at once, each onto the floor under it", () => {
     let s = twoRooms();
-    const placed = placeTemplate(s, installed(s.editor.model, "dining-set"), {
+    const placed = placeAt(s, installed(s.editor.model, "dining-set"), {
       position: [2, 0, 1.5],
     });
     s = done(placed);
@@ -449,9 +443,7 @@ describe("which floor is under a point", () => {
     expect(floorUnder(model, [11, 2.7, 1])).toBe("upper-floor");
     expect(floorUnder(model, [11, 3.5, 1])).toBe("upper-floor");
     expect(floorUnder(model, [11, 0, 1])).toBeUndefined();
-    s = done(
-      placeArticle(s, installed(model, "chair"), { position: [11, 0, 1] }),
-    );
+    s = done(placeAt(s, installed(model, "chair"), { position: [11, 0, 1] }));
     expect(floorUnder(s.editor.model, [11, 0, 1])).toBe("world");
   });
 
@@ -482,11 +474,11 @@ describe("which floor is under a point", () => {
 describe("dragging what the floor places", () => {
   it("drags a chair and a set on the floor, though neither has a transform of its own", () => {
     let s = twoRooms();
-    const chair = placeArticle(s, installed(s.editor.model, "chair"), {
+    const chair = placeAt(s, installed(s.editor.model, "chair"), {
       position: [1, 0, 1],
     });
     s = done(chair);
-    const set = placeTemplate(s, installed(s.editor.model, "dining-set"), {
+    const set = placeAt(s, installed(s.editor.model, "dining-set"), {
       position: [2.5, 0, 2],
     });
     s = done(set);
@@ -504,7 +496,7 @@ describe("a part standing free in a room", () => {
   it("stands on the floor when placed, keeping where it was put", () => {
     let s = twoRooms();
     const chair = installed(s.editor.model, "chair");
-    const placed = placeArticle(s, chair, { position: [1, 0, 1], yaw: 0.5 });
+    const placed = placeAt(s, chair, { position: [1, 0, 1], yaw: 0.5 });
     s = done(placed);
     const id = placed.ok ? placed.step.entity : "";
     expect(parentOf(s, id)).toBeUndefined();
@@ -515,7 +507,7 @@ describe("a part standing free in a room", () => {
 
   it("mates with the floor where it stands, turned as it is", () => {
     let s = twoRooms();
-    const placed = placeArticle(s, installed(s.editor.model, "chair"), {
+    const placed = placeAt(s, installed(s.editor.model, "chair"), {
       position: [1, 0, 2],
       yaw: 0.5,
     });
@@ -533,7 +525,7 @@ describe("a part standing free in a room", () => {
   it("stands on the room's floor without a mate when its type has no bottom", () => {
     // An older version, placed before its type had one, until it is exchanged.
     let s = twoRooms();
-    const placed = placeArticle(s, "chair@1", { position: [1, 0, 1] });
+    const placed = placeAt(s, "chair@1", { position: [1, 0, 1] });
     s = done(placed);
     const id = placed.ok ? placed.step.entity : "";
     expect(parentOf(s, id)).toBeUndefined();
@@ -542,7 +534,7 @@ describe("a part standing free in a room", () => {
 
   it("mates with the floor when exchanged, for an older version or another chair", () => {
     let s = twoRooms();
-    const placed = placeArticle(s, "chair@1", { position: [1, 0, 1] });
+    const placed = placeAt(s, "chair@1", { position: [1, 0, 1] });
     s = done(placed);
     const old = placed.ok ? placed.step.entity : "";
     const swapped = exchange(s, [old], installed(s.editor.model, "chair"));
@@ -559,7 +551,7 @@ describe("a part standing free in a room", () => {
 
   it("mates with the floor in a set when exchanged", () => {
     let s = twoRooms();
-    const placed = placeTemplate(s, installed(s.editor.model, "dining-set"), {
+    const placed = placeAt(s, installed(s.editor.model, "dining-set"), {
       position: [2, 0, 1.5],
     });
     s = done(placed);
@@ -580,7 +572,7 @@ describe("a part standing free in a room", () => {
 
   it("leaves the floor as its parent, as built before, once moved", () => {
     let s = twoRooms();
-    const placed = placeArticle(s, installed(s.editor.model, "chair"), {
+    const placed = placeAt(s, installed(s.editor.model, "chair"), {
       position: [1, 0, 1],
     });
     s = done(placed);
@@ -608,7 +600,7 @@ describe("a part standing free in a room", () => {
 
   it("stands in the world outside every room", () => {
     let s = twoRooms();
-    const placed = placeArticle(s, installed(s.editor.model, "chair"), {
+    const placed = placeAt(s, installed(s.editor.model, "chair"), {
       position: [5, 0, 1],
     });
     s = done(placed);
@@ -618,7 +610,7 @@ describe("a part standing free in a room", () => {
 
   it("goes onto the floor of the room it is moved into, and off it outside", () => {
     let s = twoRooms();
-    const placed = placeArticle(s, installed(s.editor.model, "chair"), {
+    const placed = placeAt(s, installed(s.editor.model, "chair"), {
       position: [1, 0, 1],
     });
     s = done(placed);
@@ -646,7 +638,7 @@ describe("a part standing free in a room", () => {
       0,
       -x * Math.sin(0.6) + z * Math.cos(0.6),
     ];
-    const placed = placeArticle(s, installed(s.editor.model, "chair"), {
+    const placed = placeAt(s, installed(s.editor.model, "chair"), {
       position: inRoom(1, 1),
     });
     s = done(placed);
@@ -665,7 +657,7 @@ describe("a part standing free in a room", () => {
 describe("a set standing in a room", () => {
   function withSet() {
     let s = twoRooms();
-    const placed = placeTemplate(s, installed(s.editor.model, "dining-set"), {
+    const placed = placeAt(s, installed(s.editor.model, "dining-set"), {
       position: [2, 0, 1.5],
     });
     s = done(placed);
@@ -736,7 +728,7 @@ describe("a set standing in a room", () => {
   it("stands across the room's edge, its articles outside standing in the world", () => {
     let s = twoRooms();
     // The living room ends at x = 4: the set's middle is inside, some chairs are not.
-    const placed = placeTemplate(s, installed(s.editor.model, "dining-set"), {
+    const placed = placeAt(s, installed(s.editor.model, "dining-set"), {
       position: [3.7, 0, 1.5],
     });
     s = done(placed);
@@ -753,12 +745,12 @@ describe("a set standing in a room", () => {
 describe("a room drawn around furniture", () => {
   it("mates the set and the chair standing on its floor, which then move as in any room", () => {
     let s = startDemoSession({ seed: [] });
-    const set = placeTemplate(s, installed(s.editor.model, "dining-set"), {
+    const set = placeAt(s, installed(s.editor.model, "dining-set"), {
       position: [2, 0, 1.5],
     });
     s = done(set);
     const setId = set.ok ? set.step.entity : "";
-    const chair = placeArticle(s, installed(s.editor.model, "chair"), {
+    const chair = placeAt(s, installed(s.editor.model, "chair"), {
       position: [6, 0, 4],
     });
     s = done(chair);
@@ -786,7 +778,7 @@ describe("a room drawn around furniture", () => {
 describe("a bookcase standing in a room", () => {
   it("stands by its side panels, which mate with the floor", () => {
     let s = twoRooms();
-    const placed = placeTemplate(s, installed(s.editor.model, "bookcase"), {
+    const placed = placeAt(s, installed(s.editor.model, "bookcase"), {
       position: [1, 0, 1],
     });
     s = done(placed);
@@ -809,10 +801,10 @@ describe("a free row of kitchen sections", () => {
     // (decided with the owner 17 Dec 2026), its parts keeping together.
     let s = startDemoSession({ seed: [] });
     const type = installed(s.editor.model, "base-cabinet");
-    const first = placeFree(s, type, [1.5, 0, 1.5]);
+    const first = placeAt(s, type, { position: [1.5, 0, 1.5] });
     s = done(first);
     const a = first.ok ? first.step.entity : "";
-    const second = placeFree(s, type, [2.2, 0, 1.5]);
+    const second = placeAt(s, type, { position: [2.2, 0, 1.5] });
     s = done(second);
     const b = second.ok ? second.step.entity : "";
     expect(floorOf(s, a)).toBe("world");
@@ -840,7 +832,7 @@ describe("a free row of kitchen sections", () => {
     const type = installed(s.editor.model, "base-cabinet");
     const ids: string[] = [];
     for (let i = 0; i < 5; i++) {
-      const placed = placeFree(s, type, [0.2 + i * 0.86, 0, 1.5]);
+      const placed = placeAt(s, type, { position: [0.2 + i * 0.86, 0, 1.5] });
       s = done(placed);
       ids.push(placed.ok ? placed.step.entity : "");
     }
@@ -887,7 +879,7 @@ describe("connecting rooms", () => {
     let s = startDemoSession({ seed: [] });
     s = box(s, "living", 4, 3, [0, 0, 0]);
     // The hall starts far off and turned; its chair stood there before it was drawn.
-    const chair = placeArticle(s, installed(s.editor.model, "chair"), {
+    const chair = placeAt(s, installed(s.editor.model, "chair"), {
       position: [21, 0, 11],
       yaw: 0.3,
     });
@@ -930,7 +922,7 @@ describe("connecting rooms", () => {
 describe("taking a room away", () => {
   it("leaves its furniture standing where it was, in the world", () => {
     let s = twoRooms();
-    const placed = placeArticle(s, installed(s.editor.model, "chair"), {
+    const placed = placeAt(s, installed(s.editor.model, "chair"), {
       position: [1, 0, 1],
     });
     s = done(placed);
@@ -945,7 +937,7 @@ describe("taking a room away", () => {
 describe("a set nudged in its room", () => {
   it("stays on the floor, placed from its table, and undoes back to it", () => {
     let s = twoRooms();
-    const placed = placeTemplate(s, installed(s.editor.model, "dining-set"), {
+    const placed = placeAt(s, installed(s.editor.model, "dining-set"), {
       position: [2, 0, 1.5],
     });
     s = done(placed);
@@ -970,7 +962,7 @@ describe("a set nudged in its room", () => {
 
   it("stands on the world once its table is moved past the wall, and on the floor again once back", () => {
     let s = twoRooms();
-    const placed = placeTemplate(s, installed(s.editor.model, "dining-set"), {
+    const placed = placeAt(s, installed(s.editor.model, "dining-set"), {
       position: [0.3, 0, 1.5],
     });
     s = done(placed);
@@ -999,7 +991,7 @@ describe("a set nested in a set, standing in a room", () => {
   function withBoth() {
     let s = startDemoSession({ seed: [] });
     s = box(s, "big", 9, 5, [0, 0, 0]);
-    const placed = placeTemplate(s, "living-dining@1", {
+    const placed = placeAt(s, "living-dining@1", {
       position: [2, 0, 2.5],
     });
     s = done(placed);

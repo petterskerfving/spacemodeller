@@ -15,11 +15,11 @@ import {
   exchangesFor,
   hostOf,
   land,
-  placeInRun,
   runOf,
   type Session,
   startSession,
 } from "@space-model/authoring";
+import { placeAlong } from "@space-model/authoring/testing";
 import {
   type Catalog,
   createEditor,
@@ -461,9 +461,9 @@ describe("kitchen sections in a room", () => {
   const wall = { entity: "w1~kitchen-floor", connector: WALL };
 
   it("exchanges base sections for base sections only, in their place in the row", () => {
-    let session = ok(placeInRun(room(), "base-cabinet@1", junction, 1));
-    session = ok(placeInRun(session, "stove@2", junction, 1.86));
-    session = ok(placeInRun(session, "hood-modern@1", wall, 1.86));
+    let session = ok(placeAlong(room(), "base-cabinet@1", junction, 1));
+    session = ok(placeAlong(session, "stove@2", junction, 1.86));
+    session = ok(placeAlong(session, "hood-modern@1", wall, 1.86));
     const model = session.editor.model;
     expect(exchangesFor(model, "base-cabinet@1")).toContain("sink-cabinet@1");
     expect(exchangesFor(model, "base-cabinet@1")).not.toContain(
@@ -488,10 +488,10 @@ describe("kitchen sections in a room", () => {
   });
 
   it("hangs wall cabinets with their bottom 1.45 m up, over the base sections", () => {
-    let session = ok(placeInRun(room(), "sink-cabinet@1", junction, 1));
-    session = ok(placeInRun(session, "wall-cabinet@1", wall, 1));
-    session = ok(placeInRun(session, "hood-modern@1", wall, 1.86));
-    session = ok(placeInRun(session, "wall-cabinet-low@1", wall, 2.72));
+    let session = ok(placeAlong(room(), "sink-cabinet@1", junction, 1));
+    session = ok(placeAlong(session, "wall-cabinet@1", wall, 1));
+    session = ok(placeAlong(session, "hood-modern@1", wall, 1.86));
+    session = ok(placeAlong(session, "wall-cabinet-low@1", wall, 2.72));
     expect(runOf(session.editor.model, "k2")).toEqual(["k2", "k3", "k4"]);
     const at = (id: string) =>
       worldTransform(session.editor.model, id).position.map(
@@ -506,10 +506,10 @@ describe("kitchen sections in a room", () => {
   });
 
   it("holds a hood over a stove, high enough for its hob, and moves it with the stove", () => {
-    let session = ok(placeInRun(room(), "stove@2", junction, 1));
-    session = ok(placeInRun(session, "hood-modern@1", wall, 1.1));
-    session = ok(placeInRun(session, "stove-electric@2", junction, 3));
-    session = ok(placeInRun(session, "hood-large@1", wall, 3));
+    let session = ok(placeAlong(room(), "stove@2", junction, 1));
+    session = ok(placeAlong(session, "hood-modern@1", wall, 1.1));
+    session = ok(placeAlong(session, "stove-electric@2", junction, 3));
+    session = ok(placeAlong(session, "hood-large@1", wall, 3));
     const at = (id: string) =>
       worldTransform(session.editor.model, id).position.map(
         (v) => Math.round(v * 1e6) / 1e6 + 0,
@@ -528,12 +528,12 @@ describe("kitchen sections in a room", () => {
   });
 
   it("never hangs a hood lower over a stove than its hob allows, but higher where asked", () => {
-    let session = ok(placeInRun(room(), "stove-electric@2", junction, 1));
+    let session = ok(placeAlong(room(), "stove-electric@2", junction, 1));
     // Asked for with its top at 2 m, its bottom 1.2 m up: raised to 1.55 m.
-    session = ok(placeInRun(session, "hood-modern@1", wall, 1, 2));
-    session = ok(placeInRun(session, "stove@2", junction, 3));
+    session = ok(placeAlong(session, "hood-modern@1", wall, 1, 2));
+    session = ok(placeAlong(session, "stove@2", junction, 3));
     // Asked for with its bottom 1.80 m up: kept there, within the line.
-    session = ok(placeInRun(session, "hood-large@1", wall, 3, 2.54));
+    session = ok(placeAlong(session, "hood-large@1", wall, 3, 2.54));
     const up = (id: string) =>
       Math.round(worldTransform(session.editor.model, id).position[1] * 1e6) /
       1e6;
@@ -542,12 +542,12 @@ describe("kitchen sections in a room", () => {
   });
 
   it("lines a wall cabinet up over the base section below, at the wall row's height", () => {
-    let session = ok(placeInRun(room(), "base-cabinet@1", junction, 1));
-    session = ok(placeInRun(session, "drawer-cabinet@1", junction, 1.86));
-    session = ok(placeInRun(session, "wall-cabinet@1", wall, 1.1));
+    let session = ok(placeAlong(room(), "base-cabinet@1", junction, 1));
+    session = ok(placeAlong(session, "drawer-cabinet@1", junction, 1.86));
+    session = ok(placeAlong(session, "wall-cabinet@1", wall, 1.1));
     // 25 cm off the drawers' middle and 10 cm high: over them, at the row's height.
     session = ok(
-      placeInRun(session, "wall-cabinet-double@1", wall, 2.11, 2.33),
+      placeAlong(session, "wall-cabinet-double@1", wall, 2.11, 2.33),
     );
     const at = (id: string) =>
       worldTransform(session.editor.model, id).position.map(
@@ -564,13 +564,13 @@ describe("kitchen sections in a room", () => {
   });
 
   it("refuses a wall cabinet over the fridge unless it is hung higher", () => {
-    const session = ok(placeInRun(room(), "fridge-built-in@1", junction, 1));
-    expect(placeInRun(session, "wall-cabinet@1", wall, 1).ok).toBe(false);
-    expect(placeInRun(session, "wall-cabinet-low@1", wall, 1).ok).toBe(true);
+    const session = ok(placeAlong(room(), "fridge-built-in@1", junction, 1));
+    expect(placeAlong(session, "wall-cabinet@1", wall, 1).ok).toBe(false);
+    expect(placeAlong(session, "wall-cabinet-low@1", wall, 1).ok).toBe(true);
   });
 
   it("stands a section against the wall, facing into the room", () => {
-    const session = ok(placeInRun(room(), "sink-cabinet@1", junction, 1));
+    const session = ok(placeAlong(room(), "sink-cabinet@1", junction, 1));
     const at = worldTransform(session.editor.model, "k1");
     expect(at.position[0]).toBeCloseTo(1, 9);
     expect(at.position[2]).toBeCloseTo(-1.55, 9);
@@ -584,7 +584,7 @@ describe("kitchen sections in a room", () => {
       ["sink-cabinet@1", 0.9],
       ["stove@1", 1.75],
     ] as const) {
-      session = ok(placeInRun(session, type, junction, along));
+      session = ok(placeAlong(session, type, junction, along));
     }
     expect(runOf(session.editor.model, "k1")).toEqual(["k1", "k2", "k3"]);
     const x = (id: string) =>
@@ -610,8 +610,8 @@ describe("kitchen sections in a room", () => {
   });
 
   it("moves the sections with the wall", () => {
-    let session = ok(placeInRun(room(), "stove@1", junction, 1));
-    session = ok(placeInRun(session, "base-cabinet@1", junction, 1.9));
+    let session = ok(placeAlong(room(), "stove@1", junction, 1));
+    session = ok(placeAlong(session, "base-cabinet@1", junction, 1.9));
     const result = session.editor.dispatch({
       type: "SetDomainComponent",
       entity: "w1",

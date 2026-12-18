@@ -9,9 +9,6 @@ import {
   followSlotType,
   land,
   matingSlotOf,
-  placeArticle,
-  placeOnTop,
-  placeTemplate,
   pushSlotType,
   remove,
   type Session,
@@ -21,6 +18,7 @@ import {
   turnSlotType,
   undo,
 } from "../src/index.js";
+import { placeAt, placeOnTopAt } from "./placing.js";
 
 // Mating slots (see "Mating slots" in the spec): a set of a table and a vase standing on
 // its top, with a second, empty place on the top for another vase. Generic data only.
@@ -258,8 +256,8 @@ function room(): Session {
     actor: "test",
     newId: (type) => `${type.split("@")[0]}-${++n}`,
   });
-  const placed = ok(placeTemplate(session, "set@1", { position: [0, 0, 0] }));
-  return ok(placeArticle(placed, "table@1", { position: [3, 0, 0] }));
+  const placed = ok(placeAt(session, "set@1", { position: [0, 0, 0] }));
+  return ok(placeAt(placed, "table@1", { position: [3, 0, 0] }));
 }
 
 const slots = (session: Session, group = "set-1") =>
@@ -291,17 +289,13 @@ describe("mating slots", () => {
   });
 
   it("leaves a slot empty whose fill is not installed", () => {
-    const session = ok(
-      placeTemplate(room(), "elsewhere@1", { position: [0, 0, 5] }),
-    );
+    const session = ok(placeAt(room(), "elsewhere@1", { position: [0, 0, 5] }));
     const group = session.steps.at(-1)?.entity ?? "";
     expect(Object.keys(slots(session, group))).toEqual(["table"]);
   });
 
   it("leaves a mating slot empty when its host slot is", () => {
-    const session = ok(
-      placeTemplate(room(), "bare@1", { position: [0, 0, 5] }),
-    );
+    const session = ok(placeAt(room(), "bare@1", { position: [0, 0, 5] }));
     const group = session.steps.at(-1)?.entity ?? "";
     expect(slots(session, group)).toEqual({});
   });
@@ -327,13 +321,17 @@ describe("mating slots", () => {
     expect(slots(session).vase).toBeUndefined();
     // A new vase placed on the set's table takes the other empty place.
     session = ok(
-      placeOnTop(session, "vase@1", { top: top("table-2"), along: 0, up: 0 }),
+      placeOnTopAt(session, "vase@1", { top: top("table-2"), along: 0, up: 0 }),
     );
     const added = session.steps.at(-1)?.entity ?? "";
     expect(slots(session)).toMatchObject({ spare: "vase-3", vase: added });
     // A lamp fits no slot: it stands free on the set's table.
     session = ok(
-      placeOnTop(session, "lamp@1", { top: top("table-2"), along: 0, up: 0.3 }),
+      placeOnTopAt(session, "lamp@1", {
+        top: top("table-2"),
+        along: 0,
+        up: 0.3,
+      }),
     );
     const lamp = session.steps.at(-1)?.entity ?? "";
     expect(templateGroupOf(session.editor.model, lamp)).toBeUndefined();
@@ -341,7 +339,7 @@ describe("mating slots", () => {
 
   it("stays free on a table that is in no set", () => {
     const session = ok(
-      placeOnTop(room(), "vase@1", { top: top("table-4"), along: 0, up: 0 }),
+      placeOnTopAt(room(), "vase@1", { top: top("table-4"), along: 0, up: 0 }),
     );
     const vase = session.steps.at(-1)?.entity ?? "";
     expect(templateGroupOf(session.editor.model, vase)).toBeUndefined();
@@ -395,7 +393,11 @@ describe("mating slots", () => {
 
   it("still refuses to exchange a host with something on it in no mating slot", () => {
     const session = ok(
-      placeOnTop(room(), "lamp@1", { top: top("table-2"), along: 0, up: 0.3 }),
+      placeOnTopAt(room(), "lamp@1", {
+        top: top("table-2"),
+        along: 0,
+        up: 0.3,
+      }),
     );
     expect(codes(exchange(session, ["table-2"], "desk@1"))).toEqual([
       "has-parts-on-top",
@@ -421,7 +423,7 @@ describe("mating slots", () => {
     expect(templateGroupOf(model, jar)).toBe("set-1");
     // A free one standing on a free table, too.
     const free = ok(
-      placeOnTop(room(), "vase@1", {
+      placeOnTopAt(room(), "vase@1", {
         top: top("table-4"),
         along: 0.3,
         up: 0,
@@ -438,9 +440,7 @@ describe("mating slots", () => {
   });
 
   it("pushes and turns a slot type standing on a top along that top", () => {
-    let session = ok(
-      placeTemplate(room(), "settings@1", { position: [0, 0, 5] }),
-    );
+    let session = ok(placeAt(room(), "settings@1", { position: [0, 0, 5] }));
     const group = session.steps.at(-1)?.entity ?? "";
     const { near, far } = slots(session, group);
     // Pulled back 0.1 m, each away from where it faces: the near one (facing +up) to
@@ -473,20 +473,20 @@ describe("mating slots", () => {
         },
       ]),
     );
-    session = ok(placeTemplate(session, "misfit@1", { position: [0, 0, 5] }));
+    session = ok(placeAt(session, "misfit@1", { position: [0, 0, 5] }));
     const group = session.steps.at(-1)?.entity ?? "";
     expect(Object.keys(slots(session, group))).toEqual(["table"]);
   });
 
   it("refuses to follow the set again while loose things stand on the article", () => {
-    let session = ok(placeTemplate(room(), "twin@1", { position: [0, 0, 5] }));
+    let session = ok(placeAt(room(), "twin@1", { position: [0, 0, 5] }));
     const group = session.steps.at(-1)?.entity ?? "";
     const left = slots(session, group).left ?? "";
     // The left table stops following its slot type, and a lamp stands on it.
     session = ok(exchange(session, [left], "desk@1"));
     const desk = slots(session, group).left ?? "";
     session = ok(
-      placeOnTop(session, "lamp@1", { top: top(desk), along: 0, up: 0 }),
+      placeOnTopAt(session, "lamp@1", { top: top(desk), along: 0, up: 0 }),
     );
     expect(codes(followSlotType(session, desk))).toEqual(["has-parts-on-top"]);
   });
@@ -541,7 +541,7 @@ describe("mating slots", () => {
   it("takes no other group it is in as its parent, only its set", () => {
     // A lamp on the free table, also in a plain group, such as an assembly.
     let session = ok(
-      placeOnTop(room(), "lamp@1", { top: top("table-4"), along: 0, up: 0 }),
+      placeOnTopAt(room(), "lamp@1", { top: top("table-4"), along: 0, up: 0 }),
     );
     const lamp = session.steps.at(-1)?.entity ?? "";
     const editor = session.editor.fork();
@@ -603,8 +603,8 @@ describe("mating slots, by the landing", () => {
       actor: "test",
       newId: (type) => `${type.split("@")[0]}-${++n}`,
     });
-    const placed = ok(placeTemplate(session, "set@1", { position: [0, 0, 0] }));
-    return ok(placeArticle(placed, "table@1", { position: [3, 0, 0] }));
+    const placed = ok(placeAt(session, "set@1", { position: [0, 0, 0] }));
+    return ok(placeAt(placed, "table@1", { position: [3, 0, 0] }));
   }
 
   it("slides on its host's top, staying in its slot and keeping its yaw on it", () => {
@@ -660,7 +660,7 @@ describe("mating slots, by the landing", () => {
   it("keeps its facing in the world by a connector whose frame is turned", () => {
     for (const type of ["turned@1", "spun@1"]) {
       let session = ok(
-        placeOnTop(
+        placeOnTopAt(
           roomRequired(),
           type,
           { top: top("table-4"), along: 0, up: 0 },

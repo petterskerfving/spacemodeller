@@ -30,7 +30,7 @@ import {
   unit,
   worldOf,
 } from "./hosts.js";
-import { type ActionResult, act, type Session } from "./session.js";
+import type { ActionResult } from "./session.js";
 
 /** A place on a top: the top, and where on it, as a mate with it stores. */
 export interface TopPlace {
@@ -218,50 +218,6 @@ export function topAt(
 }
 
 /**
- * The top a ray, such as the one under the pointer, meets first, and where on it: what a
- * part of `type` is placed on when the pointer is on a table or a counter.
- */
-export function topAimedAt(
-  model: Model,
-  type: TypeRef,
-  origin: Vec3,
-  direction: Vec3,
-  skip: ReadonlySet<EntityId> = new Set(),
-): TopPlace | undefined {
-  let best: { t: number; place: TopPlace } | undefined;
-  for (const top of topsFor(model, type, skip)) {
-    if (Math.abs(direction[1]) < 1e-12) continue;
-    const t = (top.frame.position[1] - origin[1]) / direction[1];
-    if (t <= 0 || (best && t >= best.t)) continue;
-    const hit: Vec3 = [
-      origin[0] + t * direction[0],
-      top.frame.position[1],
-      origin[2] + t * direction[2],
-    ];
-    const place = onTop(top, hit);
-    if (place) best = { t, place };
-  }
-  return best?.place;
-}
-
-/**
- * The yaw relative to `top` that makes a part stood on it by a connector whose frame
- * turns by `own` (radians) face `world` in the world: the core places the part so that
- * its connector's frame faces as the top's frame turned by the mate's yaw.
- */
-function yawOn(
-  model: Model,
-  top: ConnectorRef,
-  world: number,
-  own = 0,
-): number {
-  const def = connectorDefinition(model, top);
-  const at = placement(model, top.entity);
-  const frameYaw = (at?.yaw ?? 0) + (def?.frame.yaw ?? 0);
-  return normalizeYaw(world - frameYaw + own);
-}
-
-/**
  * The commands, sent to `editor` as they go, that stand `entity`, standing on no top, on
  * `place` by its connector `connector`, at the yaw `yaw` relative to the top: the mate,
  * then no transform of its own, so the mate alone places it, and as its parent only the
@@ -343,46 +299,6 @@ export function parentOnTop(
     commands.push(command);
   }
   return undefined;
-}
-
-/**
- * Adds a part of `type` standing on `place`, facing `facing` in the world (radians, as
- * yaw; 0 faces +z), as one step labelled "Add …".
- */
-export function placeOnTop(
-  session: Session,
-  type: TypeRef,
-  place: TopPlace,
-  facing = 0,
-): ActionResult {
-  const model = session.editor.model;
-  if (!model.types.has(type))
-    return refuse("unknown-type", `Type ${type} is not installed`);
-  const own = standingConnectorOf(model, type);
-  if (!own) {
-    return refuse(
-      "not-on-tops",
-      `${model.types.get(type)?.label ?? type} does not stand on a top`,
-    );
-  }
-  const yaw = yawOn(model, place.top, facing, own.frame.yaw ?? 0);
-  return act(session, (editor, make) => {
-    const part = make.part(type);
-    const created = editor.dispatch(part);
-    if (!created.ok) return created;
-    const commands: Command[] = [part];
-    const failed = standOn(editor, commands, part.id, own.name, place, yaw);
-    if (failed) return failed;
-    const joined = joinMatingSlot(editor, commands, part.id, place);
-    if (joined) return joined;
-    return {
-      ok: true,
-      commands,
-      label: `Add ${part.label ?? part.id} on ${nameOf(editor.model, place.top.entity)}`,
-      entity: part.id,
-      created: [part.id],
-    };
-  });
 }
 
 /**
@@ -509,34 +425,6 @@ export function emptyMatingSlotAt(
     if (!best || d < best.d) best = { slot: m, d };
   }
   return best?.slot;
-}
-
-/**
- * Puts `entity`, just stood on `place`, in the empty mating slot there that it fits, if
- * any, sent to `editor`. Returns the failure, if any.
- */
-function joinMatingSlot(
-  editor: {
-    readonly model: Model;
-    dispatch(command: Command): { ok: boolean };
-  },
-  commands: Command[],
-  entity: EntityId,
-  place: TopPlace,
-) {
-  const type = typeOf(editor.model, entity);
-  const slot = type && emptyMatingSlotAt(editor.model, type, place);
-  if (!slot) return undefined;
-  const join: Command = {
-    type: "AddToGroup",
-    group: slot.group,
-    member: entity,
-    slot: slot.slot.id,
-  };
-  const result = editor.dispatch(join);
-  if (!result.ok) return result as Exclude<ActionResult, { ok: true }>;
-  commands.push(join);
-  return parentOnTop(editor, commands, entity);
 }
 
 /**

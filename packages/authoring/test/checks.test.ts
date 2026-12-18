@@ -3,10 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   type ActionResult,
   checkFindings,
-  placeInRun,
   type Session,
   startSession,
 } from "../src/index.js";
+import { placeAlong } from "./placing.js";
 
 // Two walls: one whose foot runs 3 m from end to end, one whose foot has no end. Parts
 // 0.6 m wide that stand on a foot by their back, some lamps and some desks, and checks
@@ -124,15 +124,15 @@ const found = (s: Session) =>
 
 describe("checks on parts in runs", () => {
   it("finds nothing while every check is kept", () => {
-    let s = ok(placeInRun(start(), "lamp@1", wall, 0.6));
-    s = ok(placeInRun(s, "desk@1", wall, 1.8));
+    let s = ok(placeAlong(start(), "lamp@1", wall, 0.6));
+    s = ok(placeAlong(s, "desk@1", wall, 1.8));
     expect(found(s)).toEqual([]);
   });
 
   it("finds parts closer than a check keeps them, edge to edge along their line", () => {
-    let s = ok(placeInRun(start(), "lamp@1", wall, 0.6));
+    let s = ok(placeAlong(start(), "lamp@1", wall, 0.6));
     // 0.3 m between them: too close.
-    s = ok(placeInRun(s, "desk@1", wall, 1.5));
+    s = ok(placeAlong(s, "desk@1", wall, 1.5));
     expect(found(s)).toEqual(["lamp-desk@1: p1 p2 0.3"]);
     const f = checkFindings(s.editor.model)[0];
     expect(f?.advice).toBe("Keep a lamp at least 50 cm from a desk.");
@@ -140,27 +140,27 @@ describe("checks on parts in runs", () => {
   });
 
   it("finds parts side by side in one row at no distance", () => {
-    let s = ok(placeInRun(start(), "lamp@1", wall, 0.6));
-    s = ok(placeInRun(s, "desk@1", wall, 1.2));
+    let s = ok(placeAlong(start(), "lamp@1", wall, 0.6));
+    s = ok(placeAlong(s, "desk@1", wall, 1.2));
     expect(found(s)).toEqual(["lamp-desk@1: p1 p2 0"]);
   });
 
   it("finds a part too near the end of a line with both ends, but not of a line without", () => {
-    let s = ok(placeInRun(start(), "lamp@1", wall, 2.8));
+    let s = ok(placeAlong(start(), "lamp@1", wall, 2.8));
     expect(found(s)).toEqual(["lamp-end@1: p1 0"]);
-    s = ok(placeInRun(start(), "lamp@1", endless, 0.4));
+    s = ok(placeAlong(start(), "lamp@1", endless, 0.4));
     expect(found(s)).toEqual([]);
   });
 
   it("compares parts on the same line only", () => {
-    let s = ok(placeInRun(start(), "lamp@1", wall, 0.6));
-    s = ok(placeInRun(s, "desk@1", endless, 0.6));
+    let s = ok(placeAlong(start(), "lamp@1", wall, 0.6));
+    s = ok(placeAlong(s, "desk@1", endless, 0.6));
     expect(found(s)).toEqual([]);
   });
 
   it("finds each pair once where a check keeps a category from itself", () => {
-    let s = ok(placeInRun(start(), "lamp@1", wall, 0.6));
-    s = ok(placeInRun(s, "lamp@1", wall, 1.2));
+    let s = ok(placeAlong(start(), "lamp@1", wall, 0.6));
+    s = ok(placeAlong(s, "lamp@1", wall, 1.2));
     expect(found(s)).toEqual(["lamp-lamp@1: p1 p2 0"]);
   });
 
@@ -192,29 +192,29 @@ describe("checks on parts in runs", () => {
     // The lamp from 0.9 to 1.5 m along the wall, its front 0.6 m out; the desk from 0.6
     // to 1.2 m along the side wall from the corner. The fronts meet 0.6 m out from both
     // walls, so the lamp's front corner is 0.3 m from it and the desk's is at it.
-    let s = ok(placeInRun(start([inside]), "lamp@1", wall, 1.2));
-    s = ok(placeInRun(s, "desk@1", side, 2.1));
+    let s = ok(placeAlong(start([inside]), "lamp@1", wall, 1.2));
+    s = ok(placeAlong(s, "desk@1", side, 2.1));
     expect(found(s)).toEqual(["lamp-desk@1: p1 p2 0.3"]);
     // A section further along the wall, and it is kept.
-    s = ok(placeInRun(start([inside]), "lamp@1", wall, 1.5));
-    s = ok(placeInRun(s, "desk@1", side, 2.1));
+    s = ok(placeAlong(start([inside]), "lamp@1", wall, 1.5));
+    s = ok(placeAlong(s, "desk@1", side, 2.1));
     expect(found(s)).toEqual([]);
   });
 
   it("finds parts that touch in an inside corner at no distance", () => {
     // The lamp in the corner, the desk on the side wall against its front. The lamp is
     // at its line's end too.
-    let s = ok(placeInRun(start([inside]), "lamp@1", wall, 0.3));
-    s = ok(placeInRun(s, "desk@1", side, 2.1));
+    let s = ok(placeAlong(start([inside]), "lamp@1", wall, 0.3));
+    s = ok(placeAlong(s, "desk@1", side, 2.1));
     expect(found(s)).toEqual(["lamp-desk@1: p1 p2 0", "lamp-end@1: p1 0"]);
   });
 
   it("compares no parts round an outside corner, nor on lines that do not meet", () => {
-    let s = ok(placeInRun(start([outside]), "lamp@1", wall, 0.6));
-    s = ok(placeInRun(s, "desk@1", side, 2.7));
+    let s = ok(placeAlong(start([outside]), "lamp@1", wall, 0.6));
+    s = ok(placeAlong(s, "desk@1", side, 2.7));
     expect(found(s)).toEqual([]);
-    s = ok(placeInRun(start(), "lamp@1", wall, 0.6));
-    s = ok(placeInRun(s, "desk@1", endless, 0.6));
+    s = ok(placeAlong(start(), "lamp@1", wall, 0.6));
+    s = ok(placeAlong(s, "desk@1", endless, 0.6));
     expect(found(s)).toEqual([]);
   });
 });

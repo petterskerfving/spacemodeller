@@ -10,13 +10,13 @@ import {
   type ActionResult,
   act,
   land,
-  placeTemplate,
   releaseOf,
   type Session,
   startSession,
   undo,
   whatMoves,
 } from "../src/index.js";
+import { placeAt } from "./placing.js";
 
 // Bricks 16 mm long and 10 mm high, with two studs on top and two tubes under them, 8 mm
 // apart. A stud lets the brick on it go only upward, a tube the brick under it only
@@ -303,7 +303,7 @@ describe("what moves with a brick", () => {
   });
 
   it("is refused where what would come along cannot move on its own", () => {
-    let session = ok(placeTemplate(start(), "kit@1", { position: [0, 0, 0] }));
+    let session = ok(placeAt(start(), "kit@1", { position: [0, 0, 0] }));
     const plate =
       session.editor.model.entities.get("kit-1")?.components.slots?.plate ?? "";
     expect(plate).not.toBe("");
