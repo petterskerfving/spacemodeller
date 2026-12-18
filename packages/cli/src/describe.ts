@@ -24,6 +24,8 @@ export function describeCommand(command: Command | HistoryCommand): string {
       return `ClearTransform ${command.entity}`;
     case "SetContainer":
       return `SetContainer ${command.entity} -> ${command.container ?? "(none)"}`;
+    case "SetSelectsFirst":
+      return `SetSelectsFirst ${command.entity} ${command.selectsFirst ? "on" : "off"}`;
     case "SetParent": {
       const at = command.transform
         ? ` at [${command.transform.position.join(", ")}]${command.transform.yaw ? ` yaw ${command.transform.yaw}` : ""}`

@@ -133,6 +133,17 @@ describe("copying a selection into a model of its own", () => {
     expect(back?.frame.position[0]).toBeCloseTo(1);
   });
 
+  it("keeps a group selected first, as a room's windows are", () => {
+    const from = room();
+    const editor = from.editor.fork();
+    editor.dispatch({ type: "CreateEntity", id: "g", selectsFirst: true });
+    editor.dispatch({ type: "AddToGroup", group: "g", member: "e1" });
+    const target = startSession(catalog, [], { actor: "test" }).editor.fork();
+    const copied = copyOn(target, editor.model, ["g", "e1"], "k", "K");
+    expect(copied.ok).toBe(true);
+    expect(target.model.entities.get("g")?.components.selectsFirst).toBe(true);
+  });
+
   it("refuses part of a group", () => {
     const from = room();
     const editor = from.editor.fork();

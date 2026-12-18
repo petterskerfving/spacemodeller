@@ -252,6 +252,7 @@ export function copyOn(
       ...(c.template === undefined ? {} : { template: c.template }),
       ...(c.transform === undefined ? {} : { transform: c.transform }),
       ...(c.parent === undefined ? {} : { parent: c.parent }),
+      ...(c.selectsFirst === true ? { selectsFirst: true as const } : {}),
       ...(c.ext === undefined ? {} : { ext: c.ext }),
     });
     if (failed) return { ok: false, violations: failed };

@@ -52,6 +52,30 @@ describe("CreateEntity", () => {
     expect(editor.model.entities.get("g")?.components.selectsFirst).toBe(true);
   });
 
+  it("marks or unmarks an entity selected first later on", () => {
+    const editor = createEditor({ actor: "test" });
+    editor.dispatch({ type: "CreateEntity", id: "g" });
+    expect(
+      editor.dispatch({
+        type: "SetSelectsFirst",
+        entity: "g",
+        selectsFirst: true,
+      }).ok,
+    ).toBe(true);
+    expect(editor.model.entities.get("g")?.components.selectsFirst).toBe(true);
+    expect(editor.dispatch({ type: "SetSelectsFirst", entity: "g" }).ok).toBe(
+      true,
+    );
+    expect(editor.model.entities.get("g")?.components.selectsFirst).toBe(
+      undefined,
+    );
+    expect(
+      violationsOf(
+        editor.dispatch({ type: "SetSelectsFirst", entity: "nope" }),
+      ),
+    ).toEqual([expect.objectContaining({ code: "unknown-entity" })]);
+  });
+
   it("rejects a duplicate id and leaves model and log untouched", () => {
     const editor = createEditor({ actor: "test" });
     editor.dispatch({ type: "CreateEntity", id: "a" });

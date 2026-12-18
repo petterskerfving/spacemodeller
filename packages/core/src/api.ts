@@ -449,6 +449,11 @@ export type Command =
   /** Puts an entity in a container, or takes it out of its container when omitted. */
   | { type: "SetContainer"; entity: EntityId; container?: EntityId }
   /**
+   * Marks an entity selected first (see `Components.selectsFirst`), or takes the mark
+   * away when `selectsFirst` is omitted.
+   */
+  | { type: "SetSelectsFirst"; entity: EntityId; selectsFirst?: true }
+  /**
    * Gives an entity a transform parent, or makes it independent when omitted. `transform`
    * is its new transform relative to the parent (or the world); without it the entity
    * keeps its world position.

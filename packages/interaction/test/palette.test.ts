@@ -1,7 +1,7 @@
 import type { Catalog } from "@space-model/core";
 import { describe, expect, it } from "vitest";
-import { paletteOf } from "../src/index.js";
-import { catalog } from "./fixtures.js";
+import { installedVersionIn, paletteOf } from "../src/index.js";
+import { catalog, session } from "./fixtures.js";
 
 const furniture: Catalog = {
   name: "furniture",
@@ -43,5 +43,23 @@ describe("the palette's data", () => {
 
   it("is empty with nothing on offer", () => {
     expect(paletteOf([])).toEqual([]);
+  });
+});
+
+describe("what a palette view places for an offered item", () => {
+  const model = session().editor.model;
+
+  it("is the offered version when the model has it", () => {
+    expect(installedVersionIn(model, "box@1")).toBe("box@1");
+  });
+
+  it("is the newest version the model has, older or newer than offered", () => {
+    expect(installedVersionIn(model, "box@3")).toBe("box@1");
+    expect(installedVersionIn(model, "chair@0")).toBe("chair@1");
+  });
+
+  it("is nothing when the model has no version of it", () => {
+    expect(installedVersionIn(model, "lamp@1")).toBeUndefined();
+    expect(installedVersionIn(model, "lamp")).toBeUndefined();
   });
 });

@@ -2,7 +2,7 @@
 // what the catalogs on offer bring, grouped by catalog. Nothing here reads a model, so
 // a type installed in a model but no longer on offer is not listed.
 
-import type { Catalog } from "@space-model/core";
+import type { Catalog, Model } from "@space-model/core";
 
 /**
  * Something the palette offers: a type attached to a connector (`part`), a template
@@ -81,4 +81,28 @@ export function paletteOf(catalogs: readonly Catalog[]): PaletteGroup[] {
       groups.push({ key: c.name, label: c.label ?? c.name, items });
   }
   return groups;
+}
+
+/**
+ * What a palette view places for the offered `id` in `model` (decided with the owner
+ * 18 Dec 2026: Products decides what is offered, the palette view how it is shown and
+ * used): the newest version of its name that the model has installed, as a type or a
+ * template, so a model whose newer catalog could not be added, or that installed a newer
+ * version than is offered, places what it has; undefined when it has none, and the item
+ * cannot be placed there. An id not of the form `name@N` must be installed as it is.
+ */
+export function installedVersionIn(
+  model: Model,
+  id: string,
+): string | undefined {
+  const name = versionOf(id)?.name;
+  if (name === undefined)
+    return model.types.has(id) || model.templates.has(id) ? id : undefined;
+  let best: { id: string; version: number } | undefined;
+  for (const installed of [...model.types.keys(), ...model.templates.keys()]) {
+    const v = versionOf(installed);
+    if (v?.name === name && v.version > (best?.version ?? -1))
+      best = { id: installed, version: v.version };
+  }
+  return best?.id;
 }

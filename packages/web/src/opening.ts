@@ -3,7 +3,12 @@
 // lacks as one step (see "Products domain: catalogs behind an API" in the spec).
 
 import { addCatalogs, missingFrom } from "@space-model/authoring";
+import type { Catalog } from "@space-model/core";
 import type { LoadedCatalog } from "@space-model/products";
+import {
+  markWindowGroups,
+  unmarkedWindowGroups,
+} from "@space-model/products/modules";
 import { setAssetCatalogs } from "./assets.js";
 import { ulid } from "./ids.js";
 import { open, perform, type Remote } from "./remote.js";
@@ -27,8 +32,32 @@ export async function openWith(
   if (!remote) return { session: startDemoSession() };
   // A model that does not exist is not made here: `open` throws `MissingModel`.
   const editor = await open(remote);
-  const session = startDemoSession({ actor: remote.actor, editor, newId });
-  if (!catalogs.some((c) => missingFrom(editor.model, c))) return { session };
+  const opened = await addMissingCatalogs(
+    remote,
+    startDemoSession({ actor: remote.actor, editor, newId }),
+    catalogs,
+  );
+  // Window groups made before they were marked to be selected first get the mark, once
+  // (see "Select a group first, then drill down" in the spec). Another browser may have
+  // marked them first; either way the view goes on.
+  if (unmarkedWindowGroups(opened.session.editor.model).length === 0)
+    return opened;
+  const marked = await perform(
+    remote,
+    () => opened.session,
+    (s) => markWindowGroups(s),
+  );
+  return { ...opened, session: marked.session };
+}
+
+/** `session` with the catalogs on offer it lacks added as one step, and what to say. */
+async function addMissingCatalogs(
+  remote: Remote,
+  session: Session,
+  catalogs: readonly Catalog[],
+): Promise<Opened> {
+  if (!catalogs.some((c) => missingFrom(session.editor.model, c)))
+    return { session };
   const performed = await perform(
     remote,
     () => session,

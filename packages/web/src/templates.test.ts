@@ -183,6 +183,56 @@ describe("the palette lists newest versions only", () => {
   });
 });
 
+describe("a model whose newer catalog could not be added", () => {
+  // The demo shelf as #48 published it: side-panel@1 with a category, bookcase@1. Such
+  // a model kept it when adding the current catalog was refused (see "A published type
+  // or template never changes" in the spec).
+  const during = () => {
+    const bookcase = demoShelfCatalog.templates?.find(
+      (t) => t.id === "bookcase@2",
+    );
+    if (!bookcase) throw new Error("no bookcase@2");
+    return {
+      ...demoShelfCatalog,
+      types: demoShelfCatalog.types
+        .filter((t) => t.id !== "side-panel@2" && t.id !== "side-panel@3")
+        .map((t) =>
+          t.id === "side-panel@1" ? { ...t, categories: ["side-panel"] } : t,
+        ),
+      templates: [
+        {
+          ...bookcase,
+          id: "bookcase@1",
+          slots: bookcase.slots.map((slot) => ({
+            ...slot,
+            fill: "side-panel@1",
+          })),
+        },
+      ],
+    };
+  };
+
+  it("lists the offered Bookcase as the version it has, and places it", () => {
+    const old = startSession(during(), [], { actor: "web" });
+    const model = old.editor.model;
+    const [storage] = paletteSections(paletteOf(demoCatalogs()), model);
+    expect(storage?.sets).toEqual([
+      expect.objectContaining({ id: "bookcase@1", label: "Bookcase" }),
+    ]);
+    expect(storage?.sets[0]?.missing).toBeUndefined();
+    ok(placeOnFloorAt(old, "bookcase@1", [0, 0, 0]));
+  });
+
+  it("shows what it has no version of as not placeable", () => {
+    const model = startSession(during(), [], { actor: "web" }).editor.model;
+    const dining = paletteSections(paletteOf(demoCatalogs()), model).find(
+      (s) => s.key === "dining",
+    );
+    expect(dining?.sets.length).toBeGreaterThan(0);
+    expect(dining?.sets.every((f) => f.missing === true)).toBe(true);
+  });
+});
+
 describe("the bookcase template", () => {
   /** The demo with a second bookcase placed 2 m along x from the first. */
   function withSecond() {

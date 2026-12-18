@@ -861,6 +861,29 @@ export function resolve(model: Model, command: Command): DispatchResult {
     case "SetContainer":
       return resolveSetContainer(model, command);
 
+    case "SetSelectsFirst": {
+      const { entity } = command;
+      if (!model.entities.has(entity))
+        return {
+          ok: false,
+          violations: [
+            violation(
+              "unknown-entity",
+              `Entity ${entity} does not exist`,
+              entity,
+            ),
+          ],
+        };
+      return {
+        ok: true,
+        changes: [
+          command.selectsFirst === true
+            ? { kind: "set", entity, set: { selectsFirst: true } }
+            : { kind: "unset", entity, components: ["selectsFirst"] },
+        ],
+      };
+    }
+
     case "SetParent": {
       if (isSlotGroup(model, command.entity))
         return slotGroupRefusal(command.entity, "it is always in its set");

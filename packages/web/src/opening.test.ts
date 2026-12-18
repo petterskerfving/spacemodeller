@@ -1,14 +1,27 @@
 // Opening a shared model with the catalogs on offer, with the real server app in-process
 // (see remote.test.ts): a model made before a catalog was offered gets what it lacks.
 
-import { sceneAction } from "@space-model/authoring";
+import {
+  type ActionResult,
+  act,
+  type Session,
+  sceneAction,
+  startSession,
+} from "@space-model/authoring";
 import { MissingModel, start } from "@space-model/client";
+import type { Command } from "@space-model/core";
 import {
   createProducts,
   type LoadedCatalog,
   mergeCatalogs,
 } from "@space-model/products";
-import { domainModules } from "@space-model/products/modules";
+import {
+  addOpening,
+  addSpace,
+  addWall,
+  architectureCatalog,
+  domainModules,
+} from "@space-model/products/modules";
 import { publish } from "@space-model/products/publish";
 import { createApp, createHub, memoryStore } from "@space-model/server";
 import { demoShelfCatalog } from "@space-model/storage";
@@ -136,5 +149,81 @@ describe("opening a shared model", () => {
     const placed = placeOnFloorAt(opened.session, "dining-set@1", [1, 0, 1]);
     expect(placed.ok).toBe(true);
     if (placed.ok) expect(gapsIn(placed.session.editor.model)).toEqual([]);
+  });
+});
+
+describe("opening a model with window groups made before they were selected first", () => {
+  const done = (result: ActionResult): Session => {
+    if (!result.ok)
+      throw new Error(result.violations.map((v) => v.message).join("; "));
+    return result.session;
+  };
+  /** The commands of a room with a window group, as made before 18 Dec 2026: unmarked. */
+  function olderRoom(): Command[] {
+    let s = startSession(architectureCatalog, [], {
+      actor: "test",
+      modules: domainModules,
+    });
+    s = done(addSpace(s, { id: "living" }));
+    s = done(
+      addWall(s, {
+        space: "living",
+        id: "w1",
+        through: [0, 0],
+        facing: [1, 0],
+      }),
+    );
+    s = done(
+      addWall(s, {
+        space: "living",
+        id: "w2",
+        through: [0, 0],
+        facing: [0, 1],
+        meets: "w1",
+      }),
+    );
+    s = done(
+      addOpening(s, {
+        wall: "w2",
+        id: "win1",
+        along: 1,
+        kind: { window: true },
+      }),
+    );
+    s = done(
+      act(s, (editor) => {
+        const unmark: Command = {
+          type: "SetSelectsFirst",
+          entity: "living-windows",
+        };
+        const result = editor.dispatch(unmark);
+        return result.ok
+          ? {
+              ok: true,
+              commands: [unmark],
+              label: "Unmark",
+              entity: "living-windows",
+            }
+          : result;
+      }),
+    );
+    return s.editor.log.map((e) => e.command as Command);
+  }
+
+  it("marks them once, as one step", async () => {
+    await start(remote("old-web"), {
+      label: "Set the scene",
+      commands: olderRoom(),
+    });
+    const first = await openWith(loaded, remote("web-a"), newId);
+    expect(
+      first.session.editor.model.entities.get("living-windows")?.components
+        .selectsFirst,
+    ).toBe(true);
+    expect(labels(first)).toContain("Mark window group to be selected first");
+    const again = await openWith(loaded, remote("web-b"), newId);
+    expect(
+      labels(again).filter((l) => l.startsWith("Mark window group")),
+    ).toHaveLength(1);
   });
 });

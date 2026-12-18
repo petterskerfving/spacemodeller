@@ -137,6 +137,8 @@ describe("parseCommand", () => {
         transform: { position: [0, 1, 2], yaw: 3 },
       },
       { type: "CreateEntity", id: "g", selectsFirst: true },
+      { type: "SetSelectsFirst", entity: "g", selectsFirst: true },
+      { type: "SetSelectsFirst", entity: "g" },
       { type: "AddToGroup", group: "g", member: "a" },
       { type: "RemoveFromGroup", group: "g", member: "a" },
       {

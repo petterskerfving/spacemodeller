@@ -296,6 +296,13 @@ describe("history lines", () => {
     );
     expect(
       describeCommand({
+        type: "SetSelectsFirst",
+        entity: "living-windows",
+        selectsFirst: true,
+      }),
+    ).toBe("SetSelectsFirst living-windows on");
+    expect(
+      describeCommand({
         type: "SetParent",
         entity: "set",
         transform: { position: [5, 0, 0], yaw: 0.5 },

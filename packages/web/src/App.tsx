@@ -135,6 +135,7 @@ import {
   needsALine,
   onEmptyFloor,
   openingHint,
+  type PartItem,
   paletteSections,
   placeOnFloorAt,
   pushSlotType,
@@ -541,6 +542,9 @@ function refusal(
   return { tone: "error", text: `${prefix}: ${violations[0]?.message ?? ""}` };
 }
 
+/** What a palette item the model has no version of says instead of where it goes. */
+const NOT_IN_MODEL = "not in this model";
+
 /** Added to a status when others wrote first and the action was worked out again. */
 const REDONE =
   " Others had changed the model first; it was worked out again from there.";
@@ -708,21 +712,28 @@ function Builder({
   // The palette's data is the interaction layer's, from the catalogs on offer only (see
   // "The palette reads only from the products SDK" in the spec): its parts, and what it
   // places on the floor.
+  // Each item is shown as what this model places for it: the version it has installed,
+  // or marked missing when it has none (see "The palette reads only from the products
+  // SDK" in the spec).
   const palette = istate.palette;
+  const resolved = useMemo(
+    () => paletteSections(palette, model),
+    [palette, model],
+  );
   const attachable = useMemo(
-    () => palette.flatMap((g) => g.items).filter((i) => i.kind === "part"),
-    [palette],
+    () => resolved.flatMap((s) => s.parts).filter((p) => !p.missing),
+    [resolved],
   );
   const furniture = useMemo(
-    () => paletteSections(palette).flatMap((s) => [...s.sets, ...s.articles]),
-    [palette],
+    () => resolved.flatMap((s) => [...s.sets, ...s.articles]),
+    [resolved],
   );
   // The palette's sections, one for each catalog on offer (see "Palette sections").
   // The architecture catalog's doors go under Rooms, with the window, not in a section
   // of their own (see "Doors and windows" in the spec).
   const { sections, openings: openingItems } = useMemo(
-    () => splitOpenings(paletteSections(palette)),
-    [palette],
+    () => splitOpenings(resolved),
+    [resolved],
   );
   // The sections closed, kept in the browser between visits.
   const [closed, setClosed] = useState(() => readClosed(browserStorage()));
@@ -2855,14 +2866,14 @@ function Builder({
   ]);
 
   // The palette's buttons, one function per kind, so each domain's section lists its own.
-  const partButton = (t: (typeof attachable)[number]) => {
+  const partButton = (t: PartItem) => {
     const count = spotsByType.get(t.id)?.length ?? 0;
     return (
       <li key={t.id}>
         <button
           type="button"
           className={t.id === selected ? "part selected" : "part"}
-          disabled={exchanging !== undefined}
+          disabled={exchanging !== undefined || t.missing === true}
           onClick={() => {
             const picking = t.id !== selected;
             setSelected(picking ? t.id : undefined);
@@ -2883,9 +2894,11 @@ function Builder({
           <span className="swatch" style={{ background: colourOf(t.id) }} />
           <span className="name">{t.label ?? t.id}</span>
           <span className="muted small">
-            {count === 0
-              ? "nowhere to attach"
-              : `${count} place${count === 1 ? "" : "s"}`}
+            {t.missing
+              ? NOT_IN_MODEL
+              : count === 0
+                ? "nowhere to attach"
+                : `${count} place${count === 1 ? "" : "s"}`}
           </span>
         </button>
       </li>
@@ -2896,7 +2909,7 @@ function Builder({
       <button
         type="button"
         className={set.id === placing ? "part selected" : "part"}
-        disabled={exchanging !== undefined}
+        disabled={exchanging !== undefined || set.missing === true}
         onClick={() => {
           const picking = set.id !== placing;
           setPlacing(picking ? set.id : undefined);
@@ -2914,7 +2927,9 @@ function Builder({
       >
         <span className="swatch" style={{ background: colourOf("table@2") }} />
         <span className="name">{set.label}</span>
-        <span className="muted small">on the floor</span>
+        <span className="muted small">
+          {set.missing ? NOT_IN_MODEL : "on the floor"}
+        </span>
       </button>
     </li>
   );
@@ -2932,7 +2947,9 @@ function Builder({
         <button
           type="button"
           className={item.id === placing ? "part selected" : "part"}
-          disabled={exchanging !== undefined && !fits}
+          disabled={
+            item.missing === true || (exchanging !== undefined && !fits)
+          }
           onClick={() => {
             if (exchanging !== undefined) {
               const entities = exchanging;
@@ -2989,21 +3006,23 @@ function Builder({
           <span className="swatch" style={{ background: colourOf(item.id) }} />
           <span className="name">{item.label}</span>
           <span className="muted small">
-            {exchanging === undefined
-              ? standsOnTops(model, item.id)
-                ? "on a top"
-                : needsALine(model, item.id)
-                  ? "on a wall"
-                  : "on the floor"
-              : current
-                ? exchanging.length === 1 && !slotLevel
-                  ? "this one"
-                  : "these"
-                : fits
-                  ? slotLevel || exchanging.length > 1
-                    ? "exchange them all"
-                    : "exchange it"
-                  : "not for this"}
+            {item.missing
+              ? NOT_IN_MODEL
+              : exchanging === undefined
+                ? standsOnTops(model, item.id)
+                  ? "on a top"
+                  : needsALine(model, item.id)
+                    ? "on a wall"
+                    : "on the floor"
+                : current
+                  ? exchanging.length === 1 && !slotLevel
+                    ? "this one"
+                    : "these"
+                  : fits
+                    ? slotLevel || exchanging.length > 1
+                      ? "exchange them all"
+                      : "exchange it"
+                    : "not for this"}
           </span>
         </button>
       </li>
@@ -3111,6 +3130,7 @@ function Builder({
                 <button
                   type="button"
                   className={item.id === placing ? "part selected" : "part"}
+                  disabled={item.missing === true}
                   onClick={() => {
                     if (drawing) stopDrawing();
                     const picking = item.id !== placing;
@@ -3138,7 +3158,9 @@ function Builder({
                     }}
                   />
                   <span className="name">{item.label}</span>
-                  <span className="muted small">in a wall</span>
+                  <span className="muted small">
+                    {item.missing ? NOT_IN_MODEL : "in a wall"}
+                  </span>
                 </button>
               </li>
             ))}

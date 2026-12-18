@@ -53,7 +53,11 @@ import {
   type TypeRef,
   type Vec3,
 } from "@space-model/core";
-import type { PaletteGroup, PaletteItem } from "@space-model/interaction";
+import {
+  installedVersionIn,
+  type PaletteGroup,
+  type PaletteItem,
+} from "@space-model/interaction";
 import { mergeCatalogs } from "@space-model/products";
 import {
   domainModules,
@@ -135,7 +139,12 @@ export interface FurnitureItem {
   readonly id: string;
   readonly label: string;
   readonly kind: "set" | "article";
+  /** Offered, but the model has no version of it installed: shown, not placeable. */
+  readonly missing?: true;
 }
+
+/** A palette part, as the view shows it. */
+export type PartItem = PaletteItem & { readonly missing?: true };
 
 /**
  * A section of the palette: what one catalog on offer brings, headed by its label (its
@@ -146,25 +155,38 @@ export interface PaletteSection {
   /** The catalog's name. */
   readonly key: string;
   readonly label: string;
-  readonly parts: readonly PaletteItem[];
+  readonly parts: readonly PartItem[];
   readonly sets: readonly FurnitureItem[];
   readonly articles: readonly FurnitureItem[];
 }
 
-const isFurniture = (item: PaletteItem): item is PaletteItem & FurnitureItem =>
+const isFurniture = (item: PartItem): item is PartItem & FurnitureItem =>
   item.kind !== "part";
 
-/** The palette's sections, from the interaction layer's groups, one for each. */
+/**
+ * The palette's sections, from the interaction layer's groups, one for each. With
+ * `model`, each item is what the model places for it (`installedVersionIn`), or marked
+ * `missing` when the model has no version of it.
+ */
 export function paletteSections(
   groups: readonly PaletteGroup[],
+  model?: Model,
 ): PaletteSection[] {
-  return groups.map(({ key, label, items }) => ({
-    key,
-    label,
-    parts: items.filter((i) => i.kind === "part"),
-    sets: items.filter(isFurniture).filter((i) => i.kind === "set"),
-    articles: items.filter(isFurniture).filter((i) => i.kind === "article"),
-  }));
+  const placeable = (item: PaletteItem): PartItem => {
+    if (!model) return item;
+    const id = installedVersionIn(model, item.id);
+    return id === undefined ? { ...item, missing: true } : { ...item, id };
+  };
+  return groups.map(({ key, label, items: offered }) => {
+    const items = offered.map(placeable);
+    return {
+      key,
+      label,
+      parts: items.filter((i) => i.kind === "part"),
+      sets: items.filter(isFurniture).filter((i) => i.kind === "set"),
+      articles: items.filter(isFurniture).filter((i) => i.kind === "article"),
+    };
+  });
 }
 
 /** The catalog whose door types the palette lists under Rooms. */
