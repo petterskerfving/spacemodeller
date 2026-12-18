@@ -9,6 +9,7 @@ import {
   type Selection,
 } from "@space-model/interaction";
 import { useCallback, useState, useSyncExternalStore } from "react";
+import { animationFrameScheduler } from "rxjs";
 import { demoCatalogs, type Session } from "./session.js";
 
 /** The interaction for `initial`, made once, and its current state. */
@@ -16,7 +17,10 @@ export function useInteraction(
   initial: Session,
 ): [Interaction, InteractionState] {
   const [interaction] = useState(() =>
-    createInteraction(initialState(initial, demoCatalogs())),
+    // A dragged item's preview is worked out at most once a frame.
+    createInteraction(initialState(initial, demoCatalogs()), {
+      frame: animationFrameScheduler,
+    }),
   );
   // Not closed on unmount: it holds nothing outside itself, and React's strict mode
   // unmounts and mounts again once in development, which would leave it closed.

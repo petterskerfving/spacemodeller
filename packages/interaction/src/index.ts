@@ -2,6 +2,7 @@
 // `authoring`, reused by every client with a 3D view (see "Interaction layer" in the
 // spec). Platform-free: no DOM, no renderer.
 
+export * from "./drag.js";
 export * from "./palette.js";
 export * from "./selection.js";
 export * from "./state.js";

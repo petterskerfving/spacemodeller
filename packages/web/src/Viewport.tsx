@@ -142,6 +142,19 @@ interface Props {
    * pointer is on the floor (y = 0), and a click there, each with whether Option or Shift
    * is held.
    */
+  /**
+   * While something is dragged from the palette (see "Dragging from the palette" in the
+   * spec): the pointer's or finger's ray while it is over the scene, or none while it is
+   * not, wherever the drag began; where it is let go; and a cancel, such as a touch the
+   * browser took over.
+   */
+  aiming?:
+    | {
+        onAim: (ray: Ray | undefined) => void;
+        onDrop: () => void;
+        onCancel: () => void;
+      }
+    | undefined;
   floor:
     | {
         /** `ray` is the pointer's, for what goes where it meets a wall. */
@@ -153,6 +166,54 @@ interface Props {
         onPick: (point: Vec3 | undefined, free?: boolean, ray?: Ray) => void;
       }
     | undefined;
+}
+
+/**
+ * Aims a drag from the palette: turns the pointer, wherever the press began, into a ray
+ * from the camera while it is over the scene, and none while something else, such as the
+ * palette, is under it. The view knows nothing of the palette; the drag is the
+ * interaction layer's.
+ */
+function PaletteAim({ aiming }: { aiming: Props["aiming"] }) {
+  const camera = useThree((state) => state.camera);
+  const canvas = useThree((state) => state.gl.domElement);
+  const latest = useRef(aiming);
+  latest.current = aiming;
+  const on = aiming !== undefined;
+  useEffect(() => {
+    if (!on) return;
+    const caster = new Raycaster();
+    const ndc = new Vector2();
+    const rayAt = (x: number, y: number): Ray | undefined => {
+      if (document.elementFromPoint(x, y) !== canvas) return undefined;
+      const rect = canvas.getBoundingClientRect();
+      ndc.set(
+        ((x - rect.left) / rect.width) * 2 - 1,
+        -((y - rect.top) / rect.height) * 2 + 1,
+      );
+      caster.setFromCamera(ndc, camera);
+      const { origin: o, direction: d } = caster.ray;
+      return { origin: [o.x, o.y, o.z], direction: [d.x, d.y, d.z] };
+    };
+    const onMove = (e: PointerEvent) =>
+      latest.current?.onAim(rayAt(e.clientX, e.clientY));
+    const onUp = (e: PointerEvent) => {
+      latest.current?.onAim(rayAt(e.clientX, e.clientY));
+      latest.current?.onDrop();
+    };
+    const onCancel = () => latest.current?.onCancel();
+    document.body.style.cursor = "grabbing";
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    return () => {
+      document.body.style.cursor = "";
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+    };
+  }, [on, camera, canvas]);
+  return null;
 }
 
 /** Begins a drag of the part pressed from a world point and the pointer's screen position. */
@@ -1067,6 +1128,7 @@ export function Viewport(props: Props) {
         onFramed={(d) => setFade(Math.max(4, d * 3))}
       />
       <DragController drag={props.drag} start={startDrag} />
+      <PaletteAim aiming={props.aiming} />
       <color attach="background" args={["#f4f4f2"]} />
       <ambientLight intensity={0.7} />
       <directionalLight position={[2, 3, 2]} intensity={1.6} />
