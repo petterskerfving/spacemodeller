@@ -165,7 +165,6 @@ import {
   topOf,
   turnSlotType,
   undo,
-  WALL_REACH,
   WINDOW_ITEM,
 } from "./session.js";
 import { type FrameRequest, Viewport } from "./Viewport.js";
@@ -2942,16 +2941,16 @@ function Builder({
               tone: "info",
               text: picking
                 ? standsOnTops(model, item.id)
-                  ? `${item.label}: point at a table or a kitchen counter to see where it stands on it, click to place it; Option/Alt + ←/→ turns it (with Shift, 15°). Esc puts it down.`
+                  ? `${item.label}: point at a table or a kitchen counter to see where it stands on it, click to place it; pointed elsewhere it goes on the nearest. Option/Alt + ←/→ turns it (with Shift, 15°). Esc puts it down.`
                   : needsALine(model, item.id)
                     ? linesNear(model, item.id, [0, 0, 0]).length === 0
-                      ? `${item.label} hangs on a wall: draw a room first. Esc puts it down.`
-                      : `${item.label}: point at the floor near a wall; it hangs on the nearest wall within ${WALL_REACH} m, its top ${(rowOf(model, item.id)?.up ?? 0).toFixed(2)} m up, and snaps to the end of a row within ${RUN_SNAP * 100} cm. Click to place it; Esc puts it down.`
+                      ? `${item.label} hangs on a wall: with no room drawn it stands where you click until one is. Esc puts it down.`
+                      : `${item.label}: point at a wall where it goes, its middle on the pointer; pointed at the floor it hangs on the nearest wall as low as it goes. It snaps to the end of a row within ${RUN_SNAP * 100} cm. Click to place it; Esc puts it down.`
                     : rowOf(model, item.id) &&
                         linesNear(model, item.id, [0, 0, 0]).length === 0
                       ? `${item.label}: no room is drawn, so it stands on the floor where you click and snaps to the end of a row within ${RUN_SNAP * 100} cm, turning to match; Option/Alt + ←/→ turns it (with Shift, 15°). Esc puts it down.`
                       : rowOf(model, item.id)
-                        ? `${item.label}: point at the floor near a wall; it stands with its back to the nearest wall within ${WALL_REACH} m, and snaps to the end of a row within ${RUN_SNAP * 100} cm. Click to place it; Esc puts it down.`
+                        ? `${item.label}: point at the floor; it stands with its back to the nearest wall, and snaps to the end of a row within ${RUN_SNAP * 100} cm. Click to place it; Esc puts it down.`
                         : `${item.label}: point at the floor to see where it goes, click to place it; Option/Alt + ←/→ turns it (with Shift, 15°). Esc puts it down.`
                 : "Put down.",
             });

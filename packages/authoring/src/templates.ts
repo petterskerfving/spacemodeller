@@ -590,7 +590,7 @@ export function placeTemplate(
  * `created`: an article in each filled slot, and in a slot filled by a template, a set of
  * that template, nested, filled the same way. Its id, or the failure.
  */
-function fillTemplate(
+export function fillTemplate(
   editor: Editor,
   make: Maker,
   commands: Command[],

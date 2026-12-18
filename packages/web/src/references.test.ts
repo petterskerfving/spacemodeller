@@ -46,7 +46,13 @@ function room(): Session {
       direction: [0, 0, -1],
     }),
   );
-  return done(placeOnFloorAt(s, "wall-cabinet@1", [0, 0, -1]));
+  // The pointer on the wall 1.84 m up: the cabinet's middle, its bottom 1.45 m up.
+  return done(
+    placeOnFloorAt(s, "wall-cabinet@1", undefined, 0, {
+      origin: [0, 1.84, 2],
+      direction: [0, 0, -1],
+    }),
+  );
 }
 
 describe("a kitchen made a model of its own and placed by reference", () => {

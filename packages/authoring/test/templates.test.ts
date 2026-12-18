@@ -18,6 +18,7 @@ import {
   move,
   moveMember,
   movesAlone,
+  place,
   placeArticle,
   placeTemplate,
   pushSlotType,
@@ -375,6 +376,39 @@ describe("placeArticle", () => {
     expect(
       codes(placeArticle(start(), "sofa@1", { position: [0, 0, 0] })),
     ).toEqual(["unknown-type"]);
+  });
+});
+
+describe("placing by the place intent", () => {
+  it("places a set as placeTemplate does, and lands it where the floor is", () => {
+    const result = place(start(), "nook@1", {
+      at: [3, 0, 2],
+      yaw: Math.PI / 2,
+    });
+    const s = ok(result);
+    expect(result.ok && result.step).toMatchObject({
+      label: "Add Nook 1",
+      entity: "nook-1",
+      created: ["nook-1", "table-1", "seat-1", "seat-2"],
+    });
+    expectAt(s, "seat-1", { position: [3.8, 0, 2], yaw: -Math.PI / 2 });
+    expect(undo(s).editor.model.entities.size).toBe(0);
+  });
+
+  it("puts an article near a set into its empty slot, by the set's offer", () => {
+    // The set's offer draws it in where the client asks to snap, as the web view's palette
+    // does: no client finds the slot itself any more (18 Dec 2026).
+    const result = place(withNook(), "seat@1", { at: [1.4, 0, 0], snap: true });
+    const s = ok(result);
+    expect(result.ok && result.step.label).toBe("Add seat-3 to Nook 1");
+    expect(slotOf(s.editor.model, "nook-1", "seat-3")).toBe("end");
+    // An article no slot takes stands free where asked; a template that is not
+    // installed is refused.
+    const crate = ok(place(withNook(), "crate@1", { at: [1.4, 0, 0] }));
+    expect(templateGroupOf(crate.editor.model, "crate-1")).toBeUndefined();
+    expect(codes(place(start(), "booth@1", { at: [0, 0, 0] }))).toEqual([
+      "unknown-type",
+    ]);
   });
 });
 

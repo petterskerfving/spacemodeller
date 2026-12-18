@@ -38,6 +38,35 @@ export function resolveType(model: Model, name: string): TypeRef {
 }
 
 /**
+ * A type or a template named by its id or its label, as `resolveType` does for types: a
+ * template first, since the place intent takes either.
+ */
+export function resolveItem(model: Model, name: string): TypeRef {
+  if (model.templates.has(name)) return name;
+  const wanted = name.toLowerCase();
+  const templates = [...model.templates.values()]
+    .filter((t) => t.label?.toLowerCase() === wanted)
+    .map((t) => t.id);
+  if (templates.length === 1) return templates[0] as TypeRef;
+  if (templates.length > 1) {
+    throw new CliError(
+      `${name} names ${templates.length} templates; use an id: ${templates.join(", ")}`,
+    );
+  }
+  if (model.types.has(name)) return name;
+  const types = [...model.types.values()].filter(
+    (t) => t.label?.toLowerCase() === wanted,
+  );
+  if (types.length === 0) {
+    const known = [...model.types.keys(), ...model.templates.keys()];
+    throw new CliError(
+      `no type or template ${name} (known: ${known.join(", ") || "none"})`,
+    );
+  }
+  return resolveType(model, name);
+}
+
+/**
  * `entity/connector` or `entity/connector@column,row`, as written; the entity is still
  * a name, resolved against a model by `resolveConnector`. Connector names hold no `/` or
  * `@`, so the entity is everything before the last `/`, and a label such as

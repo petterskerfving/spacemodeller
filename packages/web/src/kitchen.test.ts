@@ -109,8 +109,16 @@ describe("kitchen sections in the web view", () => {
     expect(isRunPart(s.editor.model, "k1")).toBe(true);
   });
 
-  it("are not placed far from any wall", () => {
-    expect(placeOnFloorAt(kitchen(), "stove@1", [1, 0, 3]).ok).toBe(false);
+  it("go to the nearest wall however far, as a moved one does", () => {
+    // Placing is creating, then landing (decided with the owner 17 Dec 2026): 3 m out
+    // into the room it goes back to w1, where it used to be refused.
+    const s = done(placeOnFloorAt(kitchen(), "stove@1", [1, 0, 3]));
+    expect(worldTransform(s.editor.model, "k1").position).toEqual([
+      1,
+      0,
+      expect.closeTo(-1.55, 9),
+    ]);
+    expect(incomplete(s.editor.model)).toEqual([]);
   });
 
   it("drag along the floor, one alone or the whole row, along the wall only", () => {
@@ -225,10 +233,13 @@ describe("kitchen sections in the web view", () => {
       .map(([id]) => id);
     expect(runOf(row.editor.model, first as string)).toHaveLength(3);
     expect(x(row, first as string)).toBeCloseTo(-1.5, 6);
-    const refused = placeOnFloorAt(row, "base-cabinet@1", [-0.9, 0, -1.9]);
-    expect(refused.ok ? "" : refused.violations[0]?.message).toBe(
-      "there is no room for it before the end of the wall",
-    );
+    // A fourth in the middle has no room on w1, so it goes round the corner onto w2,
+    // the nearest place with room, as a moved one does (since the place intent).
+    const fourth = done(placeOnFloorAt(row, "base-cabinet@1", [-0.9, 0, -1.9]));
+    const k4 = worldTransform(fourth.editor.model, "k4");
+    expect(k4.position[0]).toBeCloseTo(-1.55, 6);
+    expect(k4.yaw).toBeCloseTo(Math.PI / 2, 6);
+    expect(runOf(fourth.editor.model, first as string)).toHaveLength(3);
   });
 
   it("follow the end of a wall that gets shorter, and refuse it where they no longer fit", () => {
@@ -457,24 +468,30 @@ describe("kitchen sections with no room", () => {
 describe("wall cabinets in the web view", () => {
   const y = (s: Session, id: string) =>
     Number(worldTransform(s.editor.model, id).position[1].toFixed(6));
+  /** The pointer on w1 at `along`, 1.84 m up: a wall cabinet's middle, its bottom 1.45 m up. */
+  const onWall = (along: number) => ({
+    origin: [along, 1.84, 2] as Vec3,
+    direction: [0, 0, -1] as Vec3,
+  });
 
-  it("refuses a wall cabinet with no room drawn", () => {
+  it("places a wall cabinet with no room drawn on the floor, incomplete", () => {
+    // Placed as a moved one lands (the owner, 18 Dec 2026); it used to be refused.
     const s = startSession(kitchenCatalog, [], {
       actor: "test",
       modules: domainModules,
     });
-    const result = placeOnFloorAt(s, "wall-cabinet@1", [0, 0, 0]);
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.violations[0]?.code).toBe("needs-a-line");
-      expect(result.violations[0]?.message).toMatch(/draw a room first/);
-    }
+    const placed = done(placeOnFloorAt(s, "wall-cabinet@1", [0, 0, 0]));
+    expect(incomplete(placed.editor.model).map((g) => g.entity)).toEqual([
+      "wall-cabinet-1",
+    ]);
   });
 
-  it("hangs a wall cabinet on the nearest wall at the pointer, its top 2.23 m up", () => {
+  it("hangs a wall cabinet on the nearest wall at the pointer, as high as asked", () => {
+    // With the pointer on the floor, it hangs at the floor's height: a wall cabinet has
+    // no height of its own (the owner, 18 Dec 2026).
     const s = done(placeOnFloorAt(kitchen(), "wall-cabinet@1", [0.5, 0, -1]));
     expect(x(s, "k1")).toBe(0.5);
-    expect(y(s, "k1")).toBe(1.45);
+    expect(y(s, "k1")).toBe(0);
     expect(dragAxis(s.editor.model, "k1")).toEqual({
       along: "wall",
       step: 0.01,
@@ -483,8 +500,10 @@ describe("wall cabinets in the web view", () => {
   });
 
   it("raises a whole row straight up, and drags a cabinet along and up the wall", () => {
-    let s = done(placeOnFloorAt(kitchen(), "wall-cabinet@1", [0, 0, -1]));
-    s = done(placeOnFloorAt(s, "wall-cabinet@1", [0.9, 0, -1]));
+    let s = done(
+      placeOnFloorAt(kitchen(), "wall-cabinet@1", undefined, 0, onWall(0)),
+    );
+    s = done(placeOnFloorAt(s, "wall-cabinet@1", undefined, 0, onWall(0.9)));
     expect(runOf(s.editor.model, "k1")).toEqual(["k1", "k2"]);
     // ↑ on one cabinet raises its row by 10 cm.
     s = done(shift(s, "k2", [0, 0.1, 0]));
@@ -509,7 +528,9 @@ describe("wall cabinets in the web view", () => {
   });
 
   it("joins a row near the pointer at the row's height", () => {
-    let s = done(placeOnFloorAt(kitchen(), "wall-cabinet@1", [0, 0, -1]));
+    let s = done(
+      placeOnFloorAt(kitchen(), "wall-cabinet@1", undefined, 0, onWall(0)),
+    );
     const aim = {
       origin: [0.9, 1.75, 2] as Vec3,
       direction: [0, 0, -1] as Vec3,
@@ -520,12 +541,14 @@ describe("wall cabinets in the web view", () => {
   });
 
   it("falls back to the nearest wall when the pointer meets none", () => {
-    // Aimed away from every wall: the floor point decides, at the default height.
+    // Aimed away from every wall: the floor point decides, at its height (since 18 Dec
+    // 2026; it used to be the row's height).
     const aim = { origin: [0.5, 1.6, 2] as Vec3, direction: [0, 0, 1] as Vec3 };
     const s = done(
       placeOnFloorAt(kitchen(), "wall-cabinet@1", [0.5, 0, -1], 0, aim),
     );
-    expect(y(s, "k1")).toBe(1.45);
+    expect(x(s, "k1")).toBe(0.5);
+    expect(y(s, "k1")).toBe(0);
   });
 });
 
@@ -774,19 +797,32 @@ describe("a hood in a row of wall cabinets", () => {
     direction: [0, 0, -1] as Vec3,
   });
 
+  it("is placed over a stove however far along the wall, as a moved one goes", () => {
+    // Placing is creating, then landing (decided with the owner 17 Dec 2026): aimed at
+    // the wall 2 m from the stove, the hood goes over it, where it used to need 30 cm.
+    let s = done(placeOnFloorAt(kitchen(), "stove@4", [-1, 0, -1]));
+    s = done(placeOnFloorAt(s, "hood-modern@2", [0, 0, 0], 0, aim(1, 2)));
+    expect(hostOf(s.editor.model, "k2")?.host).toBe("k1");
+    expect(x(s, "k2")).toBeCloseTo(x(s, "k1"), 6);
+    expect(incomplete(s.editor.model)).toEqual([]);
+  });
+
   it("leaves its row for a stove with room, the row closing up behind it", () => {
-    // A stove at x 3, and on the wall a row of a cabinet, a hood and a cabinet.
-    let s = done(placeOnFloorAt(kitchen(), "stove@4", [3, 0, -1]));
-    s = done(placeOnFloorAt(s, "wall-cabinet@1", [0, 0, 0], 0, aim(0.5, 2)));
+    // On the wall a row of a cabinet, a hood and a cabinet, and then a stove at x 3:
+    // placed with a stove there, the hood would go over it (since the place intent).
+    let s = done(
+      placeOnFloorAt(kitchen(), "wall-cabinet@1", [0, 0, 0], 0, aim(0.5, 2)),
+    );
     s = done(placeOnFloorAt(s, "hood-modern@2", [0, 0, 0], 0, aim(1.36, 2)));
     s = done(placeOnFloorAt(s, "wall-cabinet@1", [0, 0, 0], 0, aim(2.22, 2)));
-    expect(runOf(s.editor.model, "k2")).toEqual(["k2", "k3", "k4"]);
-    const hoodAt = x(s, "k3");
+    s = done(placeOnFloorAt(s, "stove@4", [3, 0, -1]));
+    expect(runOf(s.editor.model, "k1")).toEqual(["k1", "k2", "k3"]);
+    const hoodAt = x(s, "k2");
     // Moved along the wall by a little, it goes over the stove, which has room for it.
-    s = done(shift(s, "k3", [0.1, 0, 0]));
-    expect(hostOf(s.editor.model, "k3")?.host).toBe("k1");
-    expect(runOf(s.editor.model, "k2")).toEqual(["k2", "k4"]);
-    expect(x(s, "k4")).toBeCloseTo(hoodAt, 6);
+    s = done(shift(s, "k2", [0.1, 0, 0]));
+    expect(hostOf(s.editor.model, "k2")?.host).toBe("k4");
+    expect(runOf(s.editor.model, "k1")).toEqual(["k1", "k3"]);
+    expect(x(s, "k3")).toBeCloseTo(hoodAt, 6);
     expect(incomplete(s.editor.model)).toEqual([]);
   });
 });
@@ -816,10 +852,10 @@ describe("wall cabinets lined up over base sections in the web view", () => {
       r.ok ? [] : r.violations.map((v) => v.code);
     expect(
       codes(placeOnFloorAt(kitchen(), "wall-cabinet@1", undefined, 0, away)),
-    ).toEqual(["off-the-floor"]);
+    ).toEqual(["nowhere-asked"]);
     expect(
       codes(placeOnFloorAt(kitchen(), "base-cabinet@1", undefined, 0, up)),
-    ).toEqual(["off-the-floor"]);
+    ).toEqual(["nowhere-asked"]);
   });
 
   it("hangs a wall cabinet aimed beside a base section over it, and steps it off with ←/→", () => {

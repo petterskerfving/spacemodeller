@@ -9,6 +9,7 @@ import {
   land,
   landingsOf,
   linesNear,
+  place,
   placeFree,
   placeInRun,
   placeInRunNear,
@@ -1092,6 +1093,23 @@ describe("runs standing free on the floor", () => {
     // One part alone does not turn: its row's other parts are not turned with it.
     const alone = transform(base, "s1", { turn: Math.PI / 2 });
     expect(alone.ok ? "" : alone.violations[0]?.code).toBe("not-turnable");
+  });
+
+  it("places a part by the place intent where something is in the way, as a moved one lands", () => {
+    // Asked for at 1.2, over s1, it cannot be made there: it is made past everything and
+    // landed, so it joins the row it is dropped overlapping (18 Dec 2026), with the next
+    // id, none used up by the try.
+    const placed = ok(place(row(1, 1.6), "section@1", { at: [1.2, 0, 0] }));
+    const model = placed.editor.model;
+    expect(placed.steps.at(-1)?.label).toBe("Add Section 3");
+    expect(runOf(model, "s3")).toHaveLength(3);
+    expect(at(placed, "s3").position[1]).toBe(0);
+    expect([...model.entities.keys()]).toEqual(["s1", "s2", "s3"]);
+    // Where nothing is in the way it is made where asked, exactly.
+    const free = ok(place(row(1, 1.6), "section@1", { at: [5.13, 0, 2.07] }));
+    expect(at(free, "s3").position).toEqual([5.13, 0, 2.07]);
+    // Undone, the whole place goes in one step.
+    expect(free.steps.at(-1)?.created).toEqual(["s3"]);
   });
 
   it("turns a row, or a part alone, where it stands, joining no row it comes near", () => {

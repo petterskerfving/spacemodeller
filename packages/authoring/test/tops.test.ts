@@ -5,6 +5,7 @@ import {
   act,
   exchange,
   land,
+  place,
   placeArticle,
   placeOnTop,
   remove,
@@ -400,5 +401,58 @@ describe("standing on tops", () => {
         placeOnTop(room(), "stool@1", { top: top("table-1"), along: 0, up: 0 }),
       ),
     ).toEqual(["not-on-tops"]);
+  });
+});
+
+describe("placing by the place intent", () => {
+  /** Looking straight down at a point from 5 m up. */
+  const down = (x: number, z: number) => ({
+    origin: [x, 5, z] as const,
+    direction: [0, -1, 0] as const,
+  });
+
+  it("stands a vase where the ray first meets a top, in whole steps along it", () => {
+    // Decided with the owner 18 Dec 2026: the client gives the pointer's ray, and the
+    // item goes where it first meets a surface it can stand by.
+    const s = ok(
+      place(room(), "vase@1", { aim: down(0.304, 0.117), step: 0.01 }),
+    );
+    const id = s.steps.at(-1)?.entity as string;
+    expect(s.steps.at(-1)?.label).toBe("Add Vase 1 onto Table 1");
+    expect(topOf(s.editor.model, id)?.host).toBe("table-1");
+    const p = worldTransform(s.editor.model, id).position;
+    expect(p[0]).toBeCloseTo(0.3, 9);
+    expect(p[1]).toBeCloseTo(0.75, 9);
+    expect(p[2]).toBeCloseTo(0.12, 9);
+    // On the turned table, the steps are along its own top.
+    const turned = ok(
+      place(room(), "vase@1", { aim: down(3.104, 0.204), step: 0.1 }),
+    );
+    const t = worldTransform(turned.editor.model, "vase-3").position;
+    expect(t[0]).toBeCloseTo(3.1, 9);
+    expect(t[2]).toBeCloseTo(0.2, 9);
+  });
+
+  it("takes the point where the ray meets no top, and refuses with neither", () => {
+    // Pointed past every top, it is asked at the point given, and stands on the nearest
+    // top it can, as a moved one would.
+    const s = ok(
+      place(room(), "vase@1", { at: [1.2, 0, 0], aim: down(1.2, 0) }),
+    );
+    expect(topOf(s.editor.model, "vase-3")?.host).toBe("table-1");
+    expect(codes(place(room(), "vase@1", { aim: down(1.2, 0) }))).toEqual([
+      "nowhere-asked",
+    ]);
+    expect(codes(place(room(), "sofa@1", { at: [0, 0, 0] }))).toEqual([
+      "unknown-type",
+    ]);
+  });
+
+  it("puts a part that stands by nothing where asked, facing as asked", () => {
+    const s = ok(place(room(), "stool@1", { at: [1.5, 0, 1], yaw: 0.5 }));
+    expect(worldTransform(s.editor.model, "stool-3")).toEqual({
+      position: [1.5, 0, 1],
+      yaw: 0.5,
+    });
   });
 });
