@@ -427,6 +427,8 @@ export type Command =
       parent?: EntityId;
       /** Makes it a group placed from this template; not allowed with `instanceOf`. */
       template?: TypeRef;
+      /** See `Components.selectsFirst`. */
+      selectsFirst?: true;
       /** Domain components by namespaced name, each read by its module (see `DomainModule`). */
       ext?: Readonly<Record<string, Json>>;
     }
@@ -446,6 +448,11 @@ export type Command =
   | { type: "RemoveFromGroup"; group: EntityId; member: EntityId }
   /** Puts an entity in a container, or takes it out of its container when omitted. */
   | { type: "SetContainer"; entity: EntityId; container?: EntityId }
+  /**
+   * Marks an entity selected first (see `Components.selectsFirst`), or takes the mark
+   * away when `selectsFirst` is omitted.
+   */
+  | { type: "SetSelectsFirst"; entity: EntityId; selectsFirst?: true }
   /**
    * Gives an entity a transform parent, or makes it independent when omitted. `transform`
    * is its new transform relative to the parent (or the world); without it the entity
@@ -558,6 +565,12 @@ export interface Components {
   mates?: readonly Mate[];
   /** Behaviours attached to this entity itself, after those of its type. */
   behaviours?: readonly BehaviourSpec[];
+  /**
+   * On a group of the parent tree: a click on what moves with it selects the group
+   * first, and nothing above it, then what was clicked (see "Select a group first, then
+   * drill down" in the spec). A client's choice of what to select; no rule reads it.
+   */
+  selectsFirst?: true;
   /**
    * Domain components by namespaced name, such as `architecture/plane`, each owned by a
    * domain module. Replaced as a whole by a `set` change.

@@ -12,6 +12,7 @@ import {
   type Command,
   type Editor,
   type EntityId,
+  type Model,
   type TypeRef,
   type Vec3,
   type Violation,
@@ -506,6 +507,59 @@ export function leaveWindowGroup(
       },
       { type: "SetParent", entity: window, parent: opening.plane },
     ];
+  });
+}
+
+/**
+ * The window groups in `model` not yet marked to be selected first: those made before
+ * window groups were (18 Dec 2026, see "Select a group first, then drill down" in the
+ * spec).
+ */
+export function unmarkedWindowGroups(model: Model): EntityId[] {
+  return [...model.entities.values()]
+    .filter(
+      (e) =>
+        e.components.ext?.[WINDOW_GROUP] !== undefined &&
+        e.components.selectsFirst !== true,
+    )
+    .map((e) => e.id);
+}
+
+/**
+ * Marks every window group made before window groups were marked to be selected first,
+ * as one step, so a click on a window selects its room's windows first in older models
+ * too (decided with the owner 18 Dec 2026). A client runs it once when it opens a model,
+ * as it adds the catalogs the model lacks; refused as `nothing-to-mark` when there is none.
+ */
+export function markWindowGroups(session: Session): ActionResult {
+  const groups = unmarkedWindowGroups(session.editor.model);
+  if (groups.length === 0) {
+    return {
+      ok: false,
+      violations: [
+        {
+          code: "nothing-to-mark",
+          message: "Every window group is already selected first",
+        },
+      ],
+    };
+  }
+  return act(session, (editor) => {
+    const commands: Command[] = groups.map((entity) => ({
+      type: "SetSelectsFirst",
+      entity,
+      selectsFirst: true,
+    }));
+    for (const command of commands) {
+      const result = editor.dispatch(command);
+      if (!result.ok) return result;
+    }
+    return {
+      ok: true,
+      commands,
+      label: `Mark window group${groups.length === 1 ? "" : "s"} to be selected first`,
+      entity: groups[0] ?? "",
+    };
   });
 }
 

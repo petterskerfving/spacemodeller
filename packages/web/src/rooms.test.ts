@@ -4,6 +4,7 @@ import {
   startSession,
 } from "@space-model/authoring";
 import type { Vec3 } from "@space-model/core";
+import { clickSelects } from "@space-model/interaction";
 import {
   addOpening,
   addSpace,
@@ -35,7 +36,6 @@ import {
   wallFacing,
   wallMesh,
   wallMoveSummary,
-  windowClicked,
   windowGroupDragTo,
   windowGroupSummary,
 } from "./scene.js";
@@ -390,12 +390,14 @@ describe("doors and windows in the 3D view", () => {
       }),
     );
     const m = s.editor.model;
-    expect(windowClicked(m, "win1", undefined)).toBe("living-windows");
-    expect(windowClicked(m, "win1", "d1")).toBe("living-windows");
-    expect(windowClicked(m, "win1", "living-windows")).toBe("win1");
-    expect(windowClicked(m, "win2", "win1")).toBe("win2");
+    // The window group is marked to be selected first (see "Select a group first, then
+    // drill down" in the spec), so the drill-down rule needs no case of its own.
+    expect(clickSelects(m, undefined, "win1")).toBe("living-windows");
+    expect(clickSelects(m, "d1", "win1")).toBe("living-windows");
+    expect(clickSelects(m, "living-windows", "win1")).toBe("win1");
+    expect(clickSelects(m, "win1", "win2")).toBe("win2");
     // A door, or a window on its own, is selected as it is.
-    expect(windowClicked(m, "d1", "living-windows")).toBe("d1");
+    expect(clickSelects(m, "living-windows", "d1")).toBe("d1");
     expect(windowGroupSummary(m, "living-windows")).toBe(
       "all 2 windows of living, 0.88 m wide and 1.32 m high, 0.7 m above the floor.",
     );

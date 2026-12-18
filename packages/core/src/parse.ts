@@ -519,6 +519,7 @@ export function parseCommand(value: unknown, path = "command"): Command {
         "container",
         "parent",
         "template",
+        "selectsFirst",
         "ext",
       );
       return {
@@ -530,6 +531,12 @@ export function parseCommand(value: unknown, path = "command"): Command {
         ...maybe("container", optional(rec, "container", path, string)),
         ...maybe("parent", optional(rec, "parent", path, string)),
         ...maybe("template", optional(rec, "template", path, string)),
+        ...maybe(
+          "selectsFirst",
+          optional(rec, "selectsFirst", path, (v, p): true =>
+            v === true ? true : fail(p, "true"),
+          ),
+        ),
         ...maybe("ext", optional(rec, "ext", path, domainComponents)),
       };
     case "SetDomainComponent":
@@ -546,6 +553,18 @@ export function parseCommand(value: unknown, path = "command"): Command {
         type: "SetContainer",
         entity: string(rec.entity, `${path}.entity`),
         ...maybe("container", optional(rec, "container", path, string)),
+      };
+    case "SetSelectsFirst":
+      only("entity", "selectsFirst");
+      return {
+        type: "SetSelectsFirst",
+        entity: string(rec.entity, `${path}.entity`),
+        ...maybe(
+          "selectsFirst",
+          optional(rec, "selectsFirst", path, (v, p): true =>
+            v === true ? true : fail(p, "true"),
+          ),
+        ),
       };
     case "SetParent":
       only("entity", "parent", "transform");
@@ -686,7 +705,7 @@ export function parseCommand(value: unknown, path = "command"): Command {
     default:
       return fail(
         `${path}.type`,
-        "one of CreateEntity, AddToGroup, RemoveFromGroup, SetContainer, SetParent, Connect, Disconnect, Slide, MoveEntity, InstallCatalog, AttachBehaviour, DetachBehaviour, DeleteEntity, SetSlotTypeArticle, SetSlotFollows, SetDomainComponent",
+        "one of CreateEntity, AddToGroup, RemoveFromGroup, SetContainer, SetSelectsFirst, SetParent, Connect, Disconnect, Slide, MoveEntity, InstallCatalog, AttachBehaviour, DetachBehaviour, DeleteEntity, SetSlotTypeArticle, SetSlotFollows, SetDomainComponent",
       );
   }
 }

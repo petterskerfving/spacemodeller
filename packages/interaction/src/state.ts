@@ -1,0 +1,134 @@
+// One person's interaction state in one client (see "Interaction layer" in the spec):
+// the session it edits, what is selected, and the palette's data. Never part of the
+// shared model. Changed only by `reduce`, which is pure.
+
+import type { Session } from "@space-model/authoring";
+import type { Catalog, EntityId, Model } from "@space-model/core";
+import { type PaletteGroup, paletteOf } from "./palette.js";
+
+/** What is selected in the scene. */
+export interface Selection {
+  /** The entity chosen: moved, deleted, or drilled down from. */
+  readonly chosen?: EntityId;
+  /** Entities selected beside `chosen` (Shift- or ⌘-click); empty without `chosen`. */
+  readonly also: readonly EntityId[];
+  /** The article whose whole slot type is selected, a level counted while it is chosen. */
+  readonly slotLevelFor?: EntityId;
+  /** The part whose whole row is selected, a level counted while it is chosen. */
+  readonly runLevelFor?: EntityId;
+  /** The plane picked, such as a wall or a floor. */
+  readonly plane?: EntityId;
+}
+
+export const NOTHING_SELECTED: Selection = { also: [] };
+
+export interface InteractionState {
+  readonly session: Session;
+  readonly selection: Selection;
+  /** The palette's groups, from the catalogs on offer. */
+  readonly palette: readonly PaletteGroup[];
+}
+
+export type InteractionAction =
+  /** The session moved on: an action, an undo, or others' actions taken in. */
+  | { readonly type: "session"; readonly session: Session }
+  /** Chooses `entity`, or nothing; with nothing, those beside it go too. */
+  | { readonly type: "choose"; readonly entity?: EntityId }
+  /** Sets what is selected beside the chosen entity. */
+  | { readonly type: "also"; readonly entities: readonly EntityId[] }
+  | { readonly type: "slot-level"; readonly entity?: EntityId }
+  | { readonly type: "run-level"; readonly entity?: EntityId }
+  | { readonly type: "plane"; readonly plane?: EntityId }
+  /** The catalogs on offer, from the products SDK. */
+  | { readonly type: "catalogs"; readonly catalogs: readonly Catalog[] };
+
+/** The state for `session`, with nothing selected and the palette of `catalogs`. */
+export function initialState(
+  session: Session,
+  catalogs: readonly Catalog[] = [],
+): InteractionState {
+  return { session, selection: NOTHING_SELECTED, palette: paletteOf(catalogs) };
+}
+
+/** `selection` less what is not in `model`. */
+export function selectionIn(model: Model, selection: Selection): Selection {
+  const has = (id: EntityId | undefined) =>
+    id !== undefined && model.entities.has(id);
+  const chosen = has(selection.chosen) ? selection.chosen : undefined;
+  const also =
+    chosen === undefined ? [] : selection.also.filter((id) => has(id));
+  const kept: Selection = {
+    ...(chosen === undefined ? {} : { chosen }),
+    also: also.length === selection.also.length ? selection.also : also,
+    ...(has(selection.slotLevelFor)
+      ? { slotLevelFor: selection.slotLevelFor }
+      : {}),
+    ...(has(selection.runLevelFor)
+      ? { runLevelFor: selection.runLevelFor }
+      : {}),
+    ...(has(selection.plane) ? { plane: selection.plane } : {}),
+  };
+  return same(kept, selection) ? selection : kept;
+}
+
+function same(a: Selection, b: Selection): boolean {
+  return (
+    a.chosen === b.chosen &&
+    a.also === b.also &&
+    a.slotLevelFor === b.slotLevelFor &&
+    a.runLevelFor === b.runLevelFor &&
+    a.plane === b.plane
+  );
+}
+
+/** `selection` with `key` set to `value`, or without it when undefined. */
+function withKey(
+  selection: Selection,
+  key: "chosen" | "slotLevelFor" | "runLevelFor" | "plane",
+  value: EntityId | undefined,
+): Selection {
+  if (selection[key] === value) return selection;
+  const { [key]: _, ...rest } = selection;
+  return value === undefined ? rest : { ...rest, [key]: value };
+}
+
+/** The state after `action`. Pure: same inputs, same output. */
+export function reduce(
+  state: InteractionState,
+  action: InteractionAction,
+): InteractionState {
+  const select = (selection: Selection) =>
+    selection === state.selection ? state : { ...state, selection };
+  switch (action.type) {
+    case "session": {
+      if (action.session === state.session) return state;
+      return {
+        ...state,
+        session: action.session,
+        selection: selectionIn(action.session.editor.model, state.selection),
+      };
+    }
+    case "choose": {
+      const chosen = withKey(state.selection, "chosen", action.entity);
+      return select(
+        action.entity === undefined && chosen.also.length > 0
+          ? { ...chosen, also: [] }
+          : chosen,
+      );
+    }
+    case "also":
+      return select(
+        action.entities.length === 0 && state.selection.also.length === 0
+          ? state.selection
+          : { ...state.selection, also: action.entities },
+      );
+    case "slot-level":
+      return select(withKey(state.selection, "slotLevelFor", action.entity));
+    case "run-level":
+      return select(withKey(state.selection, "runLevelFor", action.entity));
+    case "plane":
+      return select(withKey(state.selection, "plane", action.plane));
+    case "catalogs":
+      return { ...state, palette: paletteOf(action.catalogs) };
+  }
+}

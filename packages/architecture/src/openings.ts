@@ -573,6 +573,9 @@ function keep(model: Model, id: EntityId): Command[] {
         id: groupId,
         parent: space,
         label: `Windows of ${space}`,
+        // A click on a window selects its group first (see "Select a group first, then
+        // drill down" in the spec).
+        selectsFirst: true,
         ext: { [WINDOW_GROUP]: { ...DEFAULT_WINDOW, sill: mated.up ?? 0 } },
       });
     }

@@ -1,5 +1,6 @@
 import {
   type ActionResult,
+  act,
   remove,
   type Session,
   startSession,
@@ -15,12 +16,14 @@ import {
   architectureModule,
   DEFAULT_WINDOW,
   leaveWindowGroup,
+  markWindowGroups,
   moveOpening,
   OPENING,
   openingOf,
   openingRect,
   openingSize,
   openingsOn,
+  unmarkedWindowGroups,
   windowGroupOf,
   windowsIn,
 } from "../src/index.js";
@@ -197,6 +200,9 @@ describe("windows", () => {
     const m = s.editor.model;
     expect(windowGroupOf(m, "living-windows")).toEqual(DEFAULT_WINDOW);
     expect(m.entities.get("living-windows")?.components.parent).toBe("living");
+    expect(m.entities.get("living-windows")?.components.selectsFirst).toBe(
+      true,
+    );
     expect(windowsIn(m, "living-windows").sort()).toEqual(["win1", "win2"]);
     // From the top of the door down to 70 cm above the floor, 2/3 as wide as high.
     expect(DEFAULT_WINDOW.sill).toBe(0.7);
@@ -525,5 +531,50 @@ describe("describing a space", () => {
     expect(text).toContain(
       "    window win1 at 3 m: 0.879 m by 1.319 m, 0.7 m up",
     );
+  });
+});
+
+describe("window groups made before they were selected first", () => {
+  /** The room with a window group as one made before 18 Dec 2026: without the mark. */
+  function older(): Session {
+    const s = done(
+      addOpening(room(), {
+        wall: "w2",
+        id: "win1",
+        along: 1,
+        kind: { window: true },
+      }),
+    );
+    return done(
+      act(s, (editor) => {
+        const commands = [
+          { type: "SetSelectsFirst" as const, entity: "living-windows" },
+        ];
+        const result = editor.dispatch(commands[0] as (typeof commands)[0]);
+        return result.ok
+          ? { ok: true, commands, label: "Unmark", entity: "living-windows" }
+          : result;
+      }),
+    );
+  }
+
+  it("are marked in one step, which an older model gets once", () => {
+    const s = older();
+    expect(unmarkedWindowGroups(s.editor.model)).toEqual(["living-windows"]);
+    const marked = markWindowGroups(s);
+    const after = done(marked);
+    expect(
+      after.editor.model.entities.get("living-windows")?.components
+        .selectsFirst,
+    ).toBe(true);
+    expect(after.steps.at(-1)?.label).toBe(
+      "Mark window group to be selected first",
+    );
+    expect(unmarkedWindowGroups(after.editor.model)).toEqual([]);
+    expect(codes(markWindowGroups(after))).toEqual(["nothing-to-mark"]);
+  });
+
+  it("leaves a model with none to mark as it is", () => {
+    expect(codes(markWindowGroups(room()))).toEqual(["nothing-to-mark"]);
   });
 });

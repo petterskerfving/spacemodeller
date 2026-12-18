@@ -1,16 +1,8 @@
 import type { Catalog } from "@space-model/core";
+import { paletteOf } from "@space-model/interaction";
 import { describe, expect, it } from "vitest";
 import { CLOSED_KEY, readClosed, toggled, writeClosed } from "./sections.js";
-import {
-  demoCatalogs,
-  type FurnitureItem,
-  furnitureIn,
-  OTHER,
-  paletteSections,
-  partsIn,
-  splitOpenings,
-  startDemoSession,
-} from "./session.js";
+import { demoCatalogs, paletteSections, splitOpenings } from "./session.js";
 
 const shelves: Catalog = {
   name: "shelves",
@@ -25,20 +17,9 @@ const dining: Catalog = {
   types: [{ id: "chair@1", categories: ["chair"] }],
   templates: [{ id: "dining-set@1", slots: [] }],
 };
-const set = (id: string): FurnitureItem => ({ id, label: id, kind: "set" });
-const article = (id: string): FurnitureItem => ({
-  id,
-  label: id,
-  kind: "article",
-});
-
 describe("the palette's sections", () => {
-  it("puts each item under the catalog that has it, in catalog order", () => {
-    const sections = paletteSections(
-      [shelves, dining],
-      [{ id: "shelf@1" }],
-      [set("dining-set@1"), set("bookcase@2"), article("chair@1")],
-    );
+  it("splits each catalog's group into its parts, sets and articles, in catalog order", () => {
+    const sections = paletteSections(paletteOf([shelves, dining]));
     expect(
       sections.map((s) => ({
         key: s.key,
@@ -53,7 +34,7 @@ describe("the palette's sections", () => {
         label: "Storage",
         parts: ["shelf@1"],
         sets: ["bookcase@2"],
-        articles: [],
+        articles: ["panel@2"],
       },
       // No label: the catalog's name heads it.
       {
@@ -66,32 +47,12 @@ describe("the palette's sections", () => {
     ]);
   });
 
-  it("matches an older version by name, and puts the rest under Other", () => {
-    const sections = paletteSections(
-      [shelves, dining],
-      [],
-      [set("bookcase@1"), article("lamp@1")],
-    );
-    expect(sections.map((s) => [s.key, s.label])).toEqual([
-      ["shelves", "Storage"],
-      [OTHER, "Other"],
-    ]);
-    expect(sections[0]?.sets.map((f) => f.id)).toEqual(["bookcase@1"]);
-    expect(sections[1]?.articles.map((f) => f.id)).toEqual(["lamp@1"]);
-  });
-
-  it("leaves out a catalog with nothing listed", () => {
-    expect(paletteSections([shelves, dining], [], [])).toEqual([]);
+  it("lists nothing with nothing on offer", () => {
+    expect(paletteSections(paletteOf([]))).toEqual([]);
   });
 
   it("gives the demo a Storage, a Dining, a Living, a Kitchen and an Accessories section", () => {
-    const session = startDemoSession();
-    const model = session.editor.model;
-    const sections = paletteSections(
-      demoCatalogs(),
-      partsIn(session.catalog.types, model.types.keys()),
-      furnitureIn(model),
-    );
+    const sections = paletteSections(paletteOf(demoCatalogs()));
     expect(sections.map((s) => s.label)).toEqual([
       "Storage",
       "Dining",

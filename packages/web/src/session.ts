@@ -53,6 +53,11 @@ import {
   type TypeRef,
   type Vec3,
 } from "@space-model/core";
+import {
+  installedVersionIn,
+  type PaletteGroup,
+  type PaletteItem,
+} from "@space-model/interaction";
 import { mergeCatalogs } from "@space-model/products";
 import {
   domainModules,
@@ -129,147 +134,59 @@ export function isAttachable(type: {
   return (type.categories ?? []).length === 0;
 }
 
-/** `name@N`, N whole digits, as its name and version; any other id gives undefined. */
-function versionOf(id: string): { name: string; version: number } | undefined {
-  const match = /^(.+)@(\d+)$/.exec(id);
-  return match
-    ? { name: match[1] ?? "", version: Number(match[2]) }
-    : undefined;
-}
-
-/**
- * The ids among `ids` that no newer installed version supersedes: `name@N` is left out
- * when `installed` (by default `ids` itself) has `name@M` with a larger M. The palette
- * lists only these, so a type or template republished as a new version, such as
- * `side-panel@2`, does not appear twice; the older version stays installed, and parts of
- * it keep working. Only what is installed hides an id, so a model whose newer catalog
- * could not be added keeps listing what it can place. An id not of the form `name@N`,
- * N whole digits, is kept.
- */
-export function newestVersions(
-  ids: Iterable<string>,
-  installed?: Iterable<string>,
-): Set<string> {
-  const all = [...ids];
-  const newest = new Map<string, number>();
-  for (const id of installed ?? all) {
-    const v = versionOf(id);
-    if (v && v.version > (newest.get(v.name) ?? Number.NEGATIVE_INFINITY))
-      newest.set(v.name, v.version);
-  }
-  return new Set(
-    all.filter((id) => {
-      const v = versionOf(id);
-      return !v || v.version >= (newest.get(v.name) ?? v.version);
-    }),
-  );
-}
-
-/**
- * The palette's parts: every type among `types` (the catalogs on offer) that is attached
- * rather than placed on the floor (see `isAttachable`), less those a newer version in
- * `installed` (the model's types) supersedes (see `newestVersions`). All installed types
- * count, so `side-panel@1` goes once `side-panel@2` is installed, though only the first is
- * a part.
- */
-export function partsIn<
-  T extends { readonly id: string; readonly categories?: readonly string[] },
->(types: readonly T[], installed: Iterable<string>): T[] {
-  const newest = newestVersions(
-    types.map((t) => t.id),
-    installed,
-  );
-  return types.filter((t) => newest.has(t.id) && isAttachable(t));
-}
-
 /** Something the palette places on the floor: a template's set, or a single article. */
 export interface FurnitureItem {
   readonly id: string;
   readonly label: string;
   readonly kind: "set" | "article";
+  /** Offered, but the model has no version of it installed: shown, not placeable. */
+  readonly missing?: true;
 }
 
-/**
- * What the model can place on the floor: its templates, then every article (a type with
- * categories), in catalog order, newest versions only (see `newestVersions`).
- */
-export function furnitureIn(model: Model): FurnitureItem[] {
-  const newestSets = newestVersions(model.templates.keys());
-  const newestTypes = newestVersions(model.types.keys());
-  const sets = [...model.templates.values()]
-    .filter((t) => newestSets.has(t.id))
-    .map(
-      (t): FurnitureItem => ({ id: t.id, label: t.label ?? t.id, kind: "set" }),
-    );
-  const articles = [...model.types.values()]
-    .filter((t) => newestTypes.has(t.id) && (t.categories ?? []).length > 0)
-    .map(
-      (t): FurnitureItem => ({
-        id: t.id,
-        label: t.label ?? t.id,
-        kind: "article",
-      }),
-    );
-  return [...sets, ...articles];
-}
+/** A palette part, as the view shows it. */
+export type PartItem = PaletteItem & { readonly missing?: true };
 
 /**
  * A section of the palette: what one catalog on offer brings, headed by its label (its
- * name if it has none). See "Palette sections" in the spec.
+ * name if it has none), split into its parts, sets and articles. See "Palette sections"
+ * and "The palette reads only from the products SDK" in the spec.
  */
-export interface PaletteSection<P extends { readonly id: string }> {
-  /** The catalog's name, or `OTHER` for what no catalog on offer has. */
+export interface PaletteSection {
+  /** The catalog's name. */
   readonly key: string;
   readonly label: string;
-  readonly parts: readonly P[];
+  readonly parts: readonly PartItem[];
   readonly sets: readonly FurnitureItem[];
   readonly articles: readonly FurnitureItem[];
 }
 
-/** The key of the section for what no catalog on offer brings. */
-export const OTHER = "other";
+const isFurniture = (item: PartItem): item is PartItem & FurnitureItem =>
+  item.kind !== "part";
 
 /**
- * The palette's parts and furniture grouped by the catalog on offer that has them, in the
- * order the catalogs are offered, then a last "Other" section for the rest; sections with
- * nothing in them are left out. An id is matched to a catalog by itself, else by its name
- * without the version, so `bookcase@1` in an older shared model goes with the catalog that
- * now offers `bookcase@2`.
+ * The palette's sections, from the interaction layer's groups, one for each. With
+ * `model`, each item is what the model places for it (`installedVersionIn`), or marked
+ * `missing` when the model has no version of it.
  */
-export function paletteSections<P extends { readonly id: string }>(
-  catalogs: readonly Catalog[],
-  parts: readonly P[],
-  furniture: readonly FurnitureItem[],
-): PaletteSection<P>[] {
-  const byId = new Map<string, string>();
-  const byName = new Map<string, string>();
-  for (const c of catalogs) {
-    for (const id of [
-      ...c.types.map((t) => t.id),
-      ...(c.templates ?? []).map((t) => t.id),
-    ]) {
-      if (!byId.has(id)) byId.set(id, c.name);
-      const name = versionOf(id)?.name ?? id;
-      if (!byName.has(name)) byName.set(name, c.name);
-    }
-  }
-  const keyOf = (id: string) =>
-    byId.get(id) ?? byName.get(versionOf(id)?.name ?? id) ?? OTHER;
-  const sections = [
-    ...catalogs.map((c) => ({ key: c.name, label: c.label ?? c.name })),
-    { key: OTHER, label: "Other" },
-  ].filter((s, i, all) => all.findIndex((t) => t.key === s.key) === i);
-  return sections
-    .map(({ key, label }) => ({
+export function paletteSections(
+  groups: readonly PaletteGroup[],
+  model?: Model,
+): PaletteSection[] {
+  const placeable = (item: PaletteItem): PartItem => {
+    if (!model) return item;
+    const id = installedVersionIn(model, item.id);
+    return id === undefined ? { ...item, missing: true } : { ...item, id };
+  };
+  return groups.map(({ key, label, items: offered }) => {
+    const items = offered.map(placeable);
+    return {
       key,
       label,
-      parts: parts.filter((p) => keyOf(p.id) === key),
-      sets: furniture.filter((f) => f.kind === "set" && keyOf(f.id) === key),
-      articles: furniture.filter(
-        (f) => f.kind === "article" && keyOf(f.id) === key,
-      ),
-    }))
-    .filter((s) => s.parts.length + s.sets.length + s.articles.length > 0);
+      parts: items.filter((i) => i.kind === "part"),
+      sets: items.filter(isFurniture).filter((i) => i.kind === "set"),
+      articles: items.filter(isFurniture).filter((i) => i.kind === "article"),
+    };
+  });
 }
 
 /** The catalog whose door types the palette lists under Rooms. */
@@ -280,9 +197,10 @@ export const ARCHITECTURE = "architecture";
  * from the Rooms section instead: its door types, then the window, in the catalog's
  * order (see "Doors and windows" in the spec).
  */
-export function splitOpenings<P extends { readonly id: string }>(
-  sections: readonly PaletteSection<P>[],
-): { sections: PaletteSection<P>[]; openings: FurnitureItem[] } {
+export function splitOpenings(sections: readonly PaletteSection[]): {
+  sections: PaletteSection[];
+  openings: FurnitureItem[];
+} {
   return {
     sections: sections.filter((s) => s.key !== ARCHITECTURE),
     openings: [

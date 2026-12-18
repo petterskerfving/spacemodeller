@@ -1,12 +1,12 @@
 import { exchange, type Session } from "@space-model/authoring";
-import { describe, expect, it } from "vitest";
 import {
   addSelects,
   clickSelects,
   deleteNotOffered,
   levelUp,
   selectionPath,
-} from "./selection.js";
+} from "@space-model/interaction";
+import { describe, expect, it } from "vitest";
 import { bookcaseSeed, placeOnFloorAt, startDemoSession } from "./session.js";
 
 /** A dining set placed at `x` on the floor, and its table and two of its chairs. */

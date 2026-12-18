@@ -300,6 +300,7 @@ export function resolve(model: Model, command: Command): DispatchResult {
       if (command.container !== undefined) set.container = command.container;
       if (command.parent !== undefined) set.parent = command.parent;
       if (command.template !== undefined) set.template = command.template;
+      if (command.selectsFirst === true) set.selectsFirst = true;
       if (command.parent !== undefined && isSlotGroup(model, command.parent))
         violations.push(
           violation(
@@ -859,6 +860,29 @@ export function resolve(model: Model, command: Command): DispatchResult {
 
     case "SetContainer":
       return resolveSetContainer(model, command);
+
+    case "SetSelectsFirst": {
+      const { entity } = command;
+      if (!model.entities.has(entity))
+        return {
+          ok: false,
+          violations: [
+            violation(
+              "unknown-entity",
+              `Entity ${entity} does not exist`,
+              entity,
+            ),
+          ],
+        };
+      return {
+        ok: true,
+        changes: [
+          command.selectsFirst === true
+            ? { kind: "set", entity, set: { selectsFirst: true } }
+            : { kind: "unset", entity, components: ["selectsFirst"] },
+        ],
+      };
+    }
 
     case "SetParent": {
       if (isSlotGroup(model, command.entity))
