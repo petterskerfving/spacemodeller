@@ -714,9 +714,11 @@ async function move(args: Args, env: Env, io: Io): Promise<void> {
   // is) or by the distance asked (`--by`, in the world), turned to `--yaw` as it goes, and
   // judged once, at the nearest place where what it needs mates.
   let entity = "";
+  let before: Model | undefined;
   const done = kept(
     await target.perform((s) => {
       const model = s.editor.model;
+      before = model;
       entity = resolveEntity(model, name);
       const at = placement(model, entity);
       if (!at)
@@ -753,12 +755,19 @@ async function move(args: Args, env: Env, io: Io): Promise<void> {
     io,
     `move ${name}`,
   );
-  // Where it landed, which may not be where it was asked to go.
+  // Where it landed, which may not be where it was asked to go; nothing to say where
+  // its place is not where it stands, as a wall's, which is its plane's offset.
   const after = done.editor.model;
+  const was = before && placement(before, entity);
   const now = placement(after, entity);
-  const local = now
-    ? rotateAbout(now.position, parentFrame(after, entity))
-    : undefined;
+  const same =
+    was !== undefined &&
+    now !== undefined &&
+    was.position.every((v, i) => Math.abs(v - (now.position[i] ?? 0)) < 1e-9);
+  const local =
+    now && !same
+      ? rotateAbout(now.position, parentFrame(after, entity))
+      : undefined;
   io.out(
     local
       ? `Moved ${name} to [${local.map(mm).join(", ")}] in ${target.where}.`

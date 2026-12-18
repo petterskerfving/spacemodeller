@@ -13,10 +13,10 @@ import {
   architectureCatalog,
   connectDoors,
   domainModules,
-  moveWall,
 } from "@space-model/products/modules";
 import { describe, expect, it } from "vitest";
 import { openingSummary, parts, storeyWarnings } from "./scene.js";
+import { pushWall } from "./session.js";
 
 function done(result: ActionResult): Session {
   if (!result.ok)
@@ -88,7 +88,7 @@ describe("a storey's warnings in the view", () => {
   });
 
   it("tell a matched door pulled apart by a wall, with its sides to select", () => {
-    const s = done(moveWall(connected(), { wall: "living-w2", by: -0.05 }));
+    const s = done(pushWall(connected(), "living-w2", -0.05));
     expect(storeyWarnings(s.editor.model)).toEqual([
       {
         key: "drift/d1~d2",

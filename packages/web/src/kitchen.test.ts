@@ -20,7 +20,6 @@ import {
   addWall,
   domainModules,
   joinPlanes,
-  moveWall,
 } from "@space-model/products/modules";
 import { describe, expect, it } from "vitest";
 import {
@@ -32,6 +31,7 @@ import {
   isRunPart,
   movesOnFloor,
   placeOnFloorAt,
+  pushWall,
   rotate,
   runOf,
   shift,
@@ -257,7 +257,7 @@ describe("kitchen sections in the web view", () => {
     expect(x(s, a)).toBeCloseTo(0.57, 6);
     expect(x(s, stove)).toBeCloseTo(-1.5, 6);
     // w3 moves 0.4 m in: the row follows its end, and pushes the stove along by 5 cm.
-    const shorter = done(moveWall(s, { wall: "w3", by: 0.4 }));
+    const shorter = done(pushWall(s, "w3", 0.4));
     expect(x(shorter, a)).toBeCloseTo(0.17, 6);
     expect(x(shorter, b)).toBeCloseTo(-0.69, 6);
     expect(x(shorter, stove)).toBeCloseTo(-1.55, 6);
@@ -266,7 +266,7 @@ describe("kitchen sections in the web view", () => {
     expect(x(back, a)).toBeCloseTo(0.57, 6);
     expect(x(back, stove)).toBeCloseTo(-1.5, 6);
     // 3 x 0.86 = 2.58 m no longer fits in 2.55 m: the wall does not move.
-    const refused = moveWall(s, { wall: "w3", by: 0.45 });
+    const refused = pushWall(s, "w3", 0.45);
     expect(refused.ok).toBe(false);
   });
 
@@ -946,7 +946,7 @@ describe("a wall moved into a kitchen with wall cabinets", () => {
     );
     // w3 comes 0.4 m in: the base row moves along by 0.4 m, and the fridge pushes the
     // wall cabinet beside it along too.
-    const moved = done(moveWall(s, { wall: "w3", by: 0.4 }));
+    const moved = done(pushWall(s, "w3", 0.4));
     expect(x(moved, "k1")).toBeCloseTo(0.17, 6);
     expect(x(moved, "k3")).toBeCloseTo(-0.69, 6);
   });
@@ -966,12 +966,12 @@ describe("a wall moved into a kitchen with wall cabinets", () => {
       worldTransform(t.editor.model, id).position[2];
     expect(z(s, "k2")).toBeCloseTo(-0.6, 6);
     // w1 comes 0.3 m in: the fridge comes with it, and pushes the cabinet along w3.
-    const moved = done(moveWall(s, { wall: "w1", by: 0.3 }));
+    const moved = done(pushWall(s, "w1", 0.3));
     expect(z(moved, "k1")).toBeCloseTo(-1.25, 6);
     expect(x(moved, "k1")).toBeCloseTo(0.57, 6);
     expect(z(moved, "k2")).toBeCloseTo(-0.37, 6);
     // w1 goes back out: nothing in the way, the cabinet stays.
-    const out = done(moveWall(s, { wall: "w1", by: -0.3 }));
+    const out = done(pushWall(s, "w1", -0.3));
     expect(z(out, "k2")).toBeCloseTo(-0.6, 6);
   });
 
@@ -988,7 +988,7 @@ describe("a wall moved into a kitchen with wall cabinets", () => {
     );
     expect(x(s, "k4")).toBeCloseTo(-0.71, 6);
     // w2 comes 0.1 m in: everything on w1 moves along by 0.1 m.
-    const moved = done(moveWall(s, { wall: "w2", by: 0.1 }));
+    const moved = done(pushWall(s, "w2", 0.1));
     expect(x(moved, "k1")).toBeCloseTo(-1.47, 6);
     expect(x(moved, "k3")).toBeCloseTo(0.25, 6);
     expect(x(moved, "k4")).toBeCloseTo(-0.61, 6);
@@ -1009,7 +1009,7 @@ describe("a wall moved into a kitchen with wall cabinets", () => {
     expect(x(s, "k4")).toBeCloseTo(-0.71, 6);
     expect(x(s, "k5")).toBeCloseTo(0.15, 6);
     // w2 comes 0.1 m in: everything on w1 moves along by 0.1 m.
-    const moved = done(moveWall(s, { wall: "w2", by: 0.1 }));
+    const moved = done(pushWall(s, "w2", 0.1));
     expect(x(moved, "k1")).toBeCloseTo(-1.47, 6);
     expect(x(moved, "k4")).toBeCloseTo(-0.61, 6);
     expect(x(moved, "k5")).toBeCloseTo(0.25, 6);
@@ -1021,7 +1021,7 @@ describe("a wall moved into a kitchen with wall cabinets", () => {
     s = done(
       placeOnFloorAt(s, "wall-cabinet@1", [0, 0, 0], 0, aim(-0.29, 1.8)),
     );
-    const moved = done(moveWall(s, { wall: "w3", by: 0.4 }));
+    const moved = done(pushWall(s, "w3", 0.4));
     // The base row moves along by 0.4 m, under the wall cabinet, which stays.
     expect(x(moved, "k1")).toBeCloseTo(0.17, 6);
     expect(x(moved, "k3")).toBeCloseTo(-0.29, 6);

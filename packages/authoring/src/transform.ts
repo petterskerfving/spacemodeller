@@ -4,11 +4,12 @@
 // such as a row raised straight up its wall taking its whole row), where it goes by the
 // landing. Nothing here asks what a thing is to choose what to do.
 
-import type { EntityId, Model, Vec3 } from "@space-model/core";
+import type { Command, EntityId, Model, Vec3 } from "@space-model/core";
 import { placement } from "./connectors.js";
 import { rotateY } from "./hosts.js";
 import { land } from "./landing.js";
-import type { ActionResult, Session } from "./session.js";
+import { changeKeepingRuns } from "./runs.js";
+import { type ActionResult, act, type Session } from "./session.js";
 
 /** How a client asks for a transform: what its gesture gives. */
 export interface TransformAsk {
@@ -29,7 +30,9 @@ export interface TransformAsk {
  * (`Editor.moving`). One entity turns about its own origin; several turn about their
  * middle, the middle of the box round them on the floor. It lands as the first of the
  * selection does (`land`), the rest moving with it; a place that sets its facing, such
- * as a wall, refuses a turn (`not-turnable`).
+ * as a wall, refuses a turn (`not-turnable`). What says itself how it moves, by its
+ * `moved` lifecycle function, such as a wall, whose place is its plane's offset, moves
+ * so instead (decided with the owner 18 Dec 2026); a selection with both is refused.
  */
 export function transform(
   session: Session,
@@ -50,6 +53,38 @@ export function transform(
     by,
     ...(turn ? { turn } : {}),
   });
+  // What says how it moves moves so; if all of it does, nothing is left to land.
+  const said = moving.map((id) =>
+    session.editor.movedBy(id, { by, ...(turn ? { turn } : {}) }),
+  );
+  if (said.some((m) => m !== undefined)) {
+    const apart = moving.find((_, k) => said[k] === undefined);
+    if (apart !== undefined)
+      return refusal(
+        "apart-from-selection",
+        `${apart} cannot be moved together with the rest of what is selected`,
+        apart,
+      );
+    for (const m of said)
+      if (m && "refuse" in m) return { ok: false, violations: m.refuse };
+    const name = (id: EntityId) =>
+      model.entities.get(id)?.components.label ?? id;
+    return act(session, (editor) => {
+      // Sent as any change of what lines are, such as a wall moved: the runs along them
+      // kept within their ends and clear of each other (see "Runs along a line").
+      const sent = changeKeepingRuns(
+        editor,
+        said.flatMap((m) => m as readonly Command[]),
+      );
+      if (!sent.ok) return sent;
+      return {
+        ok: true,
+        commands: sent.commands,
+        label: `Move ${ids.map(name).join(", ")}`,
+        entity: first,
+      };
+    });
+  }
   const rest = moving.filter((id) => id !== first);
   // Several turn about their middle: the first moves as its origin turns about it.
   let moved = by;

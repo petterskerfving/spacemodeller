@@ -58,6 +58,7 @@ import {
   domainModules,
   moveOpening,
   openingOf,
+  planeFacing,
   windowGroupOf,
 } from "@space-model/products/modules";
 import { openingOffset, type PartView, parts, type Spot } from "./scene.js";
@@ -604,6 +605,22 @@ export function nudge(
     entity,
     t.yaw === undefined ? { position } : { position, yaw: t.yaw },
   );
+}
+
+/**
+ * Moves wall `wall` `by` metres the way it faces (negative: back), as a drag or ↑/↓ on
+ * it asks, by the transform intent, as any part is moved: the wall says itself how it
+ * moves (see "Walls take the transform intent" in the spec).
+ */
+export function pushWall(
+  session: Session,
+  wall: EntityId,
+  by: number,
+): ActionResult {
+  const facing = planeFacing(session.editor.model, wall) ?? [0, 0, 0];
+  return transform(session, wall, {
+    by: [facing[0] * by, facing[1] * by, facing[2] * by],
+  });
 }
 
 /** Whether a palette item is a window: a type of the category `window`. */

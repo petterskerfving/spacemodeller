@@ -280,6 +280,19 @@ export interface Behaviour<P = unknown> {
     params: P,
     ask: TransformAsk,
   ): readonly EntityId[];
+  /**
+   * A lifecycle function (see "Components with lifecycle functions" in the spec): called
+   * when `entity` moves in a transform as `ask` says, before anything is sent, for an
+   * entity whose place is not one the landing moves, such as a plane, whose place is its
+   * offset. The commands that move it, or a refusal; none (`undefined`) leaves it to the
+   * landing.
+   */
+  moved?(
+    entity: Entity,
+    model: Model,
+    params: P,
+    ask: TransformAsk,
+  ): Reaction | undefined;
 }
 
 /** How an entity is asked to be transformed: moved by `by`, turned by `turn`, or both. */
@@ -776,6 +789,12 @@ export interface Editor {
    * found. Nothing is sent.
    */
   moving(selection: readonly EntityId[], ask: TransformAsk): EntityId[];
+  /**
+   * How `entity` moves when transformed as `ask` says, if a behaviour of its says (its
+   * `moved` lifecycle function): the commands, or a refusal; `undefined` where none says,
+   * so the landing moves it. A refusal by any of its behaviours wins. Nothing is sent.
+   */
+  movedBy(entity: EntityId, ask: TransformAsk): Reaction | undefined;
 }
 
 export declare function worldTransform(

@@ -2,10 +2,12 @@ import {
   type ActionResult,
   type Session,
   startSession,
+  transform,
   undo,
 } from "@space-model/authoring";
 import { describe, expect, it } from "vitest";
 import {
+  addOpening,
   addSpace,
   addWall,
   architectureCatalog,
@@ -14,10 +16,16 @@ import {
   cornerOf,
   type FloorPoint,
   facingOf,
-  moveWall,
   PLANE,
+  planeFacing,
   reportSpace,
 } from "../src/index.js";
+
+/** Moves `wall` `by` metres the way it faces, by the transform intent. */
+const pushWall = (s: Session, wall: string, by: number) => {
+  const f = planeFacing(s.editor.model, wall) ?? [0, 0, 0];
+  return transform(s, wall, { by: [f[0] * by, f[1] * by, f[2] * by] });
+};
 
 function done(result: ActionResult): Session {
   if (!result.ok) {
@@ -157,7 +165,7 @@ describe("moving a wall", () => {
     let s = room();
     const before = reportSpace(s.editor.model, "r");
     expect(before.status).toBe("closed");
-    s = done(moveWall(s, { wall: "w2", by: -1 }));
+    s = done(pushWall(s, "w2", -1));
     const report = reportSpace(s.editor.model, "r");
     const length = (w: string) =>
       report.walls.find((r) => r.wall === w)?.length;
@@ -172,11 +180,52 @@ describe("moving a wall", () => {
     ).toBeCloseTo(4, 9);
   });
 
-  it("refuses anything but a wall and a finite distance", () => {
+  it("moves walls selected together, each along its own facing, and refuses a wall with a part", () => {
     const s = room();
-    expect(moveWall(s, { wall: "r-floor", by: 1 }).ok).toBe(false);
-    expect(moveWall(s, { wall: "w1", by: Number.NaN }).ok).toBe(false);
-    const moved = done(moveWall(s, { wall: "w1", by: 0.25 }));
+    // w1 and w3 face each other: a move along w1's facing takes w1 in and w3 out.
+    const f = planeFacing(s.editor.model, "w1") ?? [0, 0, 0];
+    const both = done(
+      transform(s, ["w1", "w3"], { by: [f[0] * 0.5, 0, f[2] * 0.5] }),
+    );
+    const length = (w: string) =>
+      reportSpace(both.editor.model, "r").walls.find((r) => r.wall === w)
+        ?.length;
+    expect(length("w2")).toBeCloseTo(3, 9);
+    expect(both.steps.at(-1)?.label).toBe("Move w1, w3");
+    // A door moves by the landing, a wall by its plane: not together.
+    const door = done(
+      addOpening(s, {
+        wall: "w1",
+        id: "d1",
+        along: -2,
+        kind: { door: "door@2" },
+      }),
+    );
+    const apart = transform(door, ["w1", "d1"], { by: [0, 0, 0.5] });
+    expect(apart.ok ? [] : apart.violations.map((v) => v.code)).toEqual([
+      "apart-from-selection",
+    ]);
+  });
+
+  it("refuses a turn, a distance not finite, and a move with no part along its facing", () => {
+    const s = room();
+    const codes = (r: ReturnType<typeof transform>) =>
+      r.ok ? [] : r.violations.map((v) => v.code);
+    expect(codes(transform(s, "w1", { turn: 0.3 }))).toEqual(["not-turnable"]);
+    expect(codes(pushWall(s, "w1", Number.NaN))).toEqual(["invalid-distance"]);
+    // w1 runs along x: a move along x is across its facing, so no move.
+    expect(codes(transform(s, "w1", { by: [1, 0, 0] }))).toEqual(["in-place"]);
+    // Asked to move a little across it too, it moves only along its facing.
+    const f = planeFacing(s.editor.model, "w1") ?? [0, 0, 0];
+    const across = done(transform(s, "w1", { by: [0.4, 0, f[2] * 0.25] }));
+    const offset = (m: Session) =>
+      (
+        m.editor.model.entities.get("w1")?.components.ext?.[PLANE] as
+          | { offset: number }
+          | undefined
+      )?.offset ?? Number.NaN;
+    expect(offset(across) - offset(s)).toBeCloseTo(0.25, 9);
+    const moved = done(pushWall(s, "w1", 0.25));
     const plane = moved.editor.model.entities.get("w1")?.components.ext?.[
       PLANE
     ] as {
