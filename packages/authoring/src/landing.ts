@@ -133,6 +133,12 @@ export interface LandingAsk {
    * behaviour carries out, such as a row's, is passed over (`not-turnable`).
    */
   readonly turn?: number;
+  /**
+   * Whether it was just made where it is asked to go, by the place intent: a landing
+   * that leaves it where it is, mated there, is then taken rather than refused as
+   * `in-place` (18 Dec 2026, see "The place intent" in the spec).
+   */
+  readonly made?: boolean;
 }
 
 /** True where a part standing on `target` can face any way: a level surface. */
@@ -460,12 +466,18 @@ function openIn(model: Model, inside: ReadonlySet<EntityId>): Needed[] {
  * where it covers (`covers` in the core), the world's floor everywhere no room's floor
  * is, so the closest is the one under where it is asked to go (see "The landing without
  * `isGround`" in the spec).
+ *
+ * The part just `made` by the place intent stands on nothing yet: there, a connector of
+ * its own also counts that mates with a surface something outside offers, so a new vase
+ * stands on the closest top, as a moved one does (18 Dec 2026, see "The place intent").
+ * The members of a new set are not asked: they stand as the set places them.
  */
 function standingIn(
   model: Model,
   own: ReadonlySet<EntityId>,
   inside: ReadonlySet<EntityId>,
   needed: readonly Needed[],
+  made?: EntityId,
 ): Needed[] {
   const out: Needed[] = [];
   for (const part of own) {
@@ -480,10 +492,26 @@ function standingIn(
           !inside.has(m.other.entity) &&
           connectorDefinition(model, m.other)?.surface !== undefined,
       );
-      if (stands) out.push({ part, def });
+      if (stands || (part === made && surfaceOffered(model, def.kind, inside)))
+        out.push({ part, def });
     }
   }
   return out;
+}
+
+/** Whether something outside `except` offers a surface that `kind` mates with. */
+function surfaceOffered(
+  model: Model,
+  kind: string,
+  except: ReadonlySet<EntityId>,
+): boolean {
+  const kinds = compatibleKinds(model, kind);
+  for (const [id] of model.entities) {
+    if (except.has(id)) continue;
+    if (connectorsOf(model, id).some((c) => c.surface && kinds.has(c.kind)))
+      return true;
+  }
+  return false;
 }
 
 /** The connectors of `entity` itself among those it needs (see `neededBy`). */
@@ -652,6 +680,7 @@ export function landingsOf(
     snap?: boolean;
     with?: readonly EntityId[];
     turn?: number;
+    made?: boolean;
   } = {},
 ): Landing[] {
   const at = placement(model, entity);
@@ -670,7 +699,15 @@ export function landingsOf(
         .map((def) => ({ part: entity, def }))
     : neededIn(model, inside).filter((n) => own.has(n.part));
   if (!options.connectors) {
-    needed.push(...standingIn(model, own, inside, needed));
+    needed.push(
+      ...standingIn(
+        model,
+        own,
+        inside,
+        needed,
+        options.made ? entity : undefined,
+      ),
+    );
     needed.push(...eitherOr(model, inside, needed));
   }
   // Each connector's frame in the world now, and in the moving thing's own axes.
@@ -1198,6 +1235,7 @@ function groundAhead(
     partsOf(model, entity),
     inside,
     neededIn(model, inside),
+    ask.made ? entity : undefined,
   );
   if (standing.length === 0) return [];
   const fork = editor.fork();
@@ -1238,7 +1276,13 @@ function landed(
       entity,
     );
   // What stands on a surface, needing nothing, stands on the closest one wherever it goes.
-  const standing = standingIn(model, own, inside, neededIn(model, inside));
+  const standing = standingIn(
+    model,
+    own,
+    inside,
+    neededIn(model, inside),
+    ask.made ? entity : undefined,
+  );
   const needed = [...neededIn(model, inside), ...standing];
   const standingOnly = needed.length === standing.length && standing.length > 0;
   // What was open before the move is asked of the landing again only where it is the
@@ -1268,6 +1312,7 @@ function landed(
     snap: ask.snap === true,
     ...(ask.with ? { with: ask.with } : {}),
     ...(turn ? { turn } : {}),
+    ...(ask.made ? { made: true } : {}),
   });
   // With more than the thing selected, only landings that move all of it will do.
   const landings = together ? found.filter((l) => l.movesAll) : found;
@@ -1323,6 +1368,7 @@ function landed(
   const commit = (tried: Command[], landed: Model, name?: string): Carried => {
     const after = placement(landed, entity);
     if (
+      !ask.made &&
       after &&
       gap(after.position, at.position) < 1e-9 &&
       Math.abs(after.yaw - at.yaw) < 1e-9

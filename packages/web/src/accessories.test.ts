@@ -62,23 +62,27 @@ describe("accessories in the web view", () => {
       expect.closeTo(0.735, 9),
       expect.closeTo(0.12, 9),
     ]);
+    console.log(
+      s.steps.at(-1)?.label,
+      JSON.stringify(worldTransform(s.editor.model, "plant-small-1-3")),
+      JSON.stringify(
+        s.editor.model.entities.get("plant-small-1-3")?.components.mates,
+      ),
+    );
     expect(topOf(s.editor.model, "plant-small-1-3")?.host).toBe("table-1");
   });
 
-  it("refuses an accessory pointed at the floor", () => {
-    const result = placeOnFloorAt(
-      tables(),
-      PLANT,
-      [1.5, 0, 0],
-      0,
-      down(1.5, 0),
+  it("puts an accessory pointed at the floor on the nearest top", () => {
+    // Placed as a moved one lands (since the place intent, 18 Dec 2026): one whose
+    // bottom must stand on a top stands at the edge of the nearer table, where it used
+    // to be refused as off the tops.
+    const s = done(
+      placeOnFloorAt(tables(), "plant-small-1@2", [1.2, 0, 0], 0, down(1.2, 0)),
     );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.violations[0]?.code).toBe("off-the-tops");
-    expect(result.violations[0]?.message).toContain(
-      "table or a kitchen counter",
-    );
+    expect(topOf(s.editor.model, "plant-small-1-3")?.host).toBe("table-1");
+    const at = worldTransform(s.editor.model, "plant-small-1-3").position;
+    expect(at[0]).toBeLessThan(0.95);
+    expect(at[1]).toBeCloseTo(0.735, 9);
   });
 
   it("drags it across the floor's plane, moves it onto another table and turns it", () => {

@@ -20,35 +20,24 @@ import {
   isRunPart,
   kindsMatingWith,
   landingsOf,
-  linesNear,
   move,
   movesAlone,
   type NewId,
   neededBy,
-  needsALine,
   openConnectors,
-  placeArticle,
-  placeFree,
-  placeInRun,
-  placeInRunNear,
+  place,
   placement,
-  placeOnTop,
-  placeTemplate,
   runOf,
   runPartUp,
   type Session,
-  slotNear,
   slotOf,
   slotTypeMembers,
   slotTypeOf,
   standsFree,
-  standsOnTops,
   startSession,
   supportedAttachments,
-  surfaceAimedAt,
   templateGroupOf,
   templateOf,
-  topAimedAt,
   topOf,
   transform,
 } from "@space-model/authoring";
@@ -61,7 +50,6 @@ import {
   incomplete,
   isSlotGroup,
   type Model,
-  rowOf,
   type TypeRef,
   type Vec3,
 } from "@space-model/core";
@@ -624,18 +612,6 @@ export function nudge(
   );
 }
 
-/**
- * Places the template or article `id` with its origin at `point` on the floor, snapped
- * to whole floor steps and facing +z, or turned by `yaw` (radians, anticlockwise seen
- * from above). An article dropped near a set with a place for it
- * joins that set. One undo step.
- *
- * A part that hangs on a wall, such as a wall cabinet, goes where `aim`, the pointer's
- * ray, meets a wall, with its middle on the pointer, when it meets one; otherwise on the
- * wall nearest `point`, at its own height. `point` is undefined where the pointer's ray
- * misses the floor, such as high on a wall seen from a low camera: then only a part that
- * hangs where `aim` meets a wall can go.
- */
 /** The palette's window, which no catalog brings: a hole in a wall, with no model. */
 export const WINDOW_ITEM = "window";
 
@@ -686,6 +662,17 @@ export function placeInWall(
   });
 }
 
+/**
+ * Places the type or template `id` from the palette by the place intent (`place`, since
+ * 18 Dec 2026): where `aim`, the pointer's ray, first meets a surface it can stand by,
+ * such as a top for a vase or a wall for a wall cabinet, its middle on the pointer, in
+ * whole floor steps; otherwise at `point` on the floor, snapped the same. It faces +z, or
+ * is turned by `yaw` (radians, anticlockwise seen from above), and lands as a moved one
+ * would, drawn into a set's free slot near it. `point` is undefined where the pointer's
+ * ray misses the floor, such as high on a wall seen from a low camera. One undo step. A
+ * door or window still goes into the wall by the architecture module (`placeInWall`),
+ * until doors and windows mate the walls.
+ */
 export function placeOnFloorAt(
   session: Session,
   id: string,
@@ -696,8 +683,6 @@ export function placeOnFloorAt(
   if (isOpeningItem(session.editor.model, id)) {
     return placeInWall(session, id, aim);
   }
-  if (standsOnTops(session.editor.model, id))
-    return placeOnATop(session, id, yaw, aim);
   const snap = (v: number) =>
     Math.round(v / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP + 0;
   // On the floor the pointer's ray meets, such as an upper storey's, at its height; else
@@ -707,119 +692,19 @@ export function placeOnFloorAt(
       ? groundAimedAt(session.editor.model, aim.origin, aim.direction)
       : undefined;
   const on = aimed ?? point;
-  const transform = {
-    position: (on
-      ? [snap(on[0]), aimed ? aimed[1] : 0, snap(on[2])]
-      : [0, 0, 0]) as Vec3,
-    yaw,
-  };
-  const label = session.editor.model.types.get(id)?.label ?? id;
-  const offTheFloor = (): ActionResult => ({
-    ok: false,
-    violations: [
-      {
-        code: "off-the-floor",
-        message: needsALine(session.editor.model, id)
-          ? `${label}: point at a wall, or at the floor near one`
-          : `${label}: point at the floor`,
-      },
-    ],
-  });
-  if (rowOf(session.editor.model, id)) {
-    // With no wall to stand against it stands on the floor where it is put, joining a row
-    // it is put by; with one, against the nearest wall, where the pointer is along it. A
-    // part that hangs on a wall, such as a wall cabinet, needs one (decided with the
-    // owner 14 Dec 2026), and goes at its own height.
-    const onWall =
-      aim && needsALine(session.editor.model, id)
-        ? surfaceAimedAt(session.editor.model, id, aim.origin, aim.direction)
-        : undefined;
-    if (onWall) {
-      const step = (v: number) =>
-        Math.round(v / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP + 0;
-      return atTheWall(
-        placeInRun(
-          session,
-          id,
-          onWall.line,
-          step(onWall.along),
-          step(onWall.up),
-        ),
-      );
-    }
-    if (!point) return offTheFloor();
-    if (linesNear(session.editor.model, id, transform.position).length === 0) {
-      if (needsALine(session.editor.model, id)) {
-        return {
-          ok: false,
-          violations: [
-            {
-              code: "needs-a-line",
-              message: `${label} hangs on a wall: draw a room first`,
-            },
-          ],
-        };
-      }
-      return placeFree(session, id, transform.position, yaw);
-    }
-    return atTheWall(
-      placeInRunNear(session, id, transform.position, WALL_REACH),
-    );
-  }
-  if (!point) return offTheFloor();
-  if (session.editor.model.templates.has(id))
-    return placeTemplate(session, id, transform);
-  // Put near an empty slot it fits, it snaps into it (see "Snapping into a slot").
-  const target = slotNear(
-    session.editor.model,
-    session.editor.model.types.get(id)?.categories ?? [],
-    transform.position,
+  const at: Vec3 | undefined = on
+    ? [snap(on[0]), aimed ? aimed[1] : 0, snap(on[2])]
+    : undefined;
+  return atTheWall(
+    place(session, id, {
+      ...(at ? { at } : {}),
+      ...(aim ? { aim } : {}),
+      yaw,
+      step: DRAG_FLOOR_STEP,
+      snap: true,
+    }),
   );
-  return target
-    ? placeArticle(session, id, target.transform, target)
-    : placeArticle(session, id, transform);
 }
-
-/**
- * Places an accessory, a part that stands on tops, on the top of a table or a counter
- * where the pointer's ray meets it, at whole centimetres along and up the top, facing
- * `yaw` in the world (see "Accessories on tops" in the spec). Off every top it is refused:
- * accessories never stand on the floor.
- */
-function placeOnATop(
-  session: Session,
-  id: string,
-  yaw: number,
-  aim: Ray | undefined,
-): ActionResult {
-  const model = session.editor.model;
-  const place = aim && topAimedAt(model, id, aim.origin, aim.direction);
-  if (!place) {
-    return {
-      ok: false,
-      violations: [
-        {
-          code: "off-the-tops",
-          message: `${model.types.get(id)?.label ?? id}: point at a table or a kitchen counter`,
-        },
-      ],
-    };
-  }
-  const step = (v: number) =>
-    Math.round(v / DRAG_FLOOR_STEP) * DRAG_FLOOR_STEP + 0;
-  const snapped = { ...place, along: step(place.along), up: step(place.up) };
-  // Snapping may take it just past an edge of the top: then where it was aimed.
-  const placed = placeOnTop(session, id, snapped, yaw);
-  return placed.ok || placed.violations[0]?.code !== "off-the-surface"
-    ? placed
-    : placeOnTop(session, id, place, yaw);
-}
-
-/**
- * How far from a wall (metres) the pointer may be for a part that lines up along walls,
- * such as a kitchen section, to be placed against it.
- */
-export const WALL_REACH = 1.5;
 
 /** A ray in the world, such as the one under the pointer: where from, and which way. */
 export interface Ray {

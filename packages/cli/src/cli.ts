@@ -3,6 +3,7 @@ import {
   type ActionResult,
   attach as attachPart,
   type Frame,
+  place as placeItem,
   placement,
   remove as removeEntity,
   type Session,
@@ -48,6 +49,7 @@ import {
   parseConnector,
   resolveConnector,
   resolveEntity,
+  resolveItem,
   resolveType,
 } from "./entities.js";
 import { CliError } from "./errors.js";
@@ -77,6 +79,10 @@ Commands:
   attach <model> <type> <target>      Add a part of a type at a connector, written
                                       entity/connector[@column,row], with the parts
                                       that support it (such as a shelf's pins)
+  place <model> <item> --at x,y,z [--yaw r]
+                                      Add a part of a type, or a set of a template, asked
+                                      to go at a point in the world, facing --yaw; it
+                                      lands at the nearest place where what it needs mates
   move <model> <entity> (--to x,y,z | --by dx,dy,dz) [--yaw r] [--with a,b]
                                       Move an entity and what is in it to a point (relative
                                       to its parent, if any) or by a distance, turned to
@@ -384,6 +390,42 @@ async function attach(args: Args, env: Env, io: Io): Promise<void> {
   const id = part !== undefined && name !== part ? ` (${part})` : "";
   io.out(
     `Attached ${name}${id} at ${targetText}${supports.length > 0 ? ` with ${supports.length} supporting parts` : ""} in ${target.where}.`,
+  );
+}
+
+/**
+ * `sm place`: the place intent (see "The place intent" in the spec), as the web view
+ * places from its palette, with a point for the pointer: the item is made at the point
+ * and lands as a moved one would. Says where it went, which may not be the point asked.
+ */
+async function place(args: Args, env: Env, io: Io): Promise<void> {
+  const usage = "place <model> <item> --at x,y,z [--yaw r]";
+  expectArgs(args.positional.slice(1), 2, 2, usage);
+  if (args.at === undefined)
+    throw new CliError(`usage: space-model ${usage}`, 2);
+  const name = args.positional[2] as string;
+  const at = vector(args.at, "--at");
+  const yaw = args.yaw === undefined ? undefined : number(args.yaw, "--yaw");
+  const target = targetOf(args, env);
+  const done = kept(
+    await target.perform((s) =>
+      placeItem(s, resolveItem(s.editor.model, name), {
+        at,
+        ...(yaw === undefined ? {} : { yaw }),
+      }),
+    ),
+    target,
+    io,
+    `place ${name}`,
+  );
+  const model = done.editor.model;
+  const id = done.step.entity;
+  const where = worldTransform(model, id).position.map(
+    (v) => +v.toFixed(3) + 0,
+  );
+  const named = called(model, id) === id ? "" : ` (${id})`;
+  io.out(
+    `${done.step.label}${named} at ${where.join(",")} in ${target.where}.`,
   );
 }
 
@@ -1060,11 +1102,16 @@ export async function run(
     if (command !== "move" && args.to !== undefined) {
       throw new CliError("--to is an option of move only", 2);
     }
-    if (command !== "move" && command !== "space" && args.yaw !== undefined) {
-      throw new CliError("--yaw is an option of move and space only", 2);
+    if (
+      command !== "move" &&
+      command !== "space" &&
+      command !== "place" &&
+      args.yaw !== undefined
+    ) {
+      throw new CliError("--yaw is an option of move, place and space only", 2);
     }
-    if (command !== "space" && args.at !== undefined) {
-      throw new CliError("--at is an option of space only", 2);
+    if (command !== "space" && command !== "place" && args.at !== undefined) {
+      throw new CliError("--at is an option of place and space only", 2);
     }
     if (
       command !== "wall" &&
@@ -1113,6 +1160,9 @@ export async function run(
         break;
       case "attach":
         await attach(args, env, io);
+        break;
+      case "place":
+        await place(args, env, io);
         break;
       case "move":
         await move(args, env, io);

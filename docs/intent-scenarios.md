@@ -123,7 +123,7 @@ Decided: drawing is a client's way of creating a room, made of the same intents.
 
 1. Are these the moments: create, gather, offer, leave, carry, after, and the core's adjust, validate and react? Are any missing, or any you would not have?
 2. Should a behaviour's definition carry its intent hooks beside its command hooks, registered by the core or a domain module, so that `landing.ts` keeps no lists?
-3. For place, is the asked point where the ray first meets a surface the item can stand on?
+3. For place, is the asked point where the ray first meets a surface the item can stand on? *Answered (the owner, 18 Dec 2026): yes; a client gives a ray, or a point. See "The place intent" in the spec.*
 4. Are the three changes placing brings (the section, the hood, the chair's slot) what you want?
 5. ~~Should openings become mates on a wall surface?~~ Yes: doors and windows mate the walls (the owner, 17 Dec 2026).
 6. Should "straight up moves the whole row" be the `row` behaviour's answer at gather?

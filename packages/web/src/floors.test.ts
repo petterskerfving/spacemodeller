@@ -265,6 +265,21 @@ describe("the landing on floors, with no check of what a mate is with", () => {
     expect(covers(model, world, [1, 0, 1])).toBe(false);
   });
 
+  it("is met by the pointer only where it reaches, placing on the floor under the pointer rather than a storey's beside it", () => {
+    // A room 3 m up, at x = 6: the pointer, looking down at the living room beside it,
+    // first meets the upper floor's plane, where that floor is not.
+    let s = box(twoRooms(), "upper", 3, 3, [6, 3, 4]);
+    const chair = installed(s.editor.model, "chair");
+    const ray = {
+      origin: [2, 6, -0.5] as Vec3,
+      direction: [0, -1, 0.5] as Vec3,
+    };
+    s = done(placeOnFloorAt(s, chair, undefined, 0, ray));
+    const id = s.steps.at(-1)?.entity as EntityId;
+    expect(floorOf(s, id)).toBe("living-floor");
+    near(at(s, id), [2, 0, 2.5]);
+  });
+
   it("slides a chair along its room's floor, takes it out onto the world's floor, made in that step, and back", () => {
     let { s, id } = chairIn(twoRooms(), 3);
     expect(floorOf(s, id)).toBe("living-floor");

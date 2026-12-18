@@ -89,6 +89,7 @@ export {
   slideOn,
   surfaceHit,
 } from "./lines.js";
+export { type PlaceAsk, place, type Ray } from "./place.js";
 export {
   copyOn,
   FIT,

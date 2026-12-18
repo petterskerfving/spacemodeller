@@ -517,6 +517,56 @@ describe("edit actions", () => {
     expect(together.err).toContain("apart-from-selection");
   });
 
+  it("places a type or a template at a point, landing as a moved one would", async () => {
+    // The place intent (see "The place intent" in the spec): made at the point, it lands
+    // at the nearest place where what it needs mates, so a section asked for 3 m out
+    // into the room stands with its back to the wall, and says where it went.
+    const model = join(dir, "placed.json");
+    await cli("new", model, "--catalog", "kitchen");
+    await cli("space", model, "room");
+    await cli(
+      "wall",
+      model,
+      "room",
+      "w1",
+      "--through",
+      "0,-2",
+      "--facing",
+      "0,1",
+    );
+    const placed = await cli(
+      "place",
+      model,
+      "base-cabinet@1",
+      "--at",
+      "1,0,3",
+      "--yaw",
+      "0.5",
+    );
+    expect(placed.err).toBe("");
+    expect(placed.out).toMatch(/^Add base-cabinet-1 at 1,0,-1\.55 in /);
+    const m = loadModel(model).model;
+    const [id] = [...m.entities.values()]
+      .filter((e) => e.components.instanceOf === "base-cabinet@1")
+      .map((e) => e.id);
+    // Its back on the wall sets its facing, whatever --yaw asked.
+    expect(worldTransform(m, id as string).yaw ?? 0).toBeCloseTo(0, 9);
+    // A template places its whole set; something unknown, or no --at, is refused.
+    const set = join(dir, "set.json");
+    await cli("new", set, "--catalog", "dining");
+    const dining = await cli("place", set, "dining-set@1", "--at", "0,0,0");
+    expect(dining.err).toBe("");
+    expect(dining.out).toMatch(/^Add Dining set 1 /);
+    expect((await cli("place", set, "sofa", "--at", "0,0,0")).err).toContain(
+      "no type or template sofa",
+    );
+    expect((await cli("place", set, "dining-set@1")).code).toBe(2);
+    expect((await cli("space", set, "room", "--yaw", "0")).code).toBe(0);
+    expect(
+      (await cli("move", set, "room", "--by", "0,0,0", "--at", "1,0,0")).err,
+    ).toContain("--at is an option of place and space only");
+  });
+
   it("deletes a section from the middle of a row, the row closing up behind it", async () => {
     // One delete for every client (see "Three intents" in the spec): the row's own
     // `deleted` lifecycle function closes it up, which `sm delete` used to skip.
