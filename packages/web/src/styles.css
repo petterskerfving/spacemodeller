@@ -133,6 +133,9 @@ button {
   border: 1px solid #ddd;
   border-radius: 6px;
   background: #fff;
+  /* A finger moving along the palette scrolls it; one moving sideways drags the item
+     onto the scene (see "Dragging from the palette" in the spec). */
+  touch-action: pan-y;
 }
 
 .part .small {

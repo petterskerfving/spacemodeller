@@ -2,8 +2,15 @@
 // the session it edits, what is selected, and the palette's data. Never part of the
 // shared model. Changed only by `reduce`, which is pure.
 
-import type { Session } from "@space-model/authoring";
-import type { Catalog, EntityId, Model } from "@space-model/core";
+import type { Ray, Session } from "@space-model/authoring";
+import type { Catalog, EntityId, Model, TypeRef } from "@space-model/core";
+import {
+  type DragAsk,
+  type DragPreview,
+  type PaletteDrag,
+  type PaletteDrop,
+  tryDrag,
+} from "./drag.js";
 import { type PaletteGroup, paletteOf } from "./palette.js";
 
 /** What is selected in the scene. */
@@ -27,6 +34,10 @@ export interface InteractionState {
   readonly selection: Selection;
   /** The palette's groups, from the catalogs on offer. */
   readonly palette: readonly PaletteGroup[];
+  /** An item being dragged from the palette onto the scene, if one is. */
+  readonly drag?: PaletteDrag;
+  /** The last drag dropped onto the scene, for the client to commit. */
+  readonly dropped?: PaletteDrop;
 }
 
 export type InteractionAction =
@@ -40,7 +51,17 @@ export type InteractionAction =
   | { readonly type: "run-level"; readonly entity?: EntityId }
   | { readonly type: "plane"; readonly plane?: EntityId }
   /** The catalogs on offer, from the products SDK. */
-  | { readonly type: "catalogs"; readonly catalogs: readonly Catalog[] };
+  | { readonly type: "catalogs"; readonly catalogs: readonly Catalog[] }
+  /** Starts dragging `item` from the palette, ending any drag under way. */
+  | { readonly type: "drag"; readonly item: TypeRef; readonly ask?: DragAsk }
+  /** Aims the drag with the pointer's ray over the scene, or with none off it. */
+  | { readonly type: "aim"; readonly ray?: Ray }
+  /** What the place intent made of a ray; taken only while it is not stale. */
+  | { readonly type: "preview"; readonly preview: DragPreview }
+  /** Ends the drag where it is aimed: a drop, or nothing where it has no ray. */
+  | { readonly type: "drop" }
+  /** Ends the drag, changing nothing (Esc). */
+  | { readonly type: "cancel" };
 
 /** The state for `session`, with nothing selected and the palette of `catalogs`. */
 export function initialState(
@@ -130,5 +151,61 @@ export function reduce(
       return select(withKey(state.selection, "plane", action.plane));
     case "catalogs":
       return { ...state, palette: paletteOf(action.catalogs) };
+    case "drag":
+      return {
+        ...state,
+        drag: { item: action.item, ask: action.ask ?? {} },
+      };
+    case "aim": {
+      const drag = state.drag;
+      if (!drag || drag.ray === action.ray) return state;
+      // A new ray makes the preview stale: it is shown until the one for this ray is
+      // worked out, and not dropped. Off the scene there is none.
+      const { ray: _, preview: __, ...rest } = drag;
+      return {
+        ...state,
+        drag: action.ray === undefined ? rest : { ...drag, ray: action.ray },
+      };
+    }
+    case "preview": {
+      const drag = state.drag;
+      const p = action.preview;
+      if (!drag || drag.ray !== p.ray || state.session !== p.session)
+        return state;
+      return { ...state, drag: { ...drag, preview: p } };
+    }
+    case "drop": {
+      const drag = state.drag;
+      if (!drag) return state;
+      const { drag: _, ...rest } = state;
+      if (drag.ray === undefined) return rest;
+      // Dropped before its preview was worked out: worked out now. Pure, as `place` is.
+      const p = current(state, drag)
+        ? (drag.preview as DragPreview)
+        : tryDrag(state.session, drag.item, drag.ray, drag.ask);
+      return {
+        ...rest,
+        dropped: {
+          seq: (state.dropped?.seq ?? 0) + 1,
+          item: drag.item,
+          ask: p.ask,
+          result: p.result,
+        },
+      };
+    }
+    case "cancel": {
+      if (!state.drag) return state;
+      const { drag: _, ...rest } = state;
+      return rest;
+    }
   }
+}
+
+/** True if `drag`'s preview is for its ray and the session it would be dropped on. */
+export function current(state: InteractionState, drag: PaletteDrag): boolean {
+  return (
+    drag.preview !== undefined &&
+    drag.preview.ray === drag.ray &&
+    drag.preview.session === state.session
+  );
 }

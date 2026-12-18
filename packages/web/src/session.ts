@@ -25,6 +25,7 @@ import {
   type NewId,
   neededBy,
   openConnectors,
+  type PlaceAsk,
   place,
   placement,
   runOf,
@@ -215,7 +216,7 @@ export function splitOpenings(sections: readonly PaletteSection[]): {
  */
 export function openingHint(model: Model): string {
   return model.entities.size === 0
-    ? "Place a Bookcase from Storage, or a set or piece of furniture, by clicking it and then the floor; then add shelves and pins from Parts."
+    ? "Place a Bookcase from Storage, or a set or piece of furniture, by dragging it onto the scene, or by clicking it and then the floor; then add shelves and pins from Parts."
     : "Pick a part on the left. The places it fits light up.";
 }
 
@@ -687,6 +688,24 @@ export function heldStatus(label: string, over: string, total: Vec3): string {
  * A refusal for running past the end of a line, told as the wall it is in this view: the
  * authoring layer names no walls.
  */
+/**
+ * Places the type or template `id` as `ask` says, as one step: what a drag from the
+ * palette commits where it is dropped (see "Dragging from the palette" in the spec), the
+ * place intent's refusals in this view's words.
+ */
+export function placeAsked(
+  session: Session,
+  id: string,
+  ask: PlaceAsk,
+): ActionResult {
+  return inWords(place(session, id, ask));
+}
+
+/** `result` with the place intent's refusals in this view's words. */
+export function inWords(result: ActionResult): ActionResult {
+  return atTheWall(result);
+}
+
 function atTheWall(result: ActionResult): ActionResult {
   if (result.ok || result.violations[0]?.code !== "past-line-end")
     return result;

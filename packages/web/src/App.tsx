@@ -109,6 +109,7 @@ import {
   attach,
   breakTemplate,
   canExchangeWith,
+  DRAG_FLOOR_STEP,
   type DragAxis,
   deleteSlotType,
   describeFinding,
@@ -124,6 +125,7 @@ import {
   holdsMembers,
   hostOf,
   howToMove,
+  inWords,
   isArticle,
   isFreeRun,
   isRunPart,
@@ -137,6 +139,7 @@ import {
   openingHint,
   type PartItem,
   paletteSections,
+  placeAsked,
   placeOnFloorAt,
   pushSlotType,
   pushWall,
@@ -546,6 +549,9 @@ function refusal(
 const NOT_IN_MODEL = "not in this model";
 
 /** Added to a status when others wrote first and the action was worked out again. */
+/** How far (pixels) a press on a palette item moves before it is a drag, not a click. */
+const PRESS_SLOP = 4;
+
 const REDONE =
   " Others had changed the model first; it was worked out again from there.";
 
@@ -728,6 +734,19 @@ function Builder({
     () => resolved.flatMap((s) => [...s.sets, ...s.articles]),
     [resolved],
   );
+  // What the palette calls each item it offers, as the model places it.
+  const itemLabels = useMemo(
+    () =>
+      new Map(
+        resolved.flatMap((s) =>
+          [...s.parts, ...s.sets, ...s.articles].map(
+            (i) => [i.id, i.label ?? i.id] as const,
+          ),
+        ),
+      ),
+    [resolved],
+  );
+  const itemLabel = (id: string) => itemLabels.get(id) ?? id;
   // The palette's sections, one for each catalog on offer (see "Palette sections").
   // The architecture catalog's doors go under Rooms, with the window, not in a section
   // of their own (see "Doors and windows" in the spec).
@@ -892,6 +911,17 @@ function Builder({
         : undefined,
     [session, placing, floorAt, placingYaw, aim],
   );
+  // Something dragged from the palette onto the scene (see "Dragging from the palette"
+  // in the spec): the gesture and its preview are the interaction layer's, and are
+  // drawn as a template picked to place is, so it lands where clicking would put it.
+  const paletteDrag = istate.drag;
+  const dragPreview = paletteDrag?.preview;
+  const placingShown = paletteDrag ? paletteDrag.item : placing;
+  const placementShown = paletteDrag
+    ? dragPreview && inWords(dragPreview.result)
+    : placement;
+  const floorShown = paletteDrag ? dragPreview?.ask.at : floorAt;
+  const yawShown = paletteDrag ? (paletteDrag.ask.yaw ?? 0) : placingYaw;
   // While a section in a row is dragged, the model as the core would leave it, so the
   // row closes up behind it, or makes room for it, live; the dragged parts are drawn only
   // as ghosts where they would go, not where they were.
@@ -906,10 +936,11 @@ function Builder({
   // row opens for it live, the section itself drawn only as a ghost where it lands.
   // A door or window being placed shows the same way: its hole cut, the door a ghost.
   const runPlacement =
-    placement?.ok === true &&
-    placing !== undefined &&
-    (rowOf(model, placing) !== undefined || opensAWall(model, placing))
-      ? placement
+    placementShown?.ok === true &&
+    placingShown !== undefined &&
+    (rowOf(model, placingShown) !== undefined ||
+      opensAWall(model, placingShown))
+      ? placementShown
       : undefined;
   // While a wall is dragged, the model as it would be, so rooms and what is mated to the
   // wall move live.
@@ -1071,16 +1102,16 @@ function Builder({
         drag.offset,
       );
     }
-    if (placement) {
+    if (placementShown) {
       // The group where it would go, red if the core refuses it there.
-      if (placement.ok) {
-        const created = new Set(placement.step.created);
-        return parts(placement.session.editor.model).filter((p) =>
+      if (placementShown.ok) {
+        const created = new Set(placementShown.step.created);
+        return parts(placementShown.session.editor.model).filter((p) =>
           created.has(p.id),
         );
       }
-      return placing && floorAt
-        ? onEmptyFloor(placing, floorAt, placingYaw)
+      return placingShown && floorShown
+        ? onEmptyFloor(placingShown, floorShown, yawShown)
         : [];
     }
     if (!preview?.ok) return [];
@@ -1092,10 +1123,10 @@ function Builder({
     drag,
     drawn,
     faded,
-    placement,
-    placing,
-    floorAt,
-    placingYaw,
+    placementShown,
+    placingShown,
+    floorShown,
+    yawShown,
     referenced,
   ]);
 
@@ -1129,6 +1160,19 @@ function Builder({
               tone: "error",
               text: `Won't move here: ${drag.result.violations[0]?.message ?? ""}`,
             };
+  const paletteDragStatus: Status | undefined = paletteDrag
+    ? placementShown === undefined || paletteDrag.ray === undefined
+      ? {
+          tone: "info",
+          text: `${itemLabel(paletteDrag.item)}: drag it onto the scene and let go where it goes; let go over the palette, or press Esc, to put it back.`,
+        }
+      : placementShown.ok
+        ? {
+            tone: "info",
+            text: `Let go to place the ${itemLabel(paletteDrag.item).toLowerCase()} here. Esc cancels.`,
+          }
+        : refusal("Won't fit here", placementShown.violations)
+    : undefined;
   const placeStatus: Status | undefined =
     placing && placement
       ? placement.ok
@@ -1179,15 +1223,59 @@ function Builder({
     wallStatus ??
     dragStatus ??
     drawStatus ??
+    paletteDragStatus ??
     placeStatus ??
     hoverStatus ??
     status;
 
+  /** Says where `id`, just placed, went and how to move it on. */
+  const reportPlaced = useCallback(
+    (
+      id: string,
+      result: Extract<ActionResult, { ok: true }>,
+      redone: boolean,
+    ) => {
+      const isSet = furniture.find((f) => f.id === id)?.kind === "set";
+      setHighlight(undefined);
+      const made = result.session.editor.model;
+      if (openingOf(made, result.step.entity)) {
+        setStatus({
+          tone: "ok",
+          text: `Added: ${openingSummary(made, result.step.entity) ?? result.step.label} Click it to select it and drag it along the wall${isDoor(made, result.step.entity) ? "" : ", or up and down with the other windows of its room"}.${redone ? REDONE : ""}`,
+        });
+        return;
+      }
+      setStatus({
+        tone: "ok",
+        text: topOf(result.session.editor.model, result.step.entity)
+          ? `${result.step.label}, which it moves and turns with. Drag it, or use the arrow keys, to move it across the top or onto another; Option/Alt + ←/→ turns it on the top.${redone ? REDONE : ""}`
+          : hostOf(result.session.editor.model, result.step.entity)
+            ? `${result.step.label}, over ${nameIn(result.session.editor.model, hostOf(result.session.editor.model, result.step.entity)?.host)}, which it follows wherever it goes. Drag it, or use ↑/↓, to raise or lower it; ${offHost(result.session.editor.model, result.step.entity)}.${redone ? REDONE : ""}`
+            : isFreeRun(result.session.editor.model, result.step.entity)
+              ? `${result.step.label}, on the floor${runOf(result.session.editor.model, result.step.entity).length > 1 ? `, in a row of ${runOf(result.session.editor.model, result.step.entity).length}` : ""}. Drag it to move it; click it twice to select its whole row, which turns with Option/Alt + ←/→.${redone ? REDONE : ""}`
+              : isRunPart(result.session.editor.model, result.step.entity)
+                ? `${result.step.label}, against the wall${runOf(result.session.editor.model, result.step.entity).length > 1 ? `, in a row of ${runOf(result.session.editor.model, result.step.entity).length}` : ""}${heldOn(
+                    result.session.editor.model,
+                    result.step.entity,
+                  )
+                    .map(
+                      (h) =>
+                        `, with ${nameIn(result.session.editor.model, h)} over it`,
+                    )
+                    .join(
+                      "",
+                    )}. ${needsALine(result.session.editor.model, result.session.editor.model.entities.get(result.step.entity)?.components.instanceOf ?? "") ? "Drag it on the wall to move it along and up or down; ↑/↓ raise or lower its row" : "Drag it along the wall to move it"}; click it twice to select its whole row.${redone ? REDONE : ""}`
+                : isSet
+                  ? `${result.step.label}, with ${result.step.created.length - 1} parts (${result.step.commands.length} commands). ${howToMove(result.session.editor.model, result.step.created)}${redone ? REDONE : ""}`
+                  : `${result.step.label}. Drag it to move it; dropped near a set with a place for it, it joins that set.${redone ? REDONE : ""}`,
+      });
+    },
+    [furniture],
+  );
   const placeSet = useCallback(
     (point: Vec3 | undefined, _free?: boolean, ray?: Ray) => {
       if (!placing) return;
       const set = placing;
-      const isSet = furniture.find((f) => f.id === set)?.kind === "set";
       void act(
         (s) => placeOnFloorAt(s, set, point, placingYaw, ray),
         undefined,
@@ -1195,44 +1283,98 @@ function Builder({
         (result, redone) => {
           setPlacing(undefined);
           setFloorAt(undefined);
-          setHighlight(undefined);
-          const made = result.session.editor.model;
-          if (openingOf(made, result.step.entity)) {
-            setStatus({
-              tone: "ok",
-              text: `Added: ${openingSummary(made, result.step.entity) ?? result.step.label} Click it to select it and drag it along the wall${isDoor(made, result.step.entity) ? "" : ", or up and down with the other windows of its room"}.${redone ? REDONE : ""}`,
-            });
-            return;
-          }
-          setStatus({
-            tone: "ok",
-            text: topOf(result.session.editor.model, result.step.entity)
-              ? `${result.step.label}, which it moves and turns with. Drag it, or use the arrow keys, to move it across the top or onto another; Option/Alt + ←/→ turns it on the top.${redone ? REDONE : ""}`
-              : hostOf(result.session.editor.model, result.step.entity)
-                ? `${result.step.label}, over ${nameIn(result.session.editor.model, hostOf(result.session.editor.model, result.step.entity)?.host)}, which it follows wherever it goes. Drag it, or use ↑/↓, to raise or lower it; ${offHost(result.session.editor.model, result.step.entity)}.${redone ? REDONE : ""}`
-                : isFreeRun(result.session.editor.model, result.step.entity)
-                  ? `${result.step.label}, on the floor${runOf(result.session.editor.model, result.step.entity).length > 1 ? `, in a row of ${runOf(result.session.editor.model, result.step.entity).length}` : ""}. Drag it to move it; click it twice to select its whole row, which turns with Option/Alt + ←/→.${redone ? REDONE : ""}`
-                  : isRunPart(result.session.editor.model, result.step.entity)
-                    ? `${result.step.label}, against the wall${runOf(result.session.editor.model, result.step.entity).length > 1 ? `, in a row of ${runOf(result.session.editor.model, result.step.entity).length}` : ""}${heldOn(
-                        result.session.editor.model,
-                        result.step.entity,
-                      )
-                        .map(
-                          (h) =>
-                            `, with ${nameIn(result.session.editor.model, h)} over it`,
-                        )
-                        .join(
-                          "",
-                        )}. ${needsALine(result.session.editor.model, result.session.editor.model.entities.get(result.step.entity)?.components.instanceOf ?? "") ? "Drag it on the wall to move it along and up or down; ↑/↓ raise or lower its row" : "Drag it along the wall to move it"}; click it twice to select its whole row.${redone ? REDONE : ""}`
-                    : isSet
-                      ? `${result.step.label}, with ${result.step.created.length - 1} parts (${result.step.commands.length} commands). ${howToMove(result.session.editor.model, result.step.created)}${redone ? REDONE : ""}`
-                      : `${result.step.label}. Drag it to move it; dropped near a set with a place for it, it joins that set.${redone ? REDONE : ""}`,
-          });
+          reportPlaced(set, result, redone);
         },
       );
     },
-    [placing, placingYaw, act, furniture],
+    [placing, placingYaw, act, reportPlaced],
   );
+
+  // A drag from the palette dropped onto the scene: committed as one step, worked out
+  // again on the newest session as clicking does; dropped where the ghost was red, it
+  // changes nothing and says why.
+  useEffect(() => {
+    const sub = interaction.drops$.subscribe((d) => {
+      const said = inWords(d.result);
+      if (!said.ok) {
+        setStatus(refusal("Won't fit here", said.violations));
+        return;
+      }
+      void act(
+        (s) => placeAsked(s, d.item, d.ask),
+        undefined,
+        "Won't fit here",
+        (result, redone) => reportPlaced(d.item, result, redone),
+      );
+    });
+    return () => sub.unsubscribe();
+  }, [interaction, act, reportPlaced]);
+  // The scene aims the drag and lets it go; the layer decides what that does.
+  const aiming = useMemo(
+    () => ({
+      onAim: (ray: Ray | undefined) =>
+        interaction.dispatch(ray ? { type: "aim", ray } : { type: "aim" }),
+      onDrop: () => {
+        if (interaction.state.drag?.ray === undefined)
+          setStatus({ tone: "info", text: "Put back; nothing placed." });
+        interaction.dispatch({ type: "drop" });
+      },
+      onCancel: () => {
+        interaction.dispatch({ type: "cancel" });
+        setStatus({ tone: "info", text: "Drag cancelled; nothing placed." });
+      },
+    }),
+    [interaction],
+  );
+  /**
+   * A press on a palette item that may become a drag onto the scene: with a mouse or a
+   * pen once it moves past `PRESS_SLOP`, so a click still picks it; on touch only once it
+   * moves sideways, out of the palette, so moving along the palette scrolls it (decided
+   * with the owner 18 Dec 2026). Every item the palette offers is dragged the same way.
+   */
+  const pressItem = (id: string) => (e: React.PointerEvent) => {
+    if (e.button !== 0 || exchanging !== undefined) return;
+    const [x0, y0] = [e.clientX, e.clientY];
+    const touch = e.pointerType === "touch";
+    const stop = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", stop);
+    };
+    const onMove = (m: PointerEvent) => {
+      const [dx, dy] = [m.clientX - x0, m.clientY - y0];
+      if (Math.hypot(dx, dy) <= PRESS_SLOP) return;
+      stop();
+      // Along the palette, a touch scrolls it.
+      if (touch && Math.abs(dx) <= Math.abs(dy)) return;
+      setPlacing(undefined);
+      setSelected(undefined);
+      setHovered(undefined);
+      setFloorAt(undefined);
+      interaction.dispatch({
+        type: "drag",
+        item: id,
+        ask: { yaw: 0, step: DRAG_FLOOR_STEP, snap: true },
+      });
+      // Let go over the item it began on, the click that follows picks nothing.
+      const swallow = (c: MouseEvent) => c.stopPropagation();
+      window.addEventListener(
+        "pointerup",
+        () => {
+          window.addEventListener("click", swallow, true);
+          setTimeout(
+            () => window.removeEventListener("click", swallow, true),
+            0,
+          );
+        },
+        { once: true },
+      );
+    };
+    const onUp = () => stop();
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", stop);
+  };
 
   const pick = useCallback(
     (spot: Spot) => {
@@ -2668,6 +2810,12 @@ function Builder({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // While dragging from the palette, only Esc counts: it cancels the drag.
+      if (interaction.state.drag) {
+        e.preventDefault();
+        if (e.key === "Escape") aiming.onCancel();
+        return;
+      }
       if (connecting !== undefined && e.key === "Escape") {
         e.preventDefault();
         setConnecting(undefined);
@@ -2831,6 +2979,8 @@ function Builder({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [
+    interaction,
+    aiming,
     undoLast,
     redoLast,
     deleteChosen,
@@ -2874,6 +3024,7 @@ function Builder({
           type="button"
           className={t.id === selected ? "part selected" : "part"}
           disabled={exchanging !== undefined || t.missing === true}
+          onPointerDown={pressItem(t.id)}
           onClick={() => {
             const picking = t.id !== selected;
             setSelected(picking ? t.id : undefined);
@@ -2910,6 +3061,7 @@ function Builder({
         type="button"
         className={set.id === placing ? "part selected" : "part"}
         disabled={exchanging !== undefined || set.missing === true}
+        onPointerDown={pressItem(set.id)}
         onClick={() => {
           const picking = set.id !== placing;
           setPlacing(picking ? set.id : undefined);
@@ -2950,6 +3102,7 @@ function Builder({
           disabled={
             item.missing === true || (exchanging !== undefined && !fits)
           }
+          onPointerDown={pressItem(item.id)}
           onClick={() => {
             if (exchanging !== undefined) {
               const entities = exchanging;
@@ -3131,6 +3284,7 @@ function Builder({
                   type="button"
                   className={item.id === placing ? "part selected" : "part"}
                   disabled={item.missing === true}
+                  onPointerDown={pressItem(item.id)}
                   onClick={() => {
                     if (drawing) stopDrawing();
                     const picking = item.id !== placing;
@@ -3229,23 +3383,40 @@ function Builder({
           onHover={setHovered}
           onPick={pick}
           selected={outlined}
-          onSelect={selected || placing || drawing ? undefined : selectPart}
+          onSelect={
+            selected || placing || drawing || paletteDrag
+              ? undefined
+              : selectPart
+          }
           chosenPlane={chosenPlane}
-          onPickPlane={selected || placing || drawing ? undefined : pickPlane}
+          onPickPlane={
+            selected || placing || drawing || paletteDrag
+              ? undefined
+              : pickPlane
+          }
           onSelectAssembly={
-            selected || placing || drawing ? undefined : chooseAssembly
+            selected || placing || drawing || paletteDrag
+              ? undefined
+              : chooseAssembly
           }
           sketch={sketch}
           camera={camera}
           frame={frame}
           drag={dragProps}
           onPressUnselected={
-            selected || placing || drawing || connecting !== undefined
+            selected ||
+            placing ||
+            drawing ||
+            paletteDrag ||
+            connecting !== undefined
               ? undefined
               : (part: string) => selectPart(part, 1, false)
           }
           faded={faded}
-          ghostsRejected={drag?.result?.ok === false || placement?.ok === false}
+          ghostsRejected={
+            drag?.result?.ok === false || placementShown?.ok === false
+          }
+          aiming={paletteDrag ? aiming : undefined}
           floor={
             placing
               ? { onHover: hoverFloor, onPick: placeSet }
