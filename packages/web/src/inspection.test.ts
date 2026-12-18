@@ -77,7 +77,7 @@ function house() {
       wall: "living-w4",
       id: "d1",
       along: -2,
-      kind: { door: "door@1" },
+      kind: { door: "door@2" },
     }),
   );
   s = done(
@@ -85,7 +85,7 @@ function house() {
       wall: "hall-w2",
       id: "d2",
       along: 1.5,
-      kind: { door: "door@1" },
+      kind: { door: "door@2" },
     }),
   );
   s = done(connectDoors(s, { doors: ["d1", "d2"] }));
@@ -160,11 +160,10 @@ describe("the inspector's tree", () => {
 
   it("opens to an entity through its ancestors, outermost first", () => {
     const { model } = house();
-    expect(ancestorsOf(model, "d1")).toEqual([
+    expect(ancestorsOf(model, "living-w4~living-floor")).toEqual([
       "building-1",
       "storey-1",
       "living",
-      "living-w4",
     ]);
     expect(ancestorsOf(model, "building-1")).toEqual([]);
   });
@@ -173,15 +172,17 @@ describe("the inspector's tree", () => {
 describe("an entity's components", () => {
   it("lists the core's and the domains', each with its value", () => {
     const { model } = house();
+    // A door mates its wall, as a kitchen section does.
     const door = componentsOf(model, "d1");
     expect(door.filter((c) => !c.domain).map((c) => c.name)).toEqual(
-      expect.arrayContaining(["parent", "instanceOf"]),
+      expect.arrayContaining(["instanceOf", "mates"]),
     );
-    const opening = door.find((c) => c.name === "architecture/opening");
-    expect(opening?.domain).toBe(true);
-    expect(opening?.value).toMatchObject({ plane: "living-w4", along: -2 });
-    expect(door.some((c) => c.name === "ext")).toBe(false);
-    expect(componentText(opening?.value)).toContain('"plane": "living-w4"');
+    const wall = componentsOf(model, "living-w4");
+    const plane = wall.find((c) => c.name === "architecture/plane");
+    expect(plane?.domain).toBe(true);
+    expect(plane?.value).toMatchObject({ role: "wall" });
+    expect(wall.some((c) => c.name === "ext")).toBe(false);
+    expect(componentText(plane?.value)).toContain('"role": "wall"');
   });
 
   it("lists the match of two doors, which is drawn nowhere", () => {

@@ -20,12 +20,12 @@ import { describe, expect, it } from "vitest";
 import {
   floorMesh,
   type Mesh,
-  nextOpeningId,
   nextRoomId,
   nextWallId,
   openingDragTo,
   openingSummary,
   paneQuad,
+  parts,
   planeRole,
   planeSummary,
   roomBounds,
@@ -39,7 +39,7 @@ import {
   windowGroupDragTo,
   windowGroupSummary,
 } from "./scene.js";
-import { placeInWall, WINDOW_ITEM } from "./session.js";
+import { placeOnFloorAt } from "./session.js";
 
 function done(result: ActionResult): Session {
   if (!result.ok)
@@ -274,7 +274,7 @@ describe("doors and windows in the 3D view", () => {
         wall: "w2",
         id: "d1",
         along: 1,
-        kind: { door: "door@1" },
+        kind: { door: "door@2" },
       }),
     );
     return done(
@@ -323,43 +323,39 @@ describe("doors and windows in the 3D view", () => {
   });
 
   it("places a door or a window where the pointer's ray meets a wall", () => {
-    // The room is at [10, 0, 5]: from its middle, at w2 (its z = 0) 1.5 m along.
+    // The room is at [10, 0, 5]: from its middle, at w2 (its z = 0) 1.5 m along. The
+    // ray runs level, so it meets no floor.
     const ray = {
       origin: [12, 1.5, 6.5] as Vec3,
       direction: [-0.5, 0, -1.5] as Vec3,
     };
-    const door = placeInWall(room(), "door@1", ray);
-    expect(door.ok && door.step.created).toEqual(["living-door-1"]);
-    const m = door.ok ? door.session.editor.model : undefined;
-    expect(m?.entities.get("living-door-1")?.components.parent).toBe("w2");
-    const window = placeInWall(door.ok ? door.session : room(), WINDOW_ITEM, {
-      origin: [12, 1.5, 6.5],
-      direction: [0.5, 0, -1.5],
-    });
-    expect(window.ok && window.step.created).toEqual([
-      "living-windows",
-      "living-window-1",
-    ]);
-    // Behind a wall, or high above it, nothing.
-    expect(
-      placeInWall(room(), WINDOW_ITEM, {
-        origin: [12, 1.5, 6.5],
-        direction: [0, 1, 0],
-      }),
-    ).toMatchObject({ ok: false, violations: [{ code: "off-the-wall" }] });
+    const door = placeOnFloorAt(room(), "door@2", undefined, 0, ray);
+    expect(door.ok).toBe(true);
+    const d = door.ok ? door.step.entity : "";
+    const m = door.ok ? door.session.editor.model : room().editor.model;
+    expect(openingOf(m, d)).toMatchObject({ plane: "w2", sill: 0 });
+    expect(openingOf(m, d)?.along).toBeCloseTo(1.5, 9);
+    const window = placeOnFloorAt(
+      door.ok ? door.session : room(),
+      "window@1",
+      undefined,
+      0,
+      { origin: [12, 1.5, 6.5], direction: [0.5, 0, -1.5] },
+    );
+    expect(window.ok).toBe(true);
+    const w = window.ok ? window.step.entity : "";
+    const after = window.ok ? window.session.editor.model : m;
+    // It joins its room's window group, at the group's height.
+    expect(after.entities.get(w)?.components.parent).toBe("living-windows");
+    expect(openingOf(after, w)).toMatchObject({ plane: "w2", sill: 0.7 });
+    expect(openingOf(after, w)?.along).toBeCloseTo(2.5, 9);
   });
 
-  it("names openings added in the view by room", () => {
+  it("draws a door as a part and a window only by its wall's pane", () => {
     const model = withOpenings().editor.model;
-    expect(nextOpeningId(model, "living", "door")).toBe("living-door-1");
-    const placed = placeInWall(withOpenings(), "door@1", {
-      origin: [12, 1.5, 6.5],
-      direction: [0, 0, 1],
-    });
-    expect(placed.ok && placed.step.created).toEqual(["living-door-1"]);
-    expect(
-      placed.ok && nextOpeningId(placed.session.editor.model, "living", "door"),
-    ).toBe("living-door-2");
+    const drawn = parts(model).map((p) => p.id);
+    expect(drawn).toContain("d1");
+    expect(drawn).not.toContain("win1");
   });
 
   it("drags a door along its wall, and a window up and down too, to 1 cm", () => {

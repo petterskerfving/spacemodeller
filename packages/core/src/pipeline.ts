@@ -228,11 +228,19 @@ function behavioursOf(
     ...Object.keys(entity.components.ext ?? {}),
     ...adding,
   ]);
+  // An entity has a behaviour once, however many ways it is given it, such as by its
+  // type and by a domain component it holds.
+  const seen = new Set<string>();
   const specs = [
     ...typeSpecs,
     ...(entity.components.behaviours ?? []),
     ...rulesFor(model, components),
-  ];
+  ].filter((spec) => {
+    const key = JSON.stringify(spec);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
   const attached = specs.map((spec) => attach(registry, spec, entity.id));
   const problems = attached.filter(isViolation);
   return problems.length > 0 ? problems : (attached as Attached[]);

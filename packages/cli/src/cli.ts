@@ -29,7 +29,6 @@ import {
   worldTransform,
 } from "@space-model/core";
 import {
-  addOpening,
   addSpace,
   addWall,
   connectDoors,
@@ -99,11 +98,6 @@ Commands:
                                       at a corner (convex unless --concave)
   join <model> <a> <b> [--concave]    Join two planes of a space where they meet, at a
                                       convex corner unless --concave
-  opening <type> <model> <wall> <id> --along x [--alone]
-                                      Add a door (type door, door-glass or doorway) or a
-                                      window (type window) to a wall, its middle x along
-                                      it; a window joins its room's window group unless
-                                      --alone (door types need --catalog architecture)
   opening move <model> <id> [--along x | --by d] [--sill y]
                                       Move a door or window along its wall, to x or by
                                       d, or a window up or down (a grouped window then
@@ -148,7 +142,6 @@ interface Args {
   by: string | undefined;
   with: string | undefined;
   sill: string | undefined;
-  alone: boolean;
   depth: string | undefined;
   server: string | undefined;
   help: boolean;
@@ -170,7 +163,6 @@ function parseArgs(args: string[]): Args {
     by: undefined,
     with: undefined,
     sill: undefined,
-    alone: false,
     depth: undefined,
     server: undefined,
     help: false,
@@ -196,7 +188,6 @@ function parseArgs(args: string[]): Args {
     else if (arg === "--by") parsed.by = value();
     else if (arg === "--with") parsed.with = value();
     else if (arg === "--sill") parsed.sill = value();
-    else if (arg === "--alone") parsed.alone = true;
     else if (arg === "--depth") parsed.depth = value();
     else if (arg === "--server") parsed.server = value();
     else if (arg.startsWith("-"))
@@ -511,64 +502,15 @@ async function wall(args: Args, env: Env, io: Io): Promise<void> {
   );
 }
 
-/** The door types `sm opening` adds, by the name given on the command line. */
-const DOOR_TYPES: Readonly<Record<string, string>> = {
-  door: "door@1",
-  "door-glass": "door-glass@1",
-  doorway: "doorway@1",
-};
-
 async function opening(args: Args, env: Env, io: Io): Promise<void> {
   const sub = args.positional[1];
   if (sub === "move") return moveAnOpening(args, env, io);
   if (sub === "leave") return leaveGroup(args, env, io);
-  const usage =
-    "opening <door|door-glass|doorway|window> <model> <wall> <id> --along x [--alone]";
-  // The model comes after the type here: the target reads it from the second place.
-  const [, type, ...rest] = args.positional;
-  expectArgs(rest, 3, 3, usage);
-  if (type === undefined || (type !== "window" && !DOOR_TYPES[type])) {
-    throw new CliError(
-      `unknown opening type ${type} (use door, door-glass, doorway or window)\nusage: space-model ${usage}`,
-      2,
-    );
-  }
-  if (args.sill !== undefined || args.by !== undefined) {
-    throw new CliError("--sill and --by are options of opening move only", 2);
-  }
-  if (args.along === undefined) {
-    throw new CliError(`usage: space-model ${usage}`, 2);
-  }
-  if (args.alone && type !== "window") {
-    throw new CliError("--alone is for windows only", 2);
-  }
-  const along = number(args.along, "--along");
-  const [modelName, wallName, id] = rest as [string, string, string];
-  const at = { ...args, positional: ["opening", modelName] };
-  const target = targetOf(at, env);
-  const doorType = DOOR_TYPES[type];
-  kept(
-    await target.perform((s) => {
-      const model = s.editor.model;
-      if (doorType !== undefined && !model.types.has(doorType)) {
-        throw new CliError(
-          `${target.where} has no ${doorType}; door types come with the architecture catalog`,
-        );
-      }
-      return addOpening(s, {
-        wall: resolveEntity(model, wallName),
-        id,
-        along,
-        kind: doorType === undefined ? { window: true } : { door: doorType },
-        alone: args.alone,
-      });
-    }),
-    target,
-    io,
-    `opening ${id}`,
-  );
-  io.out(
-    `Added ${type === "window" ? `window${args.alone ? " on its own" : ""}` : type} ${id} to ${wallName} at ${along} m in ${target.where}.`,
+  // Doors and windows are placed as any part since they mate their walls (decided with
+  // the owner 18 Dec 2026), so the CLI no longer keeps a table of door types.
+  throw new CliError(
+    `unknown opening command ${sub ?? ""}: place a door or a window with place <model> <door|window|...> --at x,y,z, and move it with move or opening move\nusage: space-model opening <move|leave> ...`,
+    2,
   );
 }
 
@@ -576,7 +518,6 @@ async function moveAnOpening(args: Args, env: Env, io: Io): Promise<void> {
   const usage = "opening move <model> <id> [--along x | --by d] [--sill y]";
   const [, , ...rest] = args.positional;
   expectArgs(rest, 2, 2, usage);
-  if (args.alone) throw new CliError("--alone is an option of adding", 2);
   if (
     (args.along === undefined &&
       args.by === undefined &&
@@ -616,8 +557,7 @@ async function leaveGroup(args: Args, env: Env, io: Io): Promise<void> {
   if (
     args.along !== undefined ||
     args.by !== undefined ||
-    args.sill !== undefined ||
-    args.alone
+    args.sill !== undefined
   ) {
     throw new CliError(`usage: space-model ${usage}`, 2);
   }
@@ -1132,12 +1072,9 @@ export async function run(
     }
     if (
       command !== "opening" &&
-      (args.along !== undefined || args.sill !== undefined || args.alone)
+      (args.along !== undefined || args.sill !== undefined)
     ) {
-      throw new CliError(
-        "--along, --sill and --alone are options of opening only",
-        2,
-      );
+      throw new CliError("--along and --sill are options of opening only", 2);
     }
     if (command !== "opening" && command !== "move" && args.by !== undefined) {
       throw new CliError("--by is an option of move and opening only", 2);

@@ -32,6 +32,9 @@ export function resolveType(model: Model, name: string): TypeRef {
       `no type ${name} (known: ${[...model.types.keys()].join(", ") || "none"})`,
     );
   }
+  // Versions of one type, such as door@1 and door@2: the newest, as the palette lists.
+  const newest = newestOf(matches);
+  if (newest !== undefined) return newest;
   throw new CliError(
     `${name} names ${matches.length} types; use an id: ${matches.join(", ")}`,
   );
@@ -98,4 +101,20 @@ export function resolveConnector(
   ref: ConnectorRef,
 ): ConnectorRef {
   return { ...ref, entity: resolveEntity(model, ref.entity) };
+}
+
+/**
+ * The newest of `ids` when they are all versions `name@N` of one name, N whole digits;
+ * otherwise undefined.
+ */
+function newestOf(ids: readonly TypeRef[]): TypeRef | undefined {
+  const parsed = ids.map((id) => /^(.+)@(\d+)$/.exec(id));
+  const name = parsed[0]?.[1];
+  if (!parsed.every((p) => p !== null && p[1] === name)) return undefined;
+  let best: { id: TypeRef; n: number } | undefined;
+  for (const [i, p] of parsed.entries()) {
+    const n = Number(p?.[2]);
+    if (!best || n > best.n) best = { id: ids[i] as TypeRef, n };
+  }
+  return best?.id;
 }

@@ -375,9 +375,19 @@ describe("aiming at a surface", () => {
       expect(codes(aimed("cabinet@1", origin, direction))).toEqual([
         "nowhere-asked",
       ]);
-    // A section stands on the foot, not the face: nothing to aim at.
-    expect(codes(aimed("section@1", [1, 0.5, 3], [0, 0, -1]))).toEqual([
-      "nowhere-asked",
-    ]);
+  });
+
+  it("puts a part that stands on the wall's foot below where the ray meets the wall", () => {
+    // A section mates the line along the floor, not the face: it is met through the
+    // wall rising from it, its middle along the wall where the ray meets it.
+    const result = aimed("section@1", [1, 0.5, 3], [0, 0, -1]);
+    const at = middle(result);
+    expect(at[0]).toBeCloseTo(1, 6);
+    // On the floor, against the wall.
+    const model = result.ok
+      ? result.session.editor.model
+      : start().editor.model;
+    const id = result.ok ? result.step.entity : "";
+    expect(worldTransform(model, id).position[1]).toBeCloseTo(0, 9);
   });
 });

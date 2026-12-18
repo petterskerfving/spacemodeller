@@ -6,6 +6,7 @@
 
 import type {
   Command,
+  ConnectorDef,
   EntityId,
   TypeRef,
   Vec3,
@@ -152,11 +153,23 @@ function aimedAt(
       if (!def.line && !def.surface && !def.grid && !def.snap)
         for (const k of compatibleKinds(model, def.kind)) kinds.add(k);
   let best:
-    | { distance: number; along: number; up: number; axes: Axes }
+    | {
+        distance: number;
+        along: number;
+        up: number;
+        axes: Axes;
+        foot: boolean;
+      }
     | undefined;
-  for (const [id] of model.entities)
-    for (const def of connectorsOf(model, id)) {
-      if (!def.surface || !kinds.has(def.kind)) continue;
+  for (const [id] of model.entities) {
+    const offered = connectorsOf(model, id);
+    for (const mine of offered) {
+      // A surface it mates is met where the ray meets it. A line it mates is met through
+      // the surface rising from it, the two sharing a start and a direction, as a wall
+      // rises from its foot along the floor: the ray's point brought down to the line.
+      const foot = mine.line !== undefined;
+      const def = foot ? risingFrom(offered, mine) : mine;
+      if (!def?.surface || !kinds.has(mine.kind)) continue;
       const ref = { entity: id, connector: def.name };
       const hit = surfaceHit(model, ref, ray.origin, ray.direction);
       // A level surface, such as a top or a floor, is met from above; another, such as
@@ -178,15 +191,17 @@ function aimedAt(
         ray.origin[2] + d[2] * hit.distance,
       ];
       if (!covers(model, ref, point)) continue;
-      best = { ...hit, axes: axesOf(model, ref) };
+      best = { ...hit, axes: axesOf(model, ref), foot };
     }
+  }
   if (!best) return undefined;
   const d = unit(ray.direction);
   const { a, b, n } = best.axes;
+  const met = best.foot ? 0 : best.up;
   const hit: Vec3 = [
-    ray.origin[0] + d[0] * best.distance,
-    ray.origin[1] + d[1] * best.distance,
-    ray.origin[2] + d[2] * best.distance,
+    ray.origin[0] + d[0] * best.distance - (best.up - met) * b[0],
+    ray.origin[1] + d[1] * best.distance - (best.up - met) * b[1],
+    ray.origin[2] + d[2] * best.distance - (best.up - met) * b[2],
   ];
   // Its middle there, seen along the surface: off it by the middle's part along it.
   const envelope = template ? undefined : model.types.get(item)?.envelope;
@@ -201,12 +216,18 @@ function aimedAt(
       ],
       yaw,
     );
+    // On a line, only its middle's part along the line.
     const k = dot(c, n);
-    off = [c[0] - k * n[0], c[1] - k * n[1], c[2] - k * n[2]];
+    const j = best.foot ? dot(c, b) : 0;
+    off = [
+      c[0] - k * n[0] - j * b[0],
+      c[1] - k * n[1] - j * b[1],
+      c[2] - k * n[2] - j * b[2],
+    ];
   }
-  // Its origin in whole steps along and up the surface.
+  // Its origin in whole steps along and up the surface; on a line, along it only.
   const along = best.along - dot(off, a);
-  const up = best.up - dot(off, b);
+  const up = best.foot ? 0 : met - dot(off, b);
   const round = (v: number) => (step ? Math.round(v / step) * step + 0 - v : 0);
   const da = round(along);
   const db = round(up);
@@ -218,6 +239,28 @@ function aimedAt(
 }
 
 const dot = (p: Vec3, q: Vec3) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+
+/**
+ * The surface among `offered` that rises from `line`: one starting where it starts, in its
+ * direction, at its yaw. Read from the connectors alone, whatever offers them.
+ */
+function risingFrom(
+  offered: readonly ConnectorDef[],
+  line: ConnectorDef,
+): ConnectorDef | undefined {
+  const same = (p: Vec3, q: Vec3) =>
+    Math.abs(p[0] - q[0]) < 1e-9 &&
+    Math.abs(p[1] - q[1]) < 1e-9 &&
+    Math.abs(p[2] - q[2]) < 1e-9;
+  return offered.find(
+    (o) =>
+      o.surface !== undefined &&
+      line.line !== undefined &&
+      same(o.frame.position, line.frame.position) &&
+      Math.abs((o.frame.yaw ?? 0) - (line.frame.yaw ?? 0)) < 1e-9 &&
+      same(o.surface.direction, line.line.direction),
+  );
+}
 
 /** Sends `commands` to `editor` in turn; the first refusal, if any. */
 function sendAll(

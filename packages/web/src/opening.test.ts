@@ -8,6 +8,7 @@ import {
   type LoadedCatalog,
   mergeCatalogs,
 } from "@space-model/products";
+import { domainModules } from "@space-model/products/modules";
 import { publish } from "@space-model/products/publish";
 import { createApp, createHub, memoryStore } from "@space-model/server";
 import { demoShelfCatalog } from "@space-model/storage";
@@ -38,7 +39,14 @@ afterEach(() => vi.unstubAllGlobals());
 
 let counter = 0;
 const newId = () => `id-${++counter}`;
-const remote = (actor: string) => ({ model: "old", actor, application: "web" });
+// With the domain modules, as the page opens one: the architecture catalog's door types
+// carry its behaviours.
+const remote = (actor: string) => ({
+  model: "old",
+  actor,
+  application: "web",
+  modules: domainModules,
+});
 const labels = (o: Awaited<ReturnType<typeof openWith>>) => [
   ...new Set(o.session.editor.log.map((e) => e.label)),
 ];

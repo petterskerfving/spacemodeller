@@ -20,6 +20,27 @@
       "file": "doorway.glb",
       "source": "Kenney Furniture Kit 2.0, Models/GLTF format/doorwayOpen.glb",
       "licence": "CC0-1.0"
+    },
+    {
+      "type": "door@2",
+      "purposes": ["proxy", "real-time"],
+      "file": "door.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/doorway.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "door-glass@2",
+      "purposes": ["proxy", "real-time"],
+      "file": "door-glass.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/doorwayFront.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "doorway@2",
+      "purposes": ["proxy", "real-time"],
+      "file": "doorway.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/doorwayOpen.glb",
+      "licence": "CC0-1.0"
     }
   ]
 }

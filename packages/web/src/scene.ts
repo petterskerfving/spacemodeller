@@ -82,7 +82,17 @@ export function parts(model: Model): PartView[] {
     stretched.set(m.doors[0], m.depth);
     drawnElsewhere.add(m.doors[1]);
   }
+  // A window is drawn by its wall, a hole with a pane of glass, and picked by that pane:
+  // not as a part of its own too, though it has a type since it mates its wall.
+  const panes = new Set(
+    rooms(model).flatMap((r) =>
+      r.walls.flatMap((w) =>
+        w.holes.filter((h) => h.window).map((h) => h.opening),
+      ),
+    ),
+  );
   for (const [id, entity] of model.entities) {
+    if (panes.has(id)) continue;
     const type = entity.components.instanceOf;
     const envelope = type ? model.types.get(type)?.envelope : undefined;
     const at = type && envelope ? placement(model, id) : undefined;
@@ -635,21 +645,6 @@ export function wallMoveSummary(
 }
 
 /**
- * The first of `<space>-door-1`, `<space>-door-2`, … (or `-window-`) not taken, for an
- * opening added in the view.
- */
-export function nextOpeningId(
-  model: Model,
-  space: EntityId,
-  kind: "door" | "window",
-): EntityId {
-  for (let n = 1; ; n++) {
-    const id = `${space}-${kind}-${n}`;
-    if (!model.entities.has(id)) return id;
-  }
-}
-
-/**
  * Where a drag on its wall takes an opening: `offset` is how far the pointer went on the
  * wall's plane, in the world. Along the wall for both; up or down for a window only,
  * each to 1 cm. The values are where it would be, not how far it moved.
@@ -671,10 +666,37 @@ export function openingDragTo(
   const rise = dot3(offset, rotateY(line.up, at.yaw));
   // A window in its room's group leaves it when moved up or down, so a drag along the
   // wall that strays a little up or down keeps it in.
-  const grouped =
-    model.entities.get(opening)?.components.parent !== value.plane;
+  const grouped = inGroup(model, opening);
   if (grouped && Math.abs(rise) < UNGROUP_RISE) return { along };
   return { along, sill: Math.max(0, size.sill + step(rise)) };
+}
+
+/** Whether a window is in its room's window group. */
+const inGroup = (model: Model, opening: EntityId): boolean =>
+  windowGroupOf(model, model.entities.get(opening)?.components.parent ?? "") !==
+  undefined;
+
+/**
+ * How far, in the world, an opening moves to be `to.along` along its wall and, for a
+ * window, `to.sill` above the floor: the offset the transform intent is asked to move it
+ * by (see "Doors and windows" in the spec).
+ */
+export function openingOffset(
+  model: Model,
+  opening: EntityId,
+  to: { readonly along: number; readonly sill?: number | undefined },
+): Vec3 | undefined {
+  const value = openingOf(model, opening);
+  const line = value && wallLine(model, value.plane);
+  const at = line && placement(model, line.space);
+  if (!value || !line || !at) return undefined;
+  const along = rotateY(line.direction, at.yaw);
+  const up = rotateY(line.up, at.yaw);
+  const a = to.along - value.along;
+  const b = to.sill === undefined ? 0 : to.sill - value.sill;
+  return [0, 1, 2].map(
+    (i) => (along[i] as number) * a + (up[i] as number) * b,
+  ) as unknown as Vec3;
 }
 
 /**
@@ -759,8 +781,7 @@ export function openingSummary(
   const label = door
     ? (model.types.get(type ?? "")?.label ?? "Door")
     : "Window";
-  const grouped =
-    !door && model.entities.get(opening)?.components.parent !== value.plane;
+  const grouped = !door && inGroup(model, opening);
   const partner = door ? otherSide(model, opening) : undefined;
   const match = partner === undefined ? undefined : matchOfDoor(model, opening);
   const depth =

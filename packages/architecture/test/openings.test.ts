@@ -81,7 +81,7 @@ function room(): Session {
   );
 }
 
-const door = { door: "door@1" };
+const door = { door: "door@2" };
 const window = { window: true } as const;
 
 describe("doors", () => {
@@ -90,8 +90,16 @@ describe("doors", () => {
       addOpening(room(), { wall: "w2", id: "d1", along: 1, kind: door }),
     );
     const m = s.editor.model;
-    expect(m.entities.get("d1")?.components.parent).toBe("w2");
-    expect(m.entities.get("d1")?.components.instanceOf).toBe("door@1");
+    // Mated with its wall's junction with the floor, as a kitchen section is.
+    expect(m.entities.get("d1")?.components.parent).toBeUndefined();
+    expect(m.entities.get("d1")?.components.mates).toEqual([
+      {
+        connector: "wall",
+        other: { entity: "w2~living-floor", connector: "junction" },
+        along: 1,
+      },
+    ]);
+    expect(m.entities.get("d1")?.components.instanceOf).toBe("door@2");
     const at = worldTransform(m, "d1");
     expect(at?.position[0]).toBeCloseTo(1);
     expect(at?.position[1]).toBeCloseTo(0);
@@ -379,7 +387,8 @@ describe("windows", () => {
       }),
     );
     const m = s.editor.model;
-    expect(m.entities.get("win1")?.components.parent).toBe("w2");
+    expect(m.entities.get("win1")?.components.parent).toBeUndefined();
+    expect(openingSize(m, "win1")).toEqual(DEFAULT_WINDOW);
     expect(windowGroupOf(m, "living-windows")).toBeUndefined();
     expect(openingRect(m, "win1")).toMatchObject({
       bottom: 0.7,
@@ -511,39 +520,10 @@ describe("describing a space", () => {
     s = done(addOpening(s, { wall: "w2", id: "win1", along: 3, kind: window }));
     const text = describeSpace(s.editor.model, "living");
     expect(text).toContain(
-      "    door door@1 d1 at 1 m: 0.972 m by 2.019 m, 0 m up",
+      "    door door@2 d1 at 1 m: 0.972 m by 2.019 m, 0 m up",
     );
     expect(text).toContain(
       "    window win1 at 3 m: 0.879 m by 1.319 m, 0.7 m up",
     );
-  });
-});
-
-describe("aiming at a wall", () => {
-  it("finds the wall a ray meets from inside, along and up it", async () => {
-    const { wallAimedAt } = await import("../src/index.js");
-    const m = room().editor.model;
-    // From the middle of the room towards w2 (z = 0), a little to the right and up.
-    const aim = wallAimedAt(m, [2, 1, 1.5], [0.5, 0.5, -1.5], 2.4);
-    expect(aim?.wall).toBe("w2");
-    expect(aim?.along).toBeCloseTo(2.5);
-    expect(aim?.up).toBeCloseTo(1.5);
-    // Above the drawn height, or behind a wall, nothing.
-    expect(wallAimedAt(m, [2, 1, 1.5], [0, 2, -1.5], 2.4)).toBeUndefined();
-    expect(wallAimedAt(m, [2, 1, -5], [0, 0, 1], 2.4)?.wall).toBe("w4");
-  });
-
-  it("follows the space's place in the world", async () => {
-    const { wallAimedAt } = await import("../src/index.js");
-    let s = done(
-      addSpace(session(), { id: "hall", at: [10, 0, 5], yaw: Math.PI / 2 }),
-    );
-    s = done(
-      addWall(s, { space: "hall", id: "h1", through: [0, 0], facing: [0, 1] }),
-    );
-    // The space turned a quarter: its wall z = 0 is the world's x = 10, facing +x.
-    const aim = wallAimedAt(s.editor.model, [12, 1, 6], [-1, 0, 0], 2.4);
-    expect(aim?.wall).toBe("h1");
-    expect(aim?.up).toBeCloseTo(1);
   });
 });

@@ -38,6 +38,25 @@ export interface Edge {
   readonly corner: Corner;
 }
 
+/** The kind of the line where a wall meets a floor; storage mates with it by name. */
+export const WALL_FLOOR_JUNCTION = "wall-floor-junction";
+/** The name of that line connector on its edge. */
+export const JUNCTION = "junction";
+/**
+ * The kind of the wall above a wall–floor junction, a surface connector; wall cabinets
+ * hang on it by name.
+ */
+export const WALL_SURFACE = "wall-surface";
+/** The name of that surface connector on its edge, beside the junction. */
+export const WALL = "wall";
+/**
+ * The kind of a level floor, a surface connector; parts standing on the floor mate with
+ * it by name (see "Parts mate, groups never do" in the spec).
+ */
+export const FLOOR_SURFACE = "floor-surface";
+/** The name of that surface connector on its floor plane. */
+export const FLOOR = "floor";
+
 /** A window's size and how high above the floor its bottom is, in metres. */
 export interface WindowSize {
   readonly width: number;
@@ -46,13 +65,30 @@ export interface WindowSize {
 }
 
 /**
- * An opening in a wall: a door (an entity of a door type) or a window (an entity with no
- * type). It names its wall, and where its middle is along it, measured as on the wall's
- * junction with the floor. A window outside a group holds its own size and sill.
+ * What an opening holds itself (see "Doors and windows" in the spec). A door or a window
+ * made since 18 Dec 2026 is placed by its mate with its wall (`openingOf` in
+ * `openings.ts`), and a window outside a group holds only its own size here; one with
+ * nothing of its own needs no component, its type making it an opening. One made before
+ * holds its place too: the wall it is in (`plane`), where its middle is along it,
+ * measured as on the wall's junction with the floor (`along`), and a window outside a
+ * group its sill, until it is next moved and so mated.
  */
-export interface Opening extends Partial<WindowSize> {
+export interface OpeningComponent {
+  readonly plane?: EntityId;
+  readonly along?: number;
+  readonly width?: number;
+  readonly height?: number;
+  readonly sill?: number;
+}
+
+/**
+ * Where an opening is in its wall: the wall, where its middle is along it as the wall's
+ * junction with the floor measures it, and how high its bottom is above the floor.
+ */
+export interface Opening {
   readonly plane: EntityId;
   readonly along: number;
+  readonly sill: number;
 }
 
 /** A room's window group: the size and sill its windows share. */
@@ -163,6 +199,23 @@ function windowSize(rec: Record<string, unknown>, what: string): WindowSize {
 export function parseOpening(value: unknown): Json {
   const rec = record(value, "An opening");
   only(rec, ["plane", "along", "width", "height", "sill"], "An opening");
+  if (rec.plane === undefined) {
+    // Placed by its mate: only a window's own size, if it has one.
+    if (rec.along !== undefined || rec.sill !== undefined) {
+      throw new Error(
+        "An opening placed by its mate holds no place along or up its wall",
+      );
+    }
+    const sized = ["width", "height"].filter((k) => rec[k] !== undefined);
+    if (sized.length === 0) return {};
+    if (sized.length !== 2) {
+      throw new Error("An opening has a width and a height, or neither");
+    }
+    return {
+      width: positive(rec.width, "An opening's width"),
+      height: positive(rec.height, "An opening's height"),
+    };
+  }
   if (typeof rec.plane !== "string" || rec.plane === "") {
     throw new Error("An opening's plane must be a plane id");
   }
@@ -225,8 +278,12 @@ export function edgeOf(model: Model, id: EntityId): Edge | undefined {
   return ext(model, id, EDGE) as Edge | undefined;
 }
 
-export function openingOf(model: Model, id: EntityId): Opening | undefined {
-  return ext(model, id, OPENING) as Opening | undefined;
+/** What an opening holds itself, if anything (see `isOpening` for whether it is one). */
+export function openingComponentOf(
+  model: Model,
+  id: EntityId,
+): OpeningComponent | undefined {
+  return ext(model, id, OPENING) as OpeningComponent | undefined;
 }
 
 export function windowGroupOf(
