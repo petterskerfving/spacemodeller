@@ -19,6 +19,12 @@ import {
   type TypeRef,
   type Vec3,
 } from "@space-model/core";
+import {
+  addSelects,
+  clickSelects,
+  deleteNotOffered,
+  levelUp,
+} from "@space-model/interaction";
 import { createProducts } from "@space-model/products";
 import {
   addSpace,
@@ -83,7 +89,6 @@ import {
   storeyWarnings,
   wallFacing,
   wallMoveSummary,
-  windowClicked,
   windowGroupDragTo,
   windowGroupSummary,
 } from "./scene.js";
@@ -97,12 +102,6 @@ import {
   writeClosed,
 } from "./sections.js";
 import {
-  addSelects,
-  clickSelects,
-  deleteNotOffered,
-  levelUp,
-} from "./selection.js";
-import {
   type ActionResult,
   type AttachResult,
   adviceIn,
@@ -112,14 +111,12 @@ import {
   canExchangeWith,
   type DragAxis,
   deleteSlotType,
-  demoCatalogs,
   describeFinding,
   dragAxis,
   exchangeWith,
   type FurnitureItem,
   facingOf,
   followSlotType,
-  furnitureIn,
   gapsIn,
   heldBy,
   heldOn,
@@ -139,7 +136,6 @@ import {
   onEmptyFloor,
   openingHint,
   paletteSections,
-  partsIn,
   placeOnFloorAt,
   pushSlotType,
   pushWall,
@@ -167,6 +163,7 @@ import {
   turnSlotType,
   undo,
 } from "./session.js";
+import { useInteraction, useSelectionSetter } from "./use-interaction.js";
 import { type FrameRequest, Viewport } from "./Viewport.js";
 
 /** How to exchange the selected articles, told when one is selected. */
@@ -559,7 +556,10 @@ function Builder({
   /** The shared model, or undefined for the local demo. */
   remote: Remote | undefined;
 }) {
-  const [session, setSession] = useState(initial);
+  // The session and the selection are the interaction layer's (see "Interaction
+  // layer" in the spec); this view reads them and sends it actions.
+  const [interaction, istate] = useInteraction(initial);
+  const session = istate.session;
   const [selected, setSelected] = useState<TypeRef | undefined>();
   const [hovered, setHovered] = useState<Spot | undefined>();
   const [status, setStatus] = useState<Status>({
@@ -591,9 +591,11 @@ function Builder({
   useEffect(() => setPlacingYaw(0), [placing]);
   // A part or assembly chosen in the scene, to move or delete. Only while no palette part
   // is picked.
-  const [chosen, setChosen] = useState<string | undefined>();
+  const chosen = istate.selection.chosen;
+  const setChosen = useSelectionSetter(interaction, "chosen");
   // The wall or floor picked in the view: a wall can be moved or deleted.
-  const [chosenPlane, setChosenPlane] = useState<string | undefined>();
+  const chosenPlane = istate.selection.plane;
+  const setChosenPlane = useSelectionSetter(interaction, "plane");
   // A room being drawn, and where the pointer is on the floor meanwhile.
   const [drawing, setDrawing] = useState<RoomDrawing | undefined>();
   const [sketchAt, setSketchAt] = useState<Vec3 | undefined>();
@@ -656,16 +658,23 @@ function Builder({
   }, []);
   // The article whose whole slot type is selected (a second click on it), if any: the
   // slot type level counts only while that article is still the chosen one.
-  const [slotLevelFor, setSlotLevelFor] = useState<string | undefined>();
+  const slotLevelFor = istate.selection.slotLevelFor;
+  const setSlotLevelFor = useSelectionSetter(interaction, "slotLevelFor");
   const slotLevel = chosen !== undefined && slotLevelFor === chosen;
   // The part whose whole row is selected (a second click on a part that lines up along a
   // wall, such as a kitchen section), if any: see "Runs along a line" in the spec.
-  const [runLevelFor, setRunLevelFor] = useState<string | undefined>();
+  const runLevelFor = istate.selection.runLevelFor;
+  const setRunLevelFor = useSelectionSetter(interaction, "runLevelFor");
   const runLevel = chosen !== undefined && runLevelFor === chosen;
   // Articles added to the selection with Shift- or ⌘-click, beside the chosen one: an
   // article picked under Furniture then exchanges them all (see "Exchanging articles" in
   // the spec). Moving and deleting several together is not built yet.
-  const [alsoChosen, setAlsoChosen] = useState<readonly string[]>([]);
+  const alsoChosen = istate.selection.also;
+  const setAlsoChosen = useCallback(
+    (entities: readonly string[]) =>
+      interaction.dispatch({ type: "also", entities }),
+    [interaction],
+  );
   const camera = useRef<Camera | undefined>(undefined);
 
   const model = session.editor.model;
@@ -674,10 +683,13 @@ function Builder({
   const latest = useRef(session);
   latest.current = session;
   /** Makes `next` the session, at once for the next key press and for the next render. */
-  const commit = useCallback((next: typeof session) => {
-    latest.current = next;
-    setSession(next);
-  }, []);
+  const commit = useCallback(
+    (next: typeof session) => {
+      latest.current = next;
+      interaction.dispatch({ type: "session", session: next });
+    },
+    [interaction],
+  );
   // A held arrow key: the session before it and how far it has moved so far, so the whole
   // hold is one step, worked out from where it began.
   const hold = useRef<
@@ -693,17 +705,24 @@ function Builder({
     setDragState(next);
   }, []);
   const types = session.catalog.types;
+  // The palette's data is the interaction layer's, from the catalogs on offer only (see
+  // "The palette reads only from the products SDK" in the spec): its parts, and what it
+  // places on the floor.
+  const palette = istate.palette;
   const attachable = useMemo(
-    () => partsIn(types, model.types.keys()),
-    [types, model.types],
+    () => palette.flatMap((g) => g.items).filter((i) => i.kind === "part"),
+    [palette],
   );
-  const furniture = useMemo(() => furnitureIn(model), [model]);
+  const furniture = useMemo(
+    () => paletteSections(palette).flatMap((s) => [...s.sets, ...s.articles]),
+    [palette],
+  );
   // The palette's sections, one for each catalog on offer (see "Palette sections").
   // The architecture catalog's doors go under Rooms, with the window, not in a section
   // of their own (see "Doors and windows" in the spec).
   const { sections, openings: openingItems } = useMemo(
-    () => splitOpenings(paletteSections(demoCatalogs(), attachable, furniture)),
-    [attachable, furniture],
+    () => splitOpenings(paletteSections(palette)),
+    [palette],
   );
   // The sections closed, kept in the browser between visits.
   const [closed, setClosed] = useState(() => readClosed(browserStorage()));
@@ -726,10 +745,6 @@ function Builder({
     [alsoChosen, chosen, model],
   );
   const multi = others.length > 0;
-  // Letting go of the chosen one lets go of the rest.
-  useEffect(() => {
-    if (chosen === undefined) setAlsoChosen([]);
-  }, [chosen]);
   const exchanging = useMemo(
     () =>
       chosen !== undefined &&
@@ -1271,7 +1286,7 @@ function Builder({
         text: `${which === "undo" ? "Undid" : "Redid"}: ${label}.`,
       });
     },
-    [outbox, commit],
+    [outbox, commit, setChosen],
   );
   const undoLast = useCallback(
     () => void travelHistory("undo"),
@@ -1365,7 +1380,7 @@ function Builder({
         text: `Selected ${e?.components.label ?? entity}${type ? ` (${labelOf(type)})` : ""}.${moves} ${heldBy(model, entity) === undefined ? "Backspace deletes it" : "It moves and is deleted only with its unit"}; ${levelUp(model, entity) === undefined ? "Esc lets go." : "Esc goes up to its unit."}`,
       });
     },
-    [model, labelOf],
+    [model, labelOf, setChosen, setRunLevelFor, setAlsoChosen, setSlotLevelFor],
   );
 
   // Double-click: the assembly the part belongs to, or the next one up if that is already
@@ -1416,7 +1431,7 @@ function Builder({
         text: `Selected all ${members.length} articles of the slot type ${info?.slotType ?? ""} in ${nameOf(info?.group ?? level ?? "")}. Drag them or press ↑/↓ to push them in or pull them back, ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; Option/Alt + ←/→ turns each 90°, with Shift 15°; Delete removes them all. Pick an article under Furniture to exchange them all; click one to select just it; Esc goes up to the set.`,
       });
     },
-    [model, choose, nameOf],
+    [model, choose, nameOf, setSlotLevelFor],
   );
 
   // A first click remembers what was selected, for a double-click that may follow.
@@ -1506,19 +1521,6 @@ function Builder({
     (entity: string | undefined, clicks = 1, adding = false) => {
       if (clicks > 1) return;
       beforeClicks.current = chosen;
-      // A window in its room's group: the first click selects the group, the next one
-      // just the window clicked.
-      if (
-        entity !== undefined &&
-        !adding &&
-        windowGroupOf(
-          model,
-          model.entities.get(entity)?.components.parent ?? "",
-        )
-      ) {
-        choose(windowClicked(model, entity, chosen));
-        return;
-      }
       // What is selected now, as a level: a slot group stands for its selected articles.
       const current =
         chosen === undefined || !model.entities.has(chosen)
@@ -1613,7 +1615,19 @@ function Builder({
         entity,
       );
     },
-    [chosen, choose, selectLevel, model, slotLevel, runLevel, nameOf, others],
+    [
+      chosen,
+      choose,
+      selectLevel,
+      model,
+      slotLevel,
+      runLevel,
+      nameOf,
+      others,
+      setRunLevelFor,
+      setChosen,
+      setAlsoChosen,
+    ],
   );
 
   // The status line told for the picked plane, so it can be told again when the model
@@ -1636,12 +1650,26 @@ function Builder({
       planeTold.current = text;
       setStatus({ tone: "info", text });
     },
-    [choose, planeText],
+    [choose, planeText, setChosenPlane],
   );
   // The picked plane lets go when a part is chosen, a part or set is picked to place, or
   // the plane is gone from the model; while it stays, its status line follows the model.
+  // The plane picked last: the interaction layer lets go of a plane the model no longer
+  // has, and the status line still says so.
+  const lastPlane = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (chosenPlane === undefined) return;
+    if (chosenPlane === undefined) {
+      const was = lastPlane.current;
+      lastPlane.current = undefined;
+      if (was !== undefined && planeRole(model, was) === undefined) {
+        const told = planeTold.current;
+        planeTold.current = undefined;
+        const text = `${was} is no longer in the model.`;
+        setStatus((s) => (s.text === told ? { tone: "info", text } : s));
+      }
+      return;
+    }
+    lastPlane.current = chosenPlane;
     const gone = planeRole(model, chosenPlane) === undefined;
     if (
       gone ||
@@ -1663,7 +1691,15 @@ function Builder({
     if (text === before) return;
     planeTold.current = text;
     setStatus((s) => (s.text === before ? { tone: "info", text } : s));
-  }, [chosenPlane, chosen, selected, placing, model, planeText]);
+  }, [
+    chosenPlane,
+    chosen,
+    selected,
+    placing,
+    model,
+    planeText,
+    setChosenPlane,
+  ]);
   const selectPart = useCallback(
     (entity: string | undefined, clicks?: number, adding?: boolean) => {
       if (connecting !== undefined) {
@@ -1713,7 +1749,7 @@ function Builder({
       setChosenPlane(undefined);
       clickPart(entity, clicks, adding);
     },
-    [clickPart, connecting, model, act],
+    [clickPart, connecting, model, act, setChosenPlane, setChosen],
   );
   // An entity picked in the inspector: selected in the scene where the scene can select
   // it, a wall or floor as a picked plane; one drawn nowhere stays marked in the inspector.
@@ -1738,7 +1774,7 @@ function Builder({
         text: `${nameIn(model, id)} is not drawn in the scene, so nothing there is selected.`,
       });
     },
-    [model, pickPlane, choose],
+    [model, pickPlane, choose, setChosenPlane],
   );
   // Placing, drawing or picking a part to attach stops connecting.
   useEffect(() => {
@@ -1788,7 +1824,7 @@ function Builder({
       tone: "info",
       text: "Click on the floor where the room's first corner is. Walls face to the left of the way you draw, so draw counter-clockwise, seen from above, to face them inwards.",
     });
-  }, [choose]);
+  }, [choose, setChosenPlane]);
   const stopDrawing = useCallback(() => {
     const d = drawing;
     setDrawing(undefined);
@@ -1991,7 +2027,7 @@ function Builder({
         });
       },
     );
-  }, [chosenPlane, chosenWall, act]);
+  }, [chosenPlane, chosenWall, act, setChosenPlane]);
   const wallDragStart = useCallback(
     (part: string) => {
       const base = latest.current;
@@ -2415,7 +2451,7 @@ function Builder({
         },
       );
     },
-    [slotChosen, act],
+    [slotChosen, act, setChosen],
   );
   const slotDragStart = useCallback(
     (part: string) => {
@@ -2599,7 +2635,7 @@ function Builder({
         });
       },
     );
-  }, [chosen, model, act, runLevel, others]);
+  }, [chosen, model, act, runLevel, others, setChosen]);
 
   // H hides the panels and brings them back, but not mid-drag: the view would resize under it.
   useEffect(() => {
@@ -2814,6 +2850,8 @@ function Builder({
     runLevel,
     others,
     selectLevel,
+    setChosenPlane,
+    setChosen,
   ]);
 
   // The palette's buttons, one function per kind, so each domain's section lists its own.

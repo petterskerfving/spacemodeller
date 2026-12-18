@@ -46,6 +46,12 @@ describe("CreateEntity", () => {
     });
   });
 
+  it("marks a group a click selects first", () => {
+    const editor = createEditor({ actor: "test" });
+    editor.dispatch({ type: "CreateEntity", id: "g", selectsFirst: true });
+    expect(editor.model.entities.get("g")?.components.selectsFirst).toBe(true);
+  });
+
   it("rejects a duplicate id and leaves model and log untouched", () => {
     const editor = createEditor({ actor: "test" });
     editor.dispatch({ type: "CreateEntity", id: "a" });

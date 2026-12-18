@@ -7,7 +7,8 @@ import {
   remove,
   startSession,
 } from "@space-model/authoring";
-import { type Command, worldTransform } from "@space-model/core";
+import { type Catalog, type Command, worldTransform } from "@space-model/core";
+import { paletteOf } from "@space-model/interaction";
 import { demoShelfCatalog } from "@space-model/storage";
 import { describe, expect, it } from "vitest";
 import {
@@ -18,20 +19,19 @@ import {
   DRAG_FLOOR_STEP,
   deleteSlotType,
   demoCatalog,
+  demoCatalogs,
   demoSeed,
   dragAxis,
   exchangeWith,
   facingOf,
-  furnitureIn,
   holdsMembers,
   howToMove,
   isAttachable,
   isTemplateGroup,
   movesOnFloor,
-  newestVersions,
   onEmptyFloor,
   openingHint,
-  partsIn,
+  paletteSections,
   placeOnFloorAt,
   pushSlotType,
   rotate,
@@ -72,6 +72,13 @@ function withSet() {
   return { session, set, table, chair };
 }
 
+/** What the palette places on the floor: its sets, then its articles, by catalog. */
+const furnitureOffered = (catalogs: readonly Catalog[] = demoCatalogs()) =>
+  paletteSections(paletteOf(catalogs)).flatMap((s) => [
+    ...s.sets,
+    ...s.articles,
+  ]);
+
 describe("the demo's catalog", () => {
   it("has the shelf parts and the dining furniture", () => {
     const ids = demoCatalog().types.map((t) => t.id);
@@ -84,9 +91,7 @@ describe("the demo's catalog", () => {
   });
 
   it("offers the installed templates as sets, then every article", () => {
-    const items = furnitureIn(
-      startDemoSession({ seed: bookcaseSeed }).editor.model,
-    );
+    const items = furnitureOffered();
     expect(items.filter((f) => f.kind === "set").map((f) => f.id)).toEqual([
       "bookcase@3",
       "dining-set@6",
@@ -114,7 +119,7 @@ describe("the demo's catalog", () => {
     const shelfOnly = startSession(demoShelfCatalog, demoSeed, {
       actor: "web",
     });
-    expect(furnitureIn(shelfOnly.editor.model).map((f) => f.id)).toEqual([
+    expect(furnitureOffered([shelfOnly.catalog]).map((f) => f.id)).toEqual([
       "bookcase@3",
       "side-panel@3",
     ]);
@@ -168,80 +173,13 @@ describe("a model made before the bookcase template", () => {
 });
 
 describe("the palette lists newest versions only", () => {
-  it("keeps the newest version of each name, and ids without one", () => {
-    expect([
-      ...newestVersions([
-        "side-panel@1",
-        "shelf@1",
-        "side-panel@2",
-        "side-panel@10",
-        "lamp",
-      ]),
-    ]).toEqual(["shelf@1", "side-panel@10", "lamp"]);
-  });
-
-  it("reads only whole digits after the last @ as a version", () => {
-    expect([
-      ...newestVersions(["lamp@2", "lamp@1e3", "lamp@1.0", "lamp@", "lamp@ 3"]),
-    ]).toEqual(["lamp@2", "lamp@1e3", "lamp@1.0", "lamp@", "lamp@ 3"]);
-  });
-
-  it("drops side-panel@1 from Parts, since side-panel@2 is installed", () => {
-    const session = startDemoSession({ seed: bookcaseSeed });
-    const parts = partsIn(
-      session.catalog.types,
-      session.editor.model.types.keys(),
-    ).map((t) => t.id);
+  it("drops side-panel@1 from Parts, since side-panel@3 is on offer", () => {
+    const parts = paletteOf(demoCatalogs())
+      .flatMap((g) => g.items)
+      .filter((i) => i.kind === "part")
+      .map((i) => i.id);
     expect(parts).not.toContain("side-panel@1");
     expect(parts).toContain("shelf@1");
-  });
-
-  it("keeps a part whose newer version is offered but not installed", () => {
-    // A model whose newer catalog could not be added: shelf@2 on offer, shelf@1 installed.
-    const shelf = demoShelfCatalog.types.find((t) => t.id === "shelf@1");
-    if (!shelf) throw new Error("no shelf@1");
-    const offered = [shelf, { ...shelf, id: "shelf@2" }];
-    expect(partsIn(offered, ["shelf@1"]).map((t) => t.id)).toEqual([
-      "shelf@1",
-      "shelf@2",
-    ]);
-    expect(partsIn(offered, ["shelf@1", "shelf@2"]).map((t) => t.id)).toEqual([
-      "shelf@2",
-    ]);
-  });
-
-  it("lists one Bookcase in a model made while bookcase@1 was offered", () => {
-    // The demo shelf as #48 published it: side-panel@1 with a category, bookcase@1.
-    const bookcase = demoShelfCatalog.templates?.find(
-      (t) => t.id === "bookcase@2",
-    );
-    if (!bookcase) throw new Error("no bookcase@2");
-    const during = {
-      ...demoShelfCatalog,
-      types: demoShelfCatalog.types
-        .filter((t) => t.id !== "side-panel@2")
-        .map((t) =>
-          t.id === "side-panel@1" ? { ...t, categories: ["side-panel"] } : t,
-        ),
-      templates: [
-        {
-          ...bookcase,
-          id: "bookcase@1",
-          slots: bookcase.slots.map((slot) => ({
-            ...slot,
-            fill: "side-panel@1",
-          })),
-        },
-      ],
-    };
-    const old = startSession(during, [], { actor: "web" });
-    const added = ok(addCatalogs(old, [demoShelfCatalog]));
-    const model = added.editor.model;
-    expect(model.templates.has("bookcase@1")).toBe(true);
-    expect(furnitureIn(model).map((f) => f.id)).toEqual([
-      "bookcase@3",
-      "side-panel@3",
-    ]);
   });
 });
 
@@ -269,7 +207,8 @@ describe("the bookcase template", () => {
   it("starts the demo empty, the catalogs installed and the bookcase on offer", () => {
     const model = startDemoSession().editor.model;
     expect(model.entities.size).toBe(0);
-    expect(furnitureIn(model).map((f) => f.id)).toContain("bookcase@3");
+    expect(model.templates.has("bookcase@3")).toBe(true);
+    expect(furnitureOffered().map((f) => f.id)).toContain("bookcase@3");
   });
 
   it("opens with a hint to place something first, while the scene is empty", () => {

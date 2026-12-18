@@ -136,6 +136,7 @@ describe("parseCommand", () => {
         instanceOf: "plate@1",
         transform: { position: [0, 1, 2], yaw: 3 },
       },
+      { type: "CreateEntity", id: "g", selectsFirst: true },
       { type: "AddToGroup", group: "g", member: "a" },
       { type: "RemoveFromGroup", group: "g", member: "a" },
       {
@@ -170,6 +171,11 @@ describe("parseCommand", () => {
     throwsParse(
       () => parseCommand({ type: "CreateEntity", id: "a", colour: "red" }),
       /unknown field colour/,
+    );
+    throwsParse(
+      () =>
+        parseCommand({ type: "CreateEntity", id: "a", selectsFirst: false }),
+      /command\.selectsFirst: expected true/,
     );
     throwsParse(
       () =>

@@ -519,6 +519,7 @@ export function parseCommand(value: unknown, path = "command"): Command {
         "container",
         "parent",
         "template",
+        "selectsFirst",
         "ext",
       );
       return {
@@ -530,6 +531,12 @@ export function parseCommand(value: unknown, path = "command"): Command {
         ...maybe("container", optional(rec, "container", path, string)),
         ...maybe("parent", optional(rec, "parent", path, string)),
         ...maybe("template", optional(rec, "template", path, string)),
+        ...maybe(
+          "selectsFirst",
+          optional(rec, "selectsFirst", path, (v, p): true =>
+            v === true ? true : fail(p, "true"),
+          ),
+        ),
         ...maybe("ext", optional(rec, "ext", path, domainComponents)),
       };
     case "SetDomainComponent":

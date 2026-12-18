@@ -732,28 +732,6 @@ export function windowGroupDragTo(
   return { by, sill: Math.max(0, step(value.sill + rise)) };
 }
 
-/**
- * Which window a click selects: the first click on a window in its room's group selects
- * the whole group; a click on one of its windows while the group, or a window of it, is
- * selected selects just that window (decided with the owner 14 Dec 2026). Anything else
- * selects what was clicked.
- */
-export function windowClicked(
-  model: Model,
-  clicked: EntityId,
-  chosen: EntityId | undefined,
-): EntityId {
-  const group = model.entities.get(clicked)?.components.parent;
-  if (group === undefined || !windowGroupOf(model, group)) return clicked;
-  const chosenGroup =
-    chosen === undefined
-      ? undefined
-      : windowGroupOf(model, chosen)
-        ? chosen
-        : model.entities.get(chosen)?.components.parent;
-  return chosenGroup === group ? clicked : group;
-}
-
 /** A window group in words, for the status line when it is selected. */
 export function windowGroupSummary(
   model: Model,

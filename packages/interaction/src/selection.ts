@@ -6,14 +6,12 @@
 import { holdsMembers } from "@space-model/authoring";
 import type { EntityId, Model } from "@space-model/core";
 import { isSlotGroup } from "@space-model/core";
-import { windowGroupOf } from "@space-model/products/modules";
 
 /** True if `id` is a level a click may select on the way down to a part in it. */
 function isLevel(model: Model, id: EntityId): boolean {
   const c = model.entities.get(id)?.components;
+  if (c?.selectsFirst === true) return true;
   if (c?.members === undefined || c.instanceOf !== undefined) return false;
-  // A window group has a click order of its own (see `windowClicked`).
-  if (windowGroupOf(model, id)) return false;
   // A slot group is a level while it holds more than one article.
   return !isSlotGroup(model, id) || c.members.length > 1;
 }
@@ -21,6 +19,8 @@ function isLevel(model: Model, id: EntityId): boolean {
 /**
  * The levels a click on `entity` goes through, outermost first: the groups it is in, up
  * the parent tree (sets, sets nested in them, slot groups and assemblies), then itself.
+ * A group marked `selectsFirst`, such as a room's windows, is the outermost: the climb
+ * stops there.
  */
 export function selectionPath(model: Model, entity: EntityId): EntityId[] {
   const path = [entity];
@@ -29,6 +29,7 @@ export function selectionPath(model: Model, entity: EntityId): EntityId[] {
   while (at !== undefined && !seen.has(at)) {
     seen.add(at);
     if (isLevel(model, at)) path.unshift(at);
+    if (model.entities.get(at)?.components.selectsFirst === true) break;
     at = model.entities.get(at)?.components.parent;
   }
   return path;

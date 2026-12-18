@@ -300,6 +300,7 @@ export function resolve(model: Model, command: Command): DispatchResult {
       if (command.container !== undefined) set.container = command.container;
       if (command.parent !== undefined) set.parent = command.parent;
       if (command.template !== undefined) set.template = command.template;
+      if (command.selectsFirst === true) set.selectsFirst = true;
       if (command.parent !== undefined && isSlotGroup(model, command.parent))
         violations.push(
           violation(

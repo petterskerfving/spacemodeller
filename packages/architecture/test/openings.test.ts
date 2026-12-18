@@ -197,6 +197,9 @@ describe("windows", () => {
     const m = s.editor.model;
     expect(windowGroupOf(m, "living-windows")).toEqual(DEFAULT_WINDOW);
     expect(m.entities.get("living-windows")?.components.parent).toBe("living");
+    expect(m.entities.get("living-windows")?.components.selectsFirst).toBe(
+      true,
+    );
     expect(windowsIn(m, "living-windows").sort()).toEqual(["win1", "win2"]);
     // From the top of the door down to 70 cm above the floor, 2/3 as wide as high.
     expect(DEFAULT_WINDOW.sill).toBe(0.7);
