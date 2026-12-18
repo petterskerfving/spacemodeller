@@ -11,7 +11,7 @@ import type {
   Vec3,
   Violation,
 } from "@space-model/core";
-import { connectorsOf, isLevel, type Model } from "@space-model/core";
+import { connectorsOf, covers, isLevel, type Model } from "@space-model/core";
 import { compatibleKinds, placement } from "./connectors.js";
 import { normalizeYaw, rotateY, unit } from "./hosts.js";
 import { landOn } from "./landing.js";
@@ -164,6 +164,15 @@ function aimedAt(
       const [low, high] = def.surface.upEnds ?? [-Infinity, Infinity];
       if (hit.along < lo || hit.along > hi || hit.up < low || hit.up > high)
         continue;
+      // Where its own domain says the surface reaches, as a room's floor ends at its
+      // walls: a storey's floor is not met beside its room.
+      const d = unit(ray.direction);
+      const point: Vec3 = [
+        ray.origin[0] + d[0] * hit.distance,
+        ray.origin[1] + d[1] * hit.distance,
+        ray.origin[2] + d[2] * hit.distance,
+      ];
+      if (!covers(model, ref, point)) continue;
       best = { ...hit, axes: axesOf(model, ref) };
     }
   if (!best) return undefined;
