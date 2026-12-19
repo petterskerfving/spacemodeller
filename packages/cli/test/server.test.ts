@@ -6,6 +6,7 @@ import { publish } from "@space-model/products/publish";
 import { createApp, createHub, memoryStore } from "@space-model/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Env, provenance, run } from "../src/index.js";
+import { lookupCatalog } from "../src/model-file.js";
 
 const example = fileURLToPath(
   new URL("../examples/shelving-unit.commands.json", import.meta.url),
@@ -138,6 +139,74 @@ describe("the CLI against the server", () => {
     expect(made.err).toBe(
       `error: cannot read the catalogs on ${SERVER}: products: index.json: 404`,
     );
+  });
+
+  it("goes on with an action where the server publishes no catalogs, and says what was kept when it is refused", async () => {
+    // One store served twice: with the catalogs published, and without, as an older server.
+    const hub = createHub(memoryStore());
+    const use = (app: ReturnType<typeof createApp>) =>
+      vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+        app.request(url, init),
+      );
+    use(createApp(hub, { products: publish() }));
+    expect((await sm("new", "unit", "--catalog", "demo-shelf")).code).toBe(0);
+    use(createApp(hub));
+    const applied = await sm("apply", "unit", example);
+    expect(applied.code).toBe(0);
+    expect(applied.err).toBe(
+      `note: cannot read the catalogs on ${SERVER}: products: index.json: 404`,
+    );
+    use(createApp(hub, { products: publish() }));
+    const rejected = await sm(
+      "disconnect",
+      "unit",
+      "panel-left/hole@2,15",
+      "shelf-1-pin-left-front/peg",
+    );
+    expect(rejected.code).toBe(1);
+    const lines = rejected.err.split("\n");
+    expect(lines[0]).toBe(ADDED);
+    expect(lines.at(-1)).toBe(
+      `The action was not written to unit on ${SERVER}; only the steps noted above were.`,
+    );
+  });
+
+  it("answers a server given without a scheme with an error, not a crash", async () => {
+    // The products SDK is set up only when catalogs are needed, so a bad address no
+    // longer throws while the CLI picks its target.
+    const result = await cli({}, "--server", "localhost:8787", "get", "unit");
+    expect(result.code).toBe(1);
+    expect(result.err).toMatch(/^error: .*localhost:8787/);
+  });
+
+  it("leaves out the catalogs an applied file installs itself", async () => {
+    expect((await sm("new", "m", "--catalog", "demo-shelf")).code).toBe(0);
+    const file = join(dir, "dining.json");
+    writeFileSync(
+      file,
+      JSON.stringify([
+        { type: "InstallCatalog", catalog: lookupCatalog("dining") },
+      ]),
+    );
+    const applied = await sm("apply", "m", file);
+    expect(applied.code).toBe(0);
+    expect(applied.err).toBe(
+      "note: Add catalogs living, kitchen, accessories and architecture",
+    );
+    expect((await sm("history", "m")).out).toContain("InstallCatalog dining");
+  });
+
+  it("says which catalog the model lacks when listing places for an item in it", async () => {
+    expect((await sm("new", "m", "--catalog", "demo-shelf")).code).toBe(0);
+    const listed = await sm("add", "m", "table@3");
+    expect(listed.code).toBe(1);
+    expect(listed.err).toBe(
+      `error: table@3 is in catalog dining, which m on ${SERVER} lacks; the next action that writes, such as sm place, adds it`,
+    );
+    expect((await sm("add", "m", "nothing@1")).err).toMatch(
+      /^error: no type or template nothing@1/,
+    );
+    expect((await sm("history", "m")).out).not.toContain("Add catalogs");
   });
 
   it("names the application when it is not the actor, and leaves out what was not stamped", () => {

@@ -30,6 +30,7 @@ import {
   ParseError,
   parseCommand,
   renderText,
+  type TypeRef,
   type Vec3,
   worldTransform,
 } from "@space-model/core";
@@ -266,7 +267,7 @@ function kept(
   io: Io,
   what?: string,
 ): Extract<Done, { ok: true }> {
-  if (!done.ok) throw failed(done.violations, target.where, what);
+  if (!done.ok) throw failed(done.violations, target.where, what, done.wrote);
   if (done.redone) {
     io.err(
       "note: the model changed meanwhile; the action was worked out again on it",
@@ -339,15 +340,22 @@ async function apply(args: Args, env: Env, io: Io): Promise<void> {
   const commandsPath = args.positional[2] as string;
   const target = targetOf(args, env, io);
   const commands = readCommands(commandsPath);
-  const done = await target.perform((s) => {
-    const problems = problemsOf(s, commands, commandsPath);
-    if (problems.length > 0) {
-      throw new CliError(
-        `${problems.join("\n")}\nNothing was written to ${target.where}.`,
-      );
-    }
-    return asAction(s, `Apply ${commandsPath}`, commands);
-  });
+  // The catalogs the file installs are not added before it, or its install would clash.
+  const installs = commands.flatMap((c) =>
+    c.type === "InstallCatalog" ? [c.catalog.name] : [],
+  );
+  const done = await target.perform(
+    (s) => {
+      const problems = problemsOf(s, commands, commandsPath);
+      if (problems.length > 0) {
+        throw new CliError(
+          `${problems.join("\n")}\nThe commands were not written to ${target.where}.`,
+        );
+      }
+      return asAction(s, `Apply ${commandsPath}`, commands);
+    },
+    { installs },
+  );
   const { editor } = kept(done, target, io);
   io.out(
     `Applied ${commands.length} commands to ${target.where} (${editor.log.length} entries in its log).`,
@@ -470,7 +478,17 @@ async function addList(args: Args, env: Env, io: Io): Promise<void> {
   const [, modelName, name] = args.positional as [string, string, string];
   const target = targetOf(args, env, io);
   const editor = await target.load();
-  const item = resolveItem(editor.model, name);
+  let item: TypeRef;
+  try {
+    item = resolveItem(editor.model, name);
+  } catch (error) {
+    // An item of a catalog on offer that the model lacks: the next write adds it.
+    const catalog = await target.offering(editor.model, name);
+    if (catalog === undefined) throw error;
+    throw new CliError(
+      `${name} is in catalog ${catalog}, which ${target.where} lacks; the next action that writes, such as sm place, adds it`,
+    );
+  }
   const options = addOptions(sessionFor(editor), item);
   if (options.length === 0) {
     io.out(`Nowhere to add ${name} in ${target.where}.`);

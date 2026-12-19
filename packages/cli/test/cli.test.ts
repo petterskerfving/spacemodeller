@@ -163,7 +163,7 @@ describe("apply", () => {
     expect(result.err).toContain(
       "command #3 (CreateEntity b (nothing@1)): unknown-type",
     );
-    expect(result.err).toContain("Nothing was written");
+    expect(result.err).toContain("The commands were not written");
     expect(readFileSync(model, "utf8")).toBe(before);
   });
 
