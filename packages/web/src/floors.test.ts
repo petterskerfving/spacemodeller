@@ -22,7 +22,7 @@ import {
   transform,
   undo,
 } from "@space-model/authoring";
-import { placeAt } from "@space-model/authoring/testing";
+import { placeAt, placeOnTopAt } from "@space-model/authoring/testing";
 import {
   connectorsOf,
   covers,
@@ -772,6 +772,58 @@ describe("a room drawn around furniture", () => {
     expect(parentOf(s, setId)).toBeUndefined();
     expect(floorOf(s, seat)).toBe("living-floor");
     expect(floorOf(s, chairId)).toBe("living-floor");
+  });
+
+  it("keeps what stands on a table's top on it when the table is moved and turned", () => {
+    // Reported by the owner 19 Dec 2026: a toaster on a table, a room drawn around them,
+    // the table moved within the room, and the toaster lost its mate and its place.
+    let s = startDemoSession({ seed: [] });
+    const placed = placeAt(s, installed(s.editor.model, "table"), {
+      position: [2, 0, 1.5],
+    });
+    s = done(placed);
+    const table = placed.ok ? placed.step.entity : "";
+    const put = placeOnTopAt(s, installed(s.editor.model, "toaster"), {
+      top: { entity: table, connector: "top" },
+      along: 0,
+      up: 0,
+    });
+    s = done(put);
+    const toaster = put.ok ? put.step.entity : "";
+    expect(floorOf(s, toaster)).toBe(table);
+    s = box(s, "living", 5, 4, [0, 0, 0]);
+    expect(floorOf(s, table)).toBe("living-floor");
+    const before = at(s, toaster);
+    s = done(shift(s, table, [0.5, 0, 0]));
+    expect(floorOf(s, toaster)).toBe(table);
+    near(at(s, toaster), [before[0] + 0.5, before[1], before[2]]);
+    s = done(rotate(s, table, 0.3));
+    expect(floorOf(s, toaster)).toBe(table);
+    expect(at(s, toaster)[1]).toBeCloseTo(before[1], 6);
+  });
+});
+
+describe("a table standing in the world", () => {
+  it("takes what stands on its top along when moved", () => {
+    let s = startDemoSession({ seed: [] });
+    const placed = placeAt(s, installed(s.editor.model, "table"), {
+      position: [2, 0, 1.5],
+    });
+    s = done(placed);
+    const table = placed.ok ? placed.step.entity : "";
+    const put = placeOnTopAt(s, installed(s.editor.model, "toaster"), {
+      top: { entity: table, connector: "top" },
+      along: 0,
+      up: 0,
+    });
+    s = done(put);
+    const toaster = put.ok ? put.step.entity : "";
+    const before = at(s, toaster);
+    s = done(shift(s, table, [0, 0, 1]));
+    expect(floorOf(s, toaster)).toBe(table);
+    near(at(s, toaster), [before[0], before[1], before[2] + 1]);
+    s = undo(s);
+    near(at(s, toaster), before);
   });
 });
 

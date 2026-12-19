@@ -1564,6 +1564,13 @@ function landed(
       for (const m of fork.model.entities.get(entity)?.components.mates ?? []) {
         if (inside.has(m.other.entity)) continue;
         if (slides && m.connector === own && sameRef(m.other)) continue;
+        // What stands on its own line or surface, such as a toaster on a table's top,
+        // stays mated there and moves with it, as in `carry`.
+        const mine = connectorDefinition(fork.model, {
+          entity,
+          connector: m.connector,
+        });
+        if (mine?.line || mine?.surface) continue;
         const r = send(
           fork,
           {
