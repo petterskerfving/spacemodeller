@@ -335,6 +335,29 @@ describe("walls keep furniture out", () => {
     }
   });
 
+  it("never land a part past a wall, even where the landing takes it elsewhere", () => {
+    // Two rooms back to back along x = 1. A wall cabinet on w1, dragged along it and out
+    // past it, is held by w1 and so not stopped on the way it was asked; the nearest wall
+    // it can hang on is then room b's, past the wall between them. The way there is
+    // through that wall, so it stays in room a, against it.
+    let s = closedRoom(room(), "b", [3, 0, 0], (n) => `b${n}`);
+    const placed = added(
+      placeOnFloorAt(
+        s,
+        installed(s.editor.model, "wall-cabinet"),
+        [0, 0, -1.5],
+      ),
+    );
+    s = placed.s;
+    for (const by of [
+      [2.25, 0, -1.5],
+      [3, 0, -1],
+    ] as Vec3[]) {
+      const moved = done(shift(s, placed.id, by, false, true));
+      expect(at(moved, placed.id)[0]).toBeLessThan(1);
+    }
+  });
+
   it("list parts already through a wall under Checks", () => {
     let s = room();
     const placed = added(

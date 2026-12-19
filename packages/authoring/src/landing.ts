@@ -1223,14 +1223,27 @@ export function landOn(
   ask: LandingAsk = {},
 ): Carried {
   // A move never passes through a wall, but where it fits through a hole (the owner, 19
-  // Dec 2026): it stops against the first one on its way. A part being made comes from
-  // nowhere, so has no way to follow.
+  // Dec 2026): it stops against the first one on its way, whether on the way it is asked
+  // to go or on the way to where it lands, which can be elsewhere, such as onto a wall
+  // nearer the pointer. A part being made comes from nowhere, so has no way to follow.
+  const moving = [...movingWith(editor.model, entity, ask.with)];
+  const land = (target: Editor, to: Vec3, at?: number): Carried => {
+    if (ask.made) return landOnce(target, entity, to, at, strict, ask);
+    const fork = target.fork();
+    const landedThere = landOnce(fork, entity, to, at, strict, ask);
+    if (!landedThere.ok) return landedThere;
+    const blocked = wayTo(target.model, fork.model, moving);
+    if (blocked) return { ok: false, violations: [blocked] };
+    for (const command of landedThere.commands) {
+      const sent = target.dispatch(command);
+      if (!sent.ok) return { ok: false, violations: sent.violations };
+    }
+    return landedThere;
+  };
+  const tries = (to: Vec3) => land(editor.fork(), to).ok;
   if (!ask.made) {
-    const moving = [...movingWith(editor.model, entity, ask.with)];
     const blocked = obstacleOnTheWay(editor.model, moving, by);
     if (blocked) {
-      const tries = (to: Vec3) =>
-        landOnce(editor.fork(), entity, to, undefined, strict, ask).ok;
       // Where it meets the wall first, as a row's end stops it there exactly; else as
       // far short of it as it lands.
       const meets: Vec3 = [
@@ -1241,28 +1254,19 @@ export function landOn(
       const to = tries(meets)
         ? meets
         : stoppedShort(by, tries, blocked.fraction);
-      if (to) return landOnce(editor, entity, to, undefined, strict, ask);
-      const label = (id: EntityId) =>
-        editor.model.entities.get(id)?.components.label ?? id;
-      return fail(
-        "crosses-obstacle",
-        `${label(blocked.entity)} would go through ${label(blocked.obstacle)}`,
-        blocked.entity,
-      );
+      if (to) return land(editor, to);
+      return { ok: false, violations: [refusalFor(editor.model, blocked)] };
     }
   }
-  const first = landOnce(editor, entity, by, step, strict, ask);
+  const first = land(editor, by, step);
   if (first.ok) return first;
   // Refused where what moves would cross a wall, however the landing words it, or
-  // where the place it landed on would.
-  const parts = [...movingWith(editor.model, entity, ask.with)];
+  // where the place it landed on would, or the way there.
   if (
-    !obstacleShift(editor.model, parts, by) &&
+    !obstacleShift(editor.model, moving, by) &&
     !first.violations.some((v) => v.code === "crosses-obstacle")
   )
     return first;
-  const tries = (to: Vec3) =>
-    landOnce(editor.fork(), entity, to, undefined, strict, ask).ok;
   const at = placement(editor.model, entity)?.position;
   const asked: Vec3 | undefined = at && [
     at[0] + by[0],
@@ -1270,12 +1274,46 @@ export function landOn(
     at[2] + by[2],
   ];
   const to = ask.made
-    ? pushedClear(editor.model, parts, by, asked, tries)
+    ? pushedClear(editor.model, moving, by, asked, tries)
     : stoppedShort(by, tries);
-  if (to) return landOnce(editor, entity, to, undefined, strict, ask);
+  if (to) return land(editor, to);
   // It cannot move that way at all, such as into a wall it touches: say so.
-  const refusal = obstacleRefusal(editor.model, parts, by);
+  const refusal = obstacleRefusal(editor.model, moving, by);
   return refusal ? { ok: false, violations: [refusal] } : first;
+}
+
+/** The refusal for a wall on the way, worded as no-overlap words a crossing. */
+function refusalFor(
+  model: Model,
+  blocked: { entity: EntityId; obstacle: EntityId },
+): Violation {
+  const label = (id: EntityId) =>
+    model.entities.get(id)?.components.label ?? id;
+  return {
+    code: "crosses-obstacle",
+    message: `${label(blocked.entity)} would go through ${label(blocked.obstacle)}`,
+    entity: blocked.entity,
+  };
+}
+
+/**
+ * Whether the way each of `parts` went from `before` to `after`, in a straight line, is
+ * through a wall: the refusal if so (see "Walls keep furniture out" in the spec).
+ */
+function wayTo(
+  before: Model,
+  after: Model,
+  parts: readonly EntityId[],
+): Violation | undefined {
+  for (const id of parts) {
+    const from = placement(before, id)?.position;
+    const to = placement(after, id)?.position;
+    if (!from || !to) continue;
+    const by: Vec3 = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+    const blocked = obstacleOnTheWay(before, [id], by);
+    if (blocked) return refusalFor(before, blocked);
+  }
+  return undefined;
 }
 
 /**
