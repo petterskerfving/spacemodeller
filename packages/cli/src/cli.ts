@@ -30,6 +30,7 @@ import {
   ParseError,
   parseCommand,
   renderText,
+  type TypeRef,
   type Vec3,
   worldTransform,
 } from "@space-model/core";
@@ -223,12 +224,12 @@ function expectArgs(
 }
 
 /** The model named on the command line: a model on the server, or a local file. */
-function targetOf(args: Args, env: Env): Target {
+function targetOf(args: Args, env: Env, io: Io): Target {
   const name = args.positional[1] as string;
   const server = args.server ?? env.SM_SERVER;
   return server === undefined || server === ""
     ? fileTarget(name)
-    : serverTarget(server, name);
+    : serverTarget(server, name, { note: (text) => io.err(`note: ${text}`) });
 }
 
 /** The commands in a file: a list, or an object with a `commands` list. */
@@ -266,7 +267,7 @@ function kept(
   io: Io,
   what?: string,
 ): Extract<Done, { ok: true }> {
-  if (!done.ok) throw failed(done.violations, target.where, what);
+  if (!done.ok) throw failed(done.violations, target.where, what, done.wrote);
   if (done.redone) {
     io.err(
       "note: the model changed meanwhile; the action was worked out again on it",
@@ -329,7 +330,7 @@ async function newModel(args: Args, env: Env, io: Io): Promise<void> {
     1,
     "new <model> [--catalog <name>]...",
   );
-  const target = targetOf(args, env);
+  const target = targetOf(args, env, io);
   await target.create(args.catalogs);
   io.out(`Created ${target.where}`);
 }
@@ -337,17 +338,24 @@ async function newModel(args: Args, env: Env, io: Io): Promise<void> {
 async function apply(args: Args, env: Env, io: Io): Promise<void> {
   expectArgs(args.positional.slice(1), 2, 2, "apply <model> <commands>");
   const commandsPath = args.positional[2] as string;
-  const target = targetOf(args, env);
+  const target = targetOf(args, env, io);
   const commands = readCommands(commandsPath);
-  const done = await target.perform((s) => {
-    const problems = problemsOf(s, commands, commandsPath);
-    if (problems.length > 0) {
-      throw new CliError(
-        `${problems.join("\n")}\nNothing was written to ${target.where}.`,
-      );
-    }
-    return asAction(s, `Apply ${commandsPath}`, commands);
-  });
+  // The catalogs the file installs are not added before it, or its install would clash.
+  const installs = commands.flatMap((c) =>
+    c.type === "InstallCatalog" ? [c.catalog.name] : [],
+  );
+  const done = await target.perform(
+    (s) => {
+      const problems = problemsOf(s, commands, commandsPath);
+      if (problems.length > 0) {
+        throw new CliError(
+          `${problems.join("\n")}\nThe commands were not written to ${target.where}.`,
+        );
+      }
+      return asAction(s, `Apply ${commandsPath}`, commands);
+    },
+    { installs },
+  );
   const { editor } = kept(done, target, io);
   io.out(
     `Applied ${commands.length} commands to ${target.where} (${editor.log.length} entries in its log).`,
@@ -376,7 +384,7 @@ async function attach(args: Args, env: Env, io: Io): Promise<void> {
     string,
   ];
   const at = parseConnector(targetText);
-  const target = targetOf(args, env);
+  const target = targetOf(args, env, io);
   const done = kept(
     await target.perform((s) =>
       attachPart(
@@ -411,7 +419,7 @@ async function place(args: Args, env: Env, io: Io): Promise<void> {
   const name = args.positional[2] as string;
   const at = vector(args.at, "--at");
   const yaw = args.yaw === undefined ? undefined : number(args.yaw, "--yaw");
-  const target = targetOf(args, env);
+  const target = targetOf(args, env, io);
   const done = kept(
     await target.perform((s) =>
       placeItem(s, resolveItem(s.editor.model, name), {
@@ -468,9 +476,19 @@ async function addList(args: Args, env: Env, io: Io): Promise<void> {
   const usage = "add <model> <item>";
   expectArgs(args.positional.slice(1), 2, 2, usage);
   const [, modelName, name] = args.positional as [string, string, string];
-  const target = targetOf(args, env);
+  const target = targetOf(args, env, io);
   const editor = await target.load();
-  const item = resolveItem(editor.model, name);
+  let item: TypeRef;
+  try {
+    item = resolveItem(editor.model, name);
+  } catch (error) {
+    // An item of a catalog on offer that the model lacks: the next write adds it.
+    const catalog = await target.offering(editor.model, name);
+    if (catalog === undefined) throw error;
+    throw new CliError(
+      `${name} is in catalog ${catalog}, which ${target.where} lacks; the next action that writes, such as sm place, adds it`,
+    );
+  }
   const options = addOptions(sessionFor(editor), item);
   if (options.length === 0) {
     io.out(`Nowhere to add ${name} in ${target.where}.`);
@@ -493,7 +511,7 @@ async function pick(args: Args, env: Env, io: Io): Promise<void> {
     args.seen === undefined ? undefined : number(args.seen, "--seen");
   if (seen !== undefined && (!Number.isInteger(seen) || seen < 0))
     throw new CliError(`--seen: expected a version, got ${args.seen}`, 2);
-  const target = targetOf(args, env);
+  const target = targetOf(args, env, io);
   const done = kept(
     await target.perform((s) => {
       const item = resolveItem(s.editor.model, name);
@@ -539,7 +557,7 @@ async function space(args: Args, env: Env, io: Io): Promise<void> {
       ? [0, 0, 0]
       : (numbers(args.at, 3, "--at") as [number, number, number]);
   const yaw = args.yaw === undefined ? undefined : number(args.yaw, "--yaw");
-  const target = targetOf(args, env);
+  const target = targetOf(args, env, io);
   kept(
     await target.perform((s) =>
       addSpace(s, {
@@ -574,7 +592,7 @@ async function wall(args: Args, env: Env, io: Io): Promise<void> {
   const through = numbers(args.through, 2, "--through") as [number, number];
   const facing = numbers(args.facing, 2, "--facing") as [number, number];
   const meetsName = args.meets;
-  const target = targetOf(args, env);
+  const target = targetOf(args, env, io);
   kept(
     await target.perform((s) => {
       const model = s.editor.model;
@@ -631,7 +649,11 @@ async function moveAnOpening(args: Args, env: Env, io: Io): Promise<void> {
   const sill =
     args.sill === undefined ? undefined : number(args.sill, "--sill");
   const [modelName, name] = rest as [string, string];
-  const target = targetOf({ ...args, positional: ["opening", modelName] }, env);
+  const target = targetOf(
+    { ...args, positional: ["opening", modelName] },
+    env,
+    io,
+  );
   kept(
     await target.perform((s) =>
       // A door, a window or a window group alike: the domain tells them apart.
@@ -661,7 +683,11 @@ async function leaveGroup(args: Args, env: Env, io: Io): Promise<void> {
     throw new CliError(`usage: space-model ${usage}`, 2);
   }
   const [modelName, name] = rest as [string, string];
-  const target = targetOf({ ...args, positional: ["opening", modelName] }, env);
+  const target = targetOf(
+    { ...args, positional: ["opening", modelName] },
+    env,
+    io,
+  );
   kept(
     await target.perform((s) =>
       leaveWindowGroup(s, resolveEntity(s.editor.model, name)),
@@ -685,7 +711,7 @@ async function connect(args: Args, env: Env, io: Io): Promise<void> {
   ];
   const depth =
     args.depth === undefined ? undefined : number(args.depth, "--depth");
-  const target = targetOf(args, env);
+  const target = targetOf(args, env, io);
   let match = "";
   let moved = bName;
   let stayed = aName;
@@ -723,7 +749,11 @@ async function leave(args: Args, env: Env, io: Io): Promise<void> {
     throw new CliError(`usage: space-model ${usage}`, 2);
   }
   const [modelName, name] = rest as [string, string];
-  const target = targetOf({ ...args, positional: ["connect", modelName] }, env);
+  const target = targetOf(
+    { ...args, positional: ["connect", modelName] },
+    env,
+    io,
+  );
   kept(
     await target.perform((s) =>
       leaveStorey(s, resolveEntity(s.editor.model, name)),
@@ -748,7 +778,7 @@ async function join(args: Args, env: Env, io: Io): Promise<void> {
     string,
     string,
   ];
-  const target = targetOf(args, env);
+  const target = targetOf(args, env, io);
   kept(
     await target.perform((s) => {
       const model = s.editor.model;
@@ -807,7 +837,7 @@ async function move(args: Args, env: Env, io: Io): Promise<void> {
     args.with === undefined
       ? []
       : args.with.split(",").filter((w) => w.length > 0);
-  const target = targetOf(args, env);
+  const target = targetOf(args, env, io);
   // As the web view's arrow keys and drags (see "sm move by the landing" in the spec):
   // from where it is to the point asked (`--to`, in its parent's frame as its transform
   // is) or by the distance asked (`--by`, in the world), turned to `--yaw` as it goes, and
@@ -894,7 +924,7 @@ async function disconnect(args: Args, env: Env, io: Io): Promise<void> {
   const [, , a, b] = args.positional as [string, string, string, string];
   const from = parseConnector(a);
   const to = parseConnector(b);
-  const target = targetOf(args, env);
+  const target = targetOf(args, env, io);
   kept(
     await target.perform((s) => {
       const model = s.editor.model;
@@ -915,7 +945,7 @@ async function disconnect(args: Args, env: Env, io: Io): Promise<void> {
 async function remove(args: Args, env: Env, io: Io): Promise<void> {
   expectArgs(args.positional.slice(1), 2, 2, "delete <model> <entity>");
   const name = args.positional[2] as string;
-  const target = targetOf(args, env);
+  const target = targetOf(args, env, io);
   let deleted: string[] = [];
   let entity = name;
   kept(
@@ -955,7 +985,7 @@ async function get(args: Args, env: Env, io: Io): Promise<void> {
   if (format !== "text" && format !== "bom") {
     throw new CliError(`unknown output format ${format} (use text or bom)`, 2);
   }
-  const target = targetOf(args, env);
+  const target = targetOf(args, env, io);
   const model = (await target.load()).model;
   let entity: string | undefined;
   try {
@@ -1019,7 +1049,7 @@ async function get(args: Args, env: Env, io: Io): Promise<void> {
  */
 async function history(args: Args, env: Env, io: Io): Promise<void> {
   expectArgs(args.positional.slice(1), 1, 1, "history <model>");
-  const target = targetOf(args, env);
+  const target = targetOf(args, env, io);
   const editor: Editor = await target.load();
   const width = String(editor.log.length).length;
   const line = (entry: LogEntry, indent: string) =>
@@ -1058,7 +1088,7 @@ async function travel(
   history: "undo" | "redo",
 ): Promise<void> {
   expectArgs(args.positional.slice(1), 1, 1, `${history} <model>`);
-  const target = targetOf(args, env);
+  const target = targetOf(args, env, io);
   const done = kept(await target.travel(history), target, io, history);
   io.out(`${done.step.label} in ${target.where}.`);
 }
