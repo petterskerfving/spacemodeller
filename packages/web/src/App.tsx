@@ -29,7 +29,8 @@ import {
   MAX_GHOSTS,
   pickIntent,
   type Steps,
-  step,
+  shownPreview,
+  stepFlush,
 } from "@space-model/interaction";
 import { createProducts } from "@space-model/products";
 import {
@@ -402,6 +403,59 @@ interface WallDrag extends Steps<WallDrag> {
   readonly base: Session;
   readonly along: number;
   readonly result: ActionResult | undefined;
+}
+
+// Each drag's try at a pointer offset `raw` from the press, from where the drag began and
+// with nothing kept: the drag itself while `raw` snaps to where it is already. A move
+// takes it with `stepFlush`, so a refused step stays flush against its blocker (see "A
+// drag stays at its last valid place" in the spec).
+
+/** A part, an assembly or a row, dragged by the authoring move. */
+function dragAt(d: Drag, raw: Vec3): Drag {
+  const offset = snapDrag(d.axis, raw);
+  if (offset.every((v, i) => v === d.offset[i])) return d;
+  const tried = isZero(offset)
+    ? undefined
+    : shift(d.base, d.entity, offset, d.whole, true);
+  // Still in its own place in its row: where the drag began, not a blocker.
+  const result =
+    tried && !tried.ok && tried.violations[0]?.code === "in-place"
+      ? undefined
+      : tried;
+  const { kept: _, ...rest } = d;
+  return { ...rest, raw, offset, result };
+}
+
+/** A whole slot type, pushed in or pulled back along the facing of the one pressed. */
+function slotDragAt(d: Drag, raw: Vec3): Drag {
+  if (!d.slot) return d;
+  const along = snapAlong(raw, d.slot.pressed);
+  if (along === d.slot.along) return d;
+  const result =
+    along === 0
+      ? undefined
+      : pushSlotType(d.base, d.slot.group, d.slot.slotType, along);
+  const { kept: _, ...rest } = d;
+  return {
+    ...rest,
+    raw,
+    offset: scaled(d.slot.pressed, along),
+    result,
+    slot: { ...d.slot, along },
+  };
+}
+
+/** A wall, along the way it faces. */
+function wallDragAt(d: WallDrag, raw: Vec3): WallDrag {
+  const along = snapAlong(raw, d.facing);
+  if (along === d.along) return d;
+  const { kept: _, ...rest } = d;
+  return {
+    ...rest,
+    raw,
+    along,
+    result: along === 0 ? undefined : pushWall(d.base, d.wall, along),
+  };
 }
 
 /** "pushed in 10 cm" or "pulled back 10 cm". */
@@ -910,7 +964,9 @@ function Builder({
   // in the spec): the gesture and its preview are the interaction layer's, and are
   // drawn as a template picked to place is, so it lands where clicking would put it.
   const paletteDrag = istate.drag;
-  const dragPreview = paletteDrag?.preview;
+  // Where it last fitted while the newest place is refused (see "A drag stays at its
+  // last valid place" in the spec).
+  const dragPreview = paletteDrag && shownPreview(paletteDrag);
   const placingShown = paletteDrag ? paletteDrag.item : placing;
   const placementShown = paletteDrag
     ? dragPreview && inWords(dragPreview.result)
@@ -1193,12 +1249,17 @@ function Builder({
           tone: "info",
           text: `${itemLabel(paletteDrag.item)}: drag it onto the scene and let go where it goes; let go over the palette, or press Esc, to put it back.`,
         }
-      : placementShown.ok
+      : paletteDrag.preview?.result.ok === false && placementShown.ok
         ? {
-            tone: "info",
-            text: `Let go to place the ${itemLabel(paletteDrag.item).toLowerCase()} here. Esc cancels.`,
+            tone: "error",
+            text: `Won't fit there: ${(paletteDrag.preview.result.violations[0]?.message ?? "").replace(/\.$/, "")}. Let go to place the ${itemLabel(paletteDrag.item).toLowerCase()} where it is shown; Esc cancels.`,
           }
-        : refusal("Won't fit here", placementShown.violations)
+        : placementShown.ok
+          ? {
+              tone: "info",
+              text: `Let go to place the ${itemLabel(paletteDrag.item).toLowerCase()} here. Esc cancels.`,
+            }
+          : refusal("Won't fit here", placementShown.violations)
     : undefined;
   const placeStatus: Status | undefined =
     placing && placement
@@ -1364,8 +1425,8 @@ function Builder({
   );
 
   // A drag from the palette dropped onto the scene: committed as one step, worked out
-  // again on the newest session as clicking does; dropped where the ghost was red, it
-  // changes nothing and says why.
+  // again on the newest session as clicking does, where it last fitted; dropped where it
+  // never fitted since it came over the scene, it changes nothing and says why.
   useEffect(() => {
     const sub = interaction.drops$.subscribe((d) => {
       const said = inWords(d.result);
@@ -2289,15 +2350,8 @@ function Builder({
     (raw: Vec3) => {
       const d = wallDragRef.current;
       if (!d) return;
-      const along = snapAlong(raw, d.facing);
-      if (along === d.along) return;
-      setWallDrag(
-        step(d, {
-          ...d,
-          along,
-          result: along === 0 ? undefined : pushWall(d.base, d.wall, along),
-        }),
-      );
+      const next = wallDragAt(d, raw);
+      if (next !== d) setWallDrag(stepFlush(d, next, wallDragAt));
     },
     [setWallDrag],
   );
@@ -2590,17 +2644,8 @@ function Builder({
     (raw: Vec3) => {
       const d = dragRef.current;
       if (!d) return;
-      const offset = snapDrag(d.axis, raw);
-      if (offset.every((v, i) => v === d.offset[i])) return;
-      const tried = isZero(offset)
-        ? undefined
-        : shift(d.base, d.entity, offset, d.whole, true);
-      // Still in its own place in its row: nothing to show or do.
-      const result =
-        tried && !tried.ok && tried.violations[0]?.code === "in-place"
-          ? undefined
-          : tried;
-      setDrag(step(d, { ...d, offset, result }));
+      const next = dragAt(d, raw);
+      if (next !== d) setDrag(stepFlush(d, next, dragAt));
     },
     [setDrag],
   );
@@ -2720,20 +2765,8 @@ function Builder({
     (raw: Vec3) => {
       const d = dragRef.current;
       if (!d?.slot) return;
-      const along = snapAlong(raw, d.slot.pressed);
-      if (along === d.slot.along) return;
-      const result =
-        along === 0
-          ? undefined
-          : pushSlotType(d.base, d.slot.group, d.slot.slotType, along);
-      setDrag(
-        step(d, {
-          ...d,
-          offset: scaled(d.slot.pressed, along),
-          result,
-          slot: { ...d.slot, along },
-        }),
-      );
+      const next = slotDragAt(d, raw);
+      if (next !== d) setDrag(stepFlush(d, next, slotDragAt));
     },
     [setDrag],
   );

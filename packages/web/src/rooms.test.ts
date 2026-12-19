@@ -428,24 +428,28 @@ describe("doors and windows in the 3D view", () => {
       return startOpeningDrag(s, "d1", "d1");
     };
 
-    it("past its wall's end, stays where it last fitted, and says why", () => {
+    it("past its wall's end, stops flush against it, and says why", () => {
       let d = dragOpening(inRoom(), pointer(-0.4));
       expect(d.result?.ok).toBe(true);
       expect(along(d)).toBeCloseTo(0.6, 9);
       d = dragOpening(d, pointer(-0.8));
       expect(d.result?.ok).toBe(false);
       expect(d.result?.ok === false && d.result.violations.length).toBe(1);
-      // Drawn and dropped where it last fitted, not back where the drag began.
-      expect(along(d)).toBeCloseTo(0.6, 9);
-      expect(lastValid(d).to?.along).toBeCloseTo(0.6, 9);
+      // Drawn and dropped flush against the wall's end, its middle half its width from
+      // it: not 11 cm short, where the pointer was last accepted, nor back where it began.
+      expect(along(d)).toBeCloseTo(0.49, 9);
+      expect(lastValid(d).to?.along).toBeCloseTo(0.49, 9);
+      // Further on it stays there.
+      d = dragOpening(d, pointer(-1.5));
+      expect(along(d)).toBeCloseTo(0.49, 9);
     });
 
-    it("over another opening, stays where it last fitted", () => {
+    it("over another opening, stops flush against it", () => {
       let d = dragOpening(onLoneWall(), pointer(0.7));
       expect(along(d)).toBeCloseTo(1.7, 9);
       d = dragOpening(d, pointer(1.5));
       expect(d.result?.ok).toBe(false);
-      expect(along(d)).toBeCloseTo(1.7, 9);
+      expect(along(d)).toBeCloseTo(2.07, 9);
       // Past the window it fits again, and follows the pointer there.
       d = dragOpening(d, pointer(3));
       expect(d.result?.ok).toBe(true);
@@ -460,6 +464,12 @@ describe("doors and windows in the 3D view", () => {
       expect(along(d)).toBeCloseTo(0.8, 9);
     });
 
+    it("thrown past the end in one move, still stops flush against it", () => {
+      const d = dragOpening(inRoom(), pointer(-2));
+      expect(d.result?.ok).toBe(false);
+      expect(along(d)).toBeCloseTo(0.49, 9);
+    });
+
     it("dragged back to where it began, is there, and drops nothing", () => {
       let d = dragOpening(inRoom(), pointer(0.5));
       d = dragOpening(d, pointer(0));
@@ -467,11 +477,14 @@ describe("doors and windows in the 3D view", () => {
       expect(along(d)).toBe(1);
     });
 
-    it("refused at once, stays where the drag began, and drops nothing", () => {
-      const d = dragOpening(inRoom(), pointer(-0.8));
+    it("hard against a blocker from the start, stays where it began", () => {
+      // Dropped flush against the wall's start, then dragged further that way.
+      const flush = lastValid(dragOpening(inRoom(), pointer(-2))).result;
+      const at = done(flush as ActionResult);
+      const d = dragOpening(startOpeningDrag(at, "d1", "d1"), pointer(-0.3));
       expect(d.result?.ok).toBe(false);
       expect(lastValid(d).result).toBeUndefined();
-      expect(along(d)).toBe(1);
+      expect(openingOf(at.editor.model, "d1")?.along).toBeCloseTo(0.49, 9);
     });
   });
 

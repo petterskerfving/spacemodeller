@@ -10,6 +10,7 @@ import {
   initialState,
   type PaletteDrag,
   reduce,
+  shownPreview,
   tryDrag,
 } from "../src/index.js";
 import { session } from "./fixtures.js";
@@ -155,6 +156,64 @@ describe("dragging in the reducer", () => {
     );
     expect(esc.drag).toBeUndefined();
     expect(esc.dropped).toBeUndefined();
+  });
+});
+
+describe("a palette drag stays where it last fitted", () => {
+  const fits = down(2, 1);
+  /** Aimed where it fits, its preview worked out, then where it does not. */
+  const refusedAfterFitting = () => {
+    let s = run({ type: "drag", item: "box@1" }, { type: "aim", ray: fits });
+    s = reduce(s, {
+      type: "preview",
+      preview: tryDrag(s.session, "box@1", fits, {}),
+    });
+    s = reduce(s, { type: "aim", ray: up });
+    return reduce(s, {
+      type: "preview",
+      preview: tryDrag(s.session, "box@1", up, {}),
+    });
+  };
+
+  it("shows where it last fitted while the newest place is refused", () => {
+    const s = refusedAfterFitting();
+    const drag = s.drag as PaletteDrag;
+    expect(drag.preview?.result.ok).toBe(false);
+    expect(shownPreview(drag)?.ray).toBe(fits);
+    expect(shownPreview(drag)?.result.ok).toBe(true);
+  });
+
+  it("drops where it last fitted", () => {
+    const s = reduce(refusedAfterFitting(), { type: "drop" });
+    expect(s.dropped?.result.ok).toBe(true);
+    expect(s.dropped?.ask).toEqual({ aim: fits, at: [2, 0, 1] });
+  });
+
+  it("works the place it last fitted out again when the session moved on", () => {
+    let s = refusedAfterFitting();
+    s = reduce(s, { type: "session", session: session() });
+    s = reduce(s, { type: "drop" });
+    expect(s.dropped?.result.ok).toBe(true);
+    expect(s.dropped?.ask.at).toEqual([2, 0, 1]);
+  });
+
+  it("forgets where it fitted once off the scene, so dropped there places nothing", () => {
+    let s = reduce(refusedAfterFitting(), { type: "aim" });
+    expect(s.drag?.fitted).toBeUndefined();
+    s = reduce(s, { type: "drop" });
+    expect(s.dropped).toBeUndefined();
+  });
+
+  it("follows the ray again where it fits again", () => {
+    let s = refusedAfterFitting();
+    const again = down(-1, 0);
+    s = reduce(s, { type: "aim", ray: again });
+    s = reduce(s, {
+      type: "preview",
+      preview: tryDrag(s.session, "box@1", again, {}),
+    });
+    expect(shownPreview(s.drag as PaletteDrag)?.ray).toBe(again);
+    expect(s.drag?.fitted?.ray).toBe(again);
   });
 });
 

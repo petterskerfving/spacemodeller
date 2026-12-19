@@ -42,8 +42,8 @@ sequenceDiagram
       E-->>W: accepted or violations
       W-->>S: ActionResult (session + step, or violations)
       S-->>A: result (base is untouched)
-      A->>A: setDrag(step(drag, {offset, result}))
-      Note over A: refused → keeps the last valid state<br/>(kept); lastValid(drag) is drawn
+      A->>A: setDrag(stepFlush(drag, dragAt(drag, raw), dragAt))
+      Note over A: refused → tried again every 1 cm along the<br/>pointer's path, keeps the furthest accepted<br/>(kept); lastValid(drag) is drawn
       A-->>V: ghosts where it last fitted, faded originals,<br/>row closing up live, status text (why, if refused)
     end
   end
@@ -74,7 +74,7 @@ sequenceDiagram
 - **Start, move, drop**: `dragStart`, `dragMove` and `dragDrop` in `packages/web/src/App.tsx`. The drag keeps the session it began from as `base`, and every move is tried against `base`, never against the previous preview.
 - **Snapping and choosing the move**: `snapDrag` and `shift` in `packages/web/src/session.ts`. `snapDrag` rounds to whole steps, so pointer moves within one step try nothing new. `shift` still picks the authoring action by what the entity is, until "One move for everything" in the spec replaces it with one generic move.
 - **Trying the move**: `act` in `packages/authoring/src/session.ts` runs the commands on `editor.fork()`; the core's behaviours adjust, validate and react (`Behaviour` in `packages/core/src/api.ts`).
-- **A refused step**: `step` and `lastValid` in `packages/interaction/src/last-valid.ts` keep, while a step is refused, the drag's last state that was not; that is what is drawn and dropped, and the refused result only gives the status its reason (see "A drag stays at its last valid place" in the spec, 19 Dec 2026).
+- **A refused step**: `stepFlush` and `lastValid` in `packages/interaction/src/last-valid.ts` keep, while a step is refused, the drag's last state that was not, flush against the blocker (tried every centimetre along the pointer's path with the drag's own try, `dragAt` and its kin in `App.tsx`); that is what is drawn and dropped, and the refused result only gives the status its reason (see "A drag stays at its last valid place" in the spec, 19 Dec 2026).
 - **On drop**: for a local model the last accepted preview's result is committed as it is. For a shared one, `submit` in `packages/client/src/outbox.ts` works the move out again on the newest state and sends it to the server, retrying once if others wrote first.
 
 Walls, doors and windows, and a whole slot type have their own start, move and drop handlers in `App.tsx`, following the same pattern; a door's, a window's or a window group's step is `dragOpening` in `packages/web/src/drags.ts`.

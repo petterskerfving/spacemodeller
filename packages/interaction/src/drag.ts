@@ -38,6 +38,22 @@ export interface PaletteDrag {
    * until the one for `ray` is (`current`), and never dropped while stale.
    */
   readonly preview?: DragPreview;
+  /**
+   * The last preview the place intent accepted since the drag came over the scene: shown
+   * and dropped while the newest is refused (see "A drag stays at its last valid place"
+   * in the spec). The last ray that fitted, not flush against what refused the next.
+   */
+  readonly fitted?: DragPreview;
+}
+
+/**
+ * The preview to draw: the newest, unless the place intent refused it and an earlier one
+ * fitted, which the drag stays at.
+ */
+export function shownPreview(drag: PaletteDrag): DragPreview | undefined {
+  return drag.preview?.result.ok === false && drag.fitted
+    ? drag.fitted
+    : drag.preview;
 }
 
 /** How a drag ended, for the client to commit: dropped where the place intent took it. */
@@ -47,7 +63,10 @@ export interface PaletteDrop {
   readonly item: TypeRef;
   /** The ask to commit, worked out again on the newest session if others wrote first. */
   readonly ask: PlaceAsk;
-  /** What the place intent made of it when dropped: refused where the ghost was red. */
+  /**
+   * What the place intent made of it when dropped: where it last fitted, or refused
+   * where it never fitted since it came over the scene.
+   */
   readonly result: ActionResult;
 }
 

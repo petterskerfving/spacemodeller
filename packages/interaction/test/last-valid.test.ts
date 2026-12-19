@@ -1,6 +1,13 @@
 import type { ActionResult } from "@space-model/authoring";
+import type { Vec3 } from "@space-model/core";
 import { describe, expect, it } from "vitest";
-import { blocked, lastValid, type Steps, step } from "../src/index.js";
+import {
+  blocked,
+  lastValid,
+  type Steps,
+  step,
+  stepFlush,
+} from "../src/index.js";
 
 // The helper never looks inside an accepted result, only at `ok`.
 const accepted = { ok: true } as ActionResult;
@@ -58,5 +65,60 @@ describe("a drag stays at its last valid place", () => {
     const d = to(to(to(begun, 2, accepted), 3, refused), 0, undefined);
     expect(blocked(d)).toBe(false);
     expect(lastValid(d).at).toBe(0);
+  });
+});
+
+describe("a drag stops flush against its blocker", () => {
+  // Along x, snapped to 1 cm; a wall stands at x = 2.345, so 2.34 is as far as it goes.
+  let tries = 0;
+  const tryAt = (d: Probe, raw: Vec3): Probe => {
+    const at = Math.round(raw[0] * 100) / 100;
+    if (at === d.at) return d;
+    tries++;
+    return {
+      at,
+      raw,
+      result: at === 0 ? undefined : at <= 2.345 ? accepted : refused,
+    };
+  };
+  const move = (d: Probe, x: number): Probe => {
+    const next = tryAt(d, [x, 0, 0]);
+    return next === d ? d : stepFlush(d, next, tryAt);
+  };
+
+  it("goes on from the last accepted place to the blocker, not stopping short", () => {
+    const d = move(move(begun, 2.1), 2.6);
+    expect(blocked(d)).toBe(true);
+    expect(lastValid(d).at).toBe(2.34);
+    expect(lastValid(d).result).toBe(accepted);
+  });
+
+  it("thrown past the blocker in one move, from where the drag began", () => {
+    expect(lastValid(move(begun, 5)).at).toBe(2.34);
+  });
+
+  it("does not search again once flush", () => {
+    const d = move(move(begun, 5), 5.5);
+    tries = 0;
+    expect(lastValid(move(d, 6)).at).toBe(2.34);
+    expect(tries).toBe(2);
+  });
+
+  it("stays where it began when the very next place is refused", () => {
+    const wall = (d: Probe, raw: Vec3): Probe => {
+      const at = Math.round(raw[0] * 100) / 100;
+      return at === d.at
+        ? d
+        : { at, raw, result: at === 0 ? undefined : refused };
+    };
+    const next = wall(begun, [1, 0, 0]);
+    const d = stepFlush(begun, next, wall);
+    expect(lastValid(d)).toBe(begun);
+  });
+
+  it("follows the pointer again past the blocker where it fits again", () => {
+    const d = move(move(begun, 5), 1);
+    expect(blocked(d)).toBe(false);
+    expect(lastValid(d).at).toBe(1);
   });
 });
