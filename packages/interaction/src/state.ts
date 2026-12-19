@@ -187,7 +187,8 @@ export function reduce(
       const drag = state.drag;
       if (!drag || drag.ray === action.ray) return state;
       // A new ray makes the preview stale: it is shown until the one for this ray is
-      // worked out, and not dropped. Off the scene there is none.
+      // worked out, and not dropped. Off the scene there is none; where it last fitted
+      // is kept, for when it comes back over a place it won't fit.
       const { ray: _, preview: __, ...rest } = drag;
       return {
         ...state,
@@ -199,7 +200,10 @@ export function reduce(
       const p = action.preview;
       if (!drag || drag.ray !== p.ray || state.session !== p.session)
         return state;
-      return { ...state, drag: { ...drag, preview: p } };
+      return {
+        ...state,
+        drag: { ...drag, preview: p, ...(p.result.ok ? { fitted: p } : {}) },
+      };
     }
     case "drop": {
       const drag = state.drag;
@@ -207,9 +211,18 @@ export function reduce(
       const { drag: _, ...rest } = state;
       if (drag.ray === undefined) return rest;
       // Dropped before its preview was worked out: worked out now. Pure, as `place` is.
-      const p = current(state, drag)
+      const newest = current(state, drag)
         ? (drag.preview as DragPreview)
         : tryDrag(state.session, drag.item, drag.ray, drag.ask);
+      // Refused there: dropped where it last fitted, worked out again if the session
+      // moved on since, as long as it still fits there.
+      const fitted =
+        newest.result.ok || !drag.fitted
+          ? undefined
+          : drag.fitted.session === state.session
+            ? drag.fitted
+            : tryDrag(state.session, drag.item, drag.fitted.ray, drag.ask);
+      const p = fitted?.result.ok ? fitted : newest;
       return {
         ...rest,
         dropped: {
