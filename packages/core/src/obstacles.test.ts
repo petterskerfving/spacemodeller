@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   type Catalog,
   createEditor,
+  crossedObstacles,
   type DispatchResult,
   type DomainModule,
   type Obstacle,
@@ -164,6 +165,37 @@ describe("obstacles from a domain module", () => {
     ).toEqual(["a"]);
     // A part nothing moved, against an obstacle that did not change, is not judged.
     expect(obstacleCrossings(moved.model, moved.model)).toEqual([]);
+  });
+
+  it("never judge a part without no-overlap, even when they move into it", () => {
+    const { editor, put } = setup();
+    expect(put("g", 3, -1.5, "ghost@1").ok).toBe(true);
+    const moved = editor.fork();
+    moved.dispatch({
+      type: "SetDomainComponent",
+      entity: "wall",
+      component: "test/wall",
+      value: 3,
+    });
+    expect(obstacleCrossings(editor.model, moved.model)).toEqual([]);
+    expect(crossedObstacles(moved.model)).toEqual([]);
+  });
+
+  it("are worked out once per change, however many parts ask", () => {
+    const { editor, put } = setup();
+    expect(put("a", 3).ok).toBe(true);
+    const moved = editor.fork();
+    moved.dispatch({
+      type: "SetDomainComponent",
+      entity: "wall",
+      component: "test/wall",
+      value: 3,
+    });
+    const first = obstacleCrossings(editor.model, moved.model);
+    expect(obstacleCrossings(editor.model, moved.model)).toBe(first);
+    expect(crossedObstacles(moved.model)).toEqual([
+      { entity: "a", obstacle: "wall" },
+    ]);
   });
 
   it("name the part and the obstacle", () => {

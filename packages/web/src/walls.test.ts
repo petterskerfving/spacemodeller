@@ -45,40 +45,53 @@ function installed(model: Model, name: string): string {
 
 /** A closed room: w1 is z = -2 from x = -2 to 1, w2 x = -2, w3 x = 1, w4 z = 1. */
 function room(): Session {
-  let s = startDemoSession({ seed: [] });
-  s = done(addSpace(s, { id: "room" }));
+  return closedRoom(startDemoSession({ seed: [] }), "room");
+}
+
+/**
+ * A closed room `space` at `at`, its walls named `w1` to `w4` after the room's id but
+ * for the first room's, as `room` draws it: 3 m by 3 m, from -2 to 1 each way.
+ */
+function closedRoom(
+  start: Session,
+  space: string,
+  at?: Vec3,
+  name = (n: number) => `w${n}`,
+): Session {
+  let s = start;
+  s = done(addSpace(s, at ? { id: space, at } : { id: space }));
   s = done(
-    addWall(s, { space: "room", id: "w1", through: [0, -2], facing: [0, 1] }),
+    addWall(s, { space, id: name(1), through: [0, -2], facing: [0, 1] }),
   );
   s = done(
     addWall(s, {
-      space: "room",
-      id: "w2",
+      space,
+      id: name(2),
       through: [-2, 0],
       facing: [1, 0],
-      meets: "w1",
+      meets: name(1),
     }),
   );
   s = done(
     addWall(s, {
-      space: "room",
-      id: "w3",
+      space,
+      id: name(3),
       through: [1, 0],
       facing: [-1, 0],
-      meets: "w1",
+      meets: name(1),
     }),
   );
   s = done(
     addWall(s, {
-      space: "room",
-      id: "w4",
+      space,
+      id: name(4),
       through: [0, 1],
       facing: [0, -1],
-      meets: "w3",
+      meets: name(3),
     }),
   );
   return done(
-    joinPlanes(s, { space: "room", planes: ["w4", "w2"], corner: "convex" }),
+    joinPlanes(s, { space, planes: [name(4), name(2)], corner: "convex" }),
   );
 }
 
@@ -221,6 +234,29 @@ describe("walls keep furniture out", () => {
     expect(at(near.s, near.id)[2]).not.toBeCloseTo(-2, 2);
     const far = added(placeOnFloorAt(s, chair, [4, 0, -2]));
     expect(at(far.s, far.id)[2]).toBeCloseTo(-2, 6);
+  });
+
+  it("block only up to the floor of a room above, so furniture upstairs stands over them", () => {
+    // A room upstairs, 2.7 m up and 1.5 m along x: the room below's w3 (x = 1) runs
+    // under the middle of its floor.
+    let s = closedRoom(room(), "upstairs", [1.5, 2.7, 0], (n) => `u${n}`);
+    const chair = installed(s.editor.model, "chair");
+    const aim = {
+      origin: [1, 10, -0.5] as Vec3,
+      direction: [0, -1, 0] as Vec3,
+    };
+    const placed = added(placeOnFloorAt(s, chair, [1, 2.7, -0.5], 0, aim));
+    s = placed.s;
+    expect(at(s, placed.id)[0]).toBeCloseTo(1, 6);
+    expect(at(s, placed.id)[1]).toBeCloseTo(2.7, 6);
+    // Downstairs, w3 still keeps it out.
+    const below = added(
+      placeOnFloorAt(s, chair, [1, 0, -0.5], 0, {
+        origin: [1, 1.5, -0.5],
+        direction: [0, -1, 0],
+      }),
+    );
+    expect(at(below.s, below.id)[0]).not.toBeCloseTo(1, 2);
   });
 
   it("list parts already through a wall under Checks", () => {

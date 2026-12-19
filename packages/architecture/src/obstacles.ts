@@ -16,7 +16,14 @@ import {
 import { edgeOf } from "./components.js";
 import { spacesIn } from "./describe.js";
 import { openingsIn } from "./openings.js";
-import { spaceFrame } from "./storeys.js";
+import {
+  floorLevel,
+  insideOutline,
+  outlinesOf,
+  outlinesOverlap,
+  type P2,
+  spaceFrame,
+} from "./storeys.js";
 import { type Reach, spaceView } from "./view.js";
 
 /**
@@ -53,13 +60,46 @@ function matedWithWalls(model: Model): Map<EntityId, Set<EntityId>> {
   return out;
 }
 
+/** A room's level floor: its height in the world and its closed outlines from above. */
+interface Floor {
+  readonly space: EntityId;
+  readonly level: number;
+  readonly outlines: readonly (readonly P2[])[];
+}
+
+/**
+ * How high a wall standing at `foot` in `space` blocks (decided with the owner 19 Dec
+ * 2026): up to the lowest floor of another room above its own that overlaps it seen from
+ * above, a split level or a mezzanine included; with none, without end. Where its room is
+ * not closed, the floor above must lie over the wall's own stretch.
+ */
+function heightUnder(
+  space: Floor | undefined,
+  floors: readonly Floor[],
+  foot: number,
+  stretch: readonly P2[],
+): number | undefined {
+  let top: number | undefined;
+  for (const f of floors) {
+    if (f.space === space?.space || f.level <= foot + 1e-3) continue;
+    const over = f.outlines.some((upper) =>
+      space && space.outlines.length > 0
+        ? space.outlines.some((own) => outlinesOverlap(own, upper))
+        : stretch.some((p) => insideOutline(p, upper)),
+    );
+    if (over && (top === undefined || f.level < top)) top = f.level;
+  }
+  return top === undefined ? undefined : top - foot;
+}
+
 /** Every wall in the model as an obstacle, worked out once per model. */
 const placed = new WeakMap<Model, readonly Obstacle[]>();
 
 /**
  * The walls of every room as obstacles, in the world: each stretch along its floor
  * between its corners, and to its drawn end where nothing meets it yet (`ROOM_REACH`), up
- * from its floor without end, with its doors and windows as holes. It lets through the
+ * from its floor to the floor above it or without end (`heightUnder`), with its doors and
+ * windows as holes. It lets through the
  * parts mated with it or its edges, and every door and window.
  */
 export function wallObstacles(model: Model): readonly Obstacle[] {
@@ -70,6 +110,12 @@ export function wallObstacles(model: Model): readonly Obstacle[] {
   // reaches into the wall beside its own (chosen while building).
   const openings = openingsIn(model);
   const list: Obstacle[] = [];
+  const floors: Floor[] = [];
+  for (const space of spacesIn(model)) {
+    const level = floorLevel(model, space);
+    if (level !== undefined)
+      floors.push({ space, level, outlines: outlinesOf(model, space) });
+  }
   for (const space of spacesIn(model)) {
     const at = spaceFrame(model, space);
     if (!at) continue;
@@ -81,11 +127,20 @@ export function wallObstacles(model: Model): readonly Obstacle[] {
         at.position[2] + r[2],
       ];
     };
+    const own = floors.find((f) => f.space === space);
     for (const span of spaceView(model, space, ROOM_REACH).walls) {
+      const from = world(span.from);
+      const to = world(span.to);
+      const height = heightUnder(own, floors, Math.min(from[1], to[1]), [
+        [from[0], from[2]],
+        [(from[0] + to[0]) / 2, (from[2] + to[2]) / 2],
+        [to[0], to[2]],
+      ]);
       list.push({
         entity: span.wall,
-        from: world(span.from),
-        to: world(span.to),
+        from,
+        to,
+        ...(height !== undefined ? { height } : {}),
         holes: span.holes.map((h) => ({
           from: h.from,
           to: h.to,

@@ -7,7 +7,9 @@ import type {
   Violation,
 } from "../api.js";
 import { type Frame, lookupConnector, rotateY } from "../connectors.js";
+import { rulesFor } from "../domains.js";
 import { solve } from "../placement.js";
+import { typeBehaviours } from "./row.js";
 
 /** Penetration (metres) that still counts as touching. */
 const TOUCH = 1e-6;
@@ -95,6 +97,23 @@ function apart(a: Box, b: Box, margin: number): boolean {
     if (overlap <= threshold) return true;
   }
   return false;
+}
+
+/**
+ * Whether a part is kept out of obstacles: it has no-overlap, by its type, its own
+ * behaviours or a rule of a domain component it holds, as the pipeline gives them.
+ */
+function keptOut(model: Model, id: EntityId): boolean {
+  const entity = model.entities.get(id);
+  if (!entity) return false;
+  const type = entity.components.instanceOf
+    ? model.types.get(entity.components.instanceOf)
+    : undefined;
+  return [
+    ...(type ? typeBehaviours(type) : []),
+    ...(entity.components.behaviours ?? []),
+    ...rulesFor(model, Object.keys(entity.components.ext ?? {})),
+  ].some((b) => b.type === "no-overlap");
 }
 
 /** The obstacles the domain modules give (see `DomainModule.obstacles`). */
@@ -246,11 +265,7 @@ export function crossedObstacles(
   if (obstacles.length === 0) return [];
   const out: { entity: EntityId; obstacle: EntityId }[] = [];
   for (const [id, at] of solve(model).placements) {
-    const type = model.entities.get(id)?.components.instanceOf;
-    const checked = (
-      type ? model.types.get(type)?.behaviours : undefined
-    )?.some((b) => b.type === "no-overlap");
-    if (!checked) continue;
+    if (!keptOut(model, id)) continue;
     const box = boxOf(model, id, at);
     if (!box) continue;
     const o = obstacles.find((o) => !o.lets?.includes(id) && crossing(box, o));
@@ -278,13 +293,37 @@ const labelOf = (model: Model, id: EntityId) =>
  * The parts crossing obstacles after a change from `before` to `after` (see "Walls keep
  * furniture out" in the spec): each part the change moved against every obstacle, and
  * each obstacle it made or changed against every placed part, but for the parts an
- * obstacle lets through. One violation (`crosses-obstacle`) per part. With `movedParts`
+ * obstacle lets through; only parts with no-overlap count. One violation
+ * (`crosses-obstacle`) per part, worked out once per change however often asked. With `movedParts`
  * false, only the obstacles made or changed are judged, as when a wall moves.
  */
 export function obstacleCrossings(
   before: Model,
   after: Model,
   { movedParts = true }: { movedParts?: boolean } = {},
+): Violation[] {
+  // Asked once by each part with no-overlap a command moves, and by each wall it
+  // changes: worked out once per change.
+  const key = movedParts ? "moved" : "obstacles";
+  const known = judged.get(after)?.get(before)?.[key];
+  if (known) return known;
+  const found = crossingsAfter(before, after, movedParts);
+  const byBefore = judged.get(after) ?? new WeakMap();
+  byBefore.set(before, { ...byBefore.get(before), [key]: found });
+  judged.set(after, byBefore);
+  return found;
+}
+
+/** What `obstacleCrossings` found, by the model after and before a change. */
+const judged = new WeakMap<
+  Model,
+  WeakMap<Model, { moved?: Violation[]; obstacles?: Violation[] }>
+>();
+
+function crossingsAfter(
+  before: Model,
+  after: Model,
+  movedParts: boolean,
 ): Violation[] {
   const obstacles = obstaclesOf(after);
   if (obstacles.length === 0) return [];
@@ -302,6 +341,7 @@ export function obstacleCrossings(
         Math.hypot(...now.position.map((c, i) => c - (then.position[i] ?? 0))) >
           1e-9 ||
         Math.abs(now.yaw - then.yaw) > 1e-9);
+    if (!keptOut(after, id)) continue;
     const box = boxOf(after, id, now);
     if (!box) continue;
     for (const o of obstacles) {
