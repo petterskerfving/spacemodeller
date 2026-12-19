@@ -150,6 +150,8 @@ interface Props {
    */
   aiming?:
     | {
+        /** The pointer or finger that drags: only its events count. */
+        pointer: () => number | undefined;
         onAim: (ray: Ray | undefined) => void;
         onDrop: () => void;
         onCancel: () => void;
@@ -195,13 +197,20 @@ function PaletteAim({ aiming }: { aiming: Props["aiming"] }) {
       const { origin: o, direction: d } = caster.ray;
       return { origin: [o.x, o.y, o.z], direction: [d.x, d.y, d.z] };
     };
-    const onMove = (e: PointerEvent) =>
-      latest.current?.onAim(rayAt(e.clientX, e.clientY));
+    // Another finger, or another pointer, neither aims nor ends the drag.
+    const dragging = (e: PointerEvent) =>
+      e.pointerId === latest.current?.pointer();
+    const onMove = (e: PointerEvent) => {
+      if (dragging(e)) latest.current?.onAim(rayAt(e.clientX, e.clientY));
+    };
     const onUp = (e: PointerEvent) => {
+      if (!dragging(e)) return;
       latest.current?.onAim(rayAt(e.clientX, e.clientY));
       latest.current?.onDrop();
     };
-    const onCancel = () => latest.current?.onCancel();
+    const onCancel = (e: PointerEvent) => {
+      if (dragging(e)) latest.current?.onCancel();
+    };
     document.body.style.cursor = "grabbing";
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
