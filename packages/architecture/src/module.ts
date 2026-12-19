@@ -47,7 +47,13 @@ import {
   WINDOW_GROUP,
   windowGroupOf,
 } from "./components.js";
-import { adoptLoose, floorCovers, floorUnder, isFloor } from "./floors.js";
+import {
+  adoptLoose,
+  floorCovers,
+  floorMiddle,
+  floorUnder,
+  isFloor,
+} from "./floors.js";
 import {
   cross,
   edgesOf,
@@ -598,6 +604,7 @@ export const architectureModule: DomainModule = {
   isGround: isFloor,
   makeGround: makeWorld,
   covers: floorCovers,
+  middle: floorMiddle,
   place(model, id) {
     const ext = model.entities.get(id)?.components.ext;
     const opening = openingFrame(model, id);

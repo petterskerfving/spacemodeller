@@ -147,6 +147,20 @@ export function adoptLoose(model: Model, space: EntityId): Command[] {
 }
 
 /**
+ * The middle of a room's floor `ref`: the middle of its outline's corners, at its height
+ * (see "Click to add" in the spec); undefined for anything else, and for the world's
+ * floor, which has no middle.
+ */
+export function floorMiddle(model: Model, ref: ConnectorRef): Vec3 | undefined {
+  const f = allFloors(model).find((p) => p.floor === ref.entity);
+  if (!f || f.outline.length === 0) return undefined;
+  const n = f.outline.length;
+  const x = f.outline.reduce((sum, p) => sum + p[0], 0) / n;
+  const z = f.outline.reduce((sum, p) => sum + p[1], 0) / n;
+  return [x, f.height, z];
+}
+
+/**
  * Whether a floor's surface, or the world's floor's, reaches `point`: where the floor is
  * the one under it (`floorUnder`), so a room's floor ends at its outline and the world's
  * floor begins there. Undefined for any other connector.

@@ -40,3 +40,18 @@ export function covers(model: Model, ref: ConnectorRef, point: Vec3): boolean {
     (m) => m.covers?.(model, ref, point) === false,
   );
 }
+
+/**
+ * The middle of the line or surface connector `ref` (in the world) as the model's domain
+ * modules say (see `DomainModule.middle`): the first that names one, or undefined. Pure.
+ */
+export function middleAsDomainSays(
+  model: Model,
+  ref: ConnectorRef,
+): Vec3 | undefined {
+  for (const module of model.modules ?? []) {
+    const middle = module.middle?.(model, ref);
+    if (middle !== undefined) return middle;
+  }
+  return undefined;
+}

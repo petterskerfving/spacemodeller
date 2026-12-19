@@ -138,6 +138,15 @@ interface Props {
   /** Ghosts in red: where a part would go but the core says it cannot. */
   ghostsRejected: boolean;
   /**
+   * Click to add: the places offered for an item, each drawn as ghosts of its parts
+   * there (see "Click to add" in the spec); clicking one picks it.
+   */
+  offered?: readonly { key: string; parts: readonly PartView[] }[];
+  /** The offered place under the pointer, drawn lit. */
+  offerHovered?: number | undefined;
+  onHoverOffered?: (index: number | undefined) => void;
+  onPickOffered?: (index: number) => void;
+  /**
    * When given, the floor takes the pointer, for placing something on it: where the
    * pointer is on the floor (y = 0), and a click there, each with whether Option or Shift
    * is held.
@@ -1195,6 +1204,31 @@ export function Viewport(props: Props) {
           ghost
           rejected={props.ghostsRejected}
         />
+      ))}
+      {(props.offered ?? []).map((o, i) => (
+        <group
+          key={`offered-${o.key}`}
+          onPointerOver={(e) => {
+            e.stopPropagation();
+            props.onHoverOffered?.(i);
+            document.body.style.cursor = "pointer";
+          }}
+          onPointerOut={() => {
+            props.onHoverOffered?.(undefined);
+            document.body.style.cursor = "";
+          }}
+        >
+          {o.parts.map((p) => (
+            <Part
+              key={`offered-${o.key}-${p.key ?? p.id}`}
+              part={p}
+              colour={props.colourOf(p.type)}
+              ghost
+              lit={props.offerHovered === i}
+              onSelect={() => props.onPickOffered?.(i)}
+            />
+          ))}
+        </group>
       ))}
       {props.floor && <Floor {...props.floor} />}
       {props.floor && <Beyond {...props.floor} />}

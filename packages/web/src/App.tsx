@@ -23,7 +23,10 @@ import {
   addSelects,
   clickSelects,
   deleteNotOffered,
+  ghostsOf,
   levelUp,
+  MAX_GHOSTS,
+  pickIntent,
 } from "@space-model/interaction";
 import { createProducts } from "@space-model/products";
 import {
@@ -131,7 +134,6 @@ import {
   isRunPart,
   isTemplateGroup,
   isWindowItem,
-  linesNear,
   moveOpeningTo,
   movesOnFloor,
   needsALine,
@@ -144,7 +146,6 @@ import {
   pushSlotType,
   pushWall,
   type Ray,
-  RUN_SNAP,
   redo,
   remove,
   rotate,
@@ -922,6 +923,35 @@ function Builder({
     : placement;
   const floorShown = paletteDrag ? dragPreview?.ask.at : floorAt;
   const yawShown = paletteDrag ? (paletteDrag.ask.yaw ?? 0) : placingYaw;
+  // Click to add (see "Click to add" in the spec): the places offered for the item
+  // clicked in the palette, the best few drawn as ghosts to pick; the state is the
+  // interaction layer's. Hovering a ghost shows the model as it would be, so a row
+  // opening at a seam is seen opened.
+  const adding = istate.adding;
+  const [offerHovered, setOfferHovered] = useState<number | undefined>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new offer starts unhovered.
+  useEffect(() => setOfferHovered(undefined), [adding]);
+  const offered = useMemo(
+    () =>
+      adding
+        ? ghostsOf(adding).map((o) => {
+            const created = new Set(o.preview.steps.at(-1)?.created ?? []);
+            created.add(o.entity);
+            return {
+              key: `${o.entity}@${o.pose.position.join(",")}`,
+              label: o.label,
+              parts: parts(o.preview.editor.model).filter((p) =>
+                created.has(p.id),
+              ),
+              model: o.preview.editor.model,
+              created,
+            };
+          })
+        : [],
+    [adding],
+  );
+  const offerShown =
+    offerHovered === undefined ? undefined : offered[offerHovered];
   // While a section in a row is dragged, the model as the core would leave it, so the
   // row closes up behind it, or makes room for it, live; the dragged parts are drawn only
   // as ghosts where they would go, not where they were.
@@ -949,7 +979,10 @@ function Builder({
       ? wallDrag.result.session.editor.model
       : openingDrag?.result?.ok === true
         ? openingDrag.result.session.editor.model
-        : (runDrag ?? runPlacement?.session.editor.model ?? model);
+        : (runDrag ??
+          runPlacement?.session.editor.model ??
+          offerShown?.model ??
+          model);
   // Models placed by reference: each version is read from the server once. The newest
   // version of each referenced model is noted when read, and read again on Update.
   const [loaded, setLoaded] = useState<ReadonlyMap<string, Model>>(new Map());
@@ -1001,9 +1034,11 @@ function Builder({
     ];
     const ghosted = runDrag
       ? faded
-      : new Set<string>(runPlacement?.step.created ?? []);
+      : new Set<string>(
+          runPlacement?.step.created ?? offerShown?.created ?? [],
+        );
     return all.filter((p) => !ghosted.has(p.id));
-  }, [shownModel, runDrag, runPlacement, faded, referenced]);
+  }, [shownModel, runDrag, runPlacement, faded, referenced, offerShown]);
   const roomsDrawn = useMemo(() => rooms(shownModel), [shownModel]);
   // The chosen part or assembly with everything that moves with it, drawn outlined.
   const outlined = useMemo(
@@ -1272,6 +1307,55 @@ function Builder({
     },
     [furniture],
   );
+
+  // A palette item clicked: the places it could go, the selection's first. One is taken
+  // at once; several are drawn as ghosts to pick; none says so.
+  const offer = useCallback(
+    (item: string, label: string) => {
+      setPlacing(undefined);
+      setFloorAt(undefined);
+      setSelected(undefined);
+      setHovered(undefined);
+      interaction.dispatch({ type: "offer", item });
+      const options = interaction.state.adding?.options ?? [];
+      if (options.length === 0) {
+        interaction.dispatch({ type: "stop-offering" });
+        setStatus({ tone: "error", text: `${label}: nowhere to add it here.` });
+        return;
+      }
+      if (options.length === 1) {
+        const intent = pickIntent(
+          interaction.state.adding as NonNullable<typeof adding>,
+          0,
+        );
+        interaction.dispatch({ type: "stop-offering" });
+        if (!intent) return;
+        void act(intent, undefined, "Won't fit there", (result, redone) =>
+          reportPlaced(item, result, redone),
+        );
+        return;
+      }
+      const shown = Math.min(options.length, MAX_GHOSTS);
+      setStatus({
+        tone: "info",
+        text: `${label}: ${options.length} places it could go${options.length > shown ? `, the best ${shown} shown` : ""}. Click a ghost to add it there; Esc cancels.`,
+      });
+    },
+    [interaction, act, reportPlaced],
+  );
+  const pickOffered = useCallback(
+    (index: number) => {
+      const state = interaction.state.adding;
+      const intent = state && pickIntent(state, index);
+      interaction.dispatch({ type: "stop-offering" });
+      if (!state || !intent) return;
+      void act(intent, undefined, "Won't fit there", (result, redone) =>
+        reportPlaced(state.item, result, redone),
+      );
+    },
+    [interaction, act, reportPlaced],
+  );
+
   const placeSet = useCallback(
     (point: Vec3 | undefined, _free?: boolean, ray?: Ray) => {
       if (!placing) return;
@@ -1364,6 +1448,7 @@ function Builder({
         setHovered(undefined);
         setFloorAt(undefined);
         dragPointer.current = pointer;
+        interaction.dispatch({ type: "stop-offering" });
         interaction.dispatch({
           type: "drag",
           item: id,
@@ -2842,6 +2927,12 @@ function Builder({
         if (e.key === "Escape") aiming.onCancel();
         return;
       }
+      if (adding && e.key === "Escape") {
+        e.preventDefault();
+        interaction.dispatch({ type: "stop-offering" });
+        setStatus({ tone: "info", text: "Nothing added." });
+        return;
+      }
       if (connecting !== undefined && e.key === "Escape") {
         e.preventDefault();
         setConnecting(undefined);
@@ -3039,6 +3130,7 @@ function Builder({
     selectLevel,
     setChosenPlane,
     setChosen,
+    adding,
   ]);
 
   // The palette's buttons, one function per kind, so each domain's section lists its own.
@@ -3088,20 +3180,7 @@ function Builder({
         className={set.id === placing ? "part selected" : "part"}
         disabled={exchanging !== undefined || set.missing === true}
         onPointerDown={pressItem(set.id)}
-        onClick={() => {
-          const picking = set.id !== placing;
-          setPlacing(picking ? set.id : undefined);
-          setFloorAt(undefined);
-          setSelected(undefined);
-          setHovered(undefined);
-          setChosen(undefined);
-          setStatus({
-            tone: "info",
-            text: picking
-              ? `${set.label}: point at the floor to see where it goes, click to place it; Option/Alt + ←/→ turns it (with Shift, 15°). Esc puts it down.`
-              : "Put down.",
-          });
-        }}
+        onClick={() => offer(set.id, set.label)}
       >
         <span className="swatch" style={{ background: colourOf("table@2") }} />
         <span className="name">{set.label}</span>
@@ -3157,29 +3236,7 @@ function Builder({
               );
               return;
             }
-            const picking = item.id !== placing;
-            setPlacing(picking ? item.id : undefined);
-            setFloorAt(undefined);
-            setSelected(undefined);
-            setHovered(undefined);
-            setChosen(undefined);
-            setStatus({
-              tone: "info",
-              text: picking
-                ? standsOnTops(model, item.id)
-                  ? `${item.label}: point at a table or a kitchen counter to see where it stands on it, click to place it; pointed elsewhere it goes on the nearest. Option/Alt + ←/→ turns it (with Shift, 15°). Esc puts it down.`
-                  : needsALine(model, item.id)
-                    ? linesNear(model, item.id, [0, 0, 0]).length === 0
-                      ? `${item.label} hangs on a wall: with no room drawn it stands where you click until one is. Esc puts it down.`
-                      : `${item.label}: point at a wall where it goes, its middle on the pointer; pointed at the floor it hangs on the nearest wall as low as it goes. It snaps to the end of a row within ${RUN_SNAP * 100} cm. Click to place it; Esc puts it down.`
-                    : rowOf(model, item.id) &&
-                        linesNear(model, item.id, [0, 0, 0]).length === 0
-                      ? `${item.label}: no room is drawn, so it stands on the floor where you click and snaps to the end of a row within ${RUN_SNAP * 100} cm, turning to match; Option/Alt + ←/→ turns it (with Shift, 15°). Esc puts it down.`
-                      : rowOf(model, item.id)
-                        ? `${item.label}: point at the floor; it stands with its back to the nearest wall, and snaps to the end of a row within ${RUN_SNAP * 100} cm. Click to place it; Esc puts it down.`
-                        : `${item.label}: point at the floor to see where it goes, click to place it; Option/Alt + ←/→ turns it (with Shift, 15°). Esc puts it down.`
-                : "Put down.",
-            });
+            offer(item.id, item.label);
           }}
         >
           <span className="swatch" style={{ background: colourOf(item.id) }} />
@@ -3410,18 +3467,18 @@ function Builder({
           onPick={pick}
           selected={outlined}
           onSelect={
-            selected || placing || drawing || paletteDrag
+            selected || placing || drawing || paletteDrag || adding
               ? undefined
               : selectPart
           }
           chosenPlane={chosenPlane}
           onPickPlane={
-            selected || placing || drawing || paletteDrag
+            selected || placing || drawing || paletteDrag || adding
               ? undefined
               : pickPlane
           }
           onSelectAssembly={
-            selected || placing || drawing || paletteDrag
+            selected || placing || drawing || paletteDrag || adding
               ? undefined
               : chooseAssembly
           }
@@ -3434,6 +3491,7 @@ function Builder({
             placing ||
             drawing ||
             paletteDrag ||
+            adding ||
             connecting !== undefined
               ? undefined
               : (part: string) => selectPart(part, 1, false)
@@ -3443,6 +3501,10 @@ function Builder({
             drag?.result?.ok === false || placementShown?.ok === false
           }
           aiming={paletteDrag ? aiming : undefined}
+          offered={offered}
+          offerHovered={offerHovered}
+          onHoverOffered={setOfferHovered}
+          onPickOffered={pickOffered}
           floor={
             placing
               ? { onHover: hoverFloor, onPick: placeSet }
