@@ -661,6 +661,38 @@ export interface DomainModule {
    * (see "Click to add" in the spec). Pure.
    */
   middle?(model: Model, ref: ConnectorRef): Vec3 | undefined;
+  /**
+   * What parts may not cross besides each other, such as the walls of rooms (see "Walls
+   * keep furniture out" in the spec): no-overlap refuses a command that leaves a part
+   * it moves crossing one, or an obstacle it changes crossing a part. Pure.
+   */
+  obstacles?(model: Model): readonly Obstacle[];
+}
+
+/**
+ * Something parts may not cross that is not a part: a flat upright rectangle of no
+ * thickness in the world, with holes, such as a wall with its doors and windows. Its
+ * foot runs from `from` to `to`; it reaches `height` up from the lower of their heights,
+ * or without end.
+ */
+export interface Obstacle {
+  /** The entity it is, such as a wall: named in what it refuses. */
+  readonly entity: EntityId;
+  readonly from: Vec3;
+  readonly to: Vec3;
+  readonly height?: number;
+  /** Where parts may pass, in metres along from `from` and up from its foot. */
+  readonly holes?: readonly ObstacleHole[];
+  /** Parts it lets through, such as those mated with it. */
+  readonly lets?: readonly EntityId[];
+}
+
+/** A hole in an obstacle: across from `from` to `to`, and up from `bottom` to `top`. */
+export interface ObstacleHole {
+  readonly from: number;
+  readonly to: number;
+  readonly bottom: number;
+  readonly top: number;
 }
 
 /** One side's view of a connection between two connectors. */

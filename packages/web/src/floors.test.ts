@@ -390,21 +390,17 @@ describe("the landing on floors, with no check of what a mate is with", () => {
     s = done(shift(s, set, [5.5, 0, 0]));
     expect(floorOf(s, table)).toBe("hall-floor");
     near(at(s, set), [7.5, 0, 1.5]);
-    // Across the hall's edge, the articles outside stand on the world's floor, not on
-    // the hall's past its outline.
+    // Moved into the hall's wall, it stops against it (see "Walls keep furniture out"):
+    // every article still on the hall's floor, the nearest touching the wall at x = 6.
     s = done(shift(s, set, [-1.3, 0, 0]));
+    expect(at(s, set)[0]).toBeGreaterThan(6.2);
     // What stands on the table, such as its plant, stays on it.
     const floors = new Set(
       articlesOf(s.editor.model, set)
         .filter((m) => floorOf(s, m) !== undefined && floorOf(s, m) !== table)
         .map((m) => floorOf(s, m)),
     );
-    expect(floors).toEqual(new Set(["hall-floor", "world"]));
-    for (const m of articlesOf(s.editor.model, set)) {
-      const floor = floorOf(s, m);
-      if (floor === "hall-floor") expect(at(s, m)[0]).toBeGreaterThan(6);
-      if (floor === "world") expect(at(s, m)[0]).toBeLessThan(6);
-    }
+    expect(floors).toEqual(new Set(["hall-floor"]));
     expect(s.editor.model.entities.get(set)?.components.transform).toBe(
       undefined,
     );
@@ -725,20 +721,21 @@ describe("a set standing in a room", () => {
     near(at(s, chair), [was[0], 0, was[2] + 0.1]);
   });
 
-  it("stands across the room's edge, its articles outside standing in the world", () => {
+  it("placed across its room's wall, goes wholly in on the side its middle is asked to be", () => {
+    // The living room ends at x = 4: asked with its middle inside and some chairs not,
+    // it is pushed in until it touches the wall (see "Walls keep furniture out").
     let s = twoRooms();
-    // The living room ends at x = 4: the set's middle is inside, some chairs are not.
     const placed = placeAt(s, installed(s.editor.model, "dining-set"), {
       position: [3.7, 0, 1.5],
     });
     s = done(placed);
     const set = placed.ok ? placed.step.entity : "";
     expect(parentOf(s, set)).toBeUndefined();
-    const outside = standing(s, set).filter((m) => at(s, m)[0] > 4);
-    const inside = standing(s, set).filter((m) => at(s, m)[0] < 4);
-    expect(outside.length).toBeGreaterThan(0);
-    for (const m of outside) expect(floorOf(s, m)).toBe("world");
-    for (const m of inside) expect(floorOf(s, m)).toBe("living-floor");
+    expect(at(s, set)[0]).toBeLessThan(3.7);
+    for (const m of standing(s, set)) {
+      expect(floorOf(s, m)).toBe("living-floor");
+      expect(at(s, m)[0]).toBeLessThan(4);
+    }
   });
 });
 
@@ -876,8 +873,9 @@ describe("a free row of kitchen sections", () => {
   });
 
   it("stands on the floor by its first part where no wall has room for it", () => {
-    // Five sections, 4.3 m, fit no wall of a 4 m room: moved as a whole row into the room
-    // drawn around it, it stays on the floor (the owner, 17 Dec 2026), on the room's
+    // Five sections, 4.3 m, fit no wall of a 4 m room turned a quarter of a right angle
+    // round them, which they fit in only across its middle: moved as a whole row in the
+    // room drawn around it, it stays on the floor (the owner, 17 Dec 2026), on the room's
     // floor by its first part, the rest hanging on it; moved out of every room, it
     // stands in the world again.
     let s = startDemoSession({ seed: [] });
@@ -890,7 +888,7 @@ describe("a free row of kitchen sections", () => {
     }
     const [a, b] = ids as [string, string];
     expect(runOf(s.editor.model, a)).toEqual(ids);
-    s = box(s, "kitchen", 4, 4, [0, 0, 0]);
+    s = box(s, "kitchen", 4, 4, [-0.91, 0, 1.5], Math.PI / 4);
     s = done(shift(s, a, [0.1, 0, 0], true));
     expect(isFreeRun(s.editor.model, a)).toBe(true);
     expect(parentOf(s, a)).toBeUndefined();
@@ -932,7 +930,7 @@ describe("connecting rooms", () => {
     s = box(s, "living", 4, 3, [0, 0, 0]);
     // The hall starts far off and turned; its chair stood there before it was drawn.
     const chair = placeAt(s, installed(s.editor.model, "chair"), {
-      position: [21, 0, 11],
+      position: [22.1, 0, 10.2],
       yaw: 0.3,
     });
     s = done(chair);
@@ -1012,10 +1010,10 @@ describe("a set nudged in its room", () => {
     near(at(s, set), [2, 0, 1.5]);
   });
 
-  it("stands on the world once its table is moved past the wall, and on the floor again once back", () => {
+  it("stands on the world once moved wholly out past the wall, and on the floor again once back", () => {
     let s = twoRooms();
     const placed = placeAt(s, installed(s.editor.model, "dining-set"), {
-      position: [0.3, 0, 1.5],
+      position: [2, 0, 1.5],
     });
     s = done(placed);
     const set = placed.ok ? placed.step.entity : "";
@@ -1023,19 +1021,19 @@ describe("a set nudged in its room", () => {
       s.editor.model.entities.get(set)?.components.members ?? []
     ).find((m) => m.startsWith("table")) as EntityId;
     expect(floorOf(s, table)).toBe("living-floor");
-    s = done(nudge(s, set, [-0.6, 0, 0]));
+    s = done(nudge(s, set, [-4, 0, 0]));
     // On the world's floor, which places it as a room's floor does.
     expect(floorOf(s, table)).toBe("world");
     expect(s.editor.model.entities.get(set)?.components.transform).toBe(
       undefined,
     );
-    near(at(s, set), [-0.3, 0, 1.5]);
-    s = done(nudge(s, set, [0.6, 0, 0]));
+    near(at(s, set), [-2, 0, 1.5]);
+    s = done(nudge(s, set, [4, 0, 0]));
     expect(floorOf(s, table)).toBe("living-floor");
     expect(s.editor.model.entities.get(set)?.components.transform).toBe(
       undefined,
     );
-    near(at(s, set), [0.3, 0, 1.5]);
+    near(at(s, set), [2, 0, 1.5]);
   });
 });
 

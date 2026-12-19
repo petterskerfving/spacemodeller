@@ -8,6 +8,7 @@ import {
   worldOf,
 } from "@space-model/authoring";
 import {
+  crossedObstacles,
   type EntityId,
   type Model,
   type ModelReference,
@@ -25,7 +26,7 @@ import {
   openingSize,
   otherSide,
   planeOf,
-  type Reach,
+  ROOM_REACH,
   reportSpace,
   reportStorey,
   roomOfDoor,
@@ -276,7 +277,7 @@ export function frameView(
 /** How high walls are drawn (metres): a drawing height only, never stored. */
 export const WALL_HEIGHT = 2.4;
 /** How far rooms are drawn past what is known: past a corner, and with none. */
-export const ROOM_REACH: Reach = { past: 2, lone: 3 };
+export { ROOM_REACH };
 
 export interface RoomView {
   readonly space: EntityId;
@@ -781,7 +782,8 @@ export interface StoreyWarning {
 /**
  * What the storeys of a model warn of, in words: matched doors whose sides drifted
  * apart, rooms whose walls cut into each other, floors off their storey's height (see
- * "Connecting rooms through doors" in the spec). Advice, never a refusal.
+ * "Connecting rooms through doors" in the spec), and parts through a wall. Advice,
+ * never a refusal.
  */
 export function storeyWarnings(model: Model): StoreyWarning[] {
   const name = (id: EntityId) => model.entities.get(id)?.components.label ?? id;
@@ -811,6 +813,15 @@ export function storeyWarnings(model: Model): StoreyWarning[] {
         entities: [],
       });
     }
+  }
+  // Parts through a wall, saved before walls kept furniture out (see "Walls keep
+  // furniture out" in the spec).
+  for (const c of crossedObstacles(model)) {
+    out.push({
+      key: `through/${c.entity}`,
+      text: `${name(c.entity)} goes through wall ${name(c.obstacle)}; move it clear of the wall.`,
+      entities: [c.entity],
+    });
   }
   return out;
 }

@@ -35,6 +35,7 @@ export {
   WALL_FLOOR_JUNCTION,
   WALL_SURFACE,
 } from "./module.js";
+export * from "./obstacles.js";
 export * from "./openings.js";
 export * from "./storeys.js";
 export * from "./view.js";

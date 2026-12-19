@@ -1,0 +1,262 @@
+// Walls keep furniture out (see "Walls keep furniture out" in the spec, decided with the
+// owner 19 Dec 2026): a part may touch a wall but not cross it; a move into a wall stops
+// against it, a new part placed across one goes to the side its origin is asked to be,
+// a wall moved into furniture is refused, and parts already through a wall are listed
+// under Checks.
+
+import {
+  type ActionResult,
+  type Session,
+  transform,
+} from "@space-model/authoring";
+import {
+  applyChanges,
+  type EntityId,
+  type Model,
+  type Vec3,
+  worldTransform,
+} from "@space-model/core";
+import { addSpace, addWall, joinPlanes } from "@space-model/products/modules";
+import { describe, expect, it } from "vitest";
+import { storeyWarnings } from "./scene.js";
+import {
+  placeOnFloorAt,
+  pushWall,
+  rotate,
+  shift,
+  startDemoSession,
+} from "./session.js";
+
+function done(result: ActionResult): Session {
+  if (!result.ok)
+    throw new Error(result.violations.map((v) => v.message).join("; "));
+  return result.session;
+}
+
+/** The installed version of a type, such as `chair@2`. */
+function installed(model: Model, name: string): string {
+  const id = [...model.types.keys()]
+    .filter((t) => t.startsWith(`${name}@`))
+    .sort()
+    .at(-1);
+  if (!id) throw new Error(`${name} is not installed`);
+  return id;
+}
+
+/** A closed room: w1 is z = -2 from x = -2 to 1, w2 x = -2, w3 x = 1, w4 z = 1. */
+function room(): Session {
+  let s = startDemoSession({ seed: [] });
+  s = done(addSpace(s, { id: "room" }));
+  s = done(
+    addWall(s, { space: "room", id: "w1", through: [0, -2], facing: [0, 1] }),
+  );
+  s = done(
+    addWall(s, {
+      space: "room",
+      id: "w2",
+      through: [-2, 0],
+      facing: [1, 0],
+      meets: "w1",
+    }),
+  );
+  s = done(
+    addWall(s, {
+      space: "room",
+      id: "w3",
+      through: [1, 0],
+      facing: [-1, 0],
+      meets: "w1",
+    }),
+  );
+  s = done(
+    addWall(s, {
+      space: "room",
+      id: "w4",
+      through: [0, 1],
+      facing: [0, -1],
+      meets: "w3",
+    }),
+  );
+  return done(
+    joinPlanes(s, { space: "room", planes: ["w4", "w2"], corner: "convex" }),
+  );
+}
+
+const at = (s: Session, id: EntityId): Vec3 =>
+  worldTransform(s.editor.model, id).position;
+
+/** The new part a step made. */
+function added(result: ActionResult): { s: Session; id: EntityId } {
+  const s = done(result);
+  return { s, id: result.ok ? result.step.entity : "" };
+}
+
+/** How far a part's box reaches past its origin towards +x, -x, +z and -z. */
+function reach(s: Session, id: EntityId) {
+  const type = s.editor.model.entities.get(id)?.components.instanceOf ?? "";
+  const e = s.editor.model.types.get(type)?.envelope;
+  const min = e?.min ?? [0, 0, 0];
+  const size = e?.size ?? [0, 0, 0];
+  return {
+    px: min[0] + size[0],
+    nx: -min[0],
+    pz: min[2] + size[2],
+    nz: -min[2],
+  };
+}
+
+describe("walls keep furniture out", () => {
+  it("stop a chair moved into a wall against it, touching it", () => {
+    const placed = added(
+      placeOnFloorAt(
+        room(),
+        installed(room().editor.model, "chair"),
+        [-0.5, 0, -0.5],
+      ),
+    );
+    let s = placed.s;
+    const chair = placed.id;
+    // Asked to x = 0.8, where its box would reach past w3 at x = 1.
+    s = done(shift(s, chair, [1.3, 0, 0]));
+    // It went as far as w3, and no further; z is as it was.
+    expect(at(s, chair)[0] + reach(s, chair).px).toBeCloseTo(1, 3);
+    expect(at(s, chair)[0] + reach(s, chair).px).toBeLessThanOrEqual(1 + 1e-6);
+    expect(at(s, chair)[2]).toBeCloseTo(-0.5, 6);
+  });
+
+  it("move a part wholly past a wall in one go, standing outside", () => {
+    const placed = added(
+      placeOnFloorAt(
+        room(),
+        installed(room().editor.model, "chair"),
+        [-0.5, 0, -0.5],
+      ),
+    );
+    // A move that ends wholly outside is not stopped: only crossing counts.
+    const out = done(shift(placed.s, placed.id, [3, 0, 0]));
+    expect(at(out, placed.id)[0]).toBeCloseTo(2.5, 6);
+  });
+
+  it("refuse a turn that would take a part into a wall", () => {
+    const model = room().editor.model;
+    const placed = added(
+      placeOnFloorAt(room(), installed(model, "table"), [-0.5, 0, -1.5]),
+    );
+    // Placed there, the table, 1 m deep, touches w1; turned a quarter, its 1.9 m length
+    // would reach past it.
+    const r = reach(placed.s, placed.id);
+    let s = placed.s;
+    expect(at(s, placed.id)[2] - r.nz).toBeCloseTo(-2, 3);
+    const turned = rotate(s, placed.id, Math.PI / 2);
+    expect(turned.ok).toBe(false);
+    s = done(shift(s, placed.id, [0, 0, 1]));
+    expect(rotate(s, placed.id, Math.PI / 2).ok).toBe(true);
+  });
+
+  it("put a chair placed across a wall on the side it was asked to be, touching it", () => {
+    const s = room();
+    // Its origin inside the room, 5 cm from w3: its box reaches past the wall.
+    const placed = added(
+      placeOnFloorAt(s, installed(s.editor.model, "chair"), [0.95, 0, 0]),
+    );
+    const x = at(placed.s, placed.id)[0];
+    expect(x + reach(placed.s, placed.id).px).toBeCloseTo(1, 3);
+    expect(x + reach(placed.s, placed.id).px).toBeLessThanOrEqual(1 + 1e-6);
+    // Asked with its origin just outside, it goes outside.
+    const outside = added(
+      placeOnFloorAt(s, installed(s.editor.model, "chair"), [1.05, 0, 0]),
+    );
+    expect(
+      at(outside.s, outside.id)[0] - reach(outside.s, outside.id).nx,
+    ).toBeGreaterThanOrEqual(1 - 1e-6);
+  });
+
+  it("let a part mated with the wall touch it, as a kitchen section does", () => {
+    const s = room();
+    const placed = added(
+      placeOnFloorAt(
+        s,
+        installed(s.editor.model, "base-cabinet"),
+        [-0.5, 0, -1.9],
+      ),
+    );
+    expect(placed.s.editor.model.entities.get(placed.id)).toBeDefined();
+  });
+
+  it("refuse a wall moved into furniture, and move what is mated with it", () => {
+    let s = room();
+    const chair = added(
+      placeOnFloorAt(s, installed(s.editor.model, "chair"), [0.5, 0, -0.5]),
+    );
+    s = chair.s;
+    // w3 moved 0.4 m in would cross the chair, whose box reaches 0.75 m.
+    const refused = pushWall(s, "w3", 0.4);
+    expect(refused.ok).toBe(false);
+    expect(refused.ok ? [] : refused.violations.map((v) => v.code)).toContain(
+      "crosses-obstacle",
+    );
+    // A section on w3 is mated with it, so it moves with it rather than in its way.
+    const section = added(
+      placeOnFloorAt(
+        s,
+        installed(s.editor.model, "base-cabinet"),
+        [0.9, 0, -1],
+      ),
+    );
+    s = section.s;
+    const before = at(s, section.id)[0];
+    s = done(pushWall(s, "w3", 0.05));
+    expect(at(s, section.id)[0]).toBeCloseTo(before - 0.05, 6);
+  });
+
+  it("block as far as an open room's wall is drawn", () => {
+    let s = startDemoSession({ seed: [] });
+    s = done(addSpace(s, { id: "room" }));
+    s = done(
+      addWall(s, { space: "room", id: "w1", through: [0, -2], facing: [0, 1] }),
+    );
+    // A lone wall is drawn 3 m each way along its line: within that it blocks.
+    const chair = installed(s.editor.model, "chair");
+    const near = added(placeOnFloorAt(s, chair, [1, 0, -2]));
+    expect(at(near.s, near.id)[2]).not.toBeCloseTo(-2, 2);
+    const far = added(placeOnFloorAt(s, chair, [4, 0, -2]));
+    expect(at(far.s, far.id)[2]).toBeCloseTo(-2, 6);
+  });
+
+  it("list parts already through a wall under Checks", () => {
+    let s = room();
+    const placed = added(
+      placeOnFloorAt(s, installed(s.editor.model, "chair"), [0, 0, -0.5]),
+    );
+    s = placed.s;
+    expect(storeyWarnings(s.editor.model)).toEqual([]);
+    // As a model saved before walls kept furniture out could hold it: through w3.
+    const through = applyChanges(s.editor.model, [
+      {
+        kind: "set",
+        entity: placed.id,
+        set: { transform: { position: [1, 0, -0.5], yaw: 0 } },
+      },
+    ]);
+    const warnings = storeyWarnings(through);
+    expect(warnings.map((w) => w.entities)).toEqual([[placed.id]]);
+    expect(warnings[0]?.text).toMatch(/goes through wall w3/);
+  });
+
+  it("refuse a move straight into a wall it already touches", () => {
+    const placed = added(
+      placeOnFloorAt(
+        room(),
+        installed(room().editor.model, "chair"),
+        [-0.5, 0, -0.5],
+      ),
+    );
+    const s = done(shift(placed.s, placed.id, [1.3, 0, 0]));
+    // Touching w3, it can go no way further: the refusal says why.
+    const again = transform(s, placed.id, { by: [0.2, 0, 0] });
+    expect(again.ok).toBe(false);
+    expect(again.ok ? [] : again.violations.map((v) => v.message)).toEqual([
+      `${s.editor.model.entities.get(placed.id)?.components.label ?? placed.id} would go through w3`,
+    ]);
+  });
+});

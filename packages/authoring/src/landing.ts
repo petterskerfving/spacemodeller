@@ -21,6 +21,8 @@ import {
   type Model,
   makeGroundAt,
   metByRow,
+  obstacleRefusal,
+  obstacleShift,
   type Transform,
   typeBehaviours,
   type Vec3,
@@ -1212,6 +1214,104 @@ function moveTogether(
  * would not move. `ask.snap` says the move is a drag (see `LandingAsk`).
  */
 export function landOn(
+  editor: Editor,
+  entity: EntityId,
+  by: Vec3,
+  step?: number,
+  strict = false,
+  ask: LandingAsk = {},
+): Carried {
+  const first = landOnce(editor, entity, by, step, strict, ask);
+  if (first.ok) return first;
+  // Refused where what moves would cross a wall, however the landing words it.
+  const parts = [...movingWith(editor.model, entity, ask.with)];
+  if (!obstacleShift(editor.model, parts, by)) return first;
+  const tries = (to: Vec3) =>
+    landOnce(editor.fork(), entity, to, undefined, strict, ask).ok;
+  const at = placement(editor.model, entity)?.position;
+  const asked: Vec3 | undefined = at && [
+    at[0] + by[0],
+    at[1] + by[1],
+    at[2] + by[2],
+  ];
+  const to = ask.made
+    ? pushedClear(editor.model, parts, by, asked, tries)
+    : stoppedShort(by, tries);
+  if (to) return landOnce(editor, entity, to, undefined, strict, ask);
+  // It cannot move that way at all, such as into a wall it touches: say so.
+  const refusal = obstacleRefusal(editor.model, parts, by);
+  return refusal ? { ok: false, violations: [refusal] } : first;
+}
+
+/**
+ * A move by `by` into a wall stops against it (decided with the owner 19 Dec 2026, see
+ * "Walls keep furniture out" in the spec): the farthest place along the way it was moved
+ * that it can land, found by halving, or undefined where it cannot move at all.
+ */
+function stoppedShort(
+  by: Vec3,
+  tries: (to: Vec3) => boolean,
+): Vec3 | undefined {
+  const length = Math.hypot(...by);
+  if (length < 1e-9) return undefined;
+  const at = (k: number): Vec3 => [by[0] * k, by[1] * k, by[2] * k];
+  let lo = 0;
+  let hi = 1;
+  // To within 0.1 mm.
+  while ((hi - lo) * length > 1e-4) {
+    const mid = (lo + hi) / 2;
+    if (tries(at(mid))) lo = mid;
+    else hi = mid;
+  }
+  return lo * length > 1e-4 ? at(lo) : undefined;
+}
+
+/**
+ * A new part asked where it would cross a wall goes to the nearest place that crosses
+ * none, on the side of each wall its middle is asked to be on, touching it (decided with
+ * the owner 19 Dec 2026): pushed clear of one wall at a time, as round a corner.
+ */
+function pushedClear(
+  model: Model,
+  parts: readonly EntityId[],
+  by: Vec3,
+  asked: Vec3 | undefined,
+  tries: (to: Vec3) => boolean,
+): Vec3 | undefined {
+  let to = by;
+  for (let i = 0; i < 8; i++) {
+    const push = obstacleShift(model, parts, to, asked);
+    if (!push) break;
+    to = [to[0] + push[0], to[1] + push[1], to[2] + push[2]];
+  }
+  if (tries(to)) return to;
+  // Landed, what moves may stand otherwise than it was pushed, such as a set's chairs
+  // drawn into their slots: on the same way, a little further, then back to touching.
+  const way: Vec3 = [to[0] - by[0], 0, to[2] - by[2]];
+  const length = Math.hypot(...way);
+  if (length < 1e-9) return undefined;
+  const along = (d: number): Vec3 => [
+    to[0] + (way[0] / length) * d,
+    to[1],
+    to[2] + (way[2] / length) * d,
+  ];
+  let lo = 0;
+  let hi = 0.01;
+  while (!tries(along(hi))) {
+    lo = hi;
+    hi *= 2;
+    if (hi > 2) return undefined;
+  }
+  while (hi - lo > 1e-4) {
+    const mid = (lo + hi) / 2;
+    if (tries(along(mid))) hi = mid;
+    else lo = mid;
+  }
+  return along(hi);
+}
+
+/** `landOn` once, as asked. */
+function landOnce(
   editor: Editor,
   entity: EntityId,
   by: Vec3,
