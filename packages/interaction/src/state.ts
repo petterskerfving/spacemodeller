@@ -187,8 +187,9 @@ export function reduce(
       const drag = state.drag;
       if (!drag || drag.ray === action.ray) return state;
       // A new ray makes the preview stale: it is shown until the one for this ray is
-      // worked out, and not dropped. Off the scene there is none, and none that fitted.
-      const { ray: _, preview: __, fitted: ___, ...rest } = drag;
+      // worked out, and not dropped. Off the scene there is none; where it last fitted
+      // is kept, for when it comes back over a place it won't fit.
+      const { ray: _, preview: __, ...rest } = drag;
       return {
         ...state,
         drag: action.ray === undefined ? rest : { ...drag, ray: action.ray },

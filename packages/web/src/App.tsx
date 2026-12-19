@@ -1426,7 +1426,7 @@ function Builder({
 
   // A drag from the palette dropped onto the scene: committed as one step, worked out
   // again on the newest session as clicking does, where it last fitted; dropped where it
-  // never fitted since it came over the scene, it changes nothing and says why.
+  // has fitted nowhere yet, it changes nothing and says why.
   useEffect(() => {
     const sub = interaction.drops$.subscribe((d) => {
       const said = inWords(d.result);

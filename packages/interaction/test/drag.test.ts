@@ -89,14 +89,16 @@ describe("dragging in the reducer", () => {
     expect(s.dropped?.ask.at).toEqual([1, 0, 0]);
   });
 
-  it("forgets the ray and its preview off the scene", () => {
+  it("forgets the ray and its preview off the scene, not where it fitted", () => {
     const ray = down(0, 0);
     let s = run({ type: "drag", item: "box@1" }, { type: "aim", ray });
-    s = reduce(s, {
-      type: "preview",
-      preview: tryDrag(s.session, "box@1", ray, {}),
+    const preview = tryDrag(s.session, "box@1", ray, {});
+    s = reduce(s, { type: "preview", preview });
+    expect(reduce(s, { type: "aim" }).drag).toEqual({
+      item: "box@1",
+      ask: {},
+      fitted: preview,
     });
-    expect(reduce(s, { type: "aim" }).drag).toEqual({ item: "box@1", ask: {} });
   });
 
   it("drops where the place intent accepts it, for the client to commit", () => {
@@ -197,10 +199,32 @@ describe("a palette drag stays where it last fitted", () => {
     expect(s.dropped?.ask.at).toEqual([2, 0, 1]);
   });
 
-  it("forgets where it fitted once off the scene, so dropped there places nothing", () => {
+  it("over the palette, shows nothing and drops nothing", () => {
     let s = reduce(refusedAfterFitting(), { type: "aim" });
-    expect(s.drag?.fitted).toBeUndefined();
+    expect(shownPreview(s.drag as PaletteDrag)).toBeUndefined();
     s = reduce(s, { type: "drop" });
+    expect(s.drag).toBeUndefined();
+    expect(s.dropped).toBeUndefined();
+  });
+
+  it("back over the scene where it won't fit, stays and drops where it last fitted", () => {
+    let s = reduce(refusedAfterFitting(), { type: "aim" });
+    s = reduce(s, { type: "aim", ray: up });
+    s = reduce(s, {
+      type: "preview",
+      preview: tryDrag(s.session, "box@1", up, {}),
+    });
+    const drag = s.drag as PaletteDrag;
+    expect(drag.preview?.result.ok).toBe(false);
+    expect(shownPreview(drag)?.ray).toBe(fits);
+    s = reduce(s, { type: "drop" });
+    expect(s.dropped?.result.ok).toBe(true);
+    expect(s.dropped?.ask).toEqual({ aim: fits, at: [2, 0, 1] });
+  });
+
+  it("Esc places nothing, wherever it last fitted", () => {
+    const s = reduce(refusedAfterFitting(), { type: "cancel" });
+    expect(s.drag).toBeUndefined();
     expect(s.dropped).toBeUndefined();
   });
 

@@ -39,8 +39,8 @@ export interface PaletteDrag {
    */
   readonly preview?: DragPreview;
   /**
-   * The last preview the place intent accepted since the drag came over the scene: shown
-   * and dropped while the newest is refused (see "A drag stays at its last valid place"
+   * The last preview the place intent accepted in this drag, kept while it is off the
+   * scene: shown and dropped while the newest is refused (see "A drag stays at its last valid place"
    * in the spec). The last ray that fitted, not flush against what refused the next.
    */
   readonly fitted?: DragPreview;
@@ -65,7 +65,7 @@ export interface PaletteDrop {
   readonly ask: PlaceAsk;
   /**
    * What the place intent made of it when dropped: where it last fitted, or refused
-   * where it never fitted since it came over the scene.
+   * where it has fitted nowhere yet in this drag.
    */
   readonly result: ActionResult;
 }
