@@ -1309,9 +1309,12 @@ function Builder({
     });
     return () => sub.unsubscribe();
   }, [interaction, act, reportPlaced]);
+  // The pointer or finger that drags from the palette: only its events aim and end it.
+  const dragPointer = useRef<number | undefined>(undefined);
   // The scene aims the drag and lets it go; the layer decides what that does.
   const aiming = useMemo(
     () => ({
+      pointer: () => dragPointer.current,
       onAim: (ray: Ray | undefined) =>
         interaction.dispatch(ray ? { type: "aim", ray } : { type: "aim" }),
       onDrop: () => {
@@ -1332,49 +1335,67 @@ function Builder({
    * moves sideways, out of the palette, so moving along the palette scrolls it (decided
    * with the owner 18 Dec 2026). Every item the palette offers is dragged the same way.
    */
-  const pressItem = (id: string) => (e: React.PointerEvent) => {
-    if (e.button !== 0 || exchanging !== undefined) return;
-    const [x0, y0] = [e.clientX, e.clientY];
-    const touch = e.pointerType === "touch";
-    const stop = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", stop);
+  const pressItem =
+    (id: string) => (e: React.PointerEvent<HTMLButtonElement>) => {
+      // A disabled item, such as one not in this model, is not dragged, as it is not picked.
+      if (
+        e.button !== 0 ||
+        exchanging !== undefined ||
+        e.currentTarget.disabled
+      )
+        return;
+      const [x0, y0] = [e.clientX, e.clientY];
+      const pointer = e.pointerId;
+      const touch = e.pointerType === "touch";
+      const stop = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+      };
+      const onMove = (m: PointerEvent) => {
+        if (m.pointerId !== pointer) return;
+        const [dx, dy] = [m.clientX - x0, m.clientY - y0];
+        if (Math.hypot(dx, dy) <= PRESS_SLOP) return;
+        stop();
+        // Along the palette, a touch scrolls it.
+        if (touch && Math.abs(dx) <= Math.abs(dy)) return;
+        setPlacing(undefined);
+        setSelected(undefined);
+        setHovered(undefined);
+        setFloorAt(undefined);
+        dragPointer.current = pointer;
+        interaction.dispatch({
+          type: "drag",
+          item: id,
+          ask: { yaw: 0, step: DRAG_FLOOR_STEP, snap: true },
+        });
+        const mine = interaction.state.drag;
+        // The scene lets the drag go once it is drawn; let go sooner, before it could, the
+        // drag is cancelled rather than left for the next press to drop.
+        const swallow = (c: MouseEvent) => c.stopPropagation();
+        const end = (u: PointerEvent) => {
+          if (u.pointerId !== pointer) return;
+          window.removeEventListener("pointerup", end);
+          window.removeEventListener("pointercancel", end);
+          // Let go over the item it began on, the click that follows picks nothing.
+          if (u.type === "pointerup")
+            window.addEventListener("click", swallow, true);
+          setTimeout(() => {
+            window.removeEventListener("click", swallow, true);
+            if (interaction.state.drag === mine && mine !== undefined)
+              aiming.onCancel();
+          }, 0);
+        };
+        window.addEventListener("pointerup", end);
+        window.addEventListener("pointercancel", end);
+      };
+      const onUp = (u: PointerEvent) => {
+        if (u.pointerId === pointer) stop();
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
     };
-    const onMove = (m: PointerEvent) => {
-      const [dx, dy] = [m.clientX - x0, m.clientY - y0];
-      if (Math.hypot(dx, dy) <= PRESS_SLOP) return;
-      stop();
-      // Along the palette, a touch scrolls it.
-      if (touch && Math.abs(dx) <= Math.abs(dy)) return;
-      setPlacing(undefined);
-      setSelected(undefined);
-      setHovered(undefined);
-      setFloorAt(undefined);
-      interaction.dispatch({
-        type: "drag",
-        item: id,
-        ask: { yaw: 0, step: DRAG_FLOOR_STEP, snap: true },
-      });
-      // Let go over the item it began on, the click that follows picks nothing.
-      const swallow = (c: MouseEvent) => c.stopPropagation();
-      window.addEventListener(
-        "pointerup",
-        () => {
-          window.addEventListener("click", swallow, true);
-          setTimeout(
-            () => window.removeEventListener("click", swallow, true),
-            0,
-          );
-        },
-        { once: true },
-      );
-    };
-    const onUp = () => stop();
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", stop);
-  };
 
   const pick = useCallback(
     (spot: Spot) => {
@@ -2794,14 +2815,19 @@ function Builder({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!togglesSceneOnly(e)) return;
-      if (dragRef.current || wallDragRef.current || openingDragRef.current)
+      if (
+        dragRef.current ||
+        wallDragRef.current ||
+        openingDragRef.current ||
+        interaction.state.drag
+      )
         return;
       e.preventDefault();
       setSceneOnly((on) => !on);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [interaction]);
 
   // The pointer cursor follows the app's idea of the hovered spot, so it resets on undo.
   useEffect(() => {
