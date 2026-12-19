@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { publish } from "@space-model/products/publish";
 import { createApp, createHub, memoryStore } from "@space-model/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Env, provenance, run } from "../src/index.js";
@@ -15,8 +16,10 @@ let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "space-model-"));
   // An in-process server with a fixed clock: the CLI's requests go straight to the app.
+  // It publishes the catalogs under /products/, as the real server does.
   const app = createApp(
     createHub(memoryStore(), { now: () => new Date("2026-12-12T09:30:15Z") }),
+    { products: publish() },
   );
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
     app.request(url, init),
@@ -41,10 +44,14 @@ async function cli(env: Env, ...args: string[]) {
 /** The CLI against the in-process server. */
 const sm = (...args: string[]) => cli({}, "--server", SERVER, ...args);
 
+/** What the first action on a model made with only demo-shelf adds before it. */
+const ADDED =
+  "note: Add catalogs dining, living, kitchen, accessories and architecture";
+
 async function newUnit(): Promise<void> {
   expect((await sm("new", "unit", "--catalog", "demo-shelf")).code).toBe(0);
   const applied = await sm("apply", "unit", example);
-  expect(applied.err).toBe("");
+  expect(applied.err).toBe(ADDED);
   expect(applied.code).toBe(0);
 }
 
@@ -70,12 +77,67 @@ describe("the CLI against the server", () => {
   it("lists the history by action, with who did each", async () => {
     await newUnit();
     const lines = (await sm("history", "unit")).out.split("\n");
-    expect(lines[0]).toBe("Set the scene (cli, 2026-12-12 09:30 UTC)");
-    expect(lines[1]).toBe("   1  InstallCatalog demo-shelf");
-    expect(lines[2]).toMatch(
-      /^Apply .*shelving-unit\.commands\.json \(cli, 2026-12-12 09:30 UTC\)$/,
+    expect(lines.slice(0, 9)).toEqual([
+      "Set the scene (cli, 2026-12-12 09:30 UTC)",
+      "   1  InstallCatalog demo-shelf",
+      "Add catalogs dining, living, kitchen, accessories and architecture (cli, 2026-12-12 09:30 UTC)",
+      "   2  InstallCatalog dining",
+      "   3  InstallCatalog living",
+      "   4  InstallCatalog kitchen",
+      "   5  InstallCatalog accessories",
+      "   6  InstallCatalog architecture",
+      expect.stringMatching(
+        /^Apply .*shelving-unit\.commands\.json \(cli, 2026-12-12 09:30 UTC\)$/,
+      ),
+    ]);
+    expect(lines[9]).toBe("   7  CreateEntity unit");
+  });
+
+  it("adds the catalogs the server offers that a model lacks, before its next action only", async () => {
+    await newUnit();
+    // Once added, nothing more is added: the next action says nothing of catalogs.
+    const attached = await sm(
+      "attach",
+      "unit",
+      "shelf",
+      "panel-left/hole@2,15",
     );
-    expect(lines[3]).toBe("   2  CreateEntity unit");
+    expect(attached.err).toBe("");
+    // Reading and undoing never add them: undo would be blocked by a step it cannot take back.
+    expect((await sm("new", "bare", "--catalog", "demo-shelf")).code).toBe(0);
+    expect((await sm("get", "bare")).err).toBe("");
+    expect((await sm("history", "bare")).out).not.toContain("Add catalogs");
+    const undone = await sm("undo", "bare");
+    expect(undone.err).not.toContain("Add catalogs");
+    expect((await sm("history", "bare")).out).not.toContain("Add catalogs");
+  });
+
+  it("says what it added even when the action itself is refused", async () => {
+    expect((await sm("new", "bare", "--catalog", "demo-shelf")).code).toBe(0);
+    const refused = await sm("delete", "bare", "nothing-here");
+    expect(refused.code).toBe(1);
+    expect(refused.err.split("\n")[0]).toBe(ADDED);
+  });
+
+  it("starts a model with any catalog the server offers, and names them when one is unknown", async () => {
+    expect((await sm("new", "kitchen", "--catalog", "kitchen")).code).toBe(0);
+    const unknown = await sm("new", "other", "--catalog", "nope");
+    expect(unknown.code).toBe(1);
+    expect(unknown.err).toBe(
+      "error: unknown catalog nope (known: demo-shelf, dining, living, kitchen, accessories, architecture)",
+    );
+  });
+
+  it("says when the server's catalogs cannot be read", async () => {
+    const app = createApp(createHub(memoryStore()));
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      app.request(url, init),
+    );
+    const made = await sm("new", "unit", "--catalog", "demo-shelf");
+    expect(made.code).toBe(1);
+    expect(made.err).toBe(
+      `error: cannot read the catalogs on ${SERVER}: products: index.json: 404`,
+    );
   });
 
   it("names the application when it is not the actor, and leaves out what was not stamped", () => {

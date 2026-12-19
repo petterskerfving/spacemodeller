@@ -6,21 +6,27 @@ import {
   ParseError,
   parseCommand,
 } from "@space-model/core";
-import { createProducts } from "@space-model/products";
+import { createProducts, type LoadedCatalog } from "@space-model/products";
 import { domainModules } from "@space-model/products/modules";
 import { publish } from "@space-model/products/publish";
 import { describeCommand } from "./describe.js";
 import { CliError } from "./errors.js";
 
+/** Catalogs by name. */
+export type KnownCatalogs = Readonly<Record<string, Catalog>>;
+
+/** The catalogs `loaded` through the products SDK, by name. */
+export function byName(loaded: readonly LoadedCatalog[]): KnownCatalogs {
+  return Object.fromEntries(loaded.map((l) => [l.catalog.name, l.catalog]));
+}
+
 /**
- * The catalogs on offer, by name, from the products SDK. The CLI sets it up with the
- * published files made in-process; it never imports a domain package.
+ * The catalogs on offer to a local model file, by name, from the products SDK set up
+ * with the published files made in-process; the CLI never imports a domain package. A
+ * model on the server takes the server's instead (see `serverTarget`).
  */
-const knownCatalogs: Readonly<Record<string, Catalog>> = Object.fromEntries(
-  (await createProducts({ files: publish() }).catalogs()).map((l) => [
-    l.catalog.name,
-    l.catalog,
-  ]),
+const localCatalogs: KnownCatalogs = byName(
+  await createProducts({ files: publish() }).catalogs(),
 );
 
 /**
@@ -86,11 +92,15 @@ export function formatModelFile(file: ModelFile): string {
   ].join("\n");
 }
 
-export function lookupCatalog(name: string): Catalog {
-  const catalog = knownCatalogs[name];
+/** The catalog named `name` among `known`, by default those on offer to a local file. */
+export function lookupCatalog(
+  name: string,
+  known: KnownCatalogs = localCatalogs,
+): Catalog {
+  const catalog = known[name];
   if (!catalog) {
     throw new CliError(
-      `unknown catalog ${name} (known: ${Object.keys(knownCatalogs).join(", ")})`,
+      `unknown catalog ${name} (known: ${Object.keys(known).join(", ")})`,
     );
   }
   return catalog;

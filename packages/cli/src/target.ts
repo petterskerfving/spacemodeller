@@ -6,6 +6,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import {
   type ActionResult,
   type AttachResult,
+  addCatalogs,
+  missingFrom,
   type RemoveResult,
   type Session,
   type Step,
@@ -28,10 +30,17 @@ import {
   ulid,
   type Violation,
 } from "@space-model/core";
-import { domainModules } from "@space-model/products/modules";
+import { createProducts, type Products } from "@space-model/products";
+import {
+  domainModules,
+  markWindowGroups,
+  unmarkedWindowGroups,
+} from "@space-model/products/modules";
 import { CliError } from "./errors.js";
 import {
+  byName,
   formatModelFile,
+  type KnownCatalogs,
   lookupCatalog,
   type ModelFile,
   parseModelFile,
@@ -153,11 +162,31 @@ function unreachable(remote: Remote, error: unknown): CliError {
   );
 }
 
+/** The products SDK over the catalogs a server publishes under /products/. */
+export function serverProducts(server: string): Products {
+  const base = server.endsWith("/") ? server : `${server}/`;
+  return createProducts({ url: new URL("products/", base).href });
+}
+
 /**
  * A model on the server: followed from its log, with each action sent as one labelled
- * batch built on it. New entities get ULIDs and labels, as from the web view.
+ * batch built on it. New entities get ULIDs and labels, as from the web view. Its
+ * catalogs are the ones the server offers, read through the products SDK; before an
+ * action, the model gets those it lacks, as when the web view opens it (see "CLI against
+ * the server" in the spec).
  */
-export function serverTarget(server: string, model: string): Target {
+export function serverTarget(
+  server: string,
+  model: string,
+  options: {
+    /** Where its catalogs come from; by default the server's /products/. */
+    products?: Products;
+    /** Told what was done to the model before an action, or could not be, as it happens. */
+    note?: (text: string) => void;
+  } = {},
+): Target {
+  const products = options.products ?? serverProducts(server);
+  const note = options.note ?? (() => {});
   if (!MODEL_NAME.test(model)) {
     throw new CliError(
       `${model}: a model on the server is named with a-z, 0-9 and - (up to 64)`,
@@ -172,6 +201,57 @@ export function serverTarget(server: string, model: string): Target {
     modules: domainModules,
   };
   const where = `${model} on ${server}`;
+  let offered: Promise<KnownCatalogs> | undefined;
+  /** The catalogs the server offers, read once. */
+  const catalogs = (): Promise<KnownCatalogs> => {
+    offered ??= products.catalogs().then(byName, (error: unknown) => {
+      throw new CliError(
+        `cannot read the catalogs on ${server}: ${(error as Error).message}`,
+      );
+    });
+    return offered;
+  };
+  /**
+   * `session` with what opening a model in any client brings: the catalogs on offer it
+   * lacks, then the mark on window groups made before it, each as its own step. Another
+   * client may have done either first; a refusal for any other reason is told, and the
+   * action goes on, as it does in the web view.
+   */
+  const prepare = async (start: Session): Promise<Session> => {
+    let session = start;
+    const offer = Object.values(await catalogs());
+    const steps: [
+      needed: (s: Session) => boolean,
+      intent: Intent,
+      already: string,
+      what: string,
+    ][] = [
+      [
+        (s) => offer.some((c) => missingFrom(s.editor.model, c)),
+        (s) => addCatalogs(s, offer),
+        "nothing-missing",
+        "add the catalogs this model lacks",
+      ],
+      [
+        (s) => unmarkedWindowGroups(s.editor.model).length > 0,
+        (s) => markWindowGroups(s),
+        "nothing-to-mark",
+        "mark its window groups to be selected first",
+      ],
+    ];
+    for (const [needed, intent, already, what] of steps) {
+      if (!needed(session)) continue;
+      const done = await perform(remote, () => session, intent);
+      session = done.session;
+      if (done.ok) {
+        note(done.result.step.label);
+        continue;
+      }
+      const refusal = done.violations.find((v) => v.code !== already);
+      if (refusal) note(`could not ${what}: ${refusal.message}`);
+    }
+    return session;
+  };
   const load = async (): Promise<Editor> => {
     let entries: Awaited<ReturnType<typeof fetchLog>>;
     try {
@@ -194,16 +274,17 @@ export function serverTarget(server: string, model: string): Target {
   return {
     where,
     server: true,
-    async create(catalogs) {
-      if (catalogs.length === 0) {
+    async create(names) {
+      if (names.length === 0) {
         throw new CliError(
           "a model on the server starts with its catalogs; give --catalog",
           2,
         );
       }
-      const commands: Command[] = catalogs.map((name) => ({
+      const known = await catalogs();
+      const commands: Command[] = names.map((name) => ({
         type: "InstallCatalog",
-        catalog: lookupCatalog(name),
+        catalog: lookupCatalog(name, known),
       }));
       const sent = await start(remote, { label: "Set the scene", commands });
       if (sent.kind === "stale") throw new CliError(`${where} already exists`);
@@ -211,7 +292,7 @@ export function serverTarget(server: string, model: string): Target {
     },
     load,
     async perform(intent) {
-      const session = sessionOn(await load(), model, true);
+      const session = await prepare(sessionOn(await load(), model, true));
       const done = await perform(remote, () => session, intent);
       if (!done.ok) return { ok: false, violations: done.violations };
       return {
