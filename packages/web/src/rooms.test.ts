@@ -4,7 +4,7 @@ import {
   startSession,
 } from "@space-model/authoring";
 import type { Vec3 } from "@space-model/core";
-import { clickSelects } from "@space-model/interaction";
+import { clickSelects, lastValid } from "@space-model/interaction";
 import {
   addOpening,
   addSpace,
@@ -18,6 +18,7 @@ import {
   windowGroupOf,
 } from "@space-model/products/modules";
 import { describe, expect, it } from "vitest";
+import { dragOpening, type OpeningDrag, startOpeningDrag } from "./drags.js";
 import {
   floorMesh,
   type Mesh,
@@ -378,6 +379,100 @@ describe("doors and windows in the 3D view", () => {
     expect(openingDragTo(s.editor.model, "win2", [0.5, 0, 0])?.along).toBe(
       -2.5,
     );
+  });
+
+  describe("a dragged door stays at its last valid place", () => {
+    // In the room, w2 runs 4 m, x 0 to 4, and the door d1, 0.972 wide, is 1 m along:
+    // half a metre along is as near the wall's start as it goes.
+    const along = (d: OpeningDrag) => {
+      const shown = lastValid(d);
+      return openingOf(
+        (shown.result?.ok ? shown.result.session : shown.base).editor.model,
+        "d1",
+      )?.along;
+    };
+    const pointer = (x: number): Vec3 => [x, 0.5, 0];
+    const inRoom = () => startOpeningDrag(withOpenings(), "d1", "d1");
+    // On a lone wall, with nowhere else to go, the window 3 m along blocks the door
+    // from 2.1 m to 3.9 m.
+    const onLoneWall = () => {
+      let s = startSession(architectureCatalog, [], {
+        actor: "test",
+        modules: domainModules,
+      });
+      s = done(addSpace(s, { id: "living", at: [10, 0, 5] }));
+      s = done(
+        addWall(s, {
+          space: "living",
+          id: "w2",
+          through: [0, 0],
+          facing: [0, 1],
+        }),
+      );
+      s = done(
+        addOpening(s, {
+          wall: "w2",
+          id: "d1",
+          along: 1,
+          kind: { door: "door@2" },
+        }),
+      );
+      s = done(
+        addOpening(s, {
+          wall: "w2",
+          id: "win1",
+          along: 3,
+          kind: { window: true },
+        }),
+      );
+      return startOpeningDrag(s, "d1", "d1");
+    };
+
+    it("past its wall's end, stays where it last fitted, and says why", () => {
+      let d = dragOpening(inRoom(), pointer(-0.4));
+      expect(d.result?.ok).toBe(true);
+      expect(along(d)).toBeCloseTo(0.6, 9);
+      d = dragOpening(d, pointer(-0.8));
+      expect(d.result?.ok).toBe(false);
+      expect(d.result?.ok === false && d.result.violations.length).toBe(1);
+      // Drawn and dropped where it last fitted, not back where the drag began.
+      expect(along(d)).toBeCloseTo(0.6, 9);
+      expect(lastValid(d).to?.along).toBeCloseTo(0.6, 9);
+    });
+
+    it("over another opening, stays where it last fitted", () => {
+      let d = dragOpening(onLoneWall(), pointer(0.7));
+      expect(along(d)).toBeCloseTo(1.7, 9);
+      d = dragOpening(d, pointer(1.5));
+      expect(d.result?.ok).toBe(false);
+      expect(along(d)).toBeCloseTo(1.7, 9);
+      // Past the window it fits again, and follows the pointer there.
+      d = dragOpening(d, pointer(3));
+      expect(d.result?.ok).toBe(true);
+      expect(along(d)).toBeCloseTo(4, 9);
+    });
+
+    it("follows the pointer again once back where it fits", () => {
+      let d = dragOpening(inRoom(), pointer(-0.4));
+      d = dragOpening(d, pointer(-0.8));
+      d = dragOpening(d, pointer(-0.2));
+      expect(d.result?.ok).toBe(true);
+      expect(along(d)).toBeCloseTo(0.8, 9);
+    });
+
+    it("dragged back to where it began, is there, and drops nothing", () => {
+      let d = dragOpening(inRoom(), pointer(0.5));
+      d = dragOpening(d, pointer(0));
+      expect(d.result).toBeUndefined();
+      expect(along(d)).toBe(1);
+    });
+
+    it("refused at once, stays where the drag began, and drops nothing", () => {
+      const d = dragOpening(inRoom(), pointer(-0.8));
+      expect(d.result?.ok).toBe(false);
+      expect(lastValid(d).result).toBeUndefined();
+      expect(along(d)).toBe(1);
+    });
   });
 
   it("selects a room's windows together first, then one of them", () => {

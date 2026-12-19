@@ -4,6 +4,7 @@
 
 export * from "./adding.js";
 export * from "./drag.js";
+export * from "./last-valid.js";
 export * from "./palette.js";
 export * from "./selection.js";
 export * from "./state.js";

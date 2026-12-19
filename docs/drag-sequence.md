@@ -2,7 +2,7 @@
 
 How a drag in the web client runs, from pointer press to drop. While the pointer moves, each new snapped offset is tried as a whole move on a fork of the editor and only drawn as ghosts; the model changes once, on drop, through the same command path as any other action.
 
-This diagram is not truth: it is a sketch of the code as it stood on 16 Dec 2026, kept by no one and likely to drift. It decides nothing and is never a source of requirements. `docs/spec.md` is the source of truth, and the code is what actually runs; where either disagrees with this file, this file is wrong. A change that deviates from it is flagged all the same (ground rule 9 in `CLAUDE.md`): its pull request names the deviation, and either updates this file or raises it with the owner.
+This diagram is not truth: it is a sketch of the code as it stood on 16 Dec 2026 (refused steps updated 19 Dec 2026), kept by no one and likely to drift. It decides nothing and is never a source of requirements. `docs/spec.md` is the source of truth, and the code is what actually runs; where either disagrees with this file, this file is wrong. A change that deviates from it is flagged all the same (ground rule 9 in `CLAUDE.md`): its pull request names the deviation, and either updates this file or raises it with the owner.
 
 ```mermaid
 sequenceDiagram
@@ -42,19 +42,20 @@ sequenceDiagram
       E-->>W: accepted or violations
       W-->>S: ActionResult (session + step, or violations)
       S-->>A: result (base is untouched)
-      A->>A: setDrag(offset, result)
-      A-->>V: ghosts (red if rejected), faded originals,<br/>row closing up live, status text
+      A->>A: setDrag(step(drag, {offset, result}))
+      Note over A: refused → keeps the last valid state<br/>(kept); lastValid(drag) is drawn
+      A-->>V: ghosts where it last fitted, faded originals,<br/>row closing up live, status text (why, if refused)
     end
   end
 
   U->>V: pointerup
   V->>V: remove listeners, orbit controls on
   V->>A: onDrop() → dragDrop
-  A->>A: setDrag(undefined)
-  alt no result or rejected
-    A-->>U: status "Not moved: …"
+  A->>A: d = lastValid(drag); setDrag(undefined)
+  alt nothing accepted since the drag began
+    A-->>U: nothing changes
   else local model
-    A->>A: act(…, done = preview result)
+    A->>A: act(…, done = last accepted result)
     A->>A: commit(result.session) → setSession
     A-->>U: status "Moved …"
   else shared model
@@ -73,6 +74,7 @@ sequenceDiagram
 - **Start, move, drop**: `dragStart`, `dragMove` and `dragDrop` in `packages/web/src/App.tsx`. The drag keeps the session it began from as `base`, and every move is tried against `base`, never against the previous preview.
 - **Snapping and choosing the move**: `snapDrag` and `shift` in `packages/web/src/session.ts`. `snapDrag` rounds to whole steps, so pointer moves within one step try nothing new. `shift` still picks the authoring action by what the entity is, until "One move for everything" in the spec replaces it with one generic move.
 - **Trying the move**: `act` in `packages/authoring/src/session.ts` runs the commands on `editor.fork()`; the core's behaviours adjust, validate and react (`Behaviour` in `packages/core/src/api.ts`).
-- **On drop**: for a local model the preview's result is committed as it is. For a shared one, `submit` in `packages/client/src/outbox.ts` works the move out again on the newest state and sends it to the server, retrying once if others wrote first.
+- **A refused step**: `step` and `lastValid` in `packages/interaction/src/last-valid.ts` keep, while a step is refused, the drag's last state that was not; that is what is drawn and dropped, and the refused result only gives the status its reason (see "A drag stays at its last valid place" in the spec, 19 Dec 2026).
+- **On drop**: for a local model the last accepted preview's result is committed as it is. For a shared one, `submit` in `packages/client/src/outbox.ts` works the move out again on the newest state and sends it to the server, retrying once if others wrote first.
 
-Walls, doors and windows, and a whole slot type have their own start, move and drop handlers in `App.tsx`, following the same pattern.
+Walls, doors and windows, and a whole slot type have their own start, move and drop handlers in `App.tsx`, following the same pattern; a door's, a window's or a window group's step is `dragOpening` in `packages/web/src/drags.ts`.

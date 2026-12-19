@@ -24,9 +24,12 @@ import {
   clickSelects,
   deleteNotOffered,
   ghostsOf,
+  lastValid,
   levelUp,
   MAX_GHOSTS,
   pickIntent,
+  type Steps,
+  step,
 } from "@space-model/interaction";
 import { createProducts } from "@space-model/products";
 import {
@@ -60,6 +63,7 @@ import {
   useState,
 } from "react";
 import { type Camera, Vector3 } from "three";
+import { dragOpening, type OpeningDrag, startOpeningDrag } from "./drags.js";
 import { Inspector } from "./Inspector.js";
 import { ulid } from "./ids.js";
 import { ModelsSection, pageFor } from "./ModelsSection.js";
@@ -79,7 +83,6 @@ import {
   metres,
   nextRoomId,
   nextWallId,
-  openingDragTo,
   openingSummary,
   parts,
   planeRole,
@@ -92,7 +95,6 @@ import {
   storeyWarnings,
   wallFacing,
   wallMoveSummary,
-  windowGroupDragTo,
   windowGroupSummary,
 } from "./scene.js";
 import { togglesSceneOnly } from "./scene-only.js";
@@ -341,9 +343,10 @@ const nameIn = (model: Model, id: string | undefined): string =>
 /**
  * A drag under way: the session it began from, the snapped offset the pointer is at, and
  * what the core made of moving there (undefined while the offset is none). The drop
- * commits that result, so it is one step, as a held arrow key is.
+ * commits its last valid result (see "A drag stays at its last valid place" in the
+ * spec), so it is one step, as a held arrow key is.
  */
-interface Drag {
+interface Drag extends Steps<Drag> {
   readonly entity: string;
   readonly axis: DragAxis;
   readonly base: Session;
@@ -384,41 +387,16 @@ interface RoomDrawing {
 
 /** How near the first corner a click closes the room drawn (metres). */
 
-/**
- * A door or window being dragged on its wall: the session it began from, where it would
- * be (along the wall, and a window's sill), and what the core made of moving it there.
- */
-/** Moves a door or window, or a window group up or down. */
 /** A moved opening or window group in words. */
 function movedSummary(model: Model, id: string): string {
   return windowGroupSummary(model, id) ?? openingSummary(model, id) ?? id;
 }
 
 /**
- * Where a drag takes an opening (`along`, `sill`), or a window group (`by` along each
- * window's wall, `sill`).
- */
-interface OpeningTo {
-  readonly along?: number;
-  readonly by?: number;
-  readonly sill?: number;
-}
-
-interface OpeningDrag {
-  /** The door or window dragged, or a window group. */
-  readonly opening: string;
-  /** The window pressed, whose wall a window group's drag is on. */
-  readonly pressed: string;
-  readonly base: Session;
-  readonly to: OpeningTo | undefined;
-  readonly result: ActionResult | undefined;
-}
-
-/**
  * A wall being dragged along the way it faces: the session it began from, its facing in
  * the world, how far it is (snapped), and what the core made of moving it there.
  */
-interface WallDrag {
+interface WallDrag extends Steps<WallDrag> {
   readonly wall: string;
   readonly facing: Vec3;
   readonly base: Session;
@@ -544,6 +522,17 @@ function refusal(
   violations: readonly { message: string }[],
 ): Status {
   return { tone: "error", text: `${prefix}: ${violations[0]?.message ?? ""}` };
+}
+
+/**
+ * The status line for a drag the core refuses where the pointer is: why, and that it
+ * stays at its last valid place (see "A drag stays at its last valid place" in the spec).
+ */
+function blockedDrag(violations: readonly { message: string }[]): Status {
+  return {
+    tone: "error",
+    text: `Can't go further: ${(violations[0]?.message ?? "").replace(/\.$/, "")}. Drop to leave it where it is shown; Esc cancels.`,
+  };
 }
 
 /** What a palette item the model has no version of says instead of where it goes. */
@@ -892,17 +881,22 @@ function Builder({
     );
   }, [remote, outbox]);
 
+  // What each drag shows and drops: where it is, or, while that is refused, the last
+  // place that was not (see "A drag stays at its last valid place" in the spec).
+  const dragShown = drag && lastValid(drag);
+  const wallDragShown = wallDrag && lastValid(wallDrag);
+  const openingDragShown = openingDrag && lastValid(openingDrag);
   // While dragging, the moving parts drawn faded where they are.
   const faded = useMemo(
     () =>
-      drag && !isZero(drag.offset)
-        ? drag.slot
-          ? new Set(drag.slot.facings.keys())
-          : drag.whole
-            ? new Set(runOf(drag.base.editor.model, drag.entity))
-            : subtree(drag.base.editor.model, drag.entity)
+      dragShown && !isZero(dragShown.offset)
+        ? dragShown.slot
+          ? new Set(dragShown.slot.facings.keys())
+          : dragShown.whole
+            ? new Set(runOf(dragShown.base.editor.model, dragShown.entity))
+            : subtree(dragShown.base.editor.model, dragShown.entity)
         : new Set<string>(),
-    [drag],
+    [dragShown],
   );
   // Placing a template: what the core makes of putting it where the pointer is.
   const placement: ActionResult | undefined = useMemo(
@@ -956,11 +950,11 @@ function Builder({
   // row closes up behind it, or makes room for it, live; the dragged parts are drawn only
   // as ghosts where they would go, not where they were.
   const runDrag =
-    drag?.result?.ok === true &&
-    !isZero(drag.offset) &&
-    (isRunPart(drag.base.editor.model, drag.entity) ||
-      isModelReference(drag.base.editor.model, drag.entity))
-      ? drag.result.session.editor.model
+    dragShown?.result?.ok === true &&
+    !isZero(dragShown.offset) &&
+    (isRunPart(dragShown.base.editor.model, dragShown.entity) ||
+      isModelReference(dragShown.base.editor.model, dragShown.entity))
+      ? dragShown.result.session.editor.model
       : undefined;
   // Placing a section that lines up in rows: the model as the core would leave it, so a
   // row opens for it live, the section itself drawn only as a ghost where it lands.
@@ -975,10 +969,10 @@ function Builder({
   // While a wall is dragged, the model as it would be, so rooms and what is mated to the
   // wall move live.
   const shownModel =
-    wallDrag?.result?.ok === true
-      ? wallDrag.result.session.editor.model
-      : openingDrag?.result?.ok === true
-        ? openingDrag.result.session.editor.model
+    wallDragShown?.result?.ok === true
+      ? wallDragShown.result.session.editor.model
+      : openingDragShown?.result?.ok === true
+        ? openingDragShown.result.session.editor.model
         : (runDrag ??
           runPlacement?.session.editor.model ??
           offerShown?.model ??
@@ -1112,8 +1106,9 @@ function Builder({
     [session, selected, hovered],
   );
   const ghosts = useMemo(() => {
-    if (drag) {
-      // Where the drag would take them: what the core accepted, or, in red, what it did not.
+    if (dragShown) {
+      // Where the drag would take them: what the core accepted last.
+      const drag = dragShown;
       if (isZero(drag.offset)) return [];
       const slot = drag.slot;
       if (slot) {
@@ -1155,7 +1150,7 @@ function Builder({
     return parts(preview.session.editor.model).filter((p) => created.has(p.id));
   }, [
     preview,
-    drag,
+    dragShown,
     drawn,
     faded,
     placementShown,
@@ -1191,10 +1186,7 @@ function Builder({
               tone: "info",
               text: `Drop to move ${nameOf(drag.entity)} ${isModelReference(drag.base.editor.model, drag.entity) ? movedTo(drag.base.editor.model, drag.result.session.editor.model, drag.entity) : distanceMoved(drag.axis, movedBy(drag.base.editor.model, drag.result.session.editor.model, drag.entity))}${whereTo(drag.result.step.label, nameOf(drag.entity))}. Esc cancels.`,
             }
-          : {
-              tone: "error",
-              text: `Won't move here: ${drag.result.violations[0]?.message ?? ""}`,
-            };
+          : blockedDrag(drag.result.violations);
   const paletteDragStatus: Status | undefined = paletteDrag
     ? placementShown === undefined || paletteDrag.ray === undefined
       ? {
@@ -1219,10 +1211,7 @@ function Builder({
       : undefined;
   const wallStatus: Status | undefined = wallDrag
     ? wallDrag.result?.ok === false
-      ? {
-          tone: "error",
-          text: `Can't move it there: ${wallDrag.result.violations[0]?.message ?? ""}`,
-        }
+      ? blockedDrag(wallDrag.result.violations)
       : {
           tone: "info",
           text: wallMoveSummary(shownModel, wallDrag.wall, wallDrag.along),
@@ -1251,7 +1240,7 @@ function Builder({
               ? `Drop to put the windows ${metres(openingDrag.to?.sill ?? 0)} above the floor. Esc cancels.`
               : `Drop to put ${nameOf(openingDrag.opening)} ${metres(openingDrag.to.along)} along its wall${openingDrag.to.sill === undefined ? "" : `, ${metres(openingDrag.to.sill)} above the floor${windowGroupOf(model, model.entities.get(openingDrag.opening)?.components.parent ?? "") ? ", out of its room's group" : ""}`}. Esc cancels.`,
         }
-      : refusal("Won't move here", openingDrag.result.violations)
+      : blockedDrag(openingDrag.result.violations)
     : undefined;
   const shownStatus =
     openingStatus ??
@@ -2302,16 +2291,18 @@ function Builder({
       if (!d) return;
       const along = snapAlong(raw, d.facing);
       if (along === d.along) return;
-      setWallDrag({
-        ...d,
-        along,
-        result: along === 0 ? undefined : pushWall(d.base, d.wall, along),
-      });
+      setWallDrag(
+        step(d, {
+          ...d,
+          along,
+          result: along === 0 ? undefined : pushWall(d.base, d.wall, along),
+        }),
+      );
     },
     [setWallDrag],
   );
   const wallDragDrop = useCallback(() => {
-    const d = wallDragRef.current;
+    const d = wallDragRef.current && lastValid(wallDragRef.current);
     setWallDrag(undefined);
     if (!d?.result) return;
     if (!d.result.ok) {
@@ -2353,13 +2344,9 @@ function Builder({
   }, [model, chosenOpening]);
   const openingDragStart = useCallback(
     (part: string) => {
-      setOpeningDrag({
-        opening: chosenWindowGroup ?? part,
-        pressed: part,
-        base: latest.current,
-        to: undefined,
-        result: undefined,
-      });
+      setOpeningDrag(
+        startOpeningDrag(latest.current, chosenWindowGroup ?? part, part),
+      );
     },
     [setOpeningDrag, chosenWindowGroup],
   );
@@ -2367,27 +2354,13 @@ function Builder({
     (raw: Vec3) => {
       const d = openingDragRef.current;
       if (!d) return;
-      const base = d.base.editor.model;
-      const to: OpeningTo | undefined = windowGroupOf(base, d.opening)
-        ? windowGroupDragTo(base, d.opening, d.pressed, raw)
-        : openingDragTo(base, d.opening, raw);
-      if (
-        !to ||
-        (to.along === d.to?.along &&
-          to.by === d.to?.by &&
-          to.sill === d.to?.sill)
-      )
-        return;
-      setOpeningDrag({
-        ...d,
-        to,
-        result: moveOpeningTo(d.base, d.opening, to),
-      });
+      const next = dragOpening(d, raw);
+      if (next !== d) setOpeningDrag(next);
     },
     [setOpeningDrag],
   );
   const openingDragDrop = useCallback(() => {
-    const d = openingDragRef.current;
+    const d = openingDragRef.current && lastValid(openingDragRef.current);
     setOpeningDrag(undefined);
     if (!d?.result || !d.to) return;
     if (!d.result.ok) {
@@ -2627,12 +2600,12 @@ function Builder({
         tried && !tried.ok && tried.violations[0]?.code === "in-place"
           ? undefined
           : tried;
-      setDrag({ ...d, offset, result });
+      setDrag(step(d, { ...d, offset, result }));
     },
     [setDrag],
   );
   const dragDrop = useCallback(() => {
-    const d = dragRef.current;
+    const d = dragRef.current && lastValid(dragRef.current);
     if (!d) return;
     setDrag(undefined);
     if (!d.result) return;
@@ -2753,17 +2726,19 @@ function Builder({
         along === 0
           ? undefined
           : pushSlotType(d.base, d.slot.group, d.slot.slotType, along);
-      setDrag({
-        ...d,
-        offset: scaled(d.slot.pressed, along),
-        result,
-        slot: { ...d.slot, along },
-      });
+      setDrag(
+        step(d, {
+          ...d,
+          offset: scaled(d.slot.pressed, along),
+          result,
+          slot: { ...d.slot, along },
+        }),
+      );
     },
     [setDrag],
   );
   const slotDragDrop = useCallback(() => {
-    const d = dragRef.current;
+    const d = dragRef.current && lastValid(dragRef.current);
     if (!d?.slot) return;
     setDrag(undefined);
     if (!d.result) return;
@@ -3497,9 +3472,9 @@ function Builder({
               : (part: string) => selectPart(part, 1, false)
           }
           faded={faded}
-          ghostsRejected={
-            drag?.result?.ok === false || placementShown?.ok === false
-          }
+          // A drag's ghosts are where it last fitted, never red; the status says why
+          // it goes no further.
+          ghostsRejected={!drag && placementShown?.ok === false}
           aiming={paletteDrag ? aiming : undefined}
           offered={offered}
           offerHovered={offerHovered}
