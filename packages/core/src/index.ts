@@ -9,6 +9,7 @@ export {
   metByRow,
   noOverlap,
   obstacleCrossings,
+  obstacleOnTheWay,
   obstacleRefusal,
   obstacleShift,
   releaseHold,

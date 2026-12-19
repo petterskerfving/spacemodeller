@@ -187,6 +187,77 @@ export function obstacleShift(
 }
 
 /**
+ * How far along `by` the parts `ids` (those with no-overlap) can go before one would
+ * cross an obstacle on its way, as a fraction of `by` where it first would, with the
+ * part and the obstacle; undefined where the whole way is clear (see "Walls keep
+ * furniture out" in the spec: a move never passes through a wall, but where it fits
+ * through a hole). Each part is followed in steps no longer than half its width, so it
+ * cannot step over an obstacle, which has no thickness.
+ */
+export function obstacleOnTheWay(
+  model: Model,
+  ids: readonly EntityId[],
+  by: Vec3,
+): { fraction: number; entity: EntityId; obstacle: EntityId } | undefined {
+  const length = Math.hypot(by[0], by[2]);
+  if (length < 1e-9) return undefined;
+  const obstacles = obstaclesOf(model);
+  if (obstacles.length === 0) return undefined;
+  const placements = solve(model).placements;
+  let first:
+    | { fraction: number; entity: EntityId; obstacle: EntityId }
+    | undefined;
+  for (const id of ids) {
+    if (!keptOut(model, id)) continue;
+    const at = placements.get(id);
+    if (!at) continue;
+    const boxAt = (k: number) =>
+      boxOf(model, id, {
+        position: [
+          at.position[0] + by[0] * k,
+          at.position[1] + by[1] * k,
+          at.position[2] + by[2] * k,
+        ],
+        yaw: at.yaw,
+      });
+    const start = boxAt(0);
+    if (!start) continue;
+    const step = Math.max(Math.min(start.hx, start.hz), 0.005);
+    const count = Math.ceil(length / step);
+    for (const o of obstacles) {
+      if (o.lets?.includes(id)) continue;
+      // Already crossing where it starts, it is not stopped by what it stands in.
+      if (crossing(start, o)) continue;
+      const crosses = (k: number) => {
+        const box = boxAt(k);
+        return box !== undefined && crossing(box, o);
+      };
+      let hit: number | undefined;
+      for (let i = 1; i <= count; i++) {
+        const k = Math.min(i / count, 1);
+        if (first && k >= first.fraction) break;
+        if (crosses(k)) {
+          hit = k;
+          break;
+        }
+      }
+      if (hit === undefined) continue;
+      // Where it first crosses, to within 0.1 mm.
+      let lo = Math.max(0, hit - 1 / count);
+      let hi = hit;
+      while ((hi - lo) * length > 1e-4) {
+        const mid = (lo + hi) / 2;
+        if (crosses(mid)) hi = mid;
+        else lo = mid;
+      }
+      if (!first || hi < first.fraction)
+        first = { fraction: hi, entity: id, obstacle: o.entity };
+    }
+  }
+  return first;
+}
+
+/**
  * The refusal for moving `ids` by `by` into an obstacle, worded as no-overlap words it,
  * or undefined where the move crosses none: for a move that cannot go any way along.
  */

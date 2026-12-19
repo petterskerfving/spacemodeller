@@ -4,6 +4,7 @@ import {
   crossedObstacles,
   noOverlap,
   obstacleCrossings,
+  obstacleOnTheWay,
   obstacleRefusal,
   obstacleShift,
 } from "./no-overlap.js";
@@ -30,6 +31,7 @@ export {
   metByRow,
   noOverlap,
   obstacleCrossings,
+  obstacleOnTheWay,
   obstacleRefusal,
   obstacleShift,
   release as releaseHold,

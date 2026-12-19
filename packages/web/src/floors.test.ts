@@ -133,6 +133,27 @@ function near(a: Vec3, b: Vec3) {
 }
 
 /** Two closed rooms: living, 4 by 3 at the origin, and hall, 3 by 3 at x = 6. */
+/** A doorway in the living room's wall at x = 4 and in the hall's at x = 6, both at z = 1. */
+function withDoorways(s: Session): Session {
+  const doorway = installed(s.editor.model, "doorway");
+  const t = done(
+    addOpening(s, {
+      wall: "living-w3",
+      id: "living-door",
+      along: 1,
+      kind: { door: doorway },
+    }),
+  );
+  return done(
+    addOpening(t, {
+      wall: "hall-w1",
+      id: "hall-door",
+      along: -1,
+      kind: { door: doorway },
+    }),
+  );
+}
+
 function twoRooms(): Session {
   let s = startDemoSession({ seed: [] });
   s = box(s, "living", 4, 3, [0, 0, 0]);
@@ -279,7 +300,9 @@ describe("the landing on floors, with no check of what a mate is with", () => {
   });
 
   it("slides a chair along its room's floor, takes it out onto the world's floor, made in that step, and back", () => {
-    let { s, id } = chairIn(twoRooms(), 3);
+    // Through a doorway in each room's wall at z = 1, the chair's way: a move never
+    // passes through a wall (see "Walls keep furniture out").
+    let { s, id } = chairIn(withDoorways(twoRooms()), 3);
     expect(floorOf(s, id)).toBe("living-floor");
     s = done(shift(s, id, [0.1, 0, 0]));
     expect(s.steps.at(-1)?.commands.map((c) => c.type)).toEqual(["Slide"]);
@@ -387,21 +410,37 @@ describe("the landing on floors, with no check of what a mate is with", () => {
     const table = articlesOf(s.editor.model, set).find((m) =>
       m.startsWith("table"),
     ) as EntityId;
-    s = done(shift(s, set, [5.5, 0, 0]));
-    expect(floorOf(s, table)).toBe("hall-floor");
-    near(at(s, set), [7.5, 0, 1.5]);
-    // Moved into the hall's wall, it stops against it (see "Walls keep furniture out"):
-    // every article still on the hall's floor, the nearest touching the wall at x = 6.
-    s = done(shift(s, set, [-1.3, 0, 0]));
-    expect(at(s, set)[0]).toBeGreaterThan(6.2);
+    // Moved on into the living room's wall, it stops against it, never passing through
+    // (see "Walls keep furniture out"): every article still on the living room's floor.
+    const stopped = done(shift(s, set, [5.5, 0, 0]));
+    expect(floorOf(stopped, table)).toBe("living-floor");
+    expect(at(stopped, set)[0]).toBeGreaterThan(2);
+    expect(at(stopped, set)[0]).toBeLessThan(3);
+    // Placed in the hall, it moves there by all its articles at once.
+    const inHall = placeAt(s, installed(s.editor.model, "dining-set"), {
+      position: [7.5, 0, 1.5],
+    });
+    s = done(inHall);
+    const second = inHall.ok ? inHall.step.entity : "";
+    s = done(shift(s, second, [0.1, 0, 0]));
+    const secondTable = articlesOf(s.editor.model, second).find((m) =>
+      m.startsWith("table"),
+    ) as EntityId;
+    expect(floorOf(s, secondTable)).toBe("hall-floor");
+    // Moved into the hall's wall, it stops against it: every article still on the
+    // hall's floor, the nearest touching the wall at x = 6.
+    s = done(shift(s, second, [-1.4, 0, 0]));
+    expect(at(s, second)[0]).toBeGreaterThan(6.2);
     // What stands on the table, such as its plant, stays on it.
     const floors = new Set(
-      articlesOf(s.editor.model, set)
-        .filter((m) => floorOf(s, m) !== undefined && floorOf(s, m) !== table)
+      articlesOf(s.editor.model, second)
+        .filter(
+          (m) => floorOf(s, m) !== undefined && floorOf(s, m) !== secondTable,
+        )
         .map((m) => floorOf(s, m)),
     );
     expect(floors).toEqual(new Set(["hall-floor"]));
-    expect(s.editor.model.entities.get(set)?.components.transform).toBe(
+    expect(s.editor.model.entities.get(second)?.components.transform).toBe(
       undefined,
     );
   });
@@ -876,8 +915,7 @@ describe("a free row of kitchen sections", () => {
     // Five sections, 4.3 m, fit no wall of a 4 m room turned a quarter of a right angle
     // round them, which they fit in only across its middle: moved as a whole row in the
     // room drawn around it, it stays on the floor (the owner, 17 Dec 2026), on the room's
-    // floor by its first part, the rest hanging on it; moved out of every room, it
-    // stands in the world again.
+    // floor by its first part, the rest hanging on it.
     let s = startDemoSession({ seed: [] });
     const type = installed(s.editor.model, "base-cabinet");
     const ids: string[] = [];
@@ -898,9 +936,11 @@ describe("a free row of kitchen sections", () => {
     expect(
       s.editor.model.entities.get(b)?.components.transform,
     ).toBeUndefined();
+    // Moved on towards the room's walls, it stops against them, never passing through
+    // (see "Walls keep furniture out"), still on the room's floor.
     s = done(shift(s, a, [6, 0, 0], true));
     expect(isFreeRun(s.editor.model, a)).toBe(true);
-    expect(floorOf(s, a)).toBe("world");
+    expect(floorOf(s, a)).toBe("kitchen-floor");
     expect(parentOf(s, a)).toBeUndefined();
   });
 });

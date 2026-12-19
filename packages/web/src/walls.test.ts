@@ -16,7 +16,12 @@ import {
   type Vec3,
   worldTransform,
 } from "@space-model/core";
-import { addSpace, addWall, joinPlanes } from "@space-model/products/modules";
+import {
+  addOpening,
+  addSpace,
+  addWall,
+  joinPlanes,
+} from "@space-model/products/modules";
 import { describe, expect, it } from "vitest";
 import { storeyWarnings } from "./scene.js";
 import {
@@ -137,7 +142,7 @@ describe("walls keep furniture out", () => {
     expect(at(s, chair)[2]).toBeCloseTo(-0.5, 6);
   });
 
-  it("move a part wholly past a wall in one go, standing outside", () => {
+  it("never move a part through a wall, however far it is moved, but through a doorway", () => {
     const placed = added(
       placeOnFloorAt(
         room(),
@@ -145,9 +150,20 @@ describe("walls keep furniture out", () => {
         [-0.5, 0, -0.5],
       ),
     );
-    // A move that ends wholly outside is not stopped: only crossing counts.
+    // Asked to stand wholly outside, past w3, it stops against w3.
     const out = done(shift(placed.s, placed.id, [3, 0, 0]));
-    expect(at(out, placed.id)[0]).toBeCloseTo(2.5, 6);
+    expect(at(out, placed.id)[0] + reach(out, placed.id).px).toBeCloseTo(1, 3);
+    // Through a doorway in w3 on its way, it goes out.
+    const s = done(
+      addOpening(placed.s, {
+        wall: "w3",
+        id: "way-out",
+        along: -0.5,
+        kind: { door: installed(placed.s.editor.model, "doorway") },
+      }),
+    );
+    const through = done(shift(s, placed.id, [3, 0, 0]));
+    expect(at(through, placed.id)[0]).toBeCloseTo(2.5, 6);
   });
 
   it("refuse a turn that would take a part into a wall", () => {
@@ -257,6 +273,66 @@ describe("walls keep furniture out", () => {
       }),
     );
     expect(at(below.s, below.id)[0]).not.toBeCloseTo(1, 2);
+  });
+
+  it("stop a base section slid into a sharp corner on its own wall, not on another", () => {
+    // w3 meets w1 at 63°: slid along w1 towards it, the section stops where its front
+    // corner touches w3, rather than being taken off onto the wall across the room.
+    let s = startDemoSession({ seed: [] });
+    s = done(addSpace(s, { id: "room" }));
+    s = done(
+      addWall(s, { space: "room", id: "w1", through: [0, -2], facing: [0, 1] }),
+    );
+    s = done(
+      addWall(s, {
+        space: "room",
+        id: "w2",
+        through: [-2, 0],
+        facing: [1, 0],
+        meets: "w1",
+      }),
+    );
+    const n = Math.hypot(1, 0.5);
+    s = done(
+      addWall(s, {
+        space: "room",
+        id: "w3",
+        through: [1, -2],
+        facing: [-1 / n, -0.5 / n],
+        meets: "w1",
+      }),
+    );
+    s = done(
+      addWall(s, {
+        space: "room",
+        id: "w4",
+        through: [0, 1],
+        facing: [0, -1],
+        meets: "w3",
+      }),
+    );
+    s = done(
+      joinPlanes(s, { space: "room", planes: ["w4", "w2"], corner: "convex" }),
+    );
+    const placed = added(
+      placeOnFloorAt(
+        s,
+        installed(s.editor.model, "base-cabinet"),
+        [-1, 0, -1.9],
+      ),
+    );
+    const mates = (t: Session) =>
+      (t.editor.model.entities.get(placed.id)?.components.mates ?? []).map(
+        (m) => m.other.entity,
+      );
+    expect(mates(placed.s)).toEqual(["w1~room-floor"]);
+    for (const by of [1.2, 2]) {
+      const moved = done(shift(placed.s, placed.id, [by, 0, 0], false, true));
+      expect(mates(moved)).toEqual(["w1~room-floor"]);
+      // Its front right corner, 0.43 m right of its middle and 0.9 m out from w1, is on
+      // w3, which runs from (1, -2) half a metre left for every metre out.
+      expect(at(moved, placed.id)[0] + 0.43).toBeCloseTo(1 - 0.9 / 2, 3);
+    }
   });
 
   it("list parts already through a wall under Checks", () => {
