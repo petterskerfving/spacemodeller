@@ -253,7 +253,10 @@ export function matchDrift(
 }
 
 /** A room's closed floor outlines in the world, seen from above as [x, z] points. */
-function outlinesOf(model: Model, space: EntityId): [number, number][][] {
+export function outlinesOf(
+  model: Model,
+  space: EntityId,
+): [number, number][][] {
   const at = spaceFrame(model, space);
   if (!at) return [];
   const view = spaceView(model, space, { past: 0, lone: 0 });
@@ -391,6 +394,19 @@ function floorHeight(
     const [nx, ny, nz] = plane.normal;
     if (Math.abs(ny - 1) > 1e-9 || Math.hypot(nx, nz) > 1e-9) continue;
     return room.position[1] + plane.offset - level.position[1];
+  }
+  return undefined;
+}
+
+/** The height of a room's level floor in the world, or undefined where it has none. */
+export function floorLevel(model: Model, space: EntityId): number | undefined {
+  const room = spaceFrame(model, space);
+  if (!room) return undefined;
+  for (const [, plane] of planesOf(model, space)) {
+    if (plane.role !== "floor") continue;
+    const [nx, ny, nz] = plane.normal;
+    if (Math.abs(ny - 1) > 1e-9 || Math.hypot(nx, nz) > 1e-9) continue;
+    return room.position[1] + plane.offset;
   }
   return undefined;
 }

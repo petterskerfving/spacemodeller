@@ -22,6 +22,9 @@ import { holdUnderMade } from "./runs.js";
 import { type ActionResult, act, type Session } from "./session.js";
 import { fillTemplate } from "./templates.js";
 
+/** Why a part made where it is asked cannot stay there until it lands. */
+const IN_THE_WAY = new Set(["parts-overlap", "crosses-obstacle"]);
+
 /** A ray in the world, such as the one under a pointer: where from, and which way. */
 export interface Ray {
   readonly origin: Vec3;
@@ -106,7 +109,9 @@ export function place(
     );
     const tried = editor.fork();
     const fits = sendAll(tried, there);
-    if (fits && !fits.violations.some((v) => v.code === "parts-overlap"))
+    // In the way of another part, or of a wall it would cross (see "Walls keep
+    // furniture out" in the spec), until it lands.
+    if (fits && !fits.violations.some((v) => IN_THE_WAY.has(v.code)))
       return fits;
     const making = fits ? commands : there;
     const failed = sendAll(editor, making);

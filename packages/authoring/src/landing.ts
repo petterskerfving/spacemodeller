@@ -21,6 +21,9 @@ import {
   type Model,
   makeGroundAt,
   metByRow,
+  obstacleOnTheWay,
+  obstacleRefusal,
+  obstacleShift,
   type Transform,
   typeBehaviours,
   type Vec3,
@@ -1219,6 +1222,178 @@ export function landOn(
   strict = false,
   ask: LandingAsk = {},
 ): Carried {
+  // A move never passes through a wall, but where it fits through a hole (the owner, 19
+  // Dec 2026): it stops against the first one on its way, whether on the way it is asked
+  // to go or on the way to where it lands, which can be elsewhere, such as onto a wall
+  // nearer the pointer. A part being made comes from nowhere, so has no way to follow.
+  const moving = [...movingWith(editor.model, entity, ask.with)];
+  const land = (target: Editor, to: Vec3, at?: number): Carried => {
+    if (ask.made) return landOnce(target, entity, to, at, strict, ask);
+    const fork = target.fork();
+    const landedThere = landOnce(fork, entity, to, at, strict, ask);
+    if (!landedThere.ok) return landedThere;
+    const blocked = wayTo(target.model, fork.model, moving);
+    if (blocked) return { ok: false, violations: [blocked] };
+    for (const command of landedThere.commands) {
+      const sent = target.dispatch(command);
+      if (!sent.ok) return { ok: false, violations: sent.violations };
+    }
+    return landedThere;
+  };
+  const tries = (to: Vec3) => land(editor.fork(), to).ok;
+  if (!ask.made) {
+    const blocked = obstacleOnTheWay(editor.model, moving, by);
+    if (blocked) {
+      // Where it meets the wall first, as a row's end stops it there exactly; else as
+      // far short of it as it lands.
+      const meets: Vec3 = [
+        by[0] * blocked.fraction,
+        by[1] * blocked.fraction,
+        by[2] * blocked.fraction,
+      ];
+      const to = tries(meets)
+        ? meets
+        : stoppedShort(by, tries, blocked.fraction);
+      if (to) return land(editor, to);
+      return { ok: false, violations: [refusalFor(editor.model, blocked)] };
+    }
+  }
+  const first = land(editor, by, step);
+  if (first.ok) return first;
+  // Refused where what moves would cross a wall, however the landing words it, or
+  // where the place it landed on would, or the way there.
+  if (
+    !obstacleShift(editor.model, moving, by) &&
+    !first.violations.some((v) => v.code === "crosses-obstacle")
+  )
+    return first;
+  const at = placement(editor.model, entity)?.position;
+  const asked: Vec3 | undefined = at && [
+    at[0] + by[0],
+    at[1] + by[1],
+    at[2] + by[2],
+  ];
+  const to = ask.made
+    ? pushedClear(editor.model, moving, by, asked, tries)
+    : stoppedShort(by, tries);
+  if (to) return land(editor, to);
+  // It cannot move that way at all, such as into a wall it touches: say so.
+  const refusal = obstacleRefusal(editor.model, moving, by);
+  return refusal ? { ok: false, violations: [refusal] } : first;
+}
+
+/** The refusal for a wall on the way, worded as no-overlap words a crossing. */
+function refusalFor(
+  model: Model,
+  blocked: { entity: EntityId; obstacle: EntityId },
+): Violation {
+  const label = (id: EntityId) =>
+    model.entities.get(id)?.components.label ?? id;
+  return {
+    code: "crosses-obstacle",
+    message: `${label(blocked.entity)} would go through ${label(blocked.obstacle)}`,
+    entity: blocked.entity,
+  };
+}
+
+/**
+ * Whether the way each of `parts` went from `before` to `after`, in a straight line, is
+ * through a wall: the refusal if so (see "Walls keep furniture out" in the spec).
+ */
+function wayTo(
+  before: Model,
+  after: Model,
+  parts: readonly EntityId[],
+): Violation | undefined {
+  for (const id of parts) {
+    const from = placement(before, id)?.position;
+    const to = placement(after, id)?.position;
+    if (!from || !to) continue;
+    const by: Vec3 = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+    const blocked = obstacleOnTheWay(before, [id], by);
+    if (blocked) return refusalFor(before, blocked);
+  }
+  return undefined;
+}
+
+/**
+ * A move by `by` into a wall stops against it (decided with the owner 19 Dec 2026, see
+ * "Walls keep furniture out" in the spec): the farthest place along the way it was moved
+ * that it can land, short of `within` (a fraction of `by`, such as where the first wall
+ * on its way is), found by halving, or undefined where it cannot move at all.
+ */
+function stoppedShort(
+  by: Vec3,
+  tries: (to: Vec3) => boolean,
+  within = 1,
+): Vec3 | undefined {
+  const length = Math.hypot(...by);
+  if (length < 1e-9) return undefined;
+  const at = (k: number): Vec3 => [by[0] * k, by[1] * k, by[2] * k];
+  let lo = 0;
+  let hi = within;
+  // To within 0.1 mm.
+  while ((hi - lo) * length > 1e-4) {
+    const mid = (lo + hi) / 2;
+    if (tries(at(mid))) lo = mid;
+    else hi = mid;
+  }
+  return lo * length > 1e-4 ? at(lo) : undefined;
+}
+
+/**
+ * A new part asked where it would cross a wall goes to the nearest place that crosses
+ * none, on the side of each wall its middle is asked to be on, touching it (decided with
+ * the owner 19 Dec 2026): pushed clear of one wall at a time, as round a corner.
+ */
+function pushedClear(
+  model: Model,
+  parts: readonly EntityId[],
+  by: Vec3,
+  asked: Vec3 | undefined,
+  tries: (to: Vec3) => boolean,
+): Vec3 | undefined {
+  let to = by;
+  for (let i = 0; i < 8; i++) {
+    const push = obstacleShift(model, parts, to, asked);
+    if (!push) break;
+    to = [to[0] + push[0], to[1] + push[1], to[2] + push[2]];
+  }
+  if (tries(to)) return to;
+  // Landed, what moves may stand otherwise than it was pushed, such as a set's chairs
+  // drawn into their slots: on the same way, a little further, then back to touching.
+  const way: Vec3 = [to[0] - by[0], 0, to[2] - by[2]];
+  const length = Math.hypot(...way);
+  if (length < 1e-9) return undefined;
+  const along = (d: number): Vec3 => [
+    to[0] + (way[0] / length) * d,
+    to[1],
+    to[2] + (way[2] / length) * d,
+  ];
+  let lo = 0;
+  let hi = 0.01;
+  while (!tries(along(hi))) {
+    lo = hi;
+    hi *= 2;
+    if (hi > 2) return undefined;
+  }
+  while (hi - lo > 1e-4) {
+    const mid = (lo + hi) / 2;
+    if (tries(along(mid))) hi = mid;
+    else lo = mid;
+  }
+  return along(hi);
+}
+
+/** `landOn` once, as asked. */
+function landOnce(
+  editor: Editor,
+  entity: EntityId,
+  by: Vec3,
+  step?: number,
+  strict = false,
+  ask: LandingAsk = {},
+): Carried {
   const made = groundAhead(editor, entity, by, ask);
   if (made.length === 0) return landed(editor, entity, by, step, strict, ask);
   // Landed on a fork with the ground made, which is kept only where something then
@@ -1434,6 +1609,23 @@ function landed(
     | { tried: Command[]; model: Model; named: string | undefined }
     | undefined;
   const rules = rulesOf(model, entity);
+  // Whether a landing is on the line or surface its part already mates by that connector.
+  const holding = (landing: Landing) =>
+    landing.target !== undefined &&
+    (model.entities.get(landing.part)?.components.mates ?? []).some(
+      (m) =>
+        m.connector === landing.connector &&
+        m.other.entity === landing.target?.entity &&
+        m.other.connector === landing.target?.connector,
+    );
+  // Moving along what holds it, refused where it would cross a wall, it is not taken
+  // off onto a place further off, such as the wall across the room: it stops against
+  // the wall (see "Walls keep furniture out" in the spec; fixed after the owner found a
+  // base section jump out of a sharp corner, 19 Dec 2026).
+  const stopsAt = (landing: Landing, violations: readonly Violation[]) =>
+    !turn &&
+    holding(landing) &&
+    violations.some((v) => v.code === "crosses-obstacle");
   // Tried in turn on a fork, so a landing passed over leaves nothing behind.
   for (const landing of landings) {
     const fork = editor.fork();
@@ -1448,6 +1640,7 @@ function landed(
       // mates all it needs to itself.
       const carried = landing.carry(fork);
       if (!carried.ok) {
+        if (stopsAt(landing, carried.violations)) return carried;
         refused ??= carried;
         continue;
       }
@@ -1615,6 +1808,8 @@ function landed(
             (d) => d.name === own && d.instead !== undefined,
           )
         )
+          return { ok: false, violations: sent.violations };
+        if (slides && stopsAt(landing, sent.violations))
           return { ok: false, violations: sent.violations };
         continue;
       }
