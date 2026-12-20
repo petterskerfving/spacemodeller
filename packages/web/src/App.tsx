@@ -65,7 +65,7 @@ import {
 } from "react";
 import { type Camera, Vector3 } from "three";
 import { dragOpening, type OpeningDrag, startOpeningDrag } from "./drags.js";
-import { type Hold, press, release, whileHeld } from "./held-key.js";
+import { type Hold, type Move, press, release, whileHeld } from "./held-key.js";
 import { Inspector } from "./Inspector.js";
 import { ulid } from "./ids.js";
 import { ModelsSection, pageFor } from "./ModelsSection.js";
@@ -279,6 +279,23 @@ function movedTo(before: Model, after: Model, entity: string): string {
 }
 
 /** The status after a move: what moved, how far, and what came along. */
+/** The status for a held key's move worked out, by `total`, from the model `before`. */
+type HeldStatus = (
+  result: Extract<ActionResult, { ok: true }>,
+  total: Vec3,
+  before: Model,
+) => Status;
+
+/** A sill moved by `by`, in whole centimetres and never below the floor. */
+const sillAfter = (sill: number, by: number) =>
+  Math.max(0, Math.round((sill + by) * 100) / 100);
+
+/** The refusal for moving something no longer in the model. */
+const gone = (id: string): ActionResult => ({
+  ok: false,
+  violations: [{ code: "unknown-entity", message: `${id} is no longer there` }],
+});
+
 function movedStatus(
   entity: string,
   axis: DragAxis | undefined,
@@ -754,9 +771,16 @@ function Builder({
   // A held arrow key (see "Interaction layer" in the spec): what it moves, how far so
   // far, and that move worked out on the store's view. It is shown but not submitted
   // until the key is released, so the whole hold is one step.
-  const hold = useRef<{ hold: Hold; axis: DragAxis | undefined } | undefined>(
-    undefined,
-  );
+  const hold = useRef<
+    | {
+        hold: Hold;
+        /** What a refusal says. */
+        refused: string;
+        /** The status for the move worked out, by `total`, from `before`. */
+        status: HeldStatus;
+      }
+    | undefined
+  >(undefined);
   // The selection before the clicks of a double-click, which re-select the clicked part.
   const beforeClicks = useRef<string | undefined>(undefined);
   // The drag under way, kept in a ref for the pointer events and in state for drawing.
@@ -912,12 +936,10 @@ function Builder({
     const result = release(store, held.hold);
     if (!result.ok) {
       show();
-      setStatus(refusal("Won't move", result.violations));
+      setStatus(refusal(held.refused, result.violations));
       return;
     }
-    setStatus(
-      movedStatus(held.hold.entity, held.axis, held.hold.total, result, before),
-    );
+    setStatus(held.status(result, held.hold.total, before));
   }, [store, show]);
   // Releasing the arrow key submits the held move; so does the window losing focus, as
   // the key's release is then never seen.
@@ -932,6 +954,39 @@ function Builder({
       window.removeEventListener("blur", finishHold);
     };
   }, [finishHold]);
+  /**
+   * One press of an arrow key that moves something by `by` with `move`: added to the
+   * hold under way if it is `key` repeating, else the first press of a new hold, which
+   * submits any other first. Drawn at once; submitted when the key is released.
+   */
+  const holdKey = useCallback(
+    (
+      key: string,
+      repeat: boolean,
+      move: Move,
+      by: Vec3,
+      refused: string,
+      status: HeldStatus,
+    ) => {
+      const held =
+        repeat && hold.current?.hold.key === key
+          ? hold.current.hold
+          : undefined;
+      if (!held) finishHold();
+      const view = store.view();
+      const pressed = press(view, held, key, move, by);
+      if (!pressed.ok) {
+        setStatus(refusal(refused, pressed.violations));
+        return;
+      }
+      hold.current = { hold: pressed.hold, refused, status };
+      show();
+      setHighlight(undefined);
+      const { total, preview } = pressed.hold;
+      setStatus(status(preview.result, total, view.editor.model));
+    },
+    [store, show, finishHold],
+  );
   /**
    * Carries out a user action through the store, local or shared alike: the intent is
    * worked out on what the store shows now, even where a preview worked it out before,
@@ -2307,20 +2362,23 @@ function Builder({
       ? chosenPlane
       : undefined;
   const moveChosenWall = useCallback(
-    (by: number) => {
+    (key: string, fine: boolean, repeat: boolean) => {
       if (!chosenWall) return;
       const wall = chosenWall;
-      void act(
-        (s) => pushWall(s, wall, by),
+      const by = (key === "ArrowUp" ? 1 : -1) * (fine ? FINE_STEP : FLOOR_STEP);
+      holdKey(
+        `wall:${wall}:${key}:${fine}`,
+        repeat,
+        (s, total) => pushWall(s, wall, total[0]),
+        [by, 0, 0],
         "Not moved",
-        (result, redone) =>
-          setStatus({
-            tone: "ok",
-            text: `${wallMoveSummary(result.session.editor.model, wall, by)}${redone ? REDONE : ""}`,
-          }),
+        (result, total) => ({
+          tone: "ok",
+          text: wallMoveSummary(result.session.editor.model, wall, total[0]),
+        }),
       );
     },
-    [chosenWall, act],
+    [chosenWall, holdKey],
   );
   const deleteChosenPlane = useCallback(() => {
     if (!chosenPlane) return;
@@ -2441,38 +2499,42 @@ function Builder({
     );
   }, [setOpeningDrag, act]);
   const nudgeOpening = useCallback(
-    (key: string, fine: boolean) => {
+    (key: string, fine: boolean, repeat: boolean) => {
+      const step = fine ? FINE_STEP : FLOOR_STEP;
+      const sideways = key === "ArrowLeft" || key === "ArrowRight";
+      const moved =
+        (id: string): HeldStatus =>
+        (result) => ({
+          tone: "ok",
+          text: `Moved: ${movedSummary(result.session.editor.model, id)}`,
+        });
       if (chosenWindowGroup) {
         const group = chosenWindowGroup;
-        const value = windowGroupOf(model, group);
-        if (!value) return;
-        const step =
-          (key === "ArrowUp" || key === "ArrowRight" ? 1 : -1) *
-          (fine ? FINE_STEP : FLOOR_STEP);
-        // ←/→ slide every window along its own wall, ↑/↓ the group up or down.
-        const to =
-          key === "ArrowLeft" || key === "ArrowRight"
-            ? { by: step }
-            : {
-                sill: Math.max(0, Math.round((value.sill + step) * 100) / 100),
-              };
-        void act(
-          (s) => moveOpening(s, { opening: group, ...to }),
+        const sign = key === "ArrowUp" || key === "ArrowRight" ? 1 : -1;
+        // ←/→ slide every window along its own wall, ↑/↓ the group up or down, from
+        // where the store has it.
+        holdKey(
+          `group:${group}:${key}:${fine}`,
+          repeat,
+          (s, total) => {
+            if (sideways)
+              return moveOpening(s, { opening: group, by: total[0] });
+            const value = windowGroupOf(s.editor.model, group);
+            return value
+              ? moveOpening(s, {
+                  opening: group,
+                  sill: sillAfter(value.sill, total[1]),
+                })
+              : gone(group);
+          },
+          sideways ? [sign * step, 0, 0] : [0, sign * step, 0],
           "Not moved",
-          (result, redone) =>
-            setStatus({
-              tone: "ok",
-              text: `Moved: ${movedSummary(result.session.editor.model, group)}${redone ? REDONE : ""}`,
-            }),
+          moved(group),
         );
         return;
       }
       if (!chosenOpening) return;
       const opening = chosenOpening;
-      const value = openingOf(model, opening);
-      if (!value) return;
-      const step = fine ? FINE_STEP : FLOOR_STEP;
-      const sideways = key === "ArrowLeft" || key === "ArrowRight";
       // As anything on a wall's junction or surface: ←/→, and ↑/↓ for a door, along the
       // floor the way the view faces, landing on the nearest wall, so round a corner as
       // a kitchen section goes; ↑/↓ raise and lower a window.
@@ -2481,23 +2543,25 @@ function Builder({
       const by: Vec3 = raise
         ? [0, key === "ArrowUp" ? step : -step, 0]
         : [d[0] * step, 0, d[2] * step];
-      void act(
-        (s) =>
-          raise
+      holdKey(
+        `opening:${opening}:${key}:${fine}`,
+        repeat,
+        (s, total) => {
+          if (!raise) return shift(s, opening, total);
+          const value = openingOf(s.editor.model, opening);
+          return value
             ? moveOpeningTo(s, opening, {
                 along: value.along,
-                sill: Math.max(0, Math.round((value.sill + by[1]) * 100) / 100),
+                sill: sillAfter(value.sill, total[1]),
               })
-            : shift(s, opening, by),
+            : gone(opening);
+        },
+        by,
         "Not moved",
-        (result, redone) =>
-          setStatus({
-            tone: "ok",
-            text: `Moved: ${movedSummary(result.session.editor.model, opening)}${redone ? REDONE : ""}`,
-          }),
+        moved(opening),
       );
     },
-    [chosenOpening, chosenWindowGroup, model, act],
+    [chosenOpening, chosenWindowGroup, model, holdKey],
   );
 
   // Arrow keys move the chosen part one hole row up or down, or the chosen assembly along
@@ -2547,26 +2611,17 @@ function Builder({
       const whole = runLevel;
       // A held key adds to one move from where the hold began, shown at once and
       // submitted as one step when the key is released; a new press starts a new step.
-      const held =
-        repeat && hold.current?.hold.entity === entity
-          ? hold.current.hold
-          : undefined;
-      if (!held) finishHold();
-      const view = store.view();
-      const pressed = press(view, held, entity, whole, by);
-      if (!pressed.ok) {
-        setStatus(refusal("Won't move", pressed.violations));
-        return;
-      }
-      hold.current = { hold: pressed.hold, axis };
-      show();
-      setHighlight(undefined);
-      const { total, preview } = pressed.hold;
-      setStatus(
-        movedStatus(entity, axis, total, preview.result, view.editor.model),
+      holdKey(
+        `move:${entity}:${whole}:${key}:${fine}`,
+        repeat,
+        (s, total) => shift(s, entity, total, whole),
+        by,
+        "Won't move",
+        (result, total, before) =>
+          movedStatus(entity, axis, total, result, before),
       );
     },
-    [chosen, store, show, finishHold, nameOf, runLevel],
+    [chosen, holdKey, nameOf, runLevel],
   );
 
   // Option/Alt + ←/→ turns the chosen set or article (see "Turning furniture"), one step
@@ -2675,29 +2730,36 @@ function Builder({
   // The arrow keys, Option/Alt + ←/→ and Delete on a whole slot type: each press one step
   // for all its articles (see "Moving a whole slot type" in the spec).
   const slotAction = useCallback(
-    (what: "push" | "turn" | "delete", by = 0) => {
+    (what: "push" | "turn" | "delete", by = 0, key = "", repeat = false) => {
       if (!slotChosen) return;
       const { group, slotType } = slotChosen;
+      if (what === "push") {
+        // Pushed with a held arrow key: one step, on release.
+        holdKey(
+          `slot:${group}:${slotType}:${key}:${by}`,
+          repeat,
+          (s, total) => pushSlotType(s, group, slotType, total[0]),
+          [by, 0, 0],
+          "Won't move",
+          (result, total) => ({
+            tone: "ok",
+            text: `${result.step.label}, ${pushedBy(total[0])}.`,
+          }),
+        );
+        return;
+      }
       void act(
         (s) =>
-          what === "push"
-            ? pushSlotType(s, group, slotType, by)
-            : what === "turn"
-              ? turnSlotType(s, group, slotType, by)
-              : deleteSlotType(s, group, slotType),
-        what === "push"
-          ? "Won't move"
-          : what === "turn"
-            ? "Won't turn"
-            : "Won't delete",
+          what === "turn"
+            ? turnSlotType(s, group, slotType, by)
+            : deleteSlotType(s, group, slotType),
+        what === "turn" ? "Won't turn" : "Won't delete",
         (result, redone) => {
           setHighlight(undefined);
           const how =
-            what === "push"
-              ? `, ${pushedBy(by)}`
-              : what === "turn"
-                ? ` ${Math.round((Math.abs(by) * 180) / Math.PI)}° ${by > 0 ? "anticlockwise" : "clockwise"}`
-                : "; their slots stand empty";
+            what === "turn"
+              ? ` ${Math.round((Math.abs(by) * 180) / Math.PI)}° ${by > 0 ? "anticlockwise" : "clockwise"}`
+              : "; their slots stand empty";
           if (what === "delete") {
             setChosen(undefined);
           }
@@ -2708,7 +2770,7 @@ function Builder({
         },
       );
     },
-    [slotChosen, act, setChosen],
+    [slotChosen, act, setChosen, holdKey],
   );
   const slotDragStart = useCallback(
     (part: string) => {
@@ -2952,10 +3014,7 @@ function Builder({
       }
       if (chosenWall && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
         e.preventDefault();
-        moveChosenWall(
-          (e.key === "ArrowUp" ? 1 : -1) *
-            (e.shiftKey ? FINE_STEP : FLOOR_STEP),
-        );
+        moveChosenWall(e.key, e.shiftKey, e.repeat);
         return;
       }
       if (chosenPlane && (e.key === "Backspace" || e.key === "Delete")) {
@@ -2998,6 +3057,8 @@ function Builder({
             "push",
             (e.key === "ArrowUp" ? 1 : -1) *
               (e.shiftKey ? FINE_STEP : FLOOR_STEP),
+            e.key,
+            e.repeat,
           );
         else
           setStatus({
@@ -3009,7 +3070,7 @@ function Builder({
         (chosenOpening || chosenWindowGroup)
       ) {
         e.preventDefault();
-        nudgeOpening(e.key, e.shiftKey);
+        nudgeOpening(e.key, e.shiftKey, e.repeat);
       } else if (
         e.altKey &&
         (e.key === "ArrowLeft" || e.key === "ArrowRight") &&

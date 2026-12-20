@@ -1,10 +1,11 @@
 // A held arrow key makes one step, committed when the key is released, on the local demo
-// and a shared model alike (the owner, 20 Dec 2026; see "Interaction layer" in the spec).
+// and a shared model alike, whatever it moves (the owner, 20 Dec 2026; see "Interaction
+// layer" in the spec).
 
 import { placement } from "@space-model/authoring";
 import type { Vec3 } from "@space-model/core";
 import { describe, expect, it } from "vitest";
-import { type Hold, press, release, whileHeld } from "./held-key.js";
+import { type Hold, type Move, press, release, whileHeld } from "./held-key.js";
 import { createLocalStore, type Store } from "./remote.js";
 import {
   bookcaseSeed,
@@ -15,6 +16,7 @@ import {
 } from "./session.js";
 
 const step: Vec3 = [0.1, 0, 0];
+const slide: Move = (s, total) => shift(s, UNIT, total);
 const x = (s: Session) => placement(s.editor.model, UNIT)?.position[0] ?? NaN;
 const actions = (s: Session) => new Set(s.editor.log.map((e) => e.action)).size;
 
@@ -22,7 +24,7 @@ const actions = (s: Session) => new Set(s.editor.log.map((e) => e.action)).size;
 function hold(store: Store, times: number): Hold {
   let held: Hold | undefined;
   for (let i = 0; i < times; i++) {
-    const pressed = press(store.view(), held, UNIT, false, step);
+    const pressed = press(store.view(), held, "ArrowRight", slide, step);
     if (!pressed.ok) throw new Error(pressed.violations[0]?.message);
     held = pressed.hold;
   }
@@ -58,5 +60,25 @@ describe("a held arrow key", () => {
     expect(release(store, held).ok).toBe(true);
     expect(actions(store.view())).toBe(actions(between) + 1);
     expect(x(store.view()) - x(start)).toBeCloseTo(0.2, 9);
+  });
+
+  it("starts a new hold for another key, from where the store has it", () => {
+    const store = createLocalStore(startDemoSession({ seed: bookcaseSeed }));
+    const held = hold(store, 2);
+    const other = press(store.view(), held, "ArrowLeft", slide, [-0.1, 0, 0]);
+    expect(other.ok && other.hold.total).toEqual([-0.1, 0, 0]);
+  });
+
+  it("keeps the hold as it was when a press is refused", () => {
+    const store = createLocalStore(startDemoSession({ seed: bookcaseSeed }));
+    const held = hold(store, 1);
+    const refuse: Move = () => ({
+      ok: false,
+      violations: [{ code: "blocked", message: "in the way" }],
+    });
+    const refused = press(store.view(), held, "ArrowRight", refuse, step);
+    expect(refused.ok).toBe(false);
+    expect(release(store, held).ok).toBe(true);
+    expect(x(store.view()) - x(held.preview.on)).toBeCloseTo(0.1, 9);
   });
 });
