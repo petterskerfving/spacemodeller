@@ -911,11 +911,11 @@ describe("a free row of kitchen sections", () => {
     expect(at(b)).toEqual([2.46, 0, 0.45]);
   });
 
-  it("stands on the floor by its first part where no wall has room for it", () => {
+  it("stands on the floor, every part by its bottom, where no wall has room for it", () => {
     // Five sections, 4.3 m, fit no wall of a 4 m room turned a quarter of a right angle
     // round them, which they fit in only across its middle: moved as a whole row in the
     // room drawn around it, it stays on the floor (the owner, 17 Dec 2026), on the room's
-    // floor by its first part, the rest hanging on it.
+    // floor, every part by its bottom (the owner, 20 Dec 2026), in its row.
     let s = startDemoSession({ seed: [] });
     const type = installed(s.editor.model, "base-cabinet");
     const ids: string[] = [];
@@ -929,10 +929,11 @@ describe("a free row of kitchen sections", () => {
     s = box(s, "kitchen", 4, 4, [-0.91, 0, 1.5], Math.PI / 4);
     s = done(shift(s, a, [0.1, 0, 0], true));
     expect(isFreeRun(s.editor.model, a)).toBe(true);
-    expect(parentOf(s, a)).toBeUndefined();
+    const row = parentOf(s, a);
+    expect(row).toBeDefined();
+    expect(parentOf(s, b)).toBe(row);
     expect(floorOf(s, a)).toBe("kitchen-floor");
-    expect(parentOf(s, b)).toBeUndefined();
-    expect(floorOf(s, b)).toBeUndefined();
+    expect(floorOf(s, b)).toBe("kitchen-floor");
     expect(
       s.editor.model.entities.get(b)?.components.transform,
     ).toBeUndefined();
@@ -941,7 +942,7 @@ describe("a free row of kitchen sections", () => {
     s = done(shift(s, a, [6, 0, 0], true));
     expect(isFreeRun(s.editor.model, a)).toBe(true);
     expect(floorOf(s, a)).toBe("kitchen-floor");
-    expect(parentOf(s, a)).toBeUndefined();
+    expect(parentOf(s, a)).toBe(row);
   });
 });
 

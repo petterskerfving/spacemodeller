@@ -27,7 +27,7 @@ import {
 import { solve, worldFrame } from "../placement.js";
 import { GENERIC_ROW_TYPE, rowTypeOf } from "../rows.js";
 import {
-  backMateOf,
+  standMateOf,
   formRow,
   hangingTogether,
   rowOfPart,
@@ -148,7 +148,7 @@ function departing(model: Model, entity: EntityId): Reaction {
   // over: it lets go of its line, then of a side, and its row closes up behind it (see
   // `row-group`).
   if (rowOfPart(model, entity) !== undefined) {
-    const back = backMateOf(model, entity);
+    const back = standMateOf(model, entity);
     return [
       ...(back
         ? [
@@ -202,8 +202,11 @@ function forming(
   model: Model,
   params: RunConnectors,
 ): Command[] {
+  // Its back connected, or, standing on no line, what it stands by, such as its bottom on
+  // the floor (see "A part on the floor is in a row once placed, even alone" in the spec).
+  const stands = standMateOf(model, entity)?.connector ?? params.back;
   const own = (ref: ConnectorRef) =>
-    ref.entity === entity && ref.connector === params.back;
+    ref.entity === entity && ref.connector === stands;
   if (!own(command.from) && !own(command.to)) return [];
   if (rowOfPart(model, entity) !== undefined) return [];
   const self = model.entities.get(entity)?.components;

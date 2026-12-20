@@ -28,6 +28,7 @@ import {
   makeGroundAt,
   referenceMember,
   referenceOf,
+  rowOfPart,
   type Transform,
   type Vec3,
   type Violation,
@@ -122,14 +123,19 @@ function isGroup(model: Model, id: EntityId): boolean {
 /**
  * True when `entity` stands free: a part or a group with a transform of its own, or a
  * part placed by its floor mate alone, whose parent is nothing, a ground or the owner of
- * a ground (as models made before the tree was composition have it, such as a room). A
- * member of a group, a part on a top or a part hanging on a wall does not.
+ * a ground (as models made before the tree was composition have it, such as a room), or
+ * a part of a row standing under one of those. A member of a set, a part on a top or a
+ * part hanging on a wall does not.
  */
 export function standsFree(model: Model, entity: EntityId): boolean {
   const c = model.entities.get(entity)?.components;
   if (!c) return false;
   if (!c.transform && !standsOnFloor(model, entity)) return false;
-  const parent = c.parent;
+  // A part of a row stands on the floor itself, as its row has no place to stand of its
+  // own: what counts is what its row stands under.
+  const row = rowOfPart(model, entity);
+  const parent =
+    row === undefined ? c.parent : model.entities.get(row)?.components.parent;
   return (
     parent === undefined || isGround(model, parent) || ownsGround(model, parent)
   );
@@ -454,7 +460,12 @@ export function settleOn(
   entity: EntityId,
 ): Failure | undefined {
   const c = editor.model.entities.get(entity)?.components;
-  if (!c?.transform || c.parent !== undefined) return undefined;
+  // A part of a row is placed by its mates as one with no parent is (see `standFreeOn`).
+  if (
+    !c?.transform ||
+    (c.parent !== undefined && rowOfPart(editor.model, entity) === undefined)
+  )
+    return undefined;
   if (!standsOnFloor(editor.model, entity)) return undefined;
   return send(editor, commands, { type: "ClearTransform", entity });
 }
@@ -504,13 +515,19 @@ export function standFreeOn(
     !here ||
     !model.entities.get(entity)?.components.transform ||
     Math.abs(here.position[1] - target.position[1]) > 1e-9;
-  // A part or group with a parent, such as a room in models made before, leaves it.
+  // A part or group with a parent, such as a room in models made before, leaves it; a
+  // part of a row stays in it, its place given within its row until the floor holds it
+  // (see "Every part stands on the floor by its bottom" in the spec).
+  const row = rowOfPart(model, entity);
+  const rowAt = row === undefined ? undefined : frameAt(model, row);
   const command: Command | undefined =
-    parent !== undefined
-      ? { type: "SetParent", entity, transform }
-      : moves
-        ? { type: "MoveEntity", entity, transform }
-        : undefined;
+    row !== undefined && rowAt
+      ? { type: "MoveEntity", entity, transform: within(rowAt, target) }
+      : parent !== undefined
+        ? { type: "SetParent", entity, transform }
+        : moves
+          ? { type: "MoveEntity", entity, transform }
+          : undefined;
   if (command) {
     const failed = send(editor, commands, command);
     if (failed) return failed;

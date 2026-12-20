@@ -25,6 +25,7 @@ import {
   rowOf,
   rowOfPart,
   rowParts,
+  standMateOf,
   type TypeRef,
   typeRowOf,
   type Vec3,
@@ -724,15 +725,20 @@ function leaveRow(
   // as a hood's on its stove, it keeps, and a row held besides needs none.
   const holds = rowParts(m, entity).filter((p) => holdOf(m, p) !== undefined);
   const alone = holds.length === 1 && holds[0] === entity;
-  // In a row entity every part stands on its line by its back: it lets go of its line
-  // first, so cutting its side then takes it out of its row and the rest close up behind
-  // it (see `row-group` in the core); a side cut with its back still on the line only
-  // splits the row.
-  if (!alone && rowOfPart(m, entity) !== undefined)
-    for (const mate of lineMatesOf(m, entity)) {
-      if (mate.part.connector !== run.back) continue;
-      steps.push({ type: "Disconnect", from: mate.part, to: mate.line });
-    }
+  // In a row entity every part stands by its back on its line, or by its bottom on the
+  // floor: it lets go of that first, so cutting its side then takes it out of its row and
+  // the rest close up behind it (see `row-group` in the core); a side cut while it still
+  // stands only splits the row.
+  const stands =
+    alone || rowOfPart(m, entity) === undefined
+      ? undefined
+      : standMateOf(m, entity);
+  if (stands)
+    steps.push({
+      type: "Disconnect",
+      from: { entity, connector: stands.connector },
+      to: stands.other,
+    });
   if (alone) {
     // Worked out where the neighbour stands now, and sent once the row is cut.
     stand = holdLike(m, entity, next.other.entity);
@@ -3160,9 +3166,12 @@ function ontoLineFromFloor(
   const runLast = runConnectorsOf(model, last);
   if (!type || !offsets || !runFirst || !runLast)
     return refuse("no-line", "The line is not placed");
-  // It stops standing on its own; the line holds it once settled.
-  const off = offGroundOn(editor, commands, first);
-  if (off) return off;
+  // It stops standing on the floor, every part of it, as each stands on it by its
+  // bottom; the line holds it once settled.
+  for (const id of order) {
+    const off = offGroundOn(editor, commands, id);
+    if (off) return off;
+  }
   if (editor.model.entities.get(first)?.components.transform !== undefined) {
     const failed = apply(editor, commands, {
       type: "ClearTransform",
