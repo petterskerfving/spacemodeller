@@ -4,11 +4,15 @@
 
 import {
   type ActionResult,
+  formRows,
   remove,
+  rowlessRuns,
   type Session,
+  unstoodRows,
 } from "@space-model/authoring";
 import { placeAt } from "@space-model/authoring/testing";
 import {
+  type Command,
   type EntityId,
   type Model,
   partsOfRow,
@@ -148,5 +152,60 @@ describe("a row on the floor", () => {
     expect(rowFrom(s, a as EntityId)).toEqual([a, c]);
     expect(at(s, c as EntityId)).toEqual([0.86, 0, 1.5]);
     for (const id of [a, c]) expect(onFloor(s, id as EntityId)).toBe(true);
+  });
+});
+
+describe("a run on the floor held by a transform of its own, made before", () => {
+  /**
+   * Three base sections lined up as a run was before the world had a floor: the first
+   * held by a transform of its own, standing on nothing, the others hanging on it by
+   * their sides, with no row.
+   */
+  function heldByItself(): Session {
+    const s = startDemoSession({ seed: [] });
+    const type = installed(s.editor.model, "base-cabinet");
+    const send = (command: Command) => {
+      const result = s.editor.dispatch(command);
+      if (!result.ok) throw new Error(JSON.stringify(result.violations));
+    };
+    send({
+      type: "CreateEntity",
+      id: "a",
+      instanceOf: type,
+      transform: { position: [0, 0, 1.5] },
+    });
+    for (const [id, prev] of [
+      ["b", "a"],
+      ["c", "b"],
+    ] as const) {
+      send({ type: "CreateEntity", id, instanceOf: type });
+      send({
+        type: "Connect",
+        from: { entity: id, connector: "left" },
+        to: { entity: prev, connector: "right" },
+      });
+    }
+    expect(["a", "b", "c"].map((id) => rowOfPart(s.editor.model, id))).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    return s;
+  }
+
+  it("gets a row when opened, every part standing on the floor by its bottom, where it was", () => {
+    const before = heldByItself();
+    const was = ["a", "b", "c"].map((id) => at(before, id));
+    expect(rowlessRuns(before.editor.model)).toEqual([["a", "b", "c"]]);
+    const s = done(formRows(before));
+    const row = rowOfPart(s.editor.model, "a");
+    expect(row).toBeDefined();
+    expect(["b", "c"].map((id) => rowOfPart(s.editor.model, id))).toEqual([
+      row,
+      row,
+    ]);
+    expect(unstoodRows(s.editor.model)).toEqual([]);
+    for (const id of ["a", "b", "c"]) expect(onFloor(s, id)).toBe(true);
+    expect(["a", "b", "c"].map((id) => at(s, id))).toEqual(was);
   });
 });

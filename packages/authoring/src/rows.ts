@@ -16,13 +16,16 @@ import {
   standMateOf,
   standRow,
 } from "@space-model/core";
+import { lowerOn } from "./ground.js";
 import { type ActionResult, act, type Session } from "./session.js";
 
 /**
  * The runs of parts in `model` that line up in rows and are in no row, each as its parts
  * hanging together side by side: those with a part standing by its back on a line, or
  * on the floor by its bottom, as a row is made when a part comes to stand now (see "A
- * part on the floor is in a row once placed, even alone" in the spec).
+ * part on the floor is in a row once placed, even alone" in the spec), and those held by
+ * a part's transform of its own, as a run on the floor was before the world had a floor
+ * (see `formRows`).
  */
 export function rowlessRuns(model: Model): EntityId[][] {
   const backOf = (id: EntityId) =>
@@ -38,7 +41,13 @@ export function rowlessRuns(model: Model): EntityId[][] {
   }
   return [...kinds.values()]
     .flatMap((parts) => hangingTogether(model, parts))
-    .filter((run) => run.some((id) => standMateOf(model, id) !== undefined));
+    .filter((run) =>
+      run.some(
+        (id) =>
+          standMateOf(model, id) !== undefined ||
+          model.entities.get(id)?.components.transform !== undefined,
+      ),
+    );
 }
 
 /**
@@ -60,7 +69,29 @@ export function formRows(session: Session): ActionResult {
   if (runs.length === 0) return nothing;
   return act(session, (editor) => {
     const commands: Command[] = [];
+    const before = rowsIn(editor.model);
     for (const run of runs) {
+      // A run held by a part's transform of its own stands that part on the floor under
+      // it, making the floor first where there is none, as placing it would now: standing,
+      // it makes its run's row and stands the rest (see `row` in the core). One whose type
+      // has nothing to stand on a floor by is left as it is.
+      if (!run.some((id) => standMateOf(editor.model, id) !== undefined)) {
+        const held = run.find(
+          (id) =>
+            editor.model.entities.get(id)?.components.transform !== undefined,
+        );
+        if (held !== undefined) {
+          const fork = editor.fork();
+          const tried: Command[] = [];
+          if (lowerOn(fork, tried, held) === undefined)
+            for (const command of tried) {
+              const result = editor.dispatch(command);
+              if (!result.ok) return result;
+              commands.push(command);
+            }
+        }
+        continue;
+      }
       const model = editor.model;
       const first = run[0] as EntityId;
       const c = model.entities.get(first)?.components;
@@ -73,15 +104,13 @@ export function formRows(session: Session): ActionResult {
         commands.push(command);
       }
     }
-    const made = commands.filter(
-      (c) => c.type === "CreateEntity" && c.rowType !== undefined,
-    ).length;
+    const made = rowsIn(editor.model).filter((r) => !before.includes(r)).length;
     if (made === 0) return nothing;
     return {
       ok: true,
       commands,
       label: `Make ${made === 1 ? "a row" : `${made} rows`} of the parts lined up side by side`,
-      entity: (commands[0] as { id?: EntityId } | undefined)?.id ?? "",
+      entity: rowsIn(editor.model).find((r) => !before.includes(r)) ?? "",
     };
   });
 }
@@ -136,4 +165,11 @@ export function standRows(session: Session): ActionResult {
       entity: rows[0] as EntityId,
     };
   });
+}
+
+/** The rows in `model`. */
+function rowsIn(model: Model): EntityId[] {
+  return [...model.entities.values()]
+    .filter((e) => e.components.rowType !== undefined)
+    .map((e) => e.id);
 }
