@@ -27,7 +27,7 @@ import {
   unit,
 } from "../connectors.js";
 import { relativeFrame, solve, worldFrame } from "../placement.js";
-import { rowTypeOf } from "../rows.js";
+import { GENERIC_ROW_TYPE, rowTypeOf } from "../rows.js";
 import {
   beyond,
   holdOf,
@@ -237,17 +237,49 @@ export function partsOfRow(model: Model, row: EntityId): EntityId[] {
  * standing elsewhere, and a row's parts all have its row type.
  */
 export function rowKindOf(model: Model, entity: EntityId): string {
+  const { rowType, parent } = kindOf(model, entity);
+  return `${rowType ?? ""}|${parent ?? ""}`;
+}
+
+/** The row type `entity` lines up as, and what its row stands under (see `rowKindOf`). */
+function kindOf(
+  model: Model,
+  entity: EntityId,
+): { readonly rowType?: TypeRef; readonly parent?: EntityId } {
   const row = rowOfPart(model, entity);
   const own = model.entities.get(row ?? entity)?.components;
   const type = model.entities.get(entity)?.components.instanceOf;
-  const kind =
+  const rowType =
     row !== undefined
       ? own?.rowType
       : (() => {
           const t = type === undefined ? undefined : model.types.get(type);
           return t ? rowTypeOf(t) : undefined;
         })();
-  return `${kind ?? ""}|${own?.parent ?? ""}`;
+  return {
+    ...(rowType === undefined ? {} : { rowType }),
+    ...(own?.parent === undefined ? {} : { parent: own.parent }),
+  };
+}
+
+/**
+ * The row type `a` and `b` share a row as, or none where they may not: both under the
+ * same parent, and of one row type, or one of the generic row type and the other of a
+ * catalog's, when the row they share is of the catalog's (decided with the owner
+ * 20 Dec 2026, so older sections and newer ones line up as one row).
+ */
+export function sharedRowType(
+  model: Model,
+  a: EntityId,
+  b: EntityId,
+): TypeRef | undefined {
+  const ka = kindOf(model, a);
+  const kb = kindOf(model, b);
+  if (ka.parent !== kb.parent || !ka.rowType || !kb.rowType) return undefined;
+  if (ka.rowType === kb.rowType) return ka.rowType;
+  if (ka.rowType === GENERIC_ROW_TYPE) return kb.rowType;
+  if (kb.rowType === GENERIC_ROW_TYPE) return ka.rowType;
+  return undefined;
 }
 
 /** Whether `connector` is one of the sides `entity` lines up in rows by. */
@@ -551,22 +583,48 @@ function joining(command: Connect, row: EntityId, model: Model): Command[] {
     return [];
   const rowA = rowOfPart(model, a);
   const rowB = rowOfPart(model, b);
-  if (rowA === rowB || rowKindOf(model, a) !== rowKindOf(model, b)) return [];
+  const shared = sharedRowType(model, a, b);
+  if (rowA === rowB || shared === undefined) return [];
   // A part in no row comes with the parts in no row hanging on it, as in a run lined up
   // before its first part stood on a line.
   const partsA =
     rowA === undefined ? rowlessRunOf(model, a) : partsOfRow(model, rowA);
   const partsB =
     rowB === undefined ? rowlessRunOf(model, b) : partsOfRow(model, rowB);
+  // A generic row meeting a catalog's: the catalog's row stays, whatever its size; where
+  // the catalog's part is in no row yet, a new row of its type takes them all.
+  const typeA = kindOf(model, a).rowType;
+  const typeB = kindOf(model, b).rowType;
+  if (typeA !== typeB) {
+    const ownsA = typeA === shared;
+    const catalogs = ownsA ? rowA : rowB;
+    const generic = ownsA ? rowB : rowA;
+    if (catalogs === undefined) {
+      if (generic !== row) return [];
+      const genericParts = ownsA ? partsB : partsA;
+      const catalogParts = ownsA ? partsA : partsB;
+      return formRow(
+        model,
+        [...genericParts, ...catalogParts],
+        shared,
+        model.entities.get(row)?.components.parent,
+        new Set(),
+      );
+    }
+  }
   // The larger row stays; of two alike, the one the side was connected from.
   const stays =
-    rowA === undefined
-      ? rowB
-      : rowB === undefined
+    typeA !== typeB
+      ? typeA === shared
         ? rowA
-        : partsB.length > partsA.length
-          ? rowB
-          : rowA;
+        : rowB
+      : rowA === undefined
+        ? rowB
+        : rowB === undefined
+          ? rowA
+          : partsB.length > partsA.length
+            ? rowB
+            : rowA;
   if (stays !== row) return [];
   const coming = stays === rowA ? partsB : partsA;
   const staying = stays === rowA ? partsA : partsB;

@@ -34,6 +34,12 @@ const catalog = parseCatalog({
       behaviours: [{ type: "row-group" }],
       members: [{ type: "row-member" }],
     },
+    {
+      id: "test/wall-row@1",
+      label: "Wall row",
+      behaviours: [{ type: "row-group" }],
+      members: [{ type: "row-member" }],
+    },
   ],
   types: [
     {
@@ -41,6 +47,17 @@ const catalog = parseCatalog({
       connectors: sides,
       row: {
         type: "test/base-row@1",
+        back: "back",
+        left: "left",
+        right: "right",
+      },
+    },
+    {
+      // Of another catalog row type, with sides that mate with a section's.
+      id: "wall-section@1",
+      connectors: sides,
+      row: {
+        type: "test/wall-row@1",
         back: "back",
         left: "left",
         right: "right",
@@ -185,17 +202,17 @@ describe("a side connected to a part in a row", () => {
 });
 
 describe("only parts of one kind share a row", () => {
-  it("keeps parts of different row types in rows of their own", () => {
+  it("keeps parts of two catalogs' row types in rows of their own", () => {
     const editor = room();
     stand(editor, "a", 1);
-    stand(editor, "o", 1.6, "old-section@1");
+    stand(editor, "w", 1.6, "wall-section@1");
     ok(editor, {
       type: "Connect",
-      from: ref("o", "left"),
+      from: ref("w", "left"),
       to: ref("a", "right"),
     });
     expect(rowOfPart(editor.model, "a")).toBe("a.row");
-    expect(rowOfPart(editor.model, "o")).toBe("o.row");
+    expect(rowOfPart(editor.model, "w")).toBe("w.row");
   });
 
   it("keeps a row under one part from taking in parts standing elsewhere", () => {
@@ -224,6 +241,47 @@ describe("only parts of one kind share a row", () => {
     hang(editor, "w", "hood");
     expect(rowOfPart(editor.model, "w")).toBeUndefined();
     expect(partsOf(editor, "hood.row")).toEqual(["hood"]);
+  });
+});
+
+describe("a generic row meeting a catalog's", () => {
+  // Decided with the owner 20 Dec 2026: older parts, in rows of the generic row type, and
+  // newer ones line up as one row of the newer ones' row type.
+  it("joins the catalog's row, whichever is larger", () => {
+    const editor = room();
+    stand(editor, "o1", 1, "old-section@1");
+    hang(editor, "o2", "o1", "old-section@1");
+    stand(editor, "a", 2.2);
+    expect(rows(editor)).toEqual(["o1.row", "a.row"]);
+    ok(editor, {
+      type: "Connect",
+      from: ref("a", "left"),
+      to: ref("o2", "right"),
+    });
+    expect(rows(editor)).toEqual(["a.row"]);
+    expect(partsOf(editor, "a.row").sort()).toEqual(["a", "o1", "o2"]);
+    expect(editor.model.entities.get("a.row")?.components.rowType).toBe(
+      "test/base-row@1",
+    );
+  });
+
+  it("makes a row of the catalog's type for a newer part hung on an older row", () => {
+    const editor = room();
+    stand(editor, "o", 1, "old-section@1");
+    hang(editor, "a", "o");
+    const [row] = rows(editor);
+    expect(rows(editor)).toHaveLength(1);
+    expect(editor.model.entities.get(row as string)?.components.rowType).toBe(
+      "test/base-row@1",
+    );
+    expect(partsOf(editor, row as string)).toEqual(["o", "a"]);
+    // The newer part stands on the line by its back, as every part of a row does.
+    expect(
+      editor.model.entities
+        .get("a")
+        ?.components.mates?.some((m) => m.connector === "back"),
+    ).toBe(true);
+    expect(x(editor, "a")).toBe(1.6);
   });
 });
 

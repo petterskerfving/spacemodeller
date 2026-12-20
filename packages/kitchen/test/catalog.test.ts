@@ -660,6 +660,48 @@ describe("kitchen sections in a room", () => {
     }
   });
 
+  it("lines a newest wall cabinet up with older ones as one wall row, by its back too", () => {
+    // Decided with the owner 20 Dec 2026: a generic row and a catalog's join as one row
+    // of the catalog's row type.
+    let session = ok(placeAlong(room(), "wall-cabinet@1", wall, 1));
+    session = ok(placeAlong(session, "wall-cabinet@1", wall, 1.86));
+    session = ok(placeAlong(session, "wall-cabinet@2", wall, 2.72));
+    const model = session.editor.model;
+    const row = rowOfPart(model, "k3") as string;
+    expect(["k1", "k2"].map((id) => rowOfPart(model, id))).toEqual([row, row]);
+    expect(model.entities.get(row)?.components.rowType).toBe(
+      "kitchen/wall-row@1",
+    );
+    expect(
+      model.entities.get("k3")?.components.mates?.map((m) => m.connector),
+    ).toContain("back");
+    expect(incomplete(model)).toEqual([]);
+    const moved = ok(land(session, row, [0.5, 0, 0]));
+    for (const id of ["k1", "k2", "k3"])
+      expect(worldTransform(moved.editor.model, id).position[0]).toBeCloseTo(
+        worldTransform(model, id).position[0] + 0.5,
+        6,
+      );
+  });
+
+  it("keeps one wall row when an older wall cabinet in it is exchanged for the newest", () => {
+    let session = ok(placeAlong(room(), "wall-cabinet@1", wall, 1));
+    session = ok(placeAlong(session, "wall-cabinet@1", wall, 1.86));
+    session = ok(placeAlong(session, "wall-cabinet@1", wall, 2.72));
+    session = ok(exchange(session, ["k2"], "wall-cabinet@2"));
+    const model = session.editor.model;
+    const parts = [...model.entities.keys()].filter((id) =>
+      model.entities.get(id)?.components.instanceOf?.startsWith("wall-cabinet"),
+    );
+    expect(parts).toHaveLength(3);
+    const row = rowOfPart(model, "k1") as string;
+    expect(parts.map((id) => rowOfPart(model, id))).toEqual([row, row, row]);
+    expect(model.entities.get(row)?.components.rowType).toBe(
+      "kitchen/wall-row@1",
+    );
+    expect(incomplete(model)).toEqual([]);
+  });
+
   it("holds a newest hood over a stove by the stove, apart from the wall row beside it", () => {
     let session = ok(placeAlong(room(), "stove@5", junction, 1));
     session = ok(placeAlong(session, "hood-modern@3", wall, 1.1));
