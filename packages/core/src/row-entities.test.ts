@@ -254,6 +254,28 @@ describe("a row cut or emptied", () => {
     expect([x(editor, "a"), x(editor, "c")]).toEqual([1, 1.6]);
   });
 
+  it("only splits a row where a seam is cut alone, every part still standing", () => {
+    const editor = room();
+    stand(editor, "a", 1);
+    hang(editor, "b", "a");
+    hang(editor, "c", "b");
+    ok(editor, {
+      type: "Disconnect",
+      from: ref("b", "right"),
+      to: ref("c", "left"),
+    });
+    expect(rows(editor)).toEqual(["a.row", "c.row"]);
+    expect([x(editor, "a"), x(editor, "b"), x(editor, "c")]).toEqual([
+      1, 1.6, 2.2,
+    ]);
+    for (const id of ["a", "b", "c"])
+      expect(
+        editor.model.entities
+          .get(id)
+          ?.components.mates?.some((m) => m.connector === "back"),
+      ).toBe(true);
+  });
+
   it("deletes a row once its last part is deleted", () => {
     const editor = room();
     stand(editor, "a", 1);
@@ -275,11 +297,16 @@ describe("a row cut or emptied", () => {
     // Two rows alike: the one the side was connected from keeps its parts.
     expect(rows(editor)).toEqual(["c.row"]);
     expect(partsOf(editor, "c.row")).toEqual(["a", "b", "c", "d"]);
-    // c leaves: it lets go of the wall, and d closes up behind it.
+    // c leaves: it lets go of the wall, then of b, and d closes up behind it.
     ok(editor, {
       type: "Disconnect",
-      from: ref("c", "left"),
-      to: ref("b", "right"),
+      from: ref("c", "back"),
+      to: ref("wall", "base"),
+    });
+    ok(editor, {
+      type: "Disconnect",
+      from: ref("b", "right"),
+      to: ref("c", "left"),
     });
     expect(partsOf(editor, "c.row")).toEqual(["a", "b", "d"]);
     expect(editor.model.entities.get("c")?.components.parent).toBeUndefined();

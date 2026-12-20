@@ -722,7 +722,17 @@ function leaveRow(
   // Only a part holding the row alone hands its hold over; any other hold it has, such
   // as a hood's on its stove, it keeps, and a row held besides needs none.
   const holds = rowParts(m, entity).filter((p) => holdOf(m, p) !== undefined);
-  if (holds.length === 1 && holds[0] === entity) {
+  const alone = holds.length === 1 && holds[0] === entity;
+  // In a row entity every part stands on its line by its back: it lets go of its line
+  // first, so cutting its side then takes it out of its row and the rest close up behind
+  // it (see `row-group` in the core); a side cut with its back still on the line only
+  // splits the row.
+  if (!alone && rowOfPart(m, entity) !== undefined)
+    for (const mate of lineMatesOf(m, entity)) {
+      if (mate.part.connector !== run.back) continue;
+      steps.push({ type: "Disconnect", from: mate.part, to: mate.line });
+    }
+  if (alone) {
     // Worked out where the neighbour stands now, and sent once the row is cut.
     stand = holdLike(m, entity, next.other.entity);
     const letGo = releaseHold(m, entity, entity);
@@ -746,19 +756,6 @@ function leaveRow(
     const failed = apply(editor, commands, command);
     if (failed) return failed;
   }
-  // In a row entity every part stands on its line by its back, and an end part cut from
-  // its row keeps standing there (see `row-group` in the core): it lets go too, as it is
-  // to be placed elsewhere.
-  if (rowOfPart(m, entity) !== undefined)
-    for (const mate of lineMatesOf(editor.model, entity)) {
-      if (mate.part.connector !== run.back) continue;
-      const failed = apply(editor, commands, {
-        type: "Disconnect",
-        from: mate.part,
-        to: mate.line,
-      });
-      if (failed) return failed;
-    }
   return undefined;
 }
 

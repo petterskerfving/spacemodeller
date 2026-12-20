@@ -291,6 +291,28 @@ describe("runs along a line", () => {
     expect(runRootOf(model, "s2")?.root).toBe("s1");
   });
 
+  it("stands every part of two runs joined by a part filling the gap on the line", () => {
+    // The larger run, taken off the line to be joined, stands on it again (fixed after a
+    // review, 20 Dec 2026).
+    const session = withSections(1, 2.2, 2.8, 3.4, 1.6);
+    const model = session.editor.model;
+    expect(runOf(model, "s1")).toEqual(["s1", "s5", "s2", "s3", "s4"]);
+    for (const [id, along] of [
+      ["s1", 1],
+      ["s5", 1.6],
+      ["s2", 2.2],
+      ["s3", 2.8],
+      ["s4", 3.4],
+    ] as const) {
+      expect(x(session, id)).toBeCloseTo(along, 9);
+      expect(
+        model.entities
+          .get(id)
+          ?.components.mates?.find((m) => m.connector === "back")?.along,
+      ).toBeCloseTo(along, 9);
+    }
+  });
+
   it("slides a whole run, whichever part it is moved by", () => {
     const session = ok(landRowAlong(withSections(1, 1.6, 2.2), "s2", 2.1));
     expect(

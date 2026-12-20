@@ -26,7 +26,13 @@ import {
 } from "../connectors.js";
 import { solve, worldFrame } from "../placement.js";
 import { rowTypeOf } from "../rows.js";
-import { formRow, hangingTogether, rowKindOf, rowOfPart } from "./row-group.js";
+import {
+  backMateOf,
+  formRow,
+  hangingTogether,
+  rowKindOf,
+  rowOfPart,
+} from "./row-group.js";
 
 export type Side = "left" | "right";
 type Connect = Extract<Command, { type: "Connect" }>;
@@ -139,11 +145,23 @@ function departing(model: Model, entity: EntityId): Reaction {
   const side = mateSide(model, entity, own, next);
   if (!side) return [];
   // In a row entity every part stands on its line by its back, so nothing is handed
-  // over: cutting a side is enough, and its row closes up (see `row-group`).
-  if (rowOfPart(model, entity) !== undefined)
+  // over: it lets go of its line, then of a side, and its row closes up behind it (see
+  // `row-group`).
+  if (rowOfPart(model, entity) !== undefined) {
+    const back = backMateOf(model, entity);
     return [
+      ...(back
+        ? [
+            {
+              type: "Disconnect" as const,
+              from: { entity, connector: back.connector },
+              to: back.other,
+            },
+          ]
+        : []),
       { type: "Disconnect", from: { entity, connector: own[side] }, to: next },
     ];
+  }
   const out: Command[] = [];
   let stand: Command | undefined;
   if (holdOf(model, entity)) {

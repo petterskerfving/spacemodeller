@@ -517,17 +517,26 @@ function joining(command: Connect, row: EntityId, model: Model): Command[] {
   if (stays !== row) return [];
   const coming = stays === rowA ? partsB : partsA;
   const staying = stays === rowA ? partsA : partsB;
-  // Each part coming in stands on the line as the part it joins does, else any of the row.
+  // Each part coming in stands on the line as the part it joins does, else any of the row
+  // or of those coming; and a part of the row standing on no line, as when a part filling
+  // the gap between two rows took them off it to join them, stands on it too.
   const joined = stays === rowA ? a : b;
-  const holders = [joined, ...staying.filter((p) => p !== joined)];
+  const holders = [
+    joined,
+    ...staying.filter((p) => p !== joined),
+    ...coming.filter((p) => p !== joined),
+  ];
   const placements = solve(model).placements;
-  return coming.flatMap((p) => intoRow(model, p, row, placements, holders));
+  return [
+    ...coming.flatMap((p) => intoRow(model, p, row, placements, holders)),
+    ...staying.flatMap((p) => standing(model, p, holders)),
+  ];
 }
 
 /**
- * A back of a part of `row` connected to a line, as when a whole row is taken onto
- * another wall by one part: every part of the row standing on no line comes to stand on
- * it too, where it is (see "Every part holds the row by its back" in the spec).
+ * A back of a part of `row` connected to a line while no other part of it stands on one,
+ * as when a whole row is taken onto another wall by one part: every part of the row
+ * comes to stand on it too, where it is (see "Every part holds the row by its back" in the spec).
  */
 function stood(
   command: Connect,
@@ -541,6 +550,10 @@ function stood(
       backMateOf(model, ref.entity)?.connector === ref.connector,
   );
   if (!by) return [];
+  // Only the first part of the row to stand stands the rest, so the parts it stands do
+  // not each stand them again, nor do the parts another reaction stands (joining).
+  if (parts.some((p) => p !== by.entity && backMateOf(model, p) !== undefined))
+    return [];
   return parts.flatMap((p) => standing(model, p, [by.entity]));
 }
 
@@ -615,36 +628,46 @@ function opening(command: Connect, row: EntityId, model: Model): Reaction {
 }
 
 /**
- * Leaving (see "Rows are entities" in the spec): a side of a part in `row`, the one in the
- * `Disconnect`'s `from`, cut from its neighbour's and left free takes the part out of its
- * row. It lets go of its line and its other side, and the parts after it slide back along
- * their line, their row widening the slide, to close up behind it: no hold is handed
- * over, as every part stands on its line by its back. Undefined where the command is not
- * such a cut.
+ * Leaving (see "Rows are entities" in the spec): a side of a part in `row` cut from its
+ * neighbour's while the part stands on no line, as it has let go of it to be placed
+ * elsewhere, takes the part out of its row. It lets go of its other side, and the parts
+ * after it slide back along their line, their row widening the slide, to close up behind
+ * it: no hold is handed over, as every part stands on its line by its back. A side cut
+ * while both parts still stand on their line only splits the row (see `splitting`), so
+ * a seam cut alone leaves no part unplaced. Undefined where the command is not such a
+ * cut.
  */
 function leaving(
   command: Disconnect,
   row: EntityId,
   model: Model,
 ): Command[] | undefined {
-  const x = command.from.entity;
-  if (model.entities.get(x)?.components.parent !== row) return undefined;
+  // The part leaving is the one of the two that stands on no line.
+  const off = [command.from, command.to].filter(
+    (ref) =>
+      model.entities.get(ref.entity)?.components.parent === row &&
+      backMateOf(model, ref.entity) === undefined,
+  );
+  if (off.length !== 1) return undefined;
+  const [leaver] = off as [ConnectorRef];
+  const stayer = leaver === command.from ? command.to : command.from;
+  const x = leaver.entity;
   const own = runOf(model, x);
-  const cut = own && sideOf(own, command.from.connector);
-  const theirs = runOf(model, command.to.entity);
-  if (!own || !cut || !theirs || !sideOf(theirs, command.to.connector))
+  const cut = own && sideOf(own, leaver.connector);
+  const theirs = runOf(model, stayer.entity);
+  if (!own || !cut || !theirs || !sideOf(theirs, stayer.connector))
     return undefined;
   // A side still mated, as at a seam being opened, is not left.
   if (
     model.entities
       .get(x)
-      ?.components.mates?.some((m) => m.connector === command.from.connector)
+      ?.components.mates?.some((m) => m.connector === leaver.connector)
   )
     return undefined;
   const other = opposite(cut);
   const next = neighbour(model, x, other);
-  const lastLeft = cut === "left" ? command.to : next;
-  const firstRight = cut === "left" ? next : command.to;
+  const lastLeft = cut === "left" ? stayer : next;
+  const firstRight = cut === "left" ? next : stayer;
   // The parts after it close up behind it, unless held in a place of their own; then the
   // gap stays open and the row is two rows.
   const right =
@@ -657,16 +680,7 @@ function leaving(
     lastLeft !== undefined &&
     firstRight !== undefined &&
     !(rightBack && heldElsewhere(model, right, rightBack.other));
-  // Taken out of the middle, it lets go of its line, so the parts after it close up into
-  // its place; an end part keeps standing where it is, a row of its own.
-  const back = next !== undefined ? backMateOf(model, x) : undefined;
   const out: Command[] = [];
-  if (back)
-    out.push({
-      type: "Disconnect",
-      from: { entity: x, connector: back.connector },
-      to: back.other,
-    });
   if (next)
     out.push({
       type: "Disconnect",
