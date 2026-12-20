@@ -10,7 +10,6 @@ import { catchUp, type Intent, type Remote, send } from "./remote.js";
 import {
   listeners,
   newIds,
-  type PendingItem,
   reusable,
   type Store,
   type StoreListener,
