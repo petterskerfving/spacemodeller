@@ -56,11 +56,25 @@ const catalog: Catalog = parseCatalog({
 /** What the test row's behaviour heard from its members, as [command, member, row]. */
 let heard: [string, string, string][] = [];
 
-/** A member hands up every command but a label's; a row refuses when asked to. */
+/**
+ * A member hands up every command but a label's; a row refuses when asked to. A row
+ * labelled "goes when empty" is deleted when its last part leaves it.
+ */
 const member: Behaviour = {
   type: "test/member",
   parse: () => ({ ok: true, params: {} }),
   handsUp: (command) => command.type !== "SetSelectsFirst",
+  react: (command, entity, model, _params, before) => {
+    const left = before.entities.get(entity.id)?.components.parent;
+    if (command.type !== "SetParent" || left === undefined) return [];
+    if (left === entity.components.parent) return [];
+    const row = model.entities.get(left);
+    if (row?.components.label !== "goes when empty") return [];
+    const empty = ![...model.entities.values()].some(
+      (e) => e.components.parent === left,
+    );
+    return empty ? [{ type: "DeleteEntity", entity: left }] : [];
+  },
 };
 
 const rowBehaviour: Behaviour = {
@@ -302,6 +316,36 @@ describe("a part hands its events up to its row", () => {
       ["SetParent", "c", "r"],
       ["SetParent", "c", "s"],
     ]);
+  });
+
+  it("does not reach a row gone by the time it would answer", () => {
+    const e = editor();
+    ok(e, {
+      type: "CreateEntity",
+      id: "r",
+      rowType: "test/row@1",
+      label: "goes when empty",
+      transform: { position: [0, 0, 0] },
+    });
+    rowWith(e, "s", []);
+    ok(e, {
+      type: "CreateEntity",
+      id: "a",
+      instanceOf: "section@1",
+      parent: "r",
+      transform: { position: [0, 0, 0] },
+    });
+    heard = [];
+    // Its last part leaving deletes the row; only the row it joins answers.
+    ok(e, {
+      type: "SetParent",
+      entity: "a",
+      parent: "s",
+      transform: { position: [0, 0, 0] },
+    });
+    expect(e.model.entities.has("r")).toBe(false);
+    expect(heard).toEqual([["SetParent", "a", "s"]]);
+    expect(e.model.entities.get("s")?.components.selectsFirst).toBe(true);
   });
 
   it("is not handed up by a part outside any row", () => {

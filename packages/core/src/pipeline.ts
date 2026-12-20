@@ -506,8 +506,9 @@ export function execute(
         (g): g is EntityId => g !== undefined,
       ),
     );
+    // A group gone by now, such as a row its last part left, has nothing to answer.
     for (const id of groups) {
-      const group = next.entities.get(id) ?? model.entities.get(id);
+      const group = next.entities.get(id);
       if (!group) continue;
       const answering = behavioursOf(next, registry, group);
       if (answering.some(isViolation))
