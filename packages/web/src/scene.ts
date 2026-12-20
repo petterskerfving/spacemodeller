@@ -5,6 +5,8 @@ import {
   placedParts,
   placement,
   placesFor,
+  type Ray,
+  surfaceHit,
   worldOf,
 } from "@space-model/authoring";
 import {
@@ -32,8 +34,10 @@ import {
   spacesIn,
   spaceView,
   storeysIn,
+  WALL,
   type WallHole,
   type WallSpan,
+  wallEdgeOf,
   wallLine,
   windowGroupOf,
   windowsIn,
@@ -645,30 +649,105 @@ export function wallMoveSummary(
 }
 
 /**
- * Where a drag on its wall takes an opening: `offset` is how far the pointer went on the
- * wall's plane, in the world. Along the wall for both; up or down for a window only,
- * each to 1 cm. The values are where it would be, not how far it moved.
+ * Where a drag takes an opening: `offset` is how far the pointer went from where it was
+ * pressed, `from`, in the world. Along its wall for both, or along `onto`, another wall of
+ * its room the pointer went over (see "Doors and windows" in the spec: a drag goes round
+ * a corner): there it keeps the same place under the pointer as on its own wall. Up or
+ * down for a window only, each to 1 cm. The values are where it would be, not how far it
+ * moved; `wall` only where it is not its own.
  */
 export function openingDragTo(
   model: Model,
   opening: EntityId,
   offset: Vec3,
-): { along: number; sill?: number } | undefined {
+  onto?: { readonly wall: EntityId; readonly from: Vec3 },
+): { along: number; sill?: number; wall?: EntityId } | undefined {
   const value = openingOf(model, opening);
   const size = openingSize(model, opening);
   const line = value && wallLine(model, value.plane);
   const at = line && placement(model, line.space);
   if (!value || !size || !line || !at) return undefined;
   const step = (v: number) => Math.round(v * 100) / 100 + 0;
+  const other =
+    onto && onto.wall !== value.plane
+      ? alongWall(model, onto.wall, [
+          onto.from[0] + offset[0],
+          onto.from[1] + offset[1],
+          onto.from[2] + offset[2],
+        ])
+      : undefined;
+  const grab =
+    onto && other !== undefined
+      ? (alongWall(model, value.plane, onto.from) ?? value.along) - value.along
+      : 0;
   const along =
-    value.along + step(dot3(offset, rotateY(line.direction, at.yaw)));
-  if (isDoor(model, opening)) return { along };
+    other !== undefined
+      ? step(other - grab)
+      : value.along + step(dot3(offset, rotateY(line.direction, at.yaw)));
+  const wall = other !== undefined && onto ? { wall: onto.wall } : {};
+  if (isDoor(model, opening)) return { along, ...wall };
   const rise = dot3(offset, rotateY(line.up, at.yaw));
   // A window in its room's group leaves it when moved up or down, so a drag along the
   // wall that strays a little up or down keeps it in.
   const grouped = inGroup(model, opening);
-  if (grouped && Math.abs(rise) < UNGROUP_RISE) return { along };
-  return { along, sill: Math.max(0, size.sill + step(rise)) };
+  if (grouped && Math.abs(rise) < UNGROUP_RISE) return { along, ...wall };
+  return { along, sill: Math.max(0, size.sill + step(rise)), ...wall };
+}
+
+/** Where `point`, in the world, is along `wall`, as its openings are measured. */
+function alongWall(
+  model: Model,
+  wall: EntityId,
+  point: Vec3,
+): number | undefined {
+  const line = wallLine(model, wall);
+  const at = line && placement(model, line.space);
+  if (!line || !at) return undefined;
+  const start = worldOf(at, { position: line.point, yaw: 0 }).position;
+  return dot3(
+    [point[0] - start[0], point[1] - start[1], point[2] - start[2]],
+    rotateY(line.direction, at.yaw),
+  );
+}
+
+/**
+ * The wall of `space` that `ray` meets first from inside the room, within the wall's ends
+ * and above its floor, and where, in the world: the wall under the pointer.
+ */
+export function wallAimedAt(
+  model: Model,
+  space: EntityId,
+  ray: Ray,
+): { wall: EntityId; point: Vec3 } | undefined {
+  let best: { wall: EntityId; point: Vec3; distance: number } | undefined;
+  for (const [id, e] of model.entities) {
+    if (e.components.parent !== space) continue;
+    const edge = wallEdgeOf(model, id);
+    const line = edge === undefined ? undefined : wallLine(model, id);
+    if (edge === undefined || !line) continue;
+    const hit = surfaceHit(
+      model,
+      { entity: edge, connector: WALL },
+      ray.origin,
+      ray.direction,
+    );
+    if (!hit?.fromFront || hit.up < 0) continue;
+    const [lo, hi] = line.ends ?? [-Infinity, Infinity];
+    if (hit.along < lo || hit.along > hi) continue;
+    if (best && best.distance <= hit.distance) continue;
+    const n = Math.hypot(...ray.direction);
+    const d = ray.direction.map((v) => v / n) as unknown as Vec3;
+    best = {
+      wall: id,
+      distance: hit.distance,
+      point: [
+        ray.origin[0] + d[0] * hit.distance,
+        ray.origin[1] + d[1] * hit.distance,
+        ray.origin[2] + d[2] * hit.distance,
+      ],
+    };
+  }
+  return best && { wall: best.wall, point: best.point };
 }
 
 /** Whether a window is in its room's window group. */
@@ -684,19 +763,42 @@ const inGroup = (model: Model, opening: EntityId): boolean =>
 export function openingOffset(
   model: Model,
   opening: EntityId,
-  to: { readonly along: number; readonly sill?: number | undefined },
+  to: {
+    readonly along: number;
+    readonly sill?: number | undefined;
+    readonly wall?: EntityId | undefined;
+  },
 ): Vec3 | undefined {
   const value = openingOf(model, opening);
-  const line = value && wallLine(model, value.plane);
+  if (!value) return undefined;
+  const from = onWall(model, value.plane, value.along, value.sill);
+  const there = onWall(
+    model,
+    to.wall ?? value.plane,
+    to.along,
+    to.sill ?? value.sill,
+  );
+  if (!from || !there) return undefined;
+  return [there[0] - from[0], there[1] - from[1], there[2] - from[2]];
+}
+
+/** The point `along` the junction of `wall` and `up` above it, in the world. */
+function onWall(
+  model: Model,
+  wall: EntityId,
+  along: number,
+  up: number,
+): Vec3 | undefined {
+  const line = wallLine(model, wall);
   const at = line && placement(model, line.space);
-  if (!value || !line || !at) return undefined;
-  const along = rotateY(line.direction, at.yaw);
-  const up = rotateY(line.up, at.yaw);
-  const a = to.along - value.along;
-  const b = to.sill === undefined ? 0 : to.sill - value.sill;
-  return [0, 1, 2].map(
-    (i) => (along[i] as number) * a + (up[i] as number) * b,
+  if (!line || !at) return undefined;
+  const local = [0, 1, 2].map(
+    (i) =>
+      (line.point[i] as number) +
+      (line.direction[i] as number) * along +
+      (line.up[i] as number) * up,
   ) as unknown as Vec3;
+  return worldOf(at, { position: local, yaw: 0 }).position;
 }
 
 /**

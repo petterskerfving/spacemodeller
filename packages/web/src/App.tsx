@@ -1299,7 +1299,7 @@ function Builder({
           text:
             openingDrag.to?.along === undefined
               ? `Drop to put the windows ${metres(openingDrag.to?.sill ?? 0)} above the floor. Esc cancels.`
-              : `Drop to put ${nameOf(openingDrag.opening)} ${metres(openingDrag.to.along)} along its wall${openingDrag.to.sill === undefined ? "" : `, ${metres(openingDrag.to.sill)} above the floor${windowGroupOf(model, model.entities.get(openingDrag.opening)?.components.parent ?? "") ? ", out of its room's group" : ""}`}. Esc cancels.`,
+              : `Drop to put ${nameOf(openingDrag.opening)} ${metres(openingDrag.to.along)} along ${openingDrag.to.wall === undefined ? "its wall" : `wall ${nameOf(openingDrag.to.wall)}`}${openingDrag.to.sill === undefined ? "" : `, ${metres(openingDrag.to.sill)} above the floor${windowGroupOf(model, model.entities.get(openingDrag.opening)?.components.parent ?? "") ? ", out of its room's group" : ""}`}. Esc cancels.`,
         }
       : blockedDrag(openingDrag.result.violations)
     : undefined;
@@ -2397,18 +2397,18 @@ function Builder({
     return plane === undefined ? undefined : wallFacing(model, plane);
   }, [model, chosenOpening]);
   const openingDragStart = useCallback(
-    (part: string) => {
+    (part: string, from: Vec3) => {
       setOpeningDrag(
-        startOpeningDrag(latest.current, chosenWindowGroup ?? part, part),
+        startOpeningDrag(latest.current, chosenWindowGroup ?? part, part, from),
       );
     },
     [setOpeningDrag, chosenWindowGroup],
   );
   const openingDragMove = useCallback(
-    (raw: Vec3) => {
+    (raw: Vec3, ray: Ray) => {
       const d = openingDragRef.current;
       if (!d) return;
-      const next = dragOpening(d, raw);
+      const next = dragOpening(d, raw, ray);
       if (next !== d) setOpeningDrag(next);
     },
     [setOpeningDrag],
@@ -2469,22 +2469,22 @@ function Builder({
       if (!value) return;
       const step = fine ? FINE_STEP : FLOOR_STEP;
       const sideways = key === "ArrowLeft" || key === "ArrowRight";
-      if (!sideways && isDoor(model, opening)) {
-        setStatus({
-          tone: "info",
-          text: "A door stands on the floor: ←/→ move it along its wall.",
-        });
-        return;
-      }
-      const by = key === "ArrowLeft" || key === "ArrowDown" ? -step : step;
-      const to = sideways
-        ? { along: Math.round((value.along + by) * 100) / 100 }
-        : {
-            along: value.along,
-            sill: Math.max(0, Math.round((value.sill + by) * 100) / 100),
-          };
+      // As anything on a wall's junction or surface: ←/→, and ↑/↓ for a door, along the
+      // floor the way the view faces, landing on the nearest wall, so round a corner as
+      // a kitchen section goes; ↑/↓ raise and lower a window.
+      const raise = !sideways && !isDoor(model, opening);
+      const d = floorDirection(camera.current, key);
+      const by: Vec3 = raise
+        ? [0, key === "ArrowUp" ? step : -step, 0]
+        : [d[0] * step, 0, d[2] * step];
       void act(
-        (s) => moveOpeningTo(s, opening, to),
+        (s) =>
+          raise
+            ? moveOpeningTo(s, opening, {
+                along: value.along,
+                sill: Math.max(0, Math.round((value.sill + by[1]) * 100) / 100),
+              })
+            : shift(s, opening, by),
         undefined,
         "Not moved",
         (result, redone) =>
