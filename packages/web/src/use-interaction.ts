@@ -35,10 +35,11 @@ export function useInteraction(
   return [interaction, state];
 }
 
-type One = "chosen" | "slotLevelFor" | "plane";
+type One = "chosen" | "slotLevelFor" | "runLevelFor" | "plane";
 const actionFor = {
   chosen: "choose",
   slotLevelFor: "slot-level",
+  runLevelFor: "run-level",
   plane: "plane",
 } as const;
 

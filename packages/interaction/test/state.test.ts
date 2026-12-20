@@ -30,16 +30,18 @@ describe("the reducer", () => {
     const s = run(
       { type: "choose", entity: "a" },
       { type: "slot-level", entity: "a" },
+      { type: "run-level", entity: "a" },
       { type: "plane", plane: "room" },
     );
     expect(s.selection).toEqual({
       chosen: "a",
       also: [],
       slotLevelFor: "a",
+      runLevelFor: "a",
       plane: "room",
     });
     expect(
-      [{ type: "slot-level" }, { type: "plane" }].reduce(
+      [{ type: "slot-level" }, { type: "run-level" }, { type: "plane" }].reduce(
         (t, a) => reduce(t, a as InteractionAction),
         s,
       ).selection,
@@ -58,7 +60,7 @@ describe("the reducer", () => {
     const s = run(
       { type: "choose", entity: "a" },
       { type: "also", entities: ["b", "loose"] },
-      { type: "slot-level", entity: "a" },
+      { type: "run-level", entity: "a" },
       { type: "plane", plane: "room" },
     );
     const without = (ids: string[]) =>
@@ -73,7 +75,7 @@ describe("the reducer", () => {
       );
     expect(
       reduce(s, { type: "session", session: without(["loose"]) }).selection,
-    ).toEqual({ chosen: "a", also: ["b"], slotLevelFor: "a", plane: "room" });
+    ).toEqual({ chosen: "a", also: ["b"], runLevelFor: "a", plane: "room" });
     expect(
       reduce(s, { type: "session", session: without(["a", "b"]) }).selection,
     ).toEqual({ also: [], plane: "room" });
