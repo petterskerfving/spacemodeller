@@ -1,4 +1,4 @@
-import type { Ray } from "@space-model/authoring";
+import { type Ray, startSession } from "@space-model/authoring";
 import { firstValueFrom, take, toArray, VirtualTimeScheduler } from "rxjs";
 import { describe, expect, it } from "vitest";
 import {
@@ -13,7 +13,7 @@ import {
   shownPreview,
   tryDrag,
 } from "../src/index.js";
-import { session } from "./fixtures.js";
+import { catalog, seed, session } from "./fixtures.js";
 
 /** A ray from above, pointing straight down at (x, z). */
 const down = (x: number, z: number): Ray => ({
@@ -197,6 +197,34 @@ describe("a palette drag stays where it last fitted", () => {
     s = reduce(s, { type: "drop" });
     expect(s.dropped?.result.ok).toBe(true);
     expect(s.dropped?.ask.at).toEqual([2, 0, 1]);
+  });
+
+  it("forgets where it last fitted once the session moved on to where it no longer fits", () => {
+    // A session with no box to place: nowhere fits.
+    const none = startSession(
+      { ...catalog, types: catalog.types.filter((t) => t.id !== "box@1") },
+      seed,
+      { actor: "test" },
+    );
+    let s = reduce(refusedAfterFitting(), { type: "session", session: none });
+    const drag = s.drag as PaletteDrag;
+    expect(drag.fitted).toBeUndefined();
+    // No blue ghost where the drop would place nothing.
+    expect(shownPreview(drag)?.result.ok).not.toBe(true);
+    s = reduce(s, { type: "drop" });
+    expect(s.dropped?.result.ok).toBe(false);
+  });
+
+  it("keeps where it last fitted, worked out on the new session, where it still fits", () => {
+    const moved = session();
+    const s = reduce(refusedAfterFitting(), {
+      type: "session",
+      session: moved,
+    });
+    const drag = s.drag as PaletteDrag;
+    expect(drag.fitted?.session).toBe(moved);
+    expect(drag.fitted?.ray).toBe(fits);
+    expect(shownPreview(drag)?.result.ok).toBe(true);
   });
 
   it("over the palette, shows nothing and drops nothing", () => {

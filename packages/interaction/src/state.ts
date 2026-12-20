@@ -144,6 +144,9 @@ export function reduce(
               adding: offerIn(action.session, state.adding.item, selection),
             }
           : {}),
+        ...(state.drag?.fitted
+          ? { drag: refitted(state.drag, action.session) }
+          : {}),
       };
     }
     case "offer":
@@ -239,6 +242,18 @@ export function reduce(
       return rest;
     }
   }
+}
+
+/**
+ * `drag` once the session moved on to `session`: where it last fitted worked out again
+ * there, and forgotten if it no longer fits, so the ghost is never blue where the drop
+ * would place nothing. Pure, as `place` is.
+ */
+function refitted(drag: PaletteDrag, session: Session): PaletteDrag {
+  const { fitted, ...rest } = drag;
+  if (!fitted) return drag;
+  const again = tryDrag(session, drag.item, fitted.ray, drag.ask);
+  return again.result.ok ? { ...rest, fitted: again } : rest;
 }
 
 /** True if `drag`'s preview is for its ray and the session it would be dropped on. */
