@@ -813,9 +813,12 @@ export const rowMember: Behaviour = {
     if (row === undefined) return [];
     const parts = partsOfRow(model, row);
     if (parts.length < 2) return [];
+    // Up what it stands on: a wall's surface, or a line straight up, as a corner wall
+    // cabinet hangs up its corner's edge (fixed after review, 20 Dec 2026).
     const stand = standMateOf(model, entity.id);
-    const surface = stand && connectorDefinition(model, stand.other)?.surface;
-    if (!surface || Math.abs(unit(surface.up)[1]) < 1 - 1e-9) return [];
+    const def = stand && connectorDefinition(model, stand.other);
+    const upward = def?.surface?.up ?? def?.line?.direction;
+    if (!upward || Math.abs(unit(upward)[1]) < 1 - 1e-9) return [];
     return parts.filter((p) => p !== entity.id);
   },
 

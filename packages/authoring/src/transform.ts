@@ -4,12 +4,14 @@
 // such as a row raised straight up its wall taking its whole row), where it goes by the
 // landing. Nothing here asks what a thing is to choose what to do.
 
-import type {
-  Command,
-  ConnectorRef,
-  EntityId,
-  Model,
-  Vec3,
+import {
+  type Command,
+  type ConnectorRef,
+  type EntityId,
+  type Model,
+  partsOfRow,
+  rowOfPart,
+  type Vec3,
 } from "@space-model/core";
 import { placement } from "./connectors.js";
 import { rotateY } from "./hosts.js";
@@ -71,6 +73,19 @@ export function transform(
     ...(forward ? { forward } : {}),
   };
   const moving = session.editor.moving(ids, core);
+  // One part whose row all moves with it, as a wall cabinet raised straight up its wall
+  // takes its row, moves as its row does, so a row turning a corner goes up its corner as
+  // a whole (fixed after review, 20 Dec 2026).
+  const row = ids.length === 1 ? rowOfPart(model, first) : undefined;
+  if (row !== undefined && !moving.includes(row)) {
+    const parts = partsOfRow(model, row);
+    if (
+      parts.length > 1 &&
+      moving.length === parts.length &&
+      parts.every((p) => moving.includes(p))
+    )
+      return transform(session, row, ask);
+  }
   // What says how it moves moves so; if all of it does, nothing is left to land.
   const said = moving.map((id) => session.editor.movedBy(id, core));
   if (said.some((m) => m !== undefined)) {
