@@ -5,11 +5,17 @@
 
 import { architectureModule } from "@space-model/architecture";
 import { type DomainModule, referenceModule } from "@space-model/core";
+import { diningModule } from "@space-model/dining";
 
 export * from "@space-model/architecture";
+export {
+  arrangeSlotGroups,
+  unarrangedSlotGroups,
+} from "@space-model/dining";
 
 /** Every domain module, for each editor a client or the server creates. */
 export const domainModules: readonly DomainModule[] = [
   architectureModule,
+  diningModule,
   referenceModule,
 ];

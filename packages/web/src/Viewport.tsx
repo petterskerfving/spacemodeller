@@ -111,7 +111,8 @@ interface Props {
    * instead of orbiting: up and down on a vertical plane facing the viewer, along the
    * floor, or on the plane of a wall facing `facing` (along it and up and down). The
    * offsets reported are where the pointer is on that plane, in the world,
-   * from where it was pressed, before any snapping.
+   * from where it was pressed, before any snapping, each with the pointer's ray, for what
+   * goes where the ray meets something else, such as a door onto the wall round a corner.
    */
   drag:
     | {
@@ -121,9 +122,9 @@ interface Props {
          * the part pressed (for a window group, the wall of the window pressed).
          */
         facing?: Vec3 | ((part: string) => Vec3 | undefined);
-        /** The drag began, with `part` the part pressed. */
-        onStart: (part: string) => void;
-        onMove: (offset: Vec3) => void;
+        /** The drag began, with `part` the part pressed at `from`, in the world. */
+        onStart: (part: string, from: Vec3) => void;
+        onMove: (offset: Vec3, ray: Ray) => void;
         onDrop: () => void;
       }
     | undefined;
@@ -309,8 +310,8 @@ function DragController({
       let moving = false;
       let picked = false;
       let last: [number, number] = [x0, y0];
-      // Where the pointer at `x`, `y` is on the drag plane, from the press.
-      const offsetAt = (x: number, y: number): Vec3 | undefined => {
+      // Where the pointer at `x`, `y` is on the drag plane, from the press, and its ray.
+      const offsetAt = (x: number, y: number): [Vec3, Ray] | undefined => {
         const rect = canvas.getBoundingClientRect();
         ndc.set(
           ((x - rect.left) / rect.width) * 2 - 1,
@@ -319,7 +320,11 @@ function DragController({
         ray.setFromCamera(ndc, camera);
         if (!plane || ray.ray.intersectPlane(plane, hit) === null)
           return undefined;
-        return [hit.x - from.x, hit.y - from.y, hit.z - from.z];
+        const { origin: o, direction: d } = ray.ray;
+        return [
+          [hit.x - from.x, hit.y - from.y, hit.z - from.z],
+          { origin: [o.x, o.y, o.z], direction: [d.x, d.y, d.z] },
+        ];
       };
       // Begins the drag once its props are there, from where the pointer is now.
       const tryBegin = (): boolean => {
@@ -328,9 +333,9 @@ function DragController({
         moving = true;
         waiting.current = undefined;
         document.body.style.cursor = "grabbing";
-        latest.current?.onStart(part);
+        latest.current?.onStart(part, [from.x, from.y, from.z]);
         const offset = offsetAt(last[0], last[1]);
-        if (offset) latest.current?.onMove(offset);
+        if (offset) latest.current?.onMove(...offset);
         return true;
       };
       const onMove = (e: PointerEvent) => {
@@ -350,7 +355,7 @@ function DragController({
           return;
         }
         const offset = offsetAt(e.clientX, e.clientY);
-        if (offset) latest.current?.onMove(offset);
+        if (offset) latest.current?.onMove(...offset);
       };
       const onUp = () => {
         window.removeEventListener("pointermove", onMove);

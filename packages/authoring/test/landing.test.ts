@@ -10,6 +10,7 @@ import {
   requiredOf,
   type Session,
   startSession,
+  transform,
 } from "../src/index.js";
 import { shelfCatalog } from "./catalogs.js";
 
@@ -139,6 +140,20 @@ describe("where a moved thing lands", () => {
       s.editor.model.entities.get("u")?.components.mates?.[0]?.other,
     ).toEqual({ entity: "b", connector: "foot" });
     expect(where(s)).toEqual([0.3, 1.5]);
+  });
+
+  it("asked onto a wall, stays on it rather than going round the corner", () => {
+    // Where it would turn onto b, held to a it stays on a, as near as it gets.
+    const s = ok(
+      transform(room(), "u", {
+        by: [-1.8, 0, 1.5],
+        step: 0.01,
+        onto: { entity: "a", connector: "foot" },
+      }),
+    );
+    expect(
+      s.editor.model.entities.get("u")?.components.mates?.[0]?.other,
+    ).toEqual({ entity: "a", connector: "foot" });
   });
 
   it("moves freely with nothing it needs to mate with", () => {

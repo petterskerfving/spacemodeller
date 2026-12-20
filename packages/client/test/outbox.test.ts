@@ -292,3 +292,18 @@ describe("closing the outbox", () => {
     expect(outbox.pending()).toEqual([]);
   });
 });
+
+describe("listening to the outbox", () => {
+  it("tells every listener, and stops telling one that unsubscribes", async () => {
+    const outbox = await setUp();
+    const told: string[] = [];
+    const stop = outbox.subscribe({ changed: () => told.push("changed") });
+    outbox.subscribe({ closed: (why) => told.push(why) });
+    outbox.submit(place(0));
+    stop();
+    outbox.submit(place(2));
+    outbox.close("Gone");
+    expect(told).toEqual(["changed", "Gone"]);
+    await outbox.idle();
+  });
+});

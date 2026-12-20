@@ -11,6 +11,7 @@ import type {
   TransformAsk,
   Violation,
 } from "./api.js";
+import { arrangementOf } from "./arrangements.js";
 import { typeBehaviours } from "./behaviours/row.js";
 import { resolve } from "./commands.js";
 import { rulesFor } from "./domains.js";
@@ -157,6 +158,8 @@ function affectedEntities(model: Model, command: Command): Entity[] {
       return existing(...withDescendants(model, command.entity));
     case "SetSelectsFirst":
       return existing(command.entity);
+    case "SetArrangement":
+      return existing(command.group);
     case "SetContainer":
       return existing(
         command.entity,
@@ -226,6 +229,19 @@ export function movesBy(
 ): Reaction | undefined {
   const entity = model.entities.get(id);
   if (!entity) return undefined;
+  // A slot group's arrangement says how its articles move; one this editor does not
+  // know, as in a model opened without the module that registers it, cannot move them.
+  const arrangement = arrangementOf(entity);
+  if (arrangement !== undefined && !registry.has(arrangement))
+    return {
+      refuse: [
+        {
+          code: "unknown-arrangement",
+          message: `${id} is arranged as ${arrangement}, which this editor does not know`,
+          entity: id,
+        },
+      ],
+    };
   const attached = behavioursOf(model, registry, entity);
   if (attached.some(isViolation)) return undefined;
   let commands: Command[] | undefined;
@@ -240,7 +256,8 @@ export function movesBy(
 
 /**
  * Behaviours of an entity: those of its type first, then its own, then the rules of the
- * domain components it holds, or is being given (`adding`).
+ * domain components it holds, or is being given (`adding`), then a slot group's
+ * arrangement where this editor knows it (see `arrangementOf`).
  */
 function behavioursOf(
   model: Model,
@@ -263,6 +280,7 @@ function behavioursOf(
     ...typeSpecs,
     ...(entity.components.behaviours ?? []),
     ...rulesFor(model, components),
+    ...arrangementSpecs(registry, entity),
   ].filter((spec) => {
     const key = JSON.stringify(spec);
     if (seen.has(key)) return false;
@@ -272,6 +290,13 @@ function behavioursOf(
   const attached = specs.map((spec) => attach(registry, spec, entity.id));
   const problems = attached.filter(isViolation);
   return problems.length > 0 ? problems : (attached as Attached[]);
+}
+
+function arrangementSpecs(registry: Registry, entity: Entity): BehaviourSpec[] {
+  const arrangement = arrangementOf(entity);
+  return arrangement !== undefined && registry.has(arrangement)
+    ? [{ type: arrangement }]
+    : [];
 }
 
 function specProblems(registry: Registry, command: Command): Violation[] {

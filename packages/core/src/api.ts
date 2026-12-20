@@ -128,6 +128,21 @@ export interface CatalogTemplate {
    * as a bookcase's side panels do. True when left out.
    */
   readonly membersMoveAlone?: boolean;
+  /**
+   * What the template says about some of its slot types, by slot type, such as how the
+   * chairs round a table move together (see "Moving a whole slot type" in the spec).
+   */
+  readonly slotTypes?: Readonly<Record<string, TemplateSlotType>>;
+}
+
+/** What a template says about one of its slot types. */
+export interface TemplateSlotType {
+  /**
+   * The arrangement its slot group takes: the name of a registered behaviour whose `moved`
+   * lifecycle function moves the group's articles together, such as `around-anchor`, which
+   * the dining domain registers. Left out, the slot group takes `rigid`.
+   */
+  readonly arrangement?: string;
 }
 
 export interface TemplateSlot {
@@ -295,12 +310,22 @@ export interface Behaviour<P = unknown> {
   ): Reaction | undefined;
 }
 
-/** How an entity is asked to be transformed: moved by `by`, turned by `turn`, or both. */
+/**
+ * How an entity is asked to be transformed: moved by `by`, along its own front by
+ * `forward`, turned by `turn`, or any of them at once.
+ */
 export interface TransformAsk {
   /** How far it moves, in the world (metres). */
   readonly by: Vec3;
   /** How far it turns, anticlockwise seen from above (radians). */
   readonly turn?: number;
+  /**
+   * How far it moves forward, along its own front (metres), negative backwards. What
+   * forward is for a group is its arrangement's to say: for chairs round a table, each
+   * along its own facing, in towards the table (see "Moving a whole slot type" in the
+   * spec). A group whose arrangement does not say refuses it.
+   */
+  readonly forward?: number;
 }
 
 /**
@@ -454,6 +479,11 @@ export type Command =
    */
   | { type: "SetSelectsFirst"; entity: EntityId; selectsFirst?: true }
   /**
+   * Sets the arrangement of a slot group (see `Components.arrangement`), or takes it away
+   * when `arrangement` is omitted, so the group takes `rigid`.
+   */
+  | { type: "SetArrangement"; group: EntityId; arrangement?: string }
+  /**
    * Gives an entity a transform parent, or makes it independent when omitted. `transform`
    * is its new transform relative to the parent (or the world); without it the entity
    * keeps its world position.
@@ -561,6 +591,11 @@ export interface Components {
   slotType?: string;
   /** On a slot group: its slot type's current article, the one its articles follow. */
   article?: TypeRef;
+  /**
+   * On a slot group: the registered behaviour whose `moved` lifecycle function moves its
+   * articles together, from its template's `slotTypes`; left out, `rigid`.
+   */
+  arrangement?: string;
   /** Mates this entity takes part in, recorded on both sides. */
   mates?: readonly Mate[];
   /** Behaviours attached to this entity itself, after those of its type. */

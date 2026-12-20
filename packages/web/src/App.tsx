@@ -24,9 +24,13 @@ import {
   clickSelects,
   deleteNotOffered,
   ghostsOf,
+  lastValid,
   levelUp,
   MAX_GHOSTS,
   pickIntent,
+  type Steps,
+  shownPreview,
+  stepFlush,
 } from "@space-model/interaction";
 import { createProducts } from "@space-model/products";
 import {
@@ -60,13 +64,14 @@ import {
   useState,
 } from "react";
 import { type Camera, Vector3 } from "three";
+import { dragOpening, type OpeningDrag, startOpeningDrag } from "./drags.js";
+import { type Hold, type Move, press, release, whileHeld } from "./held-key.js";
 import { Inspector } from "./Inspector.js";
 import { ulid } from "./ids.js";
 import { ModelsSection, pageFor } from "./ModelsSection.js";
 import { type Opened, openWith } from "./opening.js";
 import {
   createModels,
-  createOutbox,
   fetchLog,
   follow,
   type Intent,
@@ -74,12 +79,12 @@ import {
   MissingModel,
   type PendingItem,
   type Remote,
+  type Store,
 } from "./remote.js";
 import {
   metres,
   nextRoomId,
   nextWallId,
-  openingDragTo,
   openingSummary,
   parts,
   planeRole,
@@ -92,7 +97,6 @@ import {
   storeyWarnings,
   wallFacing,
   wallMoveSummary,
-  windowGroupDragTo,
   windowGroupSummary,
 } from "./scene.js";
 import { togglesSceneOnly } from "./scene-only.js";
@@ -146,7 +150,6 @@ import {
   pushSlotType,
   pushWall,
   type Ray,
-  redo,
   remove,
   rotate,
   rowPitch,
@@ -166,7 +169,6 @@ import {
   TURN_STEP_LARGE,
   topOf,
   turnSlotType,
-  undo,
 } from "./session.js";
 import { useInteraction, useSelectionSetter } from "./use-interaction.js";
 import { type FrameRequest, Viewport } from "./Viewport.js";
@@ -277,6 +279,23 @@ function movedTo(before: Model, after: Model, entity: string): string {
 }
 
 /** The status after a move: what moved, how far, and what came along. */
+/** The status for a held key's move worked out, by `total`, from the model `before`. */
+type HeldStatus = (
+  result: Extract<ActionResult, { ok: true }>,
+  total: Vec3,
+  before: Model,
+) => Status;
+
+/** A sill moved by `by`, in whole centimetres and never below the floor. */
+const sillAfter = (sill: number, by: number) =>
+  Math.max(0, Math.round((sill + by) * 100) / 100);
+
+/** The refusal for moving something no longer in the model. */
+const gone = (id: string): ActionResult => ({
+  ok: false,
+  violations: [{ code: "unknown-entity", message: `${id} is no longer there` }],
+});
+
 function movedStatus(
   entity: string,
   axis: DragAxis | undefined,
@@ -341,9 +360,10 @@ const nameIn = (model: Model, id: string | undefined): string =>
 /**
  * A drag under way: the session it began from, the snapped offset the pointer is at, and
  * what the core made of moving there (undefined while the offset is none). The drop
- * commits that result, so it is one step, as a held arrow key is.
+ * commits its last valid result (see "A drag stays at its last valid place" in the
+ * spec), so it is one step, as a held arrow key is.
  */
-interface Drag {
+interface Drag extends Steps<Drag> {
   readonly entity: string;
   readonly axis: DragAxis;
   readonly base: Session;
@@ -384,46 +404,74 @@ interface RoomDrawing {
 
 /** How near the first corner a click closes the room drawn (metres). */
 
-/**
- * A door or window being dragged on its wall: the session it began from, where it would
- * be (along the wall, and a window's sill), and what the core made of moving it there.
- */
-/** Moves a door or window, or a window group up or down. */
 /** A moved opening or window group in words. */
 function movedSummary(model: Model, id: string): string {
   return windowGroupSummary(model, id) ?? openingSummary(model, id) ?? id;
 }
 
 /**
- * Where a drag takes an opening (`along`, `sill`), or a window group (`by` along each
- * window's wall, `sill`).
- */
-interface OpeningTo {
-  readonly along?: number;
-  readonly by?: number;
-  readonly sill?: number;
-}
-
-interface OpeningDrag {
-  /** The door or window dragged, or a window group. */
-  readonly opening: string;
-  /** The window pressed, whose wall a window group's drag is on. */
-  readonly pressed: string;
-  readonly base: Session;
-  readonly to: OpeningTo | undefined;
-  readonly result: ActionResult | undefined;
-}
-
-/**
  * A wall being dragged along the way it faces: the session it began from, its facing in
  * the world, how far it is (snapped), and what the core made of moving it there.
  */
-interface WallDrag {
+interface WallDrag extends Steps<WallDrag> {
   readonly wall: string;
   readonly facing: Vec3;
   readonly base: Session;
   readonly along: number;
   readonly result: ActionResult | undefined;
+}
+
+// Each drag's try at a pointer offset `raw` from the press, from where the drag began and
+// with nothing kept: the drag itself while `raw` snaps to where it is already. A move
+// takes it with `stepFlush`, so a refused step stays flush against its blocker (see "A
+// drag stays at its last valid place" in the spec).
+
+/** A part, an assembly or a row, dragged by the authoring move. */
+function dragAt(d: Drag, raw: Vec3): Drag {
+  const offset = snapDrag(d.axis, raw);
+  if (offset.every((v, i) => v === d.offset[i])) return d;
+  const tried = isZero(offset)
+    ? undefined
+    : shift(d.base, d.entity, offset, d.whole, true);
+  // Still in its own place in its row: where the drag began, not a blocker.
+  const result =
+    tried && !tried.ok && tried.violations[0]?.code === "in-place"
+      ? undefined
+      : tried;
+  const { kept: _, ...rest } = d;
+  return { ...rest, raw, offset, result };
+}
+
+/** A whole slot type, pushed in or pulled back along the facing of the one pressed. */
+function slotDragAt(d: Drag, raw: Vec3): Drag {
+  if (!d.slot) return d;
+  const along = snapAlong(raw, d.slot.pressed);
+  if (along === d.slot.along) return d;
+  const result =
+    along === 0
+      ? undefined
+      : pushSlotType(d.base, d.slot.group, d.slot.slotType, along);
+  const { kept: _, ...rest } = d;
+  return {
+    ...rest,
+    raw,
+    offset: scaled(d.slot.pressed, along),
+    result,
+    slot: { ...d.slot, along },
+  };
+}
+
+/** A wall, along the way it faces. */
+function wallDragAt(d: WallDrag, raw: Vec3): WallDrag {
+  const along = snapAlong(raw, d.facing);
+  if (along === d.along) return d;
+  const { kept: _, ...rest } = d;
+  return {
+    ...rest,
+    raw,
+    along,
+    result: along === 0 ? undefined : pushWall(d.base, d.wall, along),
+  };
 }
 
 /** "pushed in 10 cm" or "pulled back 10 cm". */
@@ -518,7 +566,7 @@ export function App() {
   }
   return (
     <Builder
-      initial={opened.session}
+      store={opened.store}
       remote={remote}
       {...(opened.notice === undefined ? {} : { notice: opened.notice })}
     />
@@ -535,7 +583,7 @@ const products = createProducts({
 
 /** Loads the catalogs on offer, then opens the local demo or the shared model. */
 async function openPage(remote: Remote | undefined): Promise<Opened> {
-  return openWith(await products.catalogs(), remote);
+  return openWith(await products.catalogs(), remote, ulid, listen);
 }
 
 /** A status line for something the core or the server refused. */
@@ -544,6 +592,17 @@ function refusal(
   violations: readonly { message: string }[],
 ): Status {
   return { tone: "error", text: `${prefix}: ${violations[0]?.message ?? ""}` };
+}
+
+/**
+ * The status line for a drag the core refuses where the pointer is: why, and that it
+ * stays at its last valid place (see "A drag stays at its last valid place" in the spec).
+ */
+function blockedDrag(violations: readonly { message: string }[]): Status {
+  return {
+    tone: "error",
+    text: `Can't go further: ${(violations[0]?.message ?? "").replace(/\.$/, "")}. Drop to leave it where it is shown; Esc cancels.`,
+  };
 }
 
 /** What a palette item the model has no version of says instead of where it goes. */
@@ -557,16 +616,24 @@ const REDONE =
   " Others had changed the model first; it was worked out again from there.";
 
 function Builder({
-  initial,
+  store,
   remote,
   notice,
 }: {
-  initial: Session;
+  /**
+   * What the model is changed through, the local demo's or a shared model's: the view
+   * never asks which (see "One store, local or shared" in the spec).
+   */
+  store: Store;
   /** Shown first with the usual hint, such as catalogs added on opening. */
   notice?: Opened["notice"];
-  /** The shared model, or undefined for the local demo. */
+  /**
+   * The shared model, or undefined for the local demo: only for what is about the
+   * server itself, such as the header naming the model and you, and authors in history.
+   */
   remote: Remote | undefined;
 }) {
+  const [initial] = useState(() => store.view());
   // The session and the selection are the interaction layer's (see "Interaction
   // layer" in the spec); this view reads them and sends it actions.
   const [interaction, istate] = useInteraction(initial);
@@ -701,10 +768,18 @@ function Builder({
     },
     [interaction],
   );
-  // A held arrow key: the session before it and how far it has moved so far, so the whole
-  // hold is one step, worked out from where it began.
+  // A held arrow key (see "Interaction layer" in the spec): what it moves, how far so
+  // far, and that move worked out on the store's view. It is shown but not submitted
+  // until the key is released, so the whole hold is one step.
   const hold = useRef<
-    { entity: string; base: typeof session; total: Vec3 } | undefined
+    | {
+        hold: Hold;
+        /** What a refusal says. */
+        refused: string;
+        /** The status for the move worked out, by `total`, from `before`. */
+        status: HeldStatus;
+      }
+    | undefined
   >(undefined);
   // The selection before the clicks of a double-click, which re-select the clicked part.
   const beforeClicks = useRef<string | undefined>(undefined);
@@ -809,100 +884,149 @@ function Builder({
     [],
   );
 
-  // A shared model: actions are shown at once and wait in the outbox for the server
-  // (see "Pending actions are shown at once" in the spec). What waits is listed in the
-  // steps panel; the view is the server's log with them on top.
+  // The store tells what changed: actions are shown at once and, on a shared model, wait
+  // for the server (see "Pending actions are shown at once" in the spec). What waits is
+  // listed in the steps panel.
   const [pending, setPending] = useState<readonly PendingItem[]>([]);
-  // The shared model was deleted on the server while open here.
+  // The store stopped for good, such as when the shared model was deleted on the server.
   const [deleted, setDeleted] = useState(false);
-  const [outbox] = useState(() =>
-    remote
-      ? createOutbox(remote, initial, {
-          changed: () => outboxChanged.current(),
-          dropped: (label, violations) =>
-            setStatus(refusal(`Took back ${label}`, violations)),
-          lost: () =>
-            setStatus({
-              tone: "error",
-              text: "Lost track of the shared model; reload the page.",
-            }),
-        })
-      : undefined,
-  );
-  const outboxChanged = useRef(() => {});
-  outboxChanged.current = () => {
-    if (!outbox) return;
-    const view = outbox.view();
-    if (view !== latest.current) commit(view);
-    setPending(outbox.pending());
+  /** What to show: the store's view, with a held key's move on top while it is held. */
+  const show = useCallback(() => {
+    const view = store.view();
+    // While a key is held, its move is drawn on top, worked out again if others' actions
+    // came in under it.
+    const drawn = whileHeld(view, hold.current?.hold);
+    if (hold.current && drawn.hold) hold.current.hold = drawn.hold;
+    if (drawn.session !== latest.current) commit(drawn.session);
+    setPending(store.pending());
     setChosen((c) =>
       c !== undefined && !view.editor.model.entities.has(c) ? undefined : c,
     );
-  };
+  }, [store, commit, setChosen]);
+  useEffect(
+    () =>
+      store.subscribe({
+        changed: show,
+        dropped: (label, violations) =>
+          setStatus(refusal(`Took back ${label}`, violations)),
+        lost: () =>
+          setStatus({
+            tone: "error",
+            text: "Lost track of the shared model; reload the page.",
+          }),
+        closed: (why) => {
+          setDeleted(true);
+          setStatus({
+            tone: "error",
+            text: `${why}; nothing more is sent. Open the local demo or another model.`,
+          });
+        },
+      }),
+    [store, show],
+  );
   /**
-   * Carries out a user action. Locally, `done` (worked out already, as a hover preview
-   * is) or the intent is committed. Shared, the intent is worked out on what the user
-   * sees, shown at once and queued for the server; if the server later refuses it, it
-   * is taken back and the status says why. `report` says what happened; a refusal is
-   * reported with `refused`.
+   * Submits the held key's move, if a key is held, as one step: on release, or before
+   * anything else is done. The move shown is kept if nothing changed under it.
+   */
+  const finishHold = useCallback(() => {
+    const held = hold.current;
+    if (!held) return;
+    hold.current = undefined;
+    const before = store.view().editor.model;
+    const result = release(store, held.hold);
+    if (!result.ok) {
+      show();
+      setStatus(refusal(held.refused, result.violations));
+      return;
+    }
+    setStatus(held.status(result, held.hold.total, before));
+  }, [store, show]);
+  // Releasing the arrow key submits the held move; so does the window losing focus, as
+  // the key's release is then never seen.
+  useEffect(() => {
+    const up = (e: KeyboardEvent) => {
+      if (e.key.startsWith("Arrow")) finishHold();
+    };
+    window.addEventListener("keyup", up);
+    window.addEventListener("blur", finishHold);
+    return () => {
+      window.removeEventListener("keyup", up);
+      window.removeEventListener("blur", finishHold);
+    };
+  }, [finishHold]);
+  /**
+   * One press of an arrow key that moves something by `by` with `move`: added to the
+   * hold under way if it is `key` repeating, else the first press of a new hold, which
+   * submits any other first. Drawn at once; submitted when the key is released.
+   */
+  const holdKey = useCallback(
+    (
+      key: string,
+      repeat: boolean,
+      move: Move,
+      by: Vec3,
+      refused: string,
+      status: HeldStatus,
+    ) => {
+      const held =
+        repeat && hold.current?.hold.key === key
+          ? hold.current.hold
+          : undefined;
+      if (!held) finishHold();
+      const view = store.view();
+      const pressed = press(view, held, key, move, by);
+      if (!pressed.ok) {
+        setStatus(refusal(refused, pressed.violations));
+        return;
+      }
+      hold.current = { hold: pressed.hold, refused, status };
+      show();
+      setHighlight(undefined);
+      const { total, preview } = pressed.hold;
+      setStatus(status(preview.result, total, view.editor.model));
+    },
+    [store, show, finishHold],
+  );
+  /**
+   * Carries out a user action through the store, local or shared alike: the intent is
+   * worked out on what the store shows now, even where a preview worked it out before,
+   * and shown at once. On a shared model, if the server later refuses it, it is taken
+   * back and the status says why. `report` says what happened; a refusal is reported
+   * with `refused`.
    */
   const act = useCallback(
     async (
       intent: Intent,
-      done: ReturnType<Intent> | undefined,
       refused: string,
       report: (
         result: Extract<ReturnType<Intent>, { ok: true }>,
         redone: boolean,
       ) => void,
     ) => {
-      if (!remote) {
-        const result = done ?? intent(latest.current);
-        if (!result.ok) {
-          setStatus(refusal(refused, result.violations));
-          return;
-        }
-        commit(result.session);
-        report(result, false);
-        return;
-      }
-      if (!outbox) return;
-      const result = outbox.submit(intent);
+      finishHold();
+      const result = store.submit(intent);
       if (!result.ok) setStatus(refusal(refused, result.violations));
       else report(result, false);
     },
-    [remote, commit, outbox],
+    [store, finishHold],
   );
 
-  // A shared model: take in what others send, as it is accepted.
-  useEffect(() => {
-    if (!remote || !outbox) return;
-    return listen(
-      remote,
-      outbox.followed().editor.log.length,
-      (entries) => outbox.receive(entries),
-      () => {
-        outbox.close(`${remote.model} was deleted`);
-        setDeleted(true);
-        setStatus({
-          tone: "error",
-          text: `${remote.model} was deleted on the server; nothing more is sent. Open the local demo or another model.`,
-        });
-      },
-    );
-  }, [remote, outbox]);
-
+  // What each drag shows and drops: where it is, or, while that is refused, the last
+  // place that was not (see "A drag stays at its last valid place" in the spec).
+  const dragShown = drag && lastValid(drag);
+  const wallDragShown = wallDrag && lastValid(wallDrag);
+  const openingDragShown = openingDrag && lastValid(openingDrag);
   // While dragging, the moving parts drawn faded where they are.
   const faded = useMemo(
     () =>
-      drag && !isZero(drag.offset)
-        ? drag.slot
-          ? new Set(drag.slot.facings.keys())
-          : drag.whole
-            ? new Set(runOf(drag.base.editor.model, drag.entity))
-            : subtree(drag.base.editor.model, drag.entity)
+      dragShown && !isZero(dragShown.offset)
+        ? dragShown.slot
+          ? new Set(dragShown.slot.facings.keys())
+          : dragShown.whole
+            ? new Set(runOf(dragShown.base.editor.model, dragShown.entity))
+            : subtree(dragShown.base.editor.model, dragShown.entity)
         : new Set<string>(),
-    [drag],
+    [dragShown],
   );
   // Placing a template: what the core makes of putting it where the pointer is.
   const placement: ActionResult | undefined = useMemo(
@@ -916,7 +1040,9 @@ function Builder({
   // in the spec): the gesture and its preview are the interaction layer's, and are
   // drawn as a template picked to place is, so it lands where clicking would put it.
   const paletteDrag = istate.drag;
-  const dragPreview = paletteDrag?.preview;
+  // Where it last fitted while the newest place is refused (see "A drag stays at its
+  // last valid place" in the spec).
+  const dragPreview = paletteDrag && shownPreview(paletteDrag);
   const placingShown = paletteDrag ? paletteDrag.item : placing;
   const placementShown = paletteDrag
     ? dragPreview && inWords(dragPreview.result)
@@ -956,11 +1082,11 @@ function Builder({
   // row closes up behind it, or makes room for it, live; the dragged parts are drawn only
   // as ghosts where they would go, not where they were.
   const runDrag =
-    drag?.result?.ok === true &&
-    !isZero(drag.offset) &&
-    (isRunPart(drag.base.editor.model, drag.entity) ||
-      isModelReference(drag.base.editor.model, drag.entity))
-      ? drag.result.session.editor.model
+    dragShown?.result?.ok === true &&
+    !isZero(dragShown.offset) &&
+    (isRunPart(dragShown.base.editor.model, dragShown.entity) ||
+      isModelReference(dragShown.base.editor.model, dragShown.entity))
+      ? dragShown.result.session.editor.model
       : undefined;
   // Placing a section that lines up in rows: the model as the core would leave it, so a
   // row opens for it live, the section itself drawn only as a ghost where it lands.
@@ -975,10 +1101,10 @@ function Builder({
   // While a wall is dragged, the model as it would be, so rooms and what is mated to the
   // wall move live.
   const shownModel =
-    wallDrag?.result?.ok === true
-      ? wallDrag.result.session.editor.model
-      : openingDrag?.result?.ok === true
-        ? openingDrag.result.session.editor.model
+    wallDragShown?.result?.ok === true
+      ? wallDragShown.result.session.editor.model
+      : openingDragShown?.result?.ok === true
+        ? openingDragShown.result.session.editor.model
         : (runDrag ??
           runPlacement?.session.editor.model ??
           offerShown?.model ??
@@ -1087,19 +1213,21 @@ function Builder({
       actor: string;
       sending: boolean;
     }[] = [];
-    // Entries past the server's log are the user's pending actions.
-    const confirmed = outbox?.followed().editor.log.length ?? Infinity;
+    // Entries past what the store has kept, up to its view, are the user's pending
+    // actions; a held key's move past them is not sent yet.
+    const confirmed = store.followed().editor.log.length;
+    const viewed = store.view().editor.log.length;
     for (const e of session.editor.log) {
       if (out.at(-1)?.action !== e.action)
         out.push({
           action: e.action,
           label: e.label,
           actor: e.actor,
-          sending: e.seq > confirmed,
+          sending: e.seq > confirmed && e.seq <= viewed,
         });
     }
     return out;
-  }, [session, outbox]);
+  }, [session, store]);
   const history = session.editor.history;
   const gaps = useMemo(() => gapsIn(model), [model]);
   const advice = useMemo(() => adviceIn(model), [model]);
@@ -1112,8 +1240,9 @@ function Builder({
     [session, selected, hovered],
   );
   const ghosts = useMemo(() => {
-    if (drag) {
-      // Where the drag would take them: what the core accepted, or, in red, what it did not.
+    if (dragShown) {
+      // Where the drag would take them: what the core accepted last.
+      const drag = dragShown;
       if (isZero(drag.offset)) return [];
       const slot = drag.slot;
       if (slot) {
@@ -1155,7 +1284,7 @@ function Builder({
     return parts(preview.session.editor.model).filter((p) => created.has(p.id));
   }, [
     preview,
-    drag,
+    dragShown,
     drawn,
     faded,
     placementShown,
@@ -1191,22 +1320,24 @@ function Builder({
               tone: "info",
               text: `Drop to move ${nameOf(drag.entity)} ${isModelReference(drag.base.editor.model, drag.entity) ? movedTo(drag.base.editor.model, drag.result.session.editor.model, drag.entity) : distanceMoved(drag.axis, movedBy(drag.base.editor.model, drag.result.session.editor.model, drag.entity))}${whereTo(drag.result.step.label, nameOf(drag.entity))}. Esc cancels.`,
             }
-          : {
-              tone: "error",
-              text: `Won't move here: ${drag.result.violations[0]?.message ?? ""}`,
-            };
+          : blockedDrag(drag.result.violations);
   const paletteDragStatus: Status | undefined = paletteDrag
     ? placementShown === undefined || paletteDrag.ray === undefined
       ? {
           tone: "info",
           text: `${itemLabel(paletteDrag.item)}: drag it onto the scene and let go where it goes; let go over the palette, or press Esc, to put it back.`,
         }
-      : placementShown.ok
+      : paletteDrag.preview?.result.ok === false && placementShown.ok
         ? {
-            tone: "info",
-            text: `Let go to place the ${itemLabel(paletteDrag.item).toLowerCase()} here. Esc cancels.`,
+            tone: "error",
+            text: `Won't fit there: ${(paletteDrag.preview.result.violations[0]?.message ?? "").replace(/\.$/, "")}. Let go to place the ${itemLabel(paletteDrag.item).toLowerCase()} where it is shown; Esc cancels.`,
           }
-        : refusal("Won't fit here", placementShown.violations)
+        : placementShown.ok
+          ? {
+              tone: "info",
+              text: `Let go to place the ${itemLabel(paletteDrag.item).toLowerCase()} here. Esc cancels.`,
+            }
+          : refusal("Won't fit here", placementShown.violations)
     : undefined;
   const placeStatus: Status | undefined =
     placing && placement
@@ -1219,10 +1350,7 @@ function Builder({
       : undefined;
   const wallStatus: Status | undefined = wallDrag
     ? wallDrag.result?.ok === false
-      ? {
-          tone: "error",
-          text: `Can't move it there: ${wallDrag.result.violations[0]?.message ?? ""}`,
-        }
+      ? blockedDrag(wallDrag.result.violations)
       : {
           tone: "info",
           text: wallMoveSummary(shownModel, wallDrag.wall, wallDrag.along),
@@ -1249,9 +1377,9 @@ function Builder({
           text:
             openingDrag.to?.along === undefined
               ? `Drop to put the windows ${metres(openingDrag.to?.sill ?? 0)} above the floor. Esc cancels.`
-              : `Drop to put ${nameOf(openingDrag.opening)} ${metres(openingDrag.to.along)} along its wall${openingDrag.to.sill === undefined ? "" : `, ${metres(openingDrag.to.sill)} above the floor${windowGroupOf(model, model.entities.get(openingDrag.opening)?.components.parent ?? "") ? ", out of its room's group" : ""}`}. Esc cancels.`,
+              : `Drop to put ${nameOf(openingDrag.opening)} ${metres(openingDrag.to.along)} along ${openingDrag.to.wall === undefined ? "its wall" : `wall ${nameOf(openingDrag.to.wall)}`}${openingDrag.to.sill === undefined ? "" : `, ${metres(openingDrag.to.sill)} above the floor${windowGroupOf(model, model.entities.get(openingDrag.opening)?.components.parent ?? "") ? ", out of its room's group" : ""}`}. Esc cancels.`,
         }
-      : refusal("Won't move here", openingDrag.result.violations)
+      : blockedDrag(openingDrag.result.violations)
     : undefined;
   const shownStatus =
     openingStatus ??
@@ -1330,7 +1458,7 @@ function Builder({
         );
         interaction.dispatch({ type: "stop-offering" });
         if (!intent) return;
-        void act(intent, undefined, "Won't fit there", (result, redone) =>
+        void act(intent, "Won't fit there", (result, redone) =>
           reportPlaced(item, result, redone),
         );
         return;
@@ -1349,7 +1477,7 @@ function Builder({
       const intent = state && pickIntent(state, index);
       interaction.dispatch({ type: "stop-offering" });
       if (!state || !intent) return;
-      void act(intent, undefined, "Won't fit there", (result, redone) =>
+      void act(intent, "Won't fit there", (result, redone) =>
         reportPlaced(state.item, result, redone),
       );
     },
@@ -1362,7 +1490,6 @@ function Builder({
       const set = placing;
       void act(
         (s) => placeOnFloorAt(s, set, point, placingYaw, ray),
-        undefined,
         "Won't fit here",
         (result, redone) => {
           setPlacing(undefined);
@@ -1375,8 +1502,8 @@ function Builder({
   );
 
   // A drag from the palette dropped onto the scene: committed as one step, worked out
-  // again on the newest session as clicking does; dropped where the ghost was red, it
-  // changes nothing and says why.
+  // again on the newest session as clicking does, where it last fitted; dropped where it
+  // has fitted nowhere yet, it changes nothing and says why.
   useEffect(() => {
     const sub = interaction.drops$.subscribe((d) => {
       const said = inWords(d.result);
@@ -1386,7 +1513,6 @@ function Builder({
       }
       void act(
         (s) => placeAsked(s, d.item, d.ask),
-        undefined,
         "Won't fit here",
         (result, redone) => reportPlaced(d.item, result, redone),
       );
@@ -1486,17 +1612,10 @@ function Builder({
     (spot: Spot) => {
       if (!selected) return;
       const type = selected;
-      const base = latest.current;
-      const done =
-        preview && hovered?.key === spot.key && base === session
-          ? preview
-          : undefined;
       void act(
         (s) => attach(s, type, spot.ref),
-        done,
         "Rejected by the core",
         (result, redone) => {
-          hold.current = undefined;
           setHovered(undefined);
           setHighlight(result.step.entity);
           const mates = "mates" in result ? result.mates : 0;
@@ -1507,45 +1626,38 @@ function Builder({
         },
       );
     },
-    [selected, preview, hovered, session, act, nameOf],
+    [selected, act, nameOf],
   );
 
   /**
-   * Undo or redo through the core: the last action on the model, whoever did it, or the
-   * last one taken back. Shared, through the server, and not retried if others wrote
-   * first (see `travel`).
+   * Undo or redo through the store: the last action on the model, whoever did it, or the
+   * last one taken back. Shown at once where the store can, else once the server confirms
+   * it, and not retried if others wrote first.
    */
   const travelHistory = useCallback(
     async (which: "undo" | "redo") => {
-      const current = latest.current;
-      const label = current.editor.history[which];
+      finishHold();
+      const before = store.view();
+      const label = before.editor.history[which];
       if (label === undefined) return;
-      let next: Session;
-      if (outbox) {
-        // Queued behind the pending actions, and shown once the server confirms it.
-        hold.current = undefined;
-        outbox.travel(which);
+      store.travel(which);
+      const next = store.view();
+      if (next === before) {
+        // Queued behind what is pending, and shown once the server confirms it.
         setStatus({
           tone: "info",
           text: `${which === "undo" ? "Undoing" : "Redoing"}: ${label}…`,
         });
         return;
-      } else {
-        next = which === "undo" ? undo(current) : redo(current);
-        commit(next);
       }
-      hold.current = undefined;
       setHovered(undefined);
       setHighlight(undefined);
-      setChosen((c) =>
-        c !== undefined && next.editor.model.entities.has(c) ? c : undefined,
-      );
       setStatus({
         tone: "info",
         text: `${which === "undo" ? "Undid" : "Redid"}: ${label}.`,
       });
     },
-    [outbox, commit, setChosen],
+    [store, finishHold],
   );
   const undoLast = useCallback(
     () => void travelHistory("undo"),
@@ -1562,7 +1674,7 @@ function Builder({
       setAlsoChosen([]);
       setSlotLevelFor(undefined);
       setRunLevelFor(undefined);
-      hold.current = undefined;
+      finishHold();
       if (entity === undefined) return;
       const e = model.entities.get(entity);
       const type = e?.components.instanceOf;
@@ -1639,7 +1751,15 @@ function Builder({
         text: `Selected ${e?.components.label ?? entity}${type ? ` (${labelOf(type)})` : ""}.${moves} ${heldBy(model, entity) === undefined ? "Backspace deletes it" : "It moves and is deleted only with its unit"}; ${levelUp(model, entity) === undefined ? "Esc lets go." : "Esc goes up to its unit."}`,
       });
     },
-    [model, labelOf, setChosen, setRunLevelFor, setAlsoChosen, setSlotLevelFor],
+    [
+      model,
+      labelOf,
+      setChosen,
+      setRunLevelFor,
+      setAlsoChosen,
+      setSlotLevelFor,
+      finishHold,
+    ],
   );
 
   // Double-click: the assembly the part belongs to, or the next one up if that is already
@@ -1752,10 +1872,8 @@ function Builder({
         version: saved.actions,
         connectors: offeredConnectors(made.model),
       };
-      hold.current = undefined;
       void act(
         (s) => replaceWithReference(s, selection, name, reference),
-        undefined,
         `Made ${name}, but can't place it here`,
         (result, redone) => {
           choose(result.step.entity);
@@ -1805,7 +1923,7 @@ function Builder({
         setRunLevelFor(undefined);
         setChosen(first);
         setAlsoChosen(rest);
-        hold.current = undefined;
+        finishHold();
         setStatus({
           tone: "info",
           text: `Selected ${next.length} parts. Shift- or ⌘-click adds or takes out one; Esc lets go.`,
@@ -1837,7 +1955,7 @@ function Builder({
         }
         setChosen(first);
         setAlsoChosen(rest);
-        hold.current = undefined;
+        finishHold();
         setStatus({
           tone: "info",
           text: `Selected ${next.length} articles. Pick an article under Furniture to exchange them all; only those every one of them can become are offered. Shift- or ⌘-click adds or takes out one; Esc lets go.`,
@@ -1855,7 +1973,7 @@ function Builder({
         const row = runOf(model, chosen);
         if (entity === chosen && !runLevel && row.length > 1) {
           setRunLevelFor(chosen);
-          hold.current = undefined;
+          finishHold();
           setStatus({
             tone: "info",
             text: `Selected the row of ${row.length} with ${nameOf(chosen)}. Drag it along its wall, or use the arrow keys, ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; dropped near the end of another row, the two join. Delete removes the whole row; click again to select just this part; Esc lets go.`,
@@ -1886,6 +2004,7 @@ function Builder({
       setRunLevelFor,
       setChosen,
       setAlsoChosen,
+      finishHold,
     ],
   );
 
@@ -1984,7 +2103,6 @@ function Builder({
         setConnecting(undefined);
         void act(
           (s) => connectDoors(s, { doors: [first, entity] }),
-          undefined,
           "Not connected",
           (result, redone) => {
             setChosen(first);
@@ -2059,7 +2177,6 @@ function Builder({
     const door = chosen;
     void act(
       (s) => separateDoors(s, door),
-      undefined,
       "Not taken apart",
       (_result, redone) =>
         setStatus({
@@ -2109,7 +2226,6 @@ function Builder({
         const id = nextRoomId(m);
         void act(
           (s) => addSpace(s, { id, at: point }),
-          undefined,
           "Room not started",
           () => {
             setDrawing({
@@ -2153,7 +2269,6 @@ function Builder({
         void act(
           (s) =>
             joinPlanes(s, { space, planes: [lastWall, firstWall], corner }),
-          undefined,
           "Room not closed",
           () => {
             setDrawing(undefined);
@@ -2199,7 +2314,6 @@ function Builder({
               ? { closes: firstWall, closingCorner }
               : {}),
           }),
-        undefined,
         "Wall not added",
         () => {
           if (closing) {
@@ -2248,21 +2362,23 @@ function Builder({
       ? chosenPlane
       : undefined;
   const moveChosenWall = useCallback(
-    (by: number) => {
+    (key: string, fine: boolean, repeat: boolean) => {
       if (!chosenWall) return;
       const wall = chosenWall;
-      void act(
-        (s) => pushWall(s, wall, by),
-        undefined,
+      const by = (key === "ArrowUp" ? 1 : -1) * (fine ? FINE_STEP : FLOOR_STEP);
+      holdKey(
+        `wall:${wall}:${key}:${fine}`,
+        repeat,
+        (s, total) => pushWall(s, wall, total[0]),
+        [by, 0, 0],
         "Not moved",
-        (result, redone) =>
-          setStatus({
-            tone: "ok",
-            text: `${wallMoveSummary(result.session.editor.model, wall, by)}${redone ? REDONE : ""}`,
-          }),
+        (result, total) => ({
+          tone: "ok",
+          text: wallMoveSummary(result.session.editor.model, wall, total[0]),
+        }),
       );
     },
-    [chosenWall, act],
+    [chosenWall, holdKey],
   );
   const deleteChosenPlane = useCallback(() => {
     if (!chosenPlane) return;
@@ -2276,7 +2392,6 @@ function Builder({
     const wall = chosenWall;
     void act(
       (s) => remove(s, wall),
-      undefined,
       "Not deleted",
       () => {
         setChosenPlane(undefined);
@@ -2300,18 +2415,13 @@ function Builder({
     (raw: Vec3) => {
       const d = wallDragRef.current;
       if (!d) return;
-      const along = snapAlong(raw, d.facing);
-      if (along === d.along) return;
-      setWallDrag({
-        ...d,
-        along,
-        result: along === 0 ? undefined : pushWall(d.base, d.wall, along),
-      });
+      const next = wallDragAt(d, raw);
+      if (next !== d) setWallDrag(stepFlush(d, next, wallDragAt));
     },
     [setWallDrag],
   );
   const wallDragDrop = useCallback(() => {
-    const d = wallDragRef.current;
+    const d = wallDragRef.current && lastValid(wallDragRef.current);
     setWallDrag(undefined);
     if (!d?.result) return;
     if (!d.result.ok) {
@@ -2321,7 +2431,6 @@ function Builder({
     const { wall, along } = d;
     void act(
       (s) => pushWall(s, wall, along),
-      remote ? undefined : d.result,
       "Not moved",
       (result) =>
         setStatus({
@@ -2329,7 +2438,7 @@ function Builder({
           text: wallMoveSummary(result.session.editor.model, wall, along),
         }),
     );
-  }, [setWallDrag, act, remote]);
+  }, [setWallDrag, act]);
 
   // A chosen door or window moves on its wall: dragged, or with the arrow keys.
   const chosenOpening =
@@ -2352,42 +2461,24 @@ function Builder({
     return plane === undefined ? undefined : wallFacing(model, plane);
   }, [model, chosenOpening]);
   const openingDragStart = useCallback(
-    (part: string) => {
-      setOpeningDrag({
-        opening: chosenWindowGroup ?? part,
-        pressed: part,
-        base: latest.current,
-        to: undefined,
-        result: undefined,
-      });
+    (part: string, from: Vec3) => {
+      setOpeningDrag(
+        startOpeningDrag(latest.current, chosenWindowGroup ?? part, part, from),
+      );
     },
     [setOpeningDrag, chosenWindowGroup],
   );
   const openingDragMove = useCallback(
-    (raw: Vec3) => {
+    (raw: Vec3, ray: Ray) => {
       const d = openingDragRef.current;
       if (!d) return;
-      const base = d.base.editor.model;
-      const to: OpeningTo | undefined = windowGroupOf(base, d.opening)
-        ? windowGroupDragTo(base, d.opening, d.pressed, raw)
-        : openingDragTo(base, d.opening, raw);
-      if (
-        !to ||
-        (to.along === d.to?.along &&
-          to.by === d.to?.by &&
-          to.sill === d.to?.sill)
-      )
-        return;
-      setOpeningDrag({
-        ...d,
-        to,
-        result: moveOpeningTo(d.base, d.opening, to),
-      });
+      const next = dragOpening(d, raw, ray);
+      if (next !== d) setOpeningDrag(next);
     },
     [setOpeningDrag],
   );
   const openingDragDrop = useCallback(() => {
-    const d = openingDragRef.current;
+    const d = openingDragRef.current && lastValid(openingDragRef.current);
     setOpeningDrag(undefined);
     if (!d?.result || !d.to) return;
     if (!d.result.ok) {
@@ -2397,7 +2488,6 @@ function Builder({
     const { opening, to } = d;
     void act(
       (s) => moveOpeningTo(s, opening, to),
-      remote ? undefined : d.result,
       "Not moved",
       (result) => {
         // A window that left its group stays selected on its own.
@@ -2407,67 +2497,71 @@ function Builder({
         });
       },
     );
-  }, [setOpeningDrag, act, remote]);
+  }, [setOpeningDrag, act]);
   const nudgeOpening = useCallback(
-    (key: string, fine: boolean) => {
+    (key: string, fine: boolean, repeat: boolean) => {
+      const step = fine ? FINE_STEP : FLOOR_STEP;
+      const sideways = key === "ArrowLeft" || key === "ArrowRight";
+      const moved =
+        (id: string): HeldStatus =>
+        (result) => ({
+          tone: "ok",
+          text: `Moved: ${movedSummary(result.session.editor.model, id)}`,
+        });
       if (chosenWindowGroup) {
         const group = chosenWindowGroup;
-        const value = windowGroupOf(model, group);
-        if (!value) return;
-        const step =
-          (key === "ArrowUp" || key === "ArrowRight" ? 1 : -1) *
-          (fine ? FINE_STEP : FLOOR_STEP);
-        // ←/→ slide every window along its own wall, ↑/↓ the group up or down.
-        const to =
-          key === "ArrowLeft" || key === "ArrowRight"
-            ? { by: step }
-            : {
-                sill: Math.max(0, Math.round((value.sill + step) * 100) / 100),
-              };
-        void act(
-          (s) => moveOpening(s, { opening: group, ...to }),
-          undefined,
+        const sign = key === "ArrowUp" || key === "ArrowRight" ? 1 : -1;
+        // ←/→ slide every window along its own wall, ↑/↓ the group up or down, from
+        // where the store has it.
+        holdKey(
+          `group:${group}:${key}:${fine}`,
+          repeat,
+          (s, total) => {
+            if (sideways)
+              return moveOpening(s, { opening: group, by: total[0] });
+            const value = windowGroupOf(s.editor.model, group);
+            return value
+              ? moveOpening(s, {
+                  opening: group,
+                  sill: sillAfter(value.sill, total[1]),
+                })
+              : gone(group);
+          },
+          sideways ? [sign * step, 0, 0] : [0, sign * step, 0],
           "Not moved",
-          (result, redone) =>
-            setStatus({
-              tone: "ok",
-              text: `Moved: ${movedSummary(result.session.editor.model, group)}${redone ? REDONE : ""}`,
-            }),
+          moved(group),
         );
         return;
       }
       if (!chosenOpening) return;
       const opening = chosenOpening;
-      const value = openingOf(model, opening);
-      if (!value) return;
-      const step = fine ? FINE_STEP : FLOOR_STEP;
-      const sideways = key === "ArrowLeft" || key === "ArrowRight";
-      if (!sideways && isDoor(model, opening)) {
-        setStatus({
-          tone: "info",
-          text: "A door stands on the floor: ←/→ move it along its wall.",
-        });
-        return;
-      }
-      const by = key === "ArrowLeft" || key === "ArrowDown" ? -step : step;
-      const to = sideways
-        ? { along: Math.round((value.along + by) * 100) / 100 }
-        : {
-            along: value.along,
-            sill: Math.max(0, Math.round((value.sill + by) * 100) / 100),
-          };
-      void act(
-        (s) => moveOpeningTo(s, opening, to),
-        undefined,
+      // As anything on a wall's junction or surface: ←/→, and ↑/↓ for a door, along the
+      // floor the way the view faces, landing on the nearest wall, so round a corner as
+      // a kitchen section goes; ↑/↓ raise and lower a window.
+      const raise = !sideways && !isDoor(model, opening);
+      const d = floorDirection(camera.current, key);
+      const by: Vec3 = raise
+        ? [0, key === "ArrowUp" ? step : -step, 0]
+        : [d[0] * step, 0, d[2] * step];
+      holdKey(
+        `opening:${opening}:${key}:${fine}`,
+        repeat,
+        (s, total) => {
+          if (!raise) return shift(s, opening, total);
+          const value = openingOf(s.editor.model, opening);
+          return value
+            ? moveOpeningTo(s, opening, {
+                along: value.along,
+                sill: sillAfter(value.sill, total[1]),
+              })
+            : gone(opening);
+        },
+        by,
         "Not moved",
-        (result, redone) =>
-          setStatus({
-            tone: "ok",
-            text: `Moved: ${movedSummary(result.session.editor.model, opening)}${redone ? REDONE : ""}`,
-          }),
+        moved(opening),
       );
     },
-    [chosenOpening, chosenWindowGroup, model, act],
+    [chosenOpening, chosenWindowGroup, model, holdKey],
   );
 
   // Arrow keys move the chosen part one hole row up or down, or the chosen assembly along
@@ -2515,45 +2609,19 @@ function Builder({
       const axis = dragAxis(model, target);
       const entity = target;
       const whole = runLevel;
-      if (remote) {
-        // Shared: each press is an action of its own, sent from the newest state.
-        const was = model;
-        void act(
-          (s) => shift(s, entity, by, whole),
-          undefined,
-          "Won't move",
-          (result, redone) => {
-            setHighlight(undefined);
-            const status = movedStatus(entity, axis, by, result, was);
-            setStatus(
-              redone ? { ...status, text: status.text + REDONE } : status,
-            );
-          },
-        );
-        return;
-      }
-      // Locally, a held key keeps adding to one move from where the hold began; a new
-      // press starts a new step.
-      const held =
-        repeat && hold.current?.entity === entity ? hold.current : undefined;
-      const base = held?.base ?? current;
-      const before = held?.total ?? [0, 0, 0];
-      const total: Vec3 = [
-        before[0] + by[0],
-        before[1] + by[1],
-        before[2] + by[2],
-      ];
-      const result = shift(base, entity, total, whole);
-      if (!result.ok) {
-        setStatus(refusal("Won't move", result.violations));
-        return;
-      }
-      hold.current = { entity, base, total };
-      commit(result.session);
-      setHighlight(undefined);
-      setStatus(movedStatus(entity, axis, total, result, base.editor.model));
+      // A held key adds to one move from where the hold began, shown at once and
+      // submitted as one step when the key is released; a new press starts a new step.
+      holdKey(
+        `move:${entity}:${whole}:${key}:${fine}`,
+        repeat,
+        (s, total) => shift(s, entity, total, whole),
+        by,
+        "Won't move",
+        (result, total, before) =>
+          movedStatus(entity, axis, total, result, before),
+      );
     },
-    [chosen, commit, remote, act, nameOf, runLevel],
+    [chosen, holdKey, nameOf, runLevel],
   );
 
   // Option/Alt + ←/→ turns the chosen set or article (see "Turning furniture"), one step
@@ -2561,14 +2629,12 @@ function Builder({
   const turnChosen = useCallback(
     (by: number) => {
       if (!chosen) return;
-      hold.current = undefined;
       // One turn for whatever is selected (see "The transform intent" in the spec): a
       // whole row turns about its middle, and a place that sets the facing, such as a
       // wall, refuses it; that is the model's to say.
       const selection = runLevel ? runOf(model, chosen) : chosen;
       void act(
         (s) => rotate(s, selection, by),
-        undefined,
         "Won't turn",
         (result, redone) => {
           setHighlight(undefined);
@@ -2603,7 +2669,7 @@ function Builder({
   );
   const dragStart = useCallback(() => {
     if (!chosenTarget || !chosenAxis) return;
-    hold.current = undefined;
+    finishHold();
     setDrag({
       entity: chosenTarget,
       axis: chosenAxis,
@@ -2612,27 +2678,18 @@ function Builder({
       result: undefined,
       whole: runLevel,
     });
-  }, [chosenTarget, chosenAxis, setDrag, runLevel]);
+  }, [chosenTarget, chosenAxis, setDrag, runLevel, finishHold]);
   const dragMove = useCallback(
     (raw: Vec3) => {
       const d = dragRef.current;
       if (!d) return;
-      const offset = snapDrag(d.axis, raw);
-      if (offset.every((v, i) => v === d.offset[i])) return;
-      const tried = isZero(offset)
-        ? undefined
-        : shift(d.base, d.entity, offset, d.whole, true);
-      // Still in its own place in its row: nothing to show or do.
-      const result =
-        tried && !tried.ok && tried.violations[0]?.code === "in-place"
-          ? undefined
-          : tried;
-      setDrag({ ...d, offset, result });
+      const next = dragAt(d, raw);
+      if (next !== d) setDrag(stepFlush(d, next, dragAt));
     },
     [setDrag],
   );
   const dragDrop = useCallback(() => {
-    const d = dragRef.current;
+    const d = dragRef.current && lastValid(dragRef.current);
     if (!d) return;
     setDrag(undefined);
     if (!d.result) return;
@@ -2643,11 +2700,9 @@ function Builder({
       });
       return;
     }
-    // Locally the session changed under the drag only by its own previews, so the base
-    // is still the latest one committed. Shared, the move is sent from the newest state.
+    // Worked out again on what the store shows now, not taken from the preview.
     void act(
       (s) => shift(s, d.entity, d.offset, d.whole, true),
-      remote ? undefined : d.result,
       "Not moved",
       (result, redone) => {
         setHighlight(undefined);
@@ -2661,7 +2716,7 @@ function Builder({
         setStatus(redone ? { ...status, text: status.text + REDONE } : status);
       },
     );
-  }, [setDrag, act, remote]);
+  }, [setDrag, act]);
   // Dragging a whole slot type: the pointer's offset along the facing of the article
   // pressed pushes every article in or pulls it back by that much along its own facing.
   const slotChosen = useMemo(
@@ -2675,31 +2730,36 @@ function Builder({
   // The arrow keys, Option/Alt + ←/→ and Delete on a whole slot type: each press one step
   // for all its articles (see "Moving a whole slot type" in the spec).
   const slotAction = useCallback(
-    (what: "push" | "turn" | "delete", by = 0) => {
+    (what: "push" | "turn" | "delete", by = 0, key = "", repeat = false) => {
       if (!slotChosen) return;
-      hold.current = undefined;
       const { group, slotType } = slotChosen;
+      if (what === "push") {
+        // Pushed with a held arrow key: one step, on release.
+        holdKey(
+          `slot:${group}:${slotType}:${key}:${by}`,
+          repeat,
+          (s, total) => pushSlotType(s, group, slotType, total[0]),
+          [by, 0, 0],
+          "Won't move",
+          (result, total) => ({
+            tone: "ok",
+            text: `${result.step.label}, ${pushedBy(total[0])}.`,
+          }),
+        );
+        return;
+      }
       void act(
         (s) =>
-          what === "push"
-            ? pushSlotType(s, group, slotType, by)
-            : what === "turn"
-              ? turnSlotType(s, group, slotType, by)
-              : deleteSlotType(s, group, slotType),
-        undefined,
-        what === "push"
-          ? "Won't move"
-          : what === "turn"
-            ? "Won't turn"
-            : "Won't delete",
+          what === "turn"
+            ? turnSlotType(s, group, slotType, by)
+            : deleteSlotType(s, group, slotType),
+        what === "turn" ? "Won't turn" : "Won't delete",
         (result, redone) => {
           setHighlight(undefined);
           const how =
-            what === "push"
-              ? `, ${pushedBy(by)}`
-              : what === "turn"
-                ? ` ${Math.round((Math.abs(by) * 180) / Math.PI)}° ${by > 0 ? "anticlockwise" : "clockwise"}`
-                : "; their slots stand empty";
+            what === "turn"
+              ? ` ${Math.round((Math.abs(by) * 180) / Math.PI)}° ${by > 0 ? "anticlockwise" : "clockwise"}`
+              : "; their slots stand empty";
           if (what === "delete") {
             setChosen(undefined);
           }
@@ -2710,7 +2770,7 @@ function Builder({
         },
       );
     },
-    [slotChosen, act, setChosen],
+    [slotChosen, act, setChosen, holdKey],
   );
   const slotDragStart = useCallback(
     (part: string) => {
@@ -2725,7 +2785,7 @@ function Builder({
       const pressed =
         facings.get(part) ?? facings.get(slotChosen.members[0] ?? "");
       if (!pressed) return;
-      hold.current = undefined;
+      finishHold();
       setDrag({
         entity: slotChosen.group,
         axis: { along: "floor", step: 0.01 },
@@ -2741,29 +2801,19 @@ function Builder({
         },
       });
     },
-    [slotChosen, setDrag],
+    [slotChosen, setDrag, finishHold],
   );
   const slotDragMove = useCallback(
     (raw: Vec3) => {
       const d = dragRef.current;
       if (!d?.slot) return;
-      const along = snapAlong(raw, d.slot.pressed);
-      if (along === d.slot.along) return;
-      const result =
-        along === 0
-          ? undefined
-          : pushSlotType(d.base, d.slot.group, d.slot.slotType, along);
-      setDrag({
-        ...d,
-        offset: scaled(d.slot.pressed, along),
-        result,
-        slot: { ...d.slot, along },
-      });
+      const next = slotDragAt(d, raw);
+      if (next !== d) setDrag(stepFlush(d, next, slotDragAt));
     },
     [setDrag],
   );
   const slotDragDrop = useCallback(() => {
-    const d = dragRef.current;
+    const d = dragRef.current && lastValid(dragRef.current);
     if (!d?.slot) return;
     setDrag(undefined);
     if (!d.result) return;
@@ -2777,7 +2827,6 @@ function Builder({
     const { group, slotType, along } = d.slot;
     void act(
       (s) => pushSlotType(s, group, slotType, along),
-      remote ? undefined : d.result,
       "Not moved",
       (result, redone) => {
         setHighlight(undefined);
@@ -2787,7 +2836,7 @@ function Builder({
         });
       },
     );
-  }, [setDrag, act, remote]);
+  }, [setDrag, act]);
 
   const dragProps = useMemo(
     () =>
@@ -2882,10 +2931,8 @@ function Builder({
     }
     void act(
       (s) => remove(s, selection),
-      undefined,
       "Not deleted",
       (result, redone) => {
-        hold.current = undefined;
         setChosen(undefined);
         setHighlight(undefined);
         setStatus({
@@ -2967,10 +3014,7 @@ function Builder({
       }
       if (chosenWall && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
         e.preventDefault();
-        moveChosenWall(
-          (e.key === "ArrowUp" ? 1 : -1) *
-            (e.shiftKey ? FINE_STEP : FLOOR_STEP),
-        );
+        moveChosenWall(e.key, e.shiftKey, e.repeat);
         return;
       }
       if (chosenPlane && (e.key === "Backspace" || e.key === "Delete")) {
@@ -3013,6 +3057,8 @@ function Builder({
             "push",
             (e.key === "ArrowUp" ? 1 : -1) *
               (e.shiftKey ? FINE_STEP : FLOOR_STEP),
+            e.key,
+            e.repeat,
           );
         else
           setStatus({
@@ -3024,7 +3070,7 @@ function Builder({
         (chosenOpening || chosenWindowGroup)
       ) {
         e.preventDefault();
-        nudgeOpening(e.key, e.shiftKey);
+        nudgeOpening(e.key, e.shiftKey, e.repeat);
       } else if (
         e.altKey &&
         (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
@@ -3215,7 +3261,6 @@ function Builder({
               const row = runLevel;
               void act(
                 (s) => exchangeWith(s, entities, item.id, all),
-                undefined,
                 "Can't exchange it",
                 (result, redone) => {
                   // The selection stays on what now stands in its place.
@@ -3275,7 +3320,6 @@ function Builder({
           const entity = replacing;
           void act(
             (s) => followSlotType(s, entity),
-            undefined,
             "Can't follow the set",
             (result, redone) => {
               choose(result.step.entity);
@@ -3497,9 +3541,9 @@ function Builder({
               : (part: string) => selectPart(part, 1, false)
           }
           faded={faded}
-          ghostsRejected={
-            drag?.result?.ok === false || placementShown?.ok === false
-          }
+          // A drag's ghosts are where it last fitted, never red; the status says why
+          // it goes no further.
+          ghostsRejected={!drag && placementShown?.ok === false}
           aiming={paletteDrag ? aiming : undefined}
           offered={offered}
           offerHovered={offerHovered}
@@ -3647,7 +3691,6 @@ function Builder({
                             entries.at(-1)?.action ?? r.version,
                             connectors,
                           ),
-                        undefined,
                         `Can't update ${nameOf(ref)}`,
                         (result, redone) =>
                           setStatus({
@@ -3687,10 +3730,8 @@ function Builder({
                     type="button"
                     onClick={() => {
                       const group = chosen;
-                      hold.current = undefined;
                       void act(
                         (s) => breakTemplate(s, group),
-                        undefined,
                         "Can't break up the set",
                         (result, redone) => {
                           setChosen(undefined);

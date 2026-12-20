@@ -63,8 +63,10 @@ import { mergeCatalogs } from "@space-model/products";
 import {
   domainModules,
   moveOpening,
+  OPENING_CONNECTOR,
   openingOf,
   planeFacing,
+  wallEdgeOf,
   windowGroupOf,
 } from "@space-model/products/modules";
 import { openingOffset, type PartView, parts, type Spot } from "./scene.js";
@@ -548,8 +550,8 @@ export function isWindowItem(model: Model, id: string): boolean {
 }
 
 /**
- * Moves a door or a window to `to.along` along its wall and, for a window, `to.sill` above
- * the floor, by the transform intent, as any part is moved (see "Doors and windows" in
+ * Moves a door or a window to `to.along` along its wall, or along `to.wall`, another wall
+ * it is taken to, and, for a window, `to.sill` above the floor, by the transform intent, as any part is moved (see "Doors and windows" in
  * the spec); a window group, which has no one place to move to, by its own move
  * (`moveOpening`), every window `to.by` along its wall and the group to `to.sill`.
  */
@@ -560,6 +562,7 @@ export function moveOpeningTo(
     readonly along?: number | undefined;
     readonly by?: number | undefined;
     readonly sill?: number | undefined;
+    readonly wall?: EntityId | undefined;
   },
 ): ActionResult {
   const model = session.editor.model;
@@ -576,8 +579,9 @@ export function moveOpeningTo(
     openingOffset(model, opening, {
       along: to.along ?? at.along,
       sill: to.sill,
+      wall: to.wall,
     });
-  if (!by) {
+  if (!by || !at) {
     return {
       ok: false,
       violations: [
@@ -589,7 +593,24 @@ export function moveOpeningTo(
       ],
     };
   }
-  return shift(session, opening, by);
+  // Held to the wall it is taken along, mating the same connector of it as now, such
+  // as its junction or the wall above it: refused where it does not fit there, rather
+  // than landing on another wall that has room (see "Doors and windows" in the spec).
+  const mate = model.entities
+    .get(opening)
+    ?.components.mates?.find((m) => m.connector === OPENING_CONNECTOR);
+  const edge = wallEdgeOf(model, to.wall ?? at.plane);
+  const onto =
+    mate && edge !== undefined
+      ? { entity: edge, connector: mate.other.connector }
+      : undefined;
+  return atTheWall(
+    transform(session, opening, {
+      by,
+      step: DRAG_FLOOR_STEP,
+      ...(onto ? { onto } : {}),
+    }),
+  );
 }
 
 /**

@@ -23,12 +23,16 @@ import {
   move,
   moveMember,
   ownerOf,
+  pushSlotType,
   remove,
   type Session,
+  slotTypeMembers,
   startSession,
   topOf,
   transform,
+  turnSlotType,
 } from "../src/index.js";
+import { arrangements } from "./arrangements.js";
 import { placeAt } from "./placing.js";
 
 const FLOOR = "test/floor";
@@ -142,6 +146,65 @@ const catalog: Catalog = {
       ],
     },
     {
+      // As set@1, its two chairs of one slot type, moved together.
+      id: "set@2",
+      label: "Set",
+      anchor: "table",
+      joinDistance: 1,
+      slots: [
+        {
+          id: "table",
+          categories: ["table"],
+          fill: "table@2",
+          transform: { position: [0, 0, 0] },
+        },
+        {
+          id: "front",
+          slotType: "chairs",
+          categories: ["seat"],
+          fill: "chair@2",
+          transform: { position: [0, 0, 0.7], yaw: Math.PI },
+        },
+        {
+          id: "back",
+          slotType: "chairs",
+          categories: ["seat"],
+          fill: "chair@2",
+          transform: { position: [0, 0, -0.7] },
+        },
+      ],
+      slotTypes: { chairs: { arrangement: "around-anchor" } },
+    },
+    {
+      // As set@2, naming no arrangement: its chairs move rigidly.
+      id: "set@3",
+      label: "Set",
+      anchor: "table",
+      joinDistance: 1,
+      slots: [
+        {
+          id: "table",
+          categories: ["table"],
+          fill: "table@2",
+          transform: { position: [0, 0, 0] },
+        },
+        {
+          id: "front",
+          slotType: "chairs",
+          categories: ["seat"],
+          fill: "chair@2",
+          transform: { position: [0, 0, 0.7], yaw: Math.PI },
+        },
+        {
+          id: "back",
+          slotType: "chairs",
+          categories: ["seat"],
+          fill: "chair@2",
+          transform: { position: [0, 0, -0.7] },
+        },
+      ],
+    },
+    {
       // No anchor: placed from its first slot's chair, which moves alone.
       id: "pair@1",
       label: "Pair",
@@ -171,7 +234,10 @@ function done(result: ActionResult): Session {
 
 /** A session with the room `room` at `at`, turned by `yaw`, its floor `room-floor`. */
 function withRoom(at: Vec3 = [10, 0, 5], yaw = 0): Session {
-  const s = startSession(catalog, [], { actor: "test", modules: [rooms] });
+  const s = startSession(catalog, [], {
+    actor: "test",
+    modules: [rooms, arrangements],
+  });
   for (const command of [
     {
       type: "CreateEntity" as const,
@@ -519,6 +585,77 @@ describe("the article a set is placed from", () => {
     expect(turned.editor.model.entities.get(set)?.components.transform).toBe(
       undefined,
     );
+  });
+});
+
+describe("a whole slot type on the floor", () => {
+  function withChairs() {
+    const result = placeAt(withRoom(), "set@2", { position: [12, 0, 6.5] });
+    const s = done(result);
+    const set = result.ok ? result.step.entity : "";
+    const chairs = slotTypeMembers(s.editor.model, set, "chairs");
+    expect(chairs).toHaveLength(2);
+    for (const c of chairs)
+      expect(floorMate(s, c)?.other.entity).toBe("room-floor");
+    return { s, set, chairs };
+  }
+
+  it("is pulled back, each chair mated with the floor where it goes", () => {
+    const { s, set, chairs } = withChairs();
+    const was = chairs.map((c) => at(s, c).position);
+    const moved = done(pushSlotType(s, set, "chairs", -0.1));
+    // The front chair faces -z, so it goes to +z; the back one the other way.
+    near(at(moved, chairs[0] as EntityId).position, [12, 0, 7.3]);
+    near(at(moved, chairs[1] as EntityId).position, [12, 0, 5.7]);
+    chairs.forEach((c, i) => {
+      expect(parentOf(moved, c)).toBe(parentOf(s, c));
+      expect(floorMate(moved, c)?.up).toBeCloseTo(
+        (was[i]?.[2] ?? 0) + (i === 0 ? 0.1 : -0.1) - 5,
+        9,
+      );
+    });
+    expect(moved.editor.model.entities.get(set)?.components.transform).toBe(
+      undefined,
+    );
+  });
+
+  it("is turned where it stands, each chair mated with the floor turned", () => {
+    const { s, set, chairs } = withChairs();
+    const turned = done(turnSlotType(s, set, "chairs", Math.PI / 12));
+    const back = chairs[1] as EntityId;
+    near(at(turned, back).position, at(s, back).position);
+    expect(at(turned, back).yaw).toBeCloseTo(Math.PI / 12, 9);
+    expect(floorMate(turned, back)?.yaw).toBeCloseTo(Math.PI / 12, 9);
+  });
+
+  it("with no arrangement, turns rigidly about the set and moves no way forward", () => {
+    const result = placeAt(withRoom(), "set@3", { position: [12, 0, 6.5] });
+    const s = done(result);
+    const set = result.ok ? result.step.entity : "";
+    const chairs = slotTypeMembers(s.editor.model, set, "chairs");
+    const pushed = pushSlotType(s, set, "chairs", 0.1);
+    expect(pushed.ok || pushed.violations.map((v) => v.code)).toEqual([
+      "no-forward",
+    ]);
+    // A quarter turn about the set's origin: the front chair at +0.7 z goes to +0.7 x.
+    const turned = done(turnSlotType(s, set, "chairs", Math.PI / 2));
+    const front = chairs[0] as EntityId;
+    near(at(turned, front).position, [12.7, 0, 6.5]);
+    expect(at(turned, front).yaw).toBeCloseTo(-Math.PI / 2, 9);
+    expect(floorMate(turned, front)?.along).toBeCloseTo(2.7, 9);
+    expect(floorMate(turned, front)?.up).toBeCloseTo(1.5, 9);
+  });
+
+  it("is refused for a slot type alone in its slot, which has no slot group", () => {
+    const placedPair = placeAt(withRoom(), "pair@1", {
+      position: [12, 0, 6.5],
+    });
+    const s = done(placedPair);
+    const set = placedPair.ok ? placedPair.step.entity : "";
+    const result = pushSlotType(s, set, "left", 0.1);
+    expect(result.ok || result.violations.map((v) => v.code)).toEqual([
+      "no-slot-group",
+    ]);
   });
 });
 
