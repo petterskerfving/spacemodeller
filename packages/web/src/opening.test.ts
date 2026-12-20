@@ -82,6 +82,34 @@ describe("opening a shared model", () => {
     ]);
   });
 
+  it("gives the store the view changes it through, following the stream, closed when the model is deleted", async () => {
+    await start(remote("old-web"), sceneAction(demoShelfCatalog, demoSeed));
+    let from = -1;
+    let deleted = () => {};
+    const opened = await openWith(
+      loaded,
+      remote("web-a"),
+      newId,
+      (_r, after, _entries, onDeleted) => {
+        from = after;
+        deleted = onDeleted;
+        return () => {};
+      },
+    );
+    expect(opened.store.view()).toBe(opened.session);
+    expect(from).toBe(opened.session.editor.log.length);
+    const closed: string[] = [];
+    opened.store.subscribe({ closed: (why) => closed.push(why) });
+    deleted();
+    expect(closed).toEqual(["old was deleted on the server"]);
+  });
+
+  it("opens the local demo with a store of its own", async () => {
+    const opened = await openWith(loaded, undefined, newId);
+    expect(opened.store.view()).toBe(opened.session);
+    expect(opened.store.pending()).toEqual([]);
+  });
+
   it("never makes a model that does not exist", async () => {
     const missing = await openWith(loaded, remote("web-a"), newId).catch(
       (e: unknown) => e,

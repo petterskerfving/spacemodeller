@@ -11,7 +11,6 @@ export {
   createOutbox,
   type Outbox,
   type OutboxListener,
-  type PendingItem,
 } from "./outbox.js";
 export {
   catchUp,
@@ -31,3 +30,9 @@ export {
   travel,
   url,
 } from "./remote.js";
+export {
+  createLocalStore,
+  type PendingItem,
+  type Store,
+  type StoreListener,
+} from "./store.js";

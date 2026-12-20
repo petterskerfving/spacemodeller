@@ -1,11 +1,13 @@
 // Pending actions on a shared model (see "Pending actions are shown at once" in the spec).
 // The followed session holds exactly the server's log; the view is that session with the
 // user's pending actions worked out on top, in order. Actions are shown at once and sent
-// one at a time; undo and redo wait their turn and are shown only once confirmed.
+// one at a time; undo and redo wait their turn and are shown only once confirmed. It is
+// the shared store (see "One store, local or shared" in the spec).
 
 import type { Session } from "@space-model/authoring";
 import type { EntityId, LogEntry, Violation } from "@space-model/core";
 import { catchUp, type Intent, type Remote, send } from "./remote.js";
+import { listeners, type Store, type StoreListener } from "./store.js";
 
 type Done = Extract<ReturnType<Intent>, { ok: true }>;
 
@@ -28,45 +30,17 @@ interface PendingTravel {
 type Pending = PendingAction | PendingTravel;
 
 /** What the outbox tells its owner. */
-export interface OutboxListener {
-  /** The view, the followed session or the pending list changed. */
-  changed?(): void;
-  /** A pending action or undo was given up, and why. */
-  dropped?(label: string, violations: readonly Violation[]): void;
-  /** The server's entries no longer follow the client's log; the model must be reloaded. */
-  lost?(): void;
-}
+export type OutboxListener = StoreListener;
 
-/** A pending entry as a client lists it, such as in a steps panel. */
-export interface PendingItem {
-  readonly label: string;
-  readonly kind: "action" | "undo" | "redo";
-}
-
-export interface Outbox {
-  /** What the user sees: the followed session with the pending actions on top. */
-  view(): Session;
-  /** The session following exactly the server's log. */
-  followed(): Session;
-  /** What is waiting for the server, oldest first. */
-  pending(): readonly PendingItem[];
-  /**
-   * Works `intent` out on the view and, if it works, shows it at once and queues it. The
-   * result is the core's answer on the view; a refusal queues nothing.
-   */
-  submit(intent: Intent): ReturnType<Intent>;
-  /** Queues undo or redo behind the pending actions; shown once the server confirms it. */
-  travel(which: "undo" | "redo"): void;
+/**
+ * The shared store. The followed session follows exactly the server's log. `submit`
+ * shows an action at once and queues it, `travel` queues undo or redo behind the pending
+ * actions, shown once the server confirms it, and `close` drops what is pending (unsent;
+ * one already on its way is not called back) and shows the followed session.
+ */
+export interface Outbox extends Store {
   /** Entries from the server's event stream. */
   receive(entries: readonly LogEntry[]): void;
-  /** Resolves once nothing is waiting for the server. */
-  idle(): Promise<void>;
-  /**
-   * Stops for good, such as when the model was deleted: what is pending is dropped
-   * (unsent; one already on its way is not called back), the view is the followed
-   * session, and anything submitted afterwards is refused with `why`.
-   */
-  close(why: string): void;
 }
 
 /**
@@ -119,7 +93,8 @@ export function createOutbox(
   // Why the outbox was closed; once set, nothing is queued or sent.
   let closed: string | undefined;
 
-  const changed = () => listener.changed?.();
+  const tell = listeners(listener);
+  const changed = tell.changed;
 
   /** The view again: the followed session with every pending action worked out on top. */
   function rebuild() {
@@ -132,7 +107,7 @@ export function createOutbox(
       }
       const { result, used } = workOut(item.intent, next, item.ids);
       if (!result.ok) {
-        listener.dropped?.(item.label, result.violations);
+        tell.dropped(item.label, result.violations);
         continue;
       }
       item.label = result.step.label;
@@ -150,7 +125,7 @@ export function createOutbox(
     const next = catchUp(base, entries);
     if (next === undefined) {
       queue = [];
-      listener.lost?.();
+      tell.lost();
       return false;
     }
     base = next;
@@ -163,12 +138,9 @@ export function createOutbox(
       const sent = await send(remote, after, { history: head.which });
       queue.shift();
       if (sent.kind === "rejected") {
-        listener.dropped?.(
-          head.which === "undo" ? "Undo" : "Redo",
-          sent.violations,
-        );
+        tell.dropped(head.which === "undo" ? "Undo" : "Redo", sent.violations);
       } else if (follow(sent.entries) && sent.kind === "stale") {
-        listener.dropped?.(
+        tell.dropped(
           head.which === "undo" ? "Undo" : "Redo",
           failure(
             `The model changed meanwhile; ${head.which} again to ${head.which} ${base.editor.history[head.which] ?? "the newest action"}`,
@@ -183,7 +155,7 @@ export function createOutbox(
     });
     if (sent.kind === "rejected") {
       queue.shift();
-      listener.dropped?.(head.label, sent.violations);
+      tell.dropped(head.label, sent.violations);
       return;
     }
     if (!follow(sent.entries)) return;
@@ -196,7 +168,7 @@ export function createOutbox(
     head.stale += 1;
     if (head.stale >= 2) {
       queue.shift();
-      listener.dropped?.(
+      tell.dropped(
         head.label,
         failure("Others kept changing the model; try again"),
       );
@@ -259,7 +231,7 @@ export function createOutbox(
     },
     travel(which) {
       if (closed !== undefined) {
-        listener.dropped?.(which === "undo" ? "Undo" : "Redo", failure(closed));
+        tell.dropped(which === "undo" ? "Undo" : "Redo", failure(closed));
         return;
       }
       queue.push({ kind: "history", which });
@@ -285,6 +257,8 @@ export function createOutbox(
       queue = [];
       view = base;
       changed();
+      tell.closed(why);
     },
+    subscribe: tell.subscribe,
   };
 }
