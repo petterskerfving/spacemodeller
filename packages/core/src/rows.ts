@@ -4,7 +4,14 @@
 // `row` behaviour, forms rows of the generic row type the core knows, so models using
 // types published before row types open into rows without exchanging a part. Pure.
 
-import type { CatalogRowType, CatalogType, Model, TypeRef } from "./api.js";
+import type {
+  BehaviourSpec,
+  CatalogRowType,
+  CatalogType,
+  EntityId,
+  Model,
+  TypeRef,
+} from "./api.js";
 import { typeRowOf } from "./behaviours/row.js";
 
 /** The id of the generic row type, which the core always knows. */
@@ -36,4 +43,28 @@ export function rowTypeIn(
 export function rowTypeOf(type: CatalogType): TypeRef | undefined {
   if (type.row) return type.row.type;
   return typeRowOf(type) ? GENERIC_ROW_TYPE : undefined;
+}
+
+/**
+ * The behaviours a row gives `entity` (see "Rows are entities" in the spec): a row carries
+ * its row type's behaviours, and a part whose parent is a row carries the row type's
+ * `members`. Beside its own type's, so the landing reads them too (see "A row's moves are
+ * its row type's landing rules" in the spec).
+ */
+export function rowBehavioursOf(
+  model: Model,
+  entity: EntityId,
+): readonly BehaviourSpec[] {
+  const components = model.entities.get(entity)?.components;
+  const own = components?.rowType;
+  const parent = components?.parent;
+  const parentRow =
+    parent === undefined
+      ? undefined
+      : model.entities.get(parent)?.components.rowType;
+  return [
+    ...((own !== undefined && rowTypeIn(model, own)?.behaviours) || []),
+    ...((parentRow !== undefined && rowTypeIn(model, parentRow)?.members) ||
+      []),
+  ];
 }

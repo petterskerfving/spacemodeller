@@ -24,6 +24,7 @@ import {
   obstacleOnTheWay,
   obstacleRefusal,
   obstacleShift,
+  rowBehavioursOf,
   type Transform,
   typeBehaviours,
   type Vec3,
@@ -49,7 +50,7 @@ import {
 import { nearestAlong, nearestUp } from "./lines.js";
 import { fitOn, partsOf } from "./references.js";
 import { whatMoves } from "./release.js";
-import { rowLanding } from "./runs.js";
+import { freeRowLanding, rowGroupLanding, rowLanding } from "./runs.js";
 import { type ActionResult, act, type Session } from "./session.js";
 import { setOffers } from "./templates.js";
 import { parentOnTop } from "./tops.js";
@@ -340,16 +341,28 @@ function yawKeeping(
 
 /** The landing rules of each behaviour that has any, by its type. */
 function rulesByBehaviour(): Readonly<Record<string, LandingRules>> {
-  return { row: rowLanding };
+  // A part's moves in its row are its row type's `row-member`'s, a whole row's its
+  // `row-group`'s; a part lined up in no row keeps `row`'s (see "A row's moves are its row
+  // type's landing rules" in the spec).
+  return {
+    row: freeRowLanding,
+    "row-member": rowLanding,
+    "row-group": rowGroupLanding,
+  };
 }
 
-/** The landing rules of the behaviours `entity` carries. */
+/**
+ * The landing rules of the behaviours `entity` carries: its type's, and those a row gives
+ * it, a row's own or a part's while it is in one.
+ */
 function rulesOf(model: Model, entity: EntityId): LandingRules[] {
   const ref = model.entities.get(entity)?.components.instanceOf;
   const type = ref === undefined ? undefined : model.types.get(ref);
-  if (!type) return [];
   const rules = rulesByBehaviour();
-  return typeBehaviours(type).flatMap((b) => {
+  return [
+    ...(type ? typeBehaviours(type) : []),
+    ...rowBehavioursOf(model, entity),
+  ].flatMap((b) => {
     const r = rules[b.type];
     return r ? [r] : [];
   });

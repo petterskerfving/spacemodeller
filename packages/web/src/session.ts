@@ -51,6 +51,8 @@ import {
   incomplete,
   isSlotGroup,
   type Model,
+  partsOfRow,
+  rowOfPart,
   type TypeRef,
   type Vec3,
 } from "@space-model/core";
@@ -853,6 +855,10 @@ export type DragAxis =
 export function dragAxis(model: Model, entity: EntityId): DragAxis | undefined {
   const e = model.entities.get(entity);
   if (e === undefined) return undefined;
+  // A row moves as its first part does, along its wall or on the floor (see "The second
+  // click chooses the row entity" in the spec).
+  const first = rowPartsInOrder(model, entity)[0];
+  if (first !== undefined) return dragAxis(model, first);
   // On a top: dragged across it, on the level of the point pressed.
   if (topOf(model, entity)) return { along: "floor", step: DRAG_FLOOR_STEP };
   if (isRunPart(model, entity)) {
@@ -980,3 +986,28 @@ export function exchangeWith(
 }
 
 export { followSlotType };
+
+/**
+ * The parts of `row`, a row entity, left to right (see "Rows are entities" in the spec);
+ * none for anything that is not a row.
+ */
+export function rowPartsInOrder(model: Model, row: EntityId): EntityId[] {
+  if (model.entities.get(row)?.components.rowType === undefined) return [];
+  const parts = new Set(partsOfRow(model, row));
+  const any = [...parts][0];
+  return any === undefined ? [] : runOf(model, any).filter((p) => parts.has(p));
+}
+
+/**
+ * The row a second click on `part` chooses (see "The second click chooses the row
+ * entity" in the spec): its row, where it has others in it; otherwise none.
+ */
+export function rowToChoose(
+  model: Model,
+  part: EntityId,
+): EntityId | undefined {
+  const row = rowOfPart(model, part);
+  return row !== undefined && partsOfRow(model, row).length > 1
+    ? row
+    : undefined;
+}

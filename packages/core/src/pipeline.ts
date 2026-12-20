@@ -18,7 +18,7 @@ import { rulesFor } from "./domains.js";
 import { descendants } from "./hierarchies.js";
 import { applyChanges } from "./model.js";
 import { solve } from "./placement.js";
-import { rowTypeIn } from "./rows.js";
+import { rowBehavioursOf } from "./rows.js";
 
 export type Registry = ReadonlyMap<string, Behaviour>;
 
@@ -282,7 +282,7 @@ function behavioursOf(
     ...(entity.components.behaviours ?? []),
     ...rulesFor(model, components),
     ...arrangementSpecs(registry, entity),
-    ...rowSpecs(model, entity),
+    ...rowBehavioursOf(model, entity.id),
   ].filter((spec) => {
     const key = JSON.stringify(spec);
     if (seen.has(key)) return false;
@@ -292,24 +292,6 @@ function behavioursOf(
   const attached = specs.map((spec) => attach(registry, spec, entity.id));
   const problems = attached.filter(isViolation);
   return problems.length > 0 ? problems : (attached as Attached[]);
-}
-
-/**
- * The behaviours a row gives (see "Rows are entities" in the spec): a row carries its row
- * type's behaviours, and a part whose parent is a row carries the row type's `members`.
- */
-function rowSpecs(model: Model, entity: Entity): readonly BehaviourSpec[] {
-  const own = entity.components.rowType;
-  const parent = entity.components.parent;
-  const parentRow =
-    parent === undefined
-      ? undefined
-      : model.entities.get(parent)?.components.rowType;
-  return [
-    ...((own !== undefined && rowTypeIn(model, own)?.behaviours) || []),
-    ...((parentRow !== undefined && rowTypeIn(model, parentRow)?.members) ||
-      []),
-  ];
 }
 
 function arrangementSpecs(registry: Registry, entity: Entity): BehaviourSpec[] {

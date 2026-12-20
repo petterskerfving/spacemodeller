@@ -22,8 +22,6 @@ export interface Selection {
   readonly also: readonly EntityId[];
   /** The article whose whole slot type is selected, a level counted while it is chosen. */
   readonly slotLevelFor?: EntityId;
-  /** The part whose whole row is selected, a level counted while it is chosen. */
-  readonly runLevelFor?: EntityId;
   /** The plane picked, such as a wall or a floor. */
   readonly plane?: EntityId;
 }
@@ -51,7 +49,6 @@ export type InteractionAction =
   /** Sets what is selected beside the chosen entity. */
   | { readonly type: "also"; readonly entities: readonly EntityId[] }
   | { readonly type: "slot-level"; readonly entity?: EntityId }
-  | { readonly type: "run-level"; readonly entity?: EntityId }
   | { readonly type: "plane"; readonly plane?: EntityId }
   /** The catalogs on offer, from the products SDK. */
   | { readonly type: "catalogs"; readonly catalogs: readonly Catalog[] }
@@ -91,9 +88,6 @@ export function selectionIn(model: Model, selection: Selection): Selection {
     ...(has(selection.slotLevelFor)
       ? { slotLevelFor: selection.slotLevelFor }
       : {}),
-    ...(has(selection.runLevelFor)
-      ? { runLevelFor: selection.runLevelFor }
-      : {}),
     ...(has(selection.plane) ? { plane: selection.plane } : {}),
   };
   return same(kept, selection) ? selection : kept;
@@ -104,7 +98,6 @@ function same(a: Selection, b: Selection): boolean {
     a.chosen === b.chosen &&
     a.also === b.also &&
     a.slotLevelFor === b.slotLevelFor &&
-    a.runLevelFor === b.runLevelFor &&
     a.plane === b.plane
   );
 }
@@ -112,7 +105,7 @@ function same(a: Selection, b: Selection): boolean {
 /** `selection` with `key` set to `value`, or without it when undefined. */
 function withKey(
   selection: Selection,
-  key: "chosen" | "slotLevelFor" | "runLevelFor" | "plane",
+  key: "chosen" | "slotLevelFor" | "plane",
   value: EntityId | undefined,
 ): Selection {
   if (selection[key] === value) return selection;
@@ -175,8 +168,6 @@ export function reduce(
       );
     case "slot-level":
       return select(withKey(state.selection, "slotLevelFor", action.entity));
-    case "run-level":
-      return select(withKey(state.selection, "runLevelFor", action.entity));
     case "plane":
       return select(withKey(state.selection, "plane", action.plane));
     case "catalogs":

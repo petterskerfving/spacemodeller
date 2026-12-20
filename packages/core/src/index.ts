@@ -76,6 +76,7 @@ export {
 export {
   GENERIC_ROW_TYPE,
   genericRowType,
+  rowBehavioursOf,
   rowTypeIn,
   rowTypeOf,
 } from "./rows.js";
