@@ -9,6 +9,7 @@ import {
   formRow,
   hangingTogether,
   type Model,
+  rowKindOf,
   rowOf,
   rowOfPart,
   rowTypeOf,
@@ -27,13 +28,21 @@ export function rowlessRuns(model: Model): EntityId[][] {
   const rowless = [...model.entities.keys()].filter(
     (id) => backOf(id) !== undefined && rowOfPart(model, id) === undefined,
   );
-  return hangingTogether(model, rowless).filter((run) =>
-    run.some((id) =>
-      model.entities
-        .get(id)
-        ?.components.mates?.some((m) => m.connector === backOf(id)),
-    ),
-  );
+  // Only parts of one kind share a row (`rowKindOf`): of one row type, under one parent.
+  const kinds = new Map<string, EntityId[]>();
+  for (const id of rowless) {
+    const kind = rowKindOf(model, id);
+    kinds.set(kind, [...(kinds.get(kind) ?? []), id]);
+  }
+  return [...kinds.values()]
+    .flatMap((parts) => hangingTogether(model, parts))
+    .filter((run) =>
+      run.some((id) =>
+        model.entities
+          .get(id)
+          ?.components.mates?.some((m) => m.connector === backOf(id)),
+      ),
+    );
 }
 
 /**

@@ -4,6 +4,7 @@ import {
   incomplete,
   modelReferenceOf,
   referenceModule,
+  rowOfPart,
   worldTransform,
 } from "@space-model/core";
 import { describe, expect, it } from "vitest";
@@ -153,6 +154,49 @@ describe("copying a selection into a model of its own", () => {
     const copied = copyOn(target, editor.model, ["e1"], "k", "K");
     expect(copied.ok).toBe(false);
     if (!copied.ok) expect(copied.violations[0]?.code).toBe("part-of-a-group");
+  });
+});
+
+describe("copying parts in rows", () => {
+  it("holds the rows made in the copy in its group, not their parts", () => {
+    const from = room();
+    const target = startSession(catalog, [], { actor: "test" }).editor.fork();
+    const copied = copyOn(
+      target,
+      from.editor.model,
+      ["wall", ...row],
+      "k",
+      "K",
+    );
+    if (!copied.ok) throw new Error(copied.violations[0]?.message);
+    const rowOfE1 = rowOfPart(target.model, "e1");
+    expect(rowOfE1).toBeDefined();
+    for (const id of row) expect(rowOfPart(target.model, id)).toBe(rowOfE1);
+    expect(target.model.entities.get("k")?.components.members).toEqual([
+      "wall",
+      rowOfE1,
+    ]);
+  });
+
+  it("refuses parts of a row whose own parent it leaves out", () => {
+    const from = room();
+    const editor = from.editor.fork();
+    const r = rowOfPart(editor.model, "e1") as string;
+    for (const command of [
+      {
+        type: "CreateEntity",
+        id: "stove",
+        transform: { position: [0, 0, 0] },
+      },
+      { type: "SetParent", entity: r, parent: "stove" },
+    ] as const) {
+      const result = editor.dispatch(command);
+      if (!result.ok) throw new Error(JSON.stringify(result.violations));
+    }
+    const target = startSession(catalog, [], { actor: "test" }).editor.fork();
+    const copied = copyOn(target, editor.model, ["e2"], "k", "K");
+    expect(copied.ok).toBe(false);
+    if (!copied.ok) expect(copied.violations[0]?.message).toContain("stove");
   });
 });
 

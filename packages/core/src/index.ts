@@ -24,6 +24,7 @@ export {
   releaseHold,
   row,
   rowGroup,
+  rowKindOf,
   rowlessRunOf,
   rowMember,
   rowOf,

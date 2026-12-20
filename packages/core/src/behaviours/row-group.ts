@@ -15,6 +15,7 @@ import type {
   TypeRef,
 } from "../api.js";
 import { relativeFrame, solve } from "../placement.js";
+import { rowTypeOf } from "../rows.js";
 import { rowOf } from "./row.js";
 
 type Connect = Extract<Command, { type: "Connect" }>;
@@ -37,6 +38,26 @@ export function partsOfRow(model: Model, row: EntityId): EntityId[] {
   for (const [id, entity] of model.entities)
     if (entity.components.parent === row) parts.push(id);
   return parts;
+}
+
+/**
+ * What `entity` lines up in rows as: the row type of its row, or the one its type forms,
+ * and what that row stands under (its row's parent, or its own). Only parts alike in both
+ * share a row, so a row under one part (a hood's, under its stove) never takes in parts
+ * standing elsewhere, and a row's parts all have its row type.
+ */
+export function rowKindOf(model: Model, entity: EntityId): string {
+  const row = rowOfPart(model, entity);
+  const own = model.entities.get(row ?? entity)?.components;
+  const type = model.entities.get(entity)?.components.instanceOf;
+  const kind =
+    row !== undefined
+      ? own?.rowType
+      : (() => {
+          const t = type === undefined ? undefined : model.types.get(type);
+          return t ? rowTypeOf(t) : undefined;
+        })();
+  return `${kind ?? ""}|${own?.parent ?? ""}`;
 }
 
 /** Whether `connector` is one of the sides `entity` lines up in rows by. */
@@ -155,7 +176,8 @@ export function formRow(
  * A row's own behaviour: it answers what its parts hand up to it (see `row-member`).
  * Left empty, it is deleted; a side of one of its parts connected to a part of another
  * row, or to a part in no row, brings that row's parts, or that part, into one row, the
- * larger of the two keeping its parts; cut so that its parts no longer hang together,
+ * larger of the two keeping its parts, where both are of the same row type and stand
+ * under the same parent (`rowKindOf`); cut so that its parts no longer hang together,
  * the larger of them stays and the rest become rows of their own, or, not placed, leave
  * it with no parent.
  */
@@ -216,7 +238,7 @@ function joining(command: Connect, row: EntityId, model: Model): Command[] {
     return [];
   const rowA = rowOfPart(model, a);
   const rowB = rowOfPart(model, b);
-  if (rowA === rowB) return [];
+  if (rowA === rowB || rowKindOf(model, a) !== rowKindOf(model, b)) return [];
   const partsA = rowA === undefined ? [a] : partsOfRow(model, rowA);
   const partsB = rowB === undefined ? [b] : partsOfRow(model, rowB);
   // The larger row stays; of two alike, the one the side was connected from.

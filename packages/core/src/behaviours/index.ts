@@ -26,6 +26,7 @@ import {
   hangingTogether,
   partsOfRow,
   rowGroup,
+  rowKindOf,
   rowMember,
   rowOfPart,
 } from "./row-group.js";
@@ -49,6 +50,7 @@ export {
   release as releaseHold,
   row,
   rowGroup,
+  rowKindOf,
   rowlessRunOf,
   rowMember,
   rowOf,

@@ -184,6 +184,49 @@ describe("a side connected to a part in a row", () => {
   });
 });
 
+describe("only parts of one kind share a row", () => {
+  it("keeps parts of different row types in rows of their own", () => {
+    const editor = room();
+    stand(editor, "a", 1);
+    stand(editor, "o", 1.6, "old-section@1");
+    ok(editor, {
+      type: "Connect",
+      from: ref("o", "left"),
+      to: ref("a", "right"),
+    });
+    expect(rowOfPart(editor.model, "a")).toBe("a.row");
+    expect(rowOfPart(editor.model, "o")).toBe("o.row");
+  });
+
+  it("keeps a row under one part from taking in parts standing elsewhere", () => {
+    const editor = room();
+    ok(editor, {
+      type: "CreateEntity",
+      id: "stove",
+      transform: { position: [0, 0, 0] },
+    });
+    ok(editor, {
+      type: "CreateEntity",
+      id: "hood",
+      instanceOf: "section@1",
+      parent: "stove",
+      transform: { position: [1, 0, 0.3] },
+    });
+    ok(editor, {
+      type: "Connect",
+      from: ref("hood", "back"),
+      to: line,
+      along: 1,
+    });
+    expect(editor.model.entities.get("hood.row")?.components.parent).toBe(
+      "stove",
+    );
+    hang(editor, "w", "hood");
+    expect(rowOfPart(editor.model, "w")).toBeUndefined();
+    expect(partsOf(editor, "hood.row")).toEqual(["hood"]);
+  });
+});
+
 describe("a row cut or emptied", () => {
   it("leaves a part cut loose with nothing placing it out of any row", () => {
     const editor = room();

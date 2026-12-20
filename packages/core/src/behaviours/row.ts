@@ -26,7 +26,7 @@ import {
 } from "../connectors.js";
 import { solve, worldFrame } from "../placement.js";
 import { rowTypeOf } from "../rows.js";
-import { formRow, hangingTogether, rowOfPart } from "./row-group.js";
+import { formRow, hangingTogether, rowKindOf, rowOfPart } from "./row-group.js";
 
 type Side = "left" | "right";
 type Connect = Extract<Command, { type: "Connect" }>;
@@ -183,12 +183,15 @@ function forming(
 
 /**
  * The parts hanging together with `entity` by their mates, `entity` first, that line up
- * in rows and are in no row.
+ * in rows, are in no row, and are of its kind (`rowKindOf`).
  */
 export function rowlessRunOf(model: Model, entity: EntityId): EntityId[] {
+  const kind = rowKindOf(model, entity);
   const rowless = [...model.entities.keys()].filter(
     (id) =>
-      rowOfPart(model, id) === undefined && partRow(model, id) !== undefined,
+      rowOfPart(model, id) === undefined &&
+      partRow(model, id) !== undefined &&
+      rowKindOf(model, id) === kind,
   );
   const group =
     hangingTogether(model, rowless).find((g) => g.includes(entity)) ?? [];
