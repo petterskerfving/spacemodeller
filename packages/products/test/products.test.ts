@@ -109,6 +109,18 @@ describe("the SDK", () => {
     expect(merged.templates?.map((t) => t.id)).toContain("lounge@1");
   });
 
+  it("merges the row types of catalogs, leaving them out where none has any", () => {
+    const a = {
+      name: "a",
+      connectorKinds: {},
+      types: [],
+      rowTypes: [{ id: "a/row@1" }],
+    };
+    const b = { name: "b", connectorKinds: {}, types: [] };
+    expect(mergeCatalogs("ab", [a, b]).rowTypes).toEqual([{ id: "a/row@1" }]);
+    expect(mergeCatalogs("bb", [b, b]).rowTypes).toBeUndefined();
+  });
+
   it("refuses to merge a connector kind two catalogs define differently", () => {
     const a = {
       name: "a",

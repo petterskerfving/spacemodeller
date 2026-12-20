@@ -61,6 +61,25 @@ export interface Catalog {
   readonly checks?: readonly CatalogCheck[];
   /** Articles that may be exchanged for each other (see "Exchanging articles" in the spec). */
   readonly exchangeGroups?: readonly CatalogExchangeGroup[];
+  /** Kinds of row, which parts that line up form (see "Rows are entities" in the spec). */
+  readonly rowTypes?: readonly CatalogRowType[];
+}
+
+/**
+ * A kind of row, such as the kitchen's base sections (see "Rows are entities" in the
+ * spec): a row is a group entity naming it (`rowType`), its parts' parent. Its
+ * behaviours are the row's own; `members` are the behaviours each part carries while it
+ * is in such a row, which hand the events that concern the row up to it (`handsUp`).
+ * Both are defined together, so they stay in step.
+ */
+export interface CatalogRowType {
+  /** Versioned id, such as "kitchen/base-row@1". */
+  readonly id: TypeRef;
+  readonly label?: string;
+  /** Behaviours of the row entity. */
+  readonly behaviours?: readonly BehaviourSpec[];
+  /** Behaviours every part in a row of this type carries, beside its own. */
+  readonly members?: readonly BehaviourSpec[];
 }
 
 /**
@@ -213,6 +232,18 @@ export interface CatalogType {
    * `right`, as seen facing its front).
    */
   readonly run?: RunConnectors;
+  /**
+   * Makes the part line up with others in a row entity of a row type (see "Rows are
+   * entities" in the spec): the row type it forms or joins, and its connectors as `run`
+   * names them. A type gives `run` or `row`, not both.
+   */
+  readonly row?: PartRow;
+}
+
+/** What a part type says of the rows it forms: its row type and its connectors. */
+export interface PartRow extends RunConnectors {
+  /** The row type, in the same catalog or installed before. */
+  readonly type: TypeRef;
 }
 
 /** The connectors of a part that lines up in a run along a line, by name. */
@@ -308,6 +339,35 @@ export interface Behaviour<P = unknown> {
     params: P,
     ask: TransformAsk,
   ): Reaction | undefined;
+  /**
+   * Whether `command`, about `entity`, concerns the group `entity` is in, which it then
+   * hands up to it (see "A part hands its events up to its row" in the spec): the core
+   * calls the `member` lifecycle function of that group's behaviours, its group before
+   * the command and its group after it alike. `model` includes the command's effect;
+   * `before` is the model it applied to. A part's member behaviour says it; nothing is
+   * handed up unless one does.
+   */
+  handsUp?(
+    command: Command,
+    entity: Entity,
+    model: Model,
+    params: P,
+    before: Model,
+  ): boolean;
+  /**
+   * A lifecycle function of a group's behaviour: called when a member hands `command`
+   * up (`handsUp`), after the command and the member's own reactions applied (`model`),
+   * with the model before it (`before`). Follow-on commands, or a refusal of the
+   * command, as `react` gives.
+   */
+  member?(
+    command: Command,
+    member: Entity,
+    group: Entity,
+    model: Model,
+    params: P,
+    before: Model,
+  ): Reaction;
 }
 
 /**
@@ -452,6 +512,11 @@ export type Command =
       parent?: EntityId;
       /** Makes it a group placed from this template; not allowed with `instanceOf`. */
       template?: TypeRef;
+      /**
+       * Makes it a row of this row type (see "Rows are entities" in the spec); not
+       * allowed with `instanceOf` or `template`.
+       */
+      rowType?: TypeRef;
       /** See `Components.selectsFirst`. */
       selectsFirst?: true;
       /** Domain components by namespaced name, each read by its module (see `DomainModule`). */
@@ -596,6 +661,11 @@ export interface Components {
    * articles together, from its template's `slotTypes`; left out, `rigid`.
    */
   arrangement?: string;
+  /**
+   * On a row (see "Rows are entities" in the spec): its row type, whose behaviours it
+   * carries, and whose `members` behaviours its parts carry.
+   */
+  rowType?: TypeRef;
   /** Mates this entity takes part in, recorded on both sides. */
   mates?: readonly Mate[];
   /** Behaviours attached to this entity itself, after those of its type. */
@@ -759,6 +829,8 @@ export interface Model {
   readonly checks?: ReadonlyMap<TypeRef, CatalogCheck>;
   /** Which articles may be exchanged for which; absent in a model that has none. */
   readonly exchangeGroups?: ReadonlyMap<TypeRef, CatalogExchangeGroup>;
+  /** The row types installed; absent in a model that has none. */
+  readonly rowTypes?: ReadonlyMap<TypeRef, CatalogRowType>;
   readonly connectorKinds: ReadonlyMap<string, ConnectorKind>;
   /**
    * The domain modules of the editor that keeps this model: code, never logged or
@@ -786,6 +858,7 @@ export type Change =
   | { kind: "template-added"; template: CatalogTemplate }
   | { kind: "check-added"; check: CatalogCheck }
   | { kind: "exchange-group-added"; group: CatalogExchangeGroup }
+  | { kind: "row-type-added"; rowType: CatalogRowType }
   | { kind: "connector-kind-added"; name: string; definition: ConnectorKind };
 
 /**

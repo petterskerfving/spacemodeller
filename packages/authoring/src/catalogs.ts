@@ -6,8 +6,8 @@ import type { Catalog, Command, Model } from "@space-model/core";
 import { type ActionResult, act, type Session } from "./session.js";
 
 /**
- * The part of `catalog` that `model` lacks: its types, templates, checks and exchange
- * groups the model does not have (a newer version of a type is a type of its own), with
+ * The part of `catalog` that `model` lacks: its types, templates, checks, exchange
+ * groups and row types the model does not have (a newer version of a type is a type of its own), with
  * the connector kinds; or undefined if the model has it all.
  */
 export function missingFrom(
@@ -22,11 +22,15 @@ export function missingFrom(
   const exchangeGroups = (catalog.exchangeGroups ?? []).filter(
     (g) => !model.exchangeGroups?.has(g.id),
   );
+  const rowTypes = (catalog.rowTypes ?? []).filter(
+    (r) => !model.rowTypes?.has(r.id),
+  );
   if (
     types.length === 0 &&
     templates.length === 0 &&
     checks.length === 0 &&
-    exchangeGroups.length === 0
+    exchangeGroups.length === 0 &&
+    rowTypes.length === 0
   ) {
     return undefined;
   }
@@ -38,6 +42,7 @@ export function missingFrom(
     ...(templates.length === 0 ? {} : { templates }),
     ...(checks.length === 0 ? {} : { checks }),
     ...(exchangeGroups.length === 0 ? {} : { exchangeGroups }),
+    ...(rowTypes.length === 0 ? {} : { rowTypes }),
   };
 }
 
@@ -60,17 +65,31 @@ export function addCatalogs(
     const exchangeGroups = (part.exchangeGroups ?? []).filter(
       (g) => !taken.has(g.id),
     );
-    for (const item of [...types, ...templates, ...checks, ...exchangeGroups])
+    const rowTypes = (part.rowTypes ?? []).filter((r) => !taken.has(r.id));
+    for (const item of [
+      ...types,
+      ...templates,
+      ...checks,
+      ...exchangeGroups,
+      ...rowTypes,
+    ])
       taken.add(item.id);
     if (
       types.length === 0 &&
       templates.length === 0 &&
       checks.length === 0 &&
-      exchangeGroups.length === 0
+      exchangeGroups.length === 0 &&
+      rowTypes.length === 0
     ) {
       return [];
     }
-    const { checks: _, exchangeGroups: __, templates: ___, ...rest } = part;
+    const {
+      checks: _,
+      exchangeGroups: __,
+      templates: ___,
+      rowTypes: ____,
+      ...rest
+    } = part;
     return [
       {
         ...rest,
@@ -78,6 +97,7 @@ export function addCatalogs(
         ...(templates.length === 0 ? {} : { templates }),
         ...(checks.length === 0 ? {} : { checks }),
         ...(exchangeGroups.length === 0 ? {} : { exchangeGroups }),
+        ...(rowTypes.length === 0 ? {} : { rowTypes }),
       },
     ];
   });

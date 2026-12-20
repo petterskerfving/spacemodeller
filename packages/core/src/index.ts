@@ -65,6 +65,12 @@ export {
   referenceModule,
 } from "./references.js";
 export {
+  GENERIC_ROW_TYPE,
+  genericRowType,
+  rowTypeIn,
+  rowTypeOf,
+} from "./rows.js";
+export {
   holderIn,
   isSlotGroup,
   setOfSlotGroup,

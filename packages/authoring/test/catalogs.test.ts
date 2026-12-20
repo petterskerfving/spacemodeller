@@ -77,6 +77,25 @@ describe("adding catalogs to a model that exists", () => {
     expect(missingFrom(added.session.editor.model, withGroup)).toBeUndefined();
   });
 
+  it("adds the row types a model made before them lacks, and no row type twice", () => {
+    const s = startSession(base, [], { actor: "test" });
+    const rowType = { id: "test/row@1", label: "Row" };
+    const withRows: Catalog = { ...base, rowTypes: [rowType] };
+    expect(missingFrom(s.editor.model, withRows)).toEqual({
+      name: "base",
+      connectorKinds: {},
+      types: [],
+      rowTypes: [rowType],
+    });
+    const added = addCatalogs(s, [withRows, { ...withRows, name: "again" }]);
+    expect(added.ok).toBe(true);
+    if (!added.ok) return;
+    expect(added.session.editor.model.rowTypes?.get("test/row@1")).toEqual(
+      rowType,
+    );
+    expect(missingFrom(added.session.editor.model, withRows)).toBeUndefined();
+  });
+
   it("keeps the catalog's label on what is missing", () => {
     const s = startSession(base, [], { actor: "test" });
     expect(

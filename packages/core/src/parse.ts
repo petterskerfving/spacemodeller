@@ -3,6 +3,7 @@ import type {
   Catalog,
   CatalogCheck,
   CatalogExchangeGroup,
+  CatalogRowType,
   CatalogTemplate,
   CatalogType,
   Command,
@@ -290,9 +291,26 @@ function catalogType(value: unknown, path: string): CatalogType {
     "flat",
     "behaviours",
     "run",
+    "row",
   ]);
   return {
     id: versionedId(rec.id, `${path}.id`),
+    ...maybe(
+      "row",
+      optional(rec, "row", path, (v, p) => {
+        const row = record(v, p, ["type", "back", "left", "right", "up"]);
+        return {
+          type: versionedId(row.type, `${p}.type`),
+          back: string(row.back, `${p}.back`),
+          left: string(row.left, `${p}.left`),
+          right: string(row.right, `${p}.right`),
+          ...maybe(
+            "up",
+            optional(row, "up", p, (x, q) => number(x, q)),
+          ),
+        };
+      }),
+    ),
     ...maybe(
       "run",
       optional(rec, "run", path, (v, p) => {
@@ -435,6 +453,7 @@ export function parseCatalog(value: unknown, path = "catalog"): Catalog {
     "templates",
     "checks",
     "exchangeGroups",
+    "rowTypes",
   ]);
   const kinds = record(rec.connectorKinds, `${path}.connectorKinds`);
   const connectorKinds: Record<string, ConnectorKind> = {};
@@ -479,6 +498,29 @@ export function parseCatalog(value: unknown, path = "catalog"): Catalog {
         array(v, p).map((g, i) => exchangeGroup(g, `${p}[${i}]`)),
       ),
     ),
+    ...maybe(
+      "rowTypes",
+      optional(rec, "rowTypes", path, (v, p) =>
+        array(v, p).map((r, i) => rowType(r, `${p}[${i}]`)),
+      ),
+    ),
+  };
+}
+
+function rowType(value: unknown, path: string): CatalogRowType {
+  const rec = record(value, path, ["id", "label", "behaviours", "members"]);
+  const specs = (key: string) =>
+    maybe(
+      key,
+      optional(rec, key, path, (v, p) =>
+        array(v, p).map((b, i) => behaviourSpec(b, `${p}[${i}]`)),
+      ),
+    );
+  return {
+    id: versionedId(rec.id, `${path}.id`),
+    ...maybe("label", optional(rec, "label", path, string)),
+    ...specs("behaviours"),
+    ...specs("members"),
   };
 }
 
@@ -535,6 +577,7 @@ export function parseCommand(value: unknown, path = "command"): Command {
         "container",
         "parent",
         "template",
+        "rowType",
         "selectsFirst",
         "ext",
       );
@@ -547,6 +590,7 @@ export function parseCommand(value: unknown, path = "command"): Command {
         ...maybe("container", optional(rec, "container", path, string)),
         ...maybe("parent", optional(rec, "parent", path, string)),
         ...maybe("template", optional(rec, "template", path, string)),
+        ...maybe("rowType", optional(rec, "rowType", path, string)),
         ...maybe(
           "selectsFirst",
           optional(rec, "selectsFirst", path, (v, p): true =>

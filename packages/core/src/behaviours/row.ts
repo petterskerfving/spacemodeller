@@ -188,11 +188,21 @@ function holdsAmong(
   return parts.filter((p) => p !== but && holdOf(model, p) !== undefined);
 }
 
-/** The behaviours a type carries: its own, and `row` for its `run` shorthand. */
+/**
+ * The behaviours a type carries: its own, and `row` for its `run` shorthand, or for its
+ * part `row`, which names the same connectors beside its row type (see "Rows are
+ * entities" in the spec: until rows are built on row entities, such a part lines up as a
+ * `run` does).
+ */
 export function typeBehaviours(type: CatalogType): readonly BehaviourSpec[] {
   const own = type.behaviours ?? [];
-  if (!type.run || own.some((b) => b.type === row.type)) return own;
-  return [...own, { type: row.type, ...type.run }];
+  const connectors = type.run ?? type.row;
+  if (!connectors || own.some((b) => b.type === row.type)) return own;
+  const { back, left, right, up } = connectors;
+  return [
+    ...own,
+    { type: row.type, back, left, right, ...(up === undefined ? {} : { up }) },
+  ];
 }
 
 /** The row a type lines up in, if it carries one (see `row`). */
