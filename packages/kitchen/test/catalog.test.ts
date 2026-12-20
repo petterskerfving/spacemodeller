@@ -966,4 +966,63 @@ describe("kitchen sections in a room", () => {
     }
     expect(incomplete(model())).toEqual([]);
   });
+
+  it("slides a part of an L row with the parts towards its open end, opening the seam on the corner's side", () => {
+    const session = corner();
+    const model = () => session.editor.model;
+    send(session, {
+      type: "CreateEntity",
+      id: "c",
+      instanceOf: "corner-cabinet@1",
+    });
+    send(session, {
+      type: "Connect",
+      from: { entity: "c", connector: "back" },
+      to: { entity: edge, connector: CORNER },
+    });
+    // On w1: a beside the corner, then d; on w2: b.
+    for (const [id, side, other, of] of [
+      ["a", "left", "right", "c"],
+      ["d", "left", "right", "a"],
+      ["b", "right", "left", "c"],
+    ] as const) {
+      send(session, { type: "CreateEntity", id, instanceOf: "base-cabinet@4" });
+      send(session, {
+        type: "Connect",
+        from: { entity: id, connector: side },
+        to: { entity: of, connector: other },
+      });
+    }
+    const mate = (id: string) =>
+      model()
+        .entities.get(id)
+        ?.components.mates?.find((m) => m.connector === "back");
+    const line = { entity: "w1~kitchen-floor", connector: JUNCTION };
+    const along = mate("a")?.along ?? 0;
+    // Towards the corner, it stops against it.
+    const towards = session.editor.dispatch({
+      type: "Slide",
+      from: { entity: "a", connector: "back" },
+      to: line,
+      along: along - 0.2,
+    });
+    expect(towards.ok).toBe(false);
+    if (!towards.ok)
+      expect(towards.violations[0]?.code).toBe("row-held-at-corner");
+    // Away from it: a and d go 0.2 m along, a row of their own; the corner and b stay.
+    send(session, {
+      type: "Slide",
+      from: { entity: "a", connector: "back" },
+      to: line,
+      along: along + 0.2,
+    });
+    expect(at(session, "a")).toEqual([1.55, 0, -1.55]);
+    expect(at(session, "d")).toEqual([2.41, 0, -1.55]);
+    expect(at(session, "c")).toEqual([0.46, 0, -1.54]);
+    expect(at(session, "b")).toEqual([0.45, 0, -0.65]);
+    expect(rowOfPart(model(), "d")).toBe(rowOfPart(model(), "a"));
+    expect(rowOfPart(model(), "a")).not.toBe(rowOfPart(model(), "c"));
+    expect(rowOfPart(model(), "b")).toBe(rowOfPart(model(), "c"));
+    expect(incomplete(model())).toEqual([]);
+  });
 });

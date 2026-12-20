@@ -221,11 +221,13 @@ describe("a whole L row", () => {
       s = done(placeOnFloorAt(s, "base-cabinet@4", [-1.5, 0, z]));
     const row = rowOfPart(s.editor.model, "k1") as string;
     expect(rowOfPart(s.editor.model, "k5")).toBe(row);
-    // With no other corner it fits, it has nowhere to go.
+    // With no other corner it fits, it has nowhere to go, and says why.
     const moved = shift(s, row, [2.64, 0, 0]);
     expect(moved.ok).toBe(false);
     if (!moved.ok)
-      expect(moved.violations.map((v) => v.code)).toEqual(["nowhere-to-mate"]);
+      expect(moved.violations.map((v) => v.code)).toEqual([
+        "row-fits-no-corner",
+      ]);
   });
 
   it("refuses a U row moved as a whole", () => {

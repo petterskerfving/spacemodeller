@@ -275,6 +275,13 @@ export interface Behaviour<P = unknown> {
   parse(
     spec: BehaviourSpec,
   ): { ok: true; params: P } | { ok: false; error: string };
+  /**
+   * Commands to run first, in the same step, before the command is adjusted and applied,
+   * or a refusal of it; the command then runs on the model they leave. Such as a part of a
+   * row turning a corner cutting the seam towards the corner before it slides away from
+   * it (see "Seventh slice" under "Rows are entities" in the spec).
+   */
+  prepare?(command: Command, entity: Entity, model: Model, params: P): Reaction;
   /** Adjusts the command before it is validated, for example snapping a position. */
   adjust?(command: Command, entity: Entity, model: Model, params: P): Command;
   /**

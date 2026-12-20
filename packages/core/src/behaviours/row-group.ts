@@ -643,27 +643,66 @@ export const rowMember: Behaviour = {
     return { ok: true, params: {} };
   },
 
+  // A slide of its back in a row turning a corner (see "Seventh slice" under "Rows are
+  // entities" in the spec): it moves with only the parts between it and the row's open
+  // end. Away from the corner, the seam on the corner's side is cut first, so those parts
+  // are a row of their own; towards it, it stops against it, refused.
+  prepare(command, entity, model) {
+    if (command.type !== "Slide") return [];
+    const mate = ownSlide(command, entity.id, model);
+    const run = runOf(model, entity.id);
+    if (!mate || !run) return [];
+    const by = command.along - (mate.along ?? 0);
+    if (Math.abs(by) < 1e-12) return [];
+    for (const side of ["left", "right"] as const) {
+      if (!heldTowards(model, entity.id, side, mate)) continue;
+      const seam = neighbour(model, entity.id, side);
+      if (!seam) continue;
+      const placements = solve(model).placements;
+      const sideAt = connectorAt(model, placements, {
+        entity: entity.id,
+        connector: run[side],
+      });
+      const backAt = connectorAt(model, placements, {
+        entity: entity.id,
+        connector: mate.connector,
+      });
+      const direction = directionOf(model, placements, mate.other);
+      if (!sideAt || !backAt || !direction) return [];
+      const towards =
+        (sideAt[0] - backAt[0]) * direction[0] +
+        (sideAt[1] - backAt[1]) * direction[1] +
+        (sideAt[2] - backAt[2]) * direction[2];
+      if (by * towards > 0) {
+        const name = entity.components.label ?? entity.id;
+        return {
+          refuse: [
+            {
+              code: "row-held-at-corner",
+              message: `${name}: its row turns a corner on that side, so it cannot move towards it`,
+              entity: entity.id,
+            },
+          ],
+        };
+      }
+      return [
+        {
+          type: "Disconnect",
+          from: { entity: entity.id, connector: run[side] },
+          to: seam,
+        },
+      ];
+    }
+    return [];
+  },
+
   // A slide of its back slides its whole row (the owner, 20 Dec 2026): every part of the
   // row standing on the same line by its back slides the same way, in the same command.
   adjust(command, entity, model) {
     if (command.type !== "Slide") return command;
-    const own =
-      command.from.entity === entity.id
-        ? { mine: command.from, line: command.to }
-        : command.to.entity === entity.id
-          ? { mine: command.to, line: command.from }
-          : undefined;
-    const mate = standMateOf(model, entity.id);
+    const mate = ownSlide(command, entity.id, model);
     const row = rowOfPart(model, entity.id);
-    if (
-      !own ||
-      !mate ||
-      row === undefined ||
-      own.mine.connector !== mate.connector ||
-      own.line.entity !== mate.other.entity ||
-      own.line.connector !== mate.other.connector
-    )
-      return command;
+    if (!mate || row === undefined) return command;
     const by = command.along - (mate.along ?? 0);
     const up =
       command.up === undefined ? undefined : command.up - (mate.up ?? 0);
@@ -716,6 +755,55 @@ export const rowMember: Behaviour = {
     }
   },
 };
+
+/**
+ * The mate `part` stands by, where `command` slides it along what it stands on: a slide
+ * of the part's own stand, not of something else.
+ */
+function ownSlide(
+  command: Extract<Command, { type: "Slide" }>,
+  part: EntityId,
+  model: Model,
+): Mate | undefined {
+  const own =
+    command.from.entity === part
+      ? { mine: command.from, line: command.to }
+      : command.to.entity === part
+        ? { mine: command.to, line: command.from }
+        : undefined;
+  const mate = standMateOf(model, part);
+  if (
+    !own ||
+    !mate ||
+    own.mine.connector !== mate.connector ||
+    own.line.entity !== mate.other.entity ||
+    own.line.connector !== mate.other.connector
+  )
+    return undefined;
+  return mate;
+}
+
+/**
+ * Whether, going from `part` towards `side` along its row's side mates, a part stands
+ * on something else than `stand` does, as a corner part in a room's corner does.
+ */
+function heldTowards(
+  model: Model,
+  part: EntityId,
+  side: Side,
+  stand: Mate,
+): boolean {
+  for (const next of beyond(model, part, side)) {
+    const theirs = standMateOf(model, next);
+    if (
+      theirs &&
+      (theirs.other.entity !== stand.other.entity ||
+        theirs.other.connector !== stand.other.connector)
+    )
+      return true;
+  }
+  return false;
+}
 
 /** Joining: see `rowGroup`. Answered only by the row that stays. */
 function joining(command: Connect, row: EntityId, model: Model): Command[] {

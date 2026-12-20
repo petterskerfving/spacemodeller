@@ -1803,6 +1803,16 @@ export const rowGroupLanding: LandingRules = {
         }
       : undefined;
   },
+  nowhere(model, row) {
+    return partsOfRow(model, row).some((p) => standsOnPoint(model, p))
+      ? {
+          code: "row-fits-no-corner",
+          message:
+            "A row turning a corner goes only into another corner, and none nearer has room for it",
+          entity: row,
+        }
+      : undefined;
+  },
   landings(model, row, by, found, _moving, turn) {
     const parts = partsOfRow(model, row);
     const any = parts[0];

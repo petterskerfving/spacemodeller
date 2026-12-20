@@ -272,6 +272,12 @@ export interface LandingRules {
    * refused with it before any landing is tried. Undefined where it can be.
    */
   refusal?(model: Model, entity: EntityId): Violation | undefined;
+  /**
+   * Why `entity` has nowhere to go, said in place of `nowhere-to-mate` where no landing
+   * holds it, such as a row turning a corner that fits no other corner. Undefined to leave
+   * the general reason.
+   */
+  nowhere?(model: Model, entity: EntityId): Violation | undefined;
 }
 
 /** An entity that offers places and has something to do once a thing has landed. */
@@ -1901,6 +1907,10 @@ function landed(
     }).length > 0
   )
     return notTurnable();
+  for (const r of rules) {
+    const why = r.nowhere?.(model, entity);
+    if (why) return { ok: false, violations: [why] };
+  }
   return fail(
     "nowhere-to-mate",
     standingOnly
