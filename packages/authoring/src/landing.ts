@@ -268,10 +268,15 @@ export interface LandingRules {
   optionRank?(model: Model, entity: EntityId): readonly number[];
   /**
    * Why `entity` cannot be moved at all, such as a row turning two corners moved as a
-   * whole (see "Seventh slice" under "Rows are entities" in the spec): the move is
-   * refused with it before any landing is tried. Undefined where it can be.
+   * whole (see "Seventh slice" under "Rows are entities" in the spec), with what moves
+   * with it (`moving`, itself included): the move is refused with it before any landing
+   * is tried. Undefined where it can be.
    */
-  refusal?(model: Model, entity: EntityId): Violation | undefined;
+  refusal?(
+    model: Model,
+    entity: EntityId,
+    moving: ReadonlySet<EntityId>,
+  ): Violation | undefined;
   /**
    * Why `entity` has nowhere to go, said in place of `nowhere-to-mate` where no landing
    * holds it, such as a row turning a corner that fits no other corner. Undefined to leave
@@ -1524,6 +1529,11 @@ function landed(
   };
   const fitAll = (e: Editor): Command[] =>
     [...inside].flatMap((part) => fitOn(e, part, inside));
+  // What its behaviours say cannot be moved at all is refused first, saying why.
+  for (const r of rulesOf(model, entity)) {
+    const why = r.refusal?.(model, entity, inside);
+    if (why) return { ok: false, violations: [why] };
+  }
   const found = landingsOf(model, entity, by, {
     ...(step ? { step } : {}),
     snap: ask.snap === true,
@@ -1618,10 +1628,6 @@ function landed(
     | { tried: Command[]; model: Model; named: string | undefined }
     | undefined;
   const rules = rulesOf(model, entity);
-  for (const r of rules) {
-    const why = r.refusal?.(model, entity);
-    if (why) return { ok: false, violations: [why] };
-  }
   // Whether a landing is on the line or surface its part already mates by that connector.
   const holding = (landing: Landing) =>
     landing.target !== undefined &&

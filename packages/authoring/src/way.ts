@@ -10,6 +10,7 @@ import {
   type Violation,
 } from "@space-model/core";
 import { placement } from "./connectors.js";
+import { normalizeYaw } from "./hosts.js";
 
 /** The refusal for a wall on the way, worded as no-overlap words a crossing. */
 export function refusalFor(
@@ -27,7 +28,10 @@ export function refusalFor(
 
 /**
  * Whether the way each of `parts` went from `before` to `after`, in a straight line, is
- * through a wall: the refusal if so.
+ * through a wall: the refusal if so. A part turned on the way, as a row turning a corner
+ * goes into another corner, turns halfway: the first half as it was, the second as it
+ * lands, so it is not judged at its old turn where it lands, nor at its new where it was
+ * (fixed after review, 20 Dec 2026).
  */
 export function wayTo(
   before: Model,
@@ -35,11 +39,18 @@ export function wayTo(
   parts: readonly EntityId[],
 ): Violation | undefined {
   for (const id of parts) {
-    const from = placement(before, id)?.position;
-    const to = placement(after, id)?.position;
-    if (!from || !to) continue;
+    const was = placement(before, id);
+    const now = placement(after, id);
+    const from = was?.position;
+    const to = now?.position;
+    if (!from || !to || !was || !now) continue;
     const by: Vec3 = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-    const blocked = obstacleOnTheWay(before, [id], by);
+    const turned = Math.abs(normalizeYaw(now.yaw - was.yaw)) > 1e-9;
+    const half: Vec3 = [by[0] / 2, by[1] / 2, by[2] / 2];
+    const blocked = turned
+      ? (obstacleOnTheWay(before, [id], half) ??
+        obstacleOnTheWay(after, [id], [-half[0], -half[1], -half[2]]))
+      : obstacleOnTheWay(before, [id], by);
     if (blocked) return refusalFor(before, blocked);
   }
   return undefined;

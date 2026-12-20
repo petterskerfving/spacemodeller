@@ -1792,9 +1792,8 @@ export const rowGroupLanding: LandingRules = {
     return { ok: true, commands: [] };
   },
   refusal(model, row) {
-    const turning = partsOfRow(model, row).filter((p) =>
-      standsOnPoint(model, p),
-    );
+    const parts = partsOfRow(model, row);
+    const turning = parts.filter((p) => turnsCorner(model, p, parts));
     return turning.length > 1
       ? {
           code: "row-turns-twice",
@@ -1804,7 +1803,8 @@ export const rowGroupLanding: LandingRules = {
       : undefined;
   },
   nowhere(model, row) {
-    return partsOfRow(model, row).some((p) => standsOnPoint(model, p))
+    const parts = partsOfRow(model, row);
+    return parts.some((p) => turnsCorner(model, p, parts))
       ? {
           code: "row-fits-no-corner",
           message:
@@ -1819,7 +1819,7 @@ export const rowGroupLanding: LandingRules = {
     if (any === undefined) return [...found];
     // A row turning a corner (see "Seventh slice" under "Rows are entities" in the
     // spec): an L goes only into another corner; a U is refused (`refusal`).
-    const corner = parts.find((p) => standsOnPoint(model, p));
+    const corner = parts.find((p) => turnsCorner(model, p, parts));
     if (corner !== undefined)
       return cornerLandings(model, corner, parts, found);
     const order = runOf(model, any);
@@ -1830,19 +1830,38 @@ export const rowGroupLanding: LandingRules = {
   },
 };
 
-/** Whether `part` stands by its back on a point, as a corner part in a room's corner. */
-function standsOnPoint(model: Model, part: EntityId): boolean {
+/**
+ * Whether `part` is where its row turns a corner: it stands by its back on a point, as a
+ * corner section in a room's corner, or on less than another part of its row stands on,
+ * as a corner wall cabinet up its corner's edge while the rest hang on walls' surfaces.
+ */
+function turnsCorner(
+  model: Model,
+  part: EntityId,
+  parts: readonly EntityId[],
+): boolean {
+  const own = standReach(model, part);
+  if (own === undefined) return false;
+  return (
+    own === 0 ||
+    parts.some((p) => p !== part && (standReach(model, p) ?? -1) > own)
+  );
+}
+
+/** What `part` stands on by its back: 0 a point, 1 a line, 2 a surface; none if nothing. */
+function standReach(model: Model, part: EntityId): number | undefined {
   const mate = standMateOf(model, part);
-  if (!mate) return false;
-  const def = connectorDefinition(model, mate.other);
-  return def !== undefined && !def.line && !def.surface;
+  const def = mate && connectorDefinition(model, mate.other);
+  if (!def) return undefined;
+  return def.surface ? 2 : def.line ? 1 : 0;
 }
 
 /**
  * The places of a whole row turning one corner at `corner` (an L), from those found for
  * its parts: each other point its corner part's back can stand on, as another room
- * corner of its angle, the row turned with it there. Every part lets go of what it stands
- * on, the corner part stands on the point, and the row stands its other parts on the
+ * corner of its angle, the row turned with it there, or each place up the line it stands
+ * on, as a corner's edge, and up another such line. Every part lets go of what it stands
+ * on, the corner part stands there, and the row stands its other parts on the
  * walls they then lie along (see `row-group`); where one lies along none, as past a
  * wall's end, it does not fit there.
  */
@@ -1860,8 +1879,9 @@ function cornerLandings(
       l.part !== corner ||
       l.connector !== back ||
       !l.target ||
-      !l.pose ||
-      (now && sameRef(l.target, now))
+      (!l.pose && l.along === undefined) ||
+      // Another point, or anywhere up the line it stands on, as a corner's edge.
+      (l.pose && now && sameRef(l.target, now))
     )
       continue;
     const target = l.target;
@@ -1886,6 +1906,8 @@ function cornerLandings(
           type: "Connect",
           from: { entity: corner, connector: back as string },
           to: target,
+          ...(l.along === undefined ? {} : { along: l.along }),
+          ...(l.up === undefined ? {} : { up: l.up }),
         });
         if (failed) return failed;
         const loose = parts.find(
@@ -1968,6 +1990,27 @@ export const rowLanding: LandingRules = {
   // alone (decided with the owner 18 Dec 2026, see "Click to add" in the spec).
   optionRank(model, entity) {
     return [runOf(model, entity).length > 1 ? 0 : 1];
+  },
+
+  // Every part of a row turning a corner moving together: only the row entity goes into
+  // another corner (see `rowGroupLanding`), so it is said to choose that (fixed after
+  // review, 20 Dec 2026).
+  refusal(model, entity, moving) {
+    const row = rowOfPart(model, entity);
+    if (row === undefined) return undefined;
+    const parts = partsOfRow(model, row);
+    if (
+      parts.length < 2 ||
+      !parts.every((p) => moving.has(p)) ||
+      !parts.some((p) => turnsCorner(model, p, parts))
+    )
+      return undefined;
+    return {
+      code: "row-turns-a-corner",
+      message:
+        "A row turning a corner moves as a whole only as its row: choose the row and move that",
+      entity,
+    };
   },
 
   landings(model, entity, by, found, moving, turn) {
@@ -2499,14 +2542,61 @@ function rawAlong(
  * after their own, in one step.
  */
 export function keepRunsWithinLines(editor: Editor): Commands {
+  const commands: Command[] = [];
+  // A corner part moved off its stretches with its corner, as a wall moved out: they
+  // close up to it again first (fixed after review, 20 Dec 2026).
+  for (const slide of closingAtCorners(editor.model)) {
+    const failed = apply(editor, commands, slide);
+    if (failed) return failed;
+  }
   const planned = runsWithinLines(editor.model);
   if (!planned.ok) return planned;
-  const commands: Command[] = [];
   for (const slide of together(planned.slides)) {
     const failed = apply(editor, commands, slide);
     if (failed) return failed;
   }
   return { ok: true, commands };
+}
+
+/**
+ * The slides that bring each stretch of a row turning a corner back to its corner part,
+ * where the part has moved off it with its corner, as when a wall is moved: the stretch's
+ * part beside the corner part slides along its line until their sides meet again, its
+ * stretch with it (see `row-member` in the core).
+ */
+function closingAtCorners(model: Model): SlideCommand[] {
+  const out: SlideCommand[] = [];
+  for (const [row, entity] of model.entities) {
+    if (entity.components.rowType === undefined) continue;
+    const parts = partsOfRow(model, row);
+    for (const corner of parts.filter((p) => turnsCorner(model, p, parts))) {
+      const run = runConnectorsOf(model, corner);
+      if (!run) continue;
+      for (const mate of model.entities.get(corner)?.components.mates ?? []) {
+        if (mate.connector !== run.left && mate.connector !== run.right)
+          continue;
+        const next = mate.other.entity;
+        const stand = standMateOf(model, next);
+        if (!parts.includes(next) || !stand) continue;
+        const held = connectorAlong(model, stand.other, {
+          entity: corner,
+          connector: mate.connector,
+        });
+        const own = connectorAlong(model, stand.other, mate.other);
+        if (held === undefined || own === undefined) continue;
+        const by = held - own;
+        if (Math.abs(by) < 1e-9) continue;
+        out.push({
+          type: "Slide",
+          from: { entity: next, connector: stand.connector },
+          to: stand.other,
+          along: (stand.along ?? 0) + by,
+          ...(stand.up === undefined ? {} : { up: stand.up }),
+        });
+      }
+    }
+  }
+  return out;
 }
 
 /**
