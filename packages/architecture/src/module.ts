@@ -62,6 +62,7 @@ import {
   parallel,
   planesOf,
 } from "./geometry.js";
+import { wallObstacles, wallsClearRule } from "./obstacles.js";
 import {
   movesMate,
   openingConnectorsOf,
@@ -577,15 +578,23 @@ export const architectureModule: DomainModule = {
     buildingRule,
     storeyRule,
     doorMatchRule,
+    wallsClearRule,
   ],
   rules: {
     [SPACE]: [
       { type: "architecture/space" },
       { type: "architecture/room-in-storey" },
     ],
-    [PLANE]: [{ type: "architecture/plane" }],
+    [PLANE]: [
+      { type: "architecture/plane" },
+      { type: "architecture/walls-clear" },
+    ],
     [EDGE]: [{ type: "architecture/edge" }],
-    [OPENING]: [{ type: OPENING }, { type: "architecture/matched-door" }],
+    [OPENING]: [
+      { type: OPENING },
+      { type: "architecture/matched-door" },
+      { type: "architecture/walls-clear" },
+    ],
     [WINDOW_GROUP]: [{ type: WINDOW_GROUP }],
     [BUILDING]: [{ type: BUILDING }],
     [STOREY]: [{ type: STOREY }],
@@ -600,6 +609,7 @@ export const architectureModule: DomainModule = {
     ];
   },
   together: matchedTogether,
+  obstacles: wallObstacles,
   ground: floorUnder,
   isGround: isFloor,
   makeGround: makeWorld,

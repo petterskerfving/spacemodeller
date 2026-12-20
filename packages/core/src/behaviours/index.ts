@@ -1,6 +1,13 @@
 import type { Behaviour } from "../api.js";
 import { connectorCompatibility } from "./connector-compatibility.js";
-import { noOverlap } from "./no-overlap.js";
+import {
+  crossedObstacles,
+  noOverlap,
+  obstacleCrossings,
+  obstacleOnTheWay,
+  obstacleRefusal,
+  obstacleShift,
+} from "./no-overlap.js";
 import {
   type Hold,
   holdLike,
@@ -18,10 +25,15 @@ import { snapToGrid } from "./snap-to-grid.js";
 export type { Hold };
 export {
   connectorCompatibility,
+  crossedObstacles,
   holdLike,
   holdOf,
   metByRow,
   noOverlap,
+  obstacleCrossings,
+  obstacleOnTheWay,
+  obstacleRefusal,
+  obstacleShift,
   release as releaseHold,
   row,
   rowOf,
