@@ -31,6 +31,7 @@ import {
   supportsFor,
 } from "./connectors.js";
 import { pinOn, regroundOn as standAgainOn } from "./ground.js";
+import { registerIntents } from "./intents.js";
 import { articlesOf } from "./templates.js";
 
 /** One action, such as "attach a shelf", and the commands it became. */
@@ -108,9 +109,13 @@ export function startSession(
   },
 ): Session {
   const { actor, group, newId } = options;
-  let editor = options.editor;
+  // A session lands with the intent hooks of what it moves (see `intentBehaviours`),
+  // on an editor it is given too.
+  let editor = options.editor && registerIntents(options.editor);
   if (editor === undefined) {
-    editor = createEditor({ actor, modules: options.modules ?? [] });
+    editor = registerIntents(
+      createEditor({ actor, modules: options.modules ?? [] }),
+    );
     const result = editor.dispatchAction(sceneAction(catalog, seed));
     if (!result.ok) {
       throw new Error(

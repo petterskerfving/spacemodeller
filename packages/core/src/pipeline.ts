@@ -28,9 +28,10 @@ export type Execution =
 /** How many reactions may trigger further reactions before a command is rejected. */
 const MAX_REACTION_DEPTH = 16;
 
-interface Attached {
-  behaviour: Behaviour;
-  params: unknown;
+/** A behaviour an entity carries: its implementation and its parameters. */
+export interface Attached {
+  readonly behaviour: Behaviour;
+  readonly params: unknown;
 }
 
 function fail(code: string, message: string, entity?: string): Execution {
@@ -281,6 +282,7 @@ function behavioursOf(
     ...(entity.components.behaviours ?? []),
     ...rulesFor(model, components),
     ...arrangementSpecs(registry, entity),
+    ...setSpecs(registry, entity),
     ...rowBehavioursOf(model, entity.id),
   ].filter((spec) => {
     const key = JSON.stringify(spec);
@@ -291,6 +293,26 @@ function behavioursOf(
   const attached = specs.map((spec) => attach(registry, spec, entity.id));
   const problems = attached.filter(isViolation);
   return problems.length > 0 ? problems : (attached as Attached[]);
+}
+
+/**
+ * The behaviours `id` carries in `model`, by the registry the model carries (see
+ * `Model.behaviours`), however it is given them: by its type, its own, its domain's
+ * rules, its arrangement, a set's, and its row's. None where the model carries no
+ * registry, or one names a behaviour it does not know.
+ */
+export function behavioursOn(model: Model, id: EntityId): readonly Attached[] {
+  const entity = model.entities.get(id);
+  if (entity === undefined || model.behaviours === undefined) return [];
+  const attached = behavioursOf(model, model.behaviours, entity);
+  return attached.filter((a): a is Attached => !isViolation(a));
+}
+
+/** A group placed from a template is a set (see the `set` behaviour). */
+function setSpecs(registry: Registry, entity: Entity): BehaviourSpec[] {
+  return entity.components.template !== undefined && registry.has("set")
+    ? [{ type: "set" }]
+    : [];
 }
 
 function arrangementSpecs(registry: Registry, entity: Entity): BehaviourSpec[] {

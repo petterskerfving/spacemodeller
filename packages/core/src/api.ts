@@ -844,6 +844,13 @@ export interface Model {
    * compared. A model replayed without them has none, and reads their components as data.
    */
   readonly modules?: readonly DomainModule[];
+  /**
+   * The behaviour registry of the editor that keeps this model: code, never logged or
+   * compared, as its modules are. A model replayed without an editor has none. Read by
+   * `behavioursOn`, such as for the authoring layer's intent hooks (see "Ninth slice,
+   * the one registry" under "Rows are entities" in the spec).
+   */
+  readonly behaviours?: ReadonlyMap<string, Behaviour>;
 }
 
 /**
@@ -962,6 +969,14 @@ export interface Editor {
    * so the landing moves it. A refusal by any of its behaviours wins. Nothing is sent.
    */
   movedBy(entity: EntityId, ask: TransformAsk): Reaction | undefined;
+  /**
+   * Registers `behaviours`: one this editor does not know yet is added; one it knows is
+   * replaced, keeping every core hook as it is (it throws where one differs), so only
+   * hooks the core does not call are added, such as the authoring layer's intent hooks
+   * (see "Ninth slice, the one registry" under "Rows are entities" in the spec). Its
+   * forks and its models see them.
+   */
+  register(behaviours: readonly Behaviour[]): void;
 }
 
 export declare function worldTransform(

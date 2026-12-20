@@ -6,6 +6,7 @@
 
 import {
   alongLine,
+  behavioursOn,
   type Command,
   type ConnectorDef,
   type ConnectorRef,
@@ -23,7 +24,6 @@ import {
   obstacleOnTheWay,
   obstacleRefusal,
   obstacleShift,
-  rowBehavioursOf,
   type Transform,
   type Vec3,
   type Violation,
@@ -48,9 +48,7 @@ import {
 import { nearestAlong, nearestUp } from "./lines.js";
 import { fitOn, partsOf } from "./references.js";
 import { whatMoves } from "./release.js";
-import { rowGroupLanding, rowLanding } from "./runs.js";
 import { type ActionResult, act, type Session } from "./session.js";
-import { setOffers } from "./templates.js";
 import { parentOnTop } from "./tops.js";
 import { refusalFor, wayTo } from "./way.js";
 
@@ -208,11 +206,6 @@ export interface PlaceOffers {
   ): Kept;
 }
 
-/** What offers places, by the component the offering entity has. */
-function offersByComponent(): Readonly<Record<string, PlaceOffers>> {
-  return { template: setOffers };
-}
-
 /** The places every entity in the model offers `entity`, moved by `by` (see `PlaceOffers`). */
 function offeredTo(
   model: Model,
@@ -220,14 +213,12 @@ function offeredTo(
   by: Vec3,
   ask: LandingAsk,
 ): Landing[] {
-  const offerers = Object.entries(offersByComponent());
   const out: Landing[] = [];
-  for (const [id, e] of model.entities) {
+  if (!offering(model)) return out;
+  for (const id of model.entities.keys()) {
     if (id === entity) continue;
-    const components = e.components as Readonly<Record<string, unknown>>;
-    for (const [component, offers] of offerers)
-      if (components[component] !== undefined)
-        out.push(...offers.offers(model, id, entity, by, ask));
+    for (const offers of offersOf(model, id))
+      out.push(...offers.offers(model, id, entity, by, ask));
   }
   return out;
 }
@@ -291,16 +282,12 @@ interface Keeper {
 
 /** The entities of `model` other than `entity` whose offers say what they do after. */
 function keepersOf(model: Model, entity: EntityId): Keeper[] {
-  const offerers = Object.entries(offersByComponent()).filter(
-    ([, offers]) => offers.after !== undefined,
-  );
   const out: Keeper[] = [];
-  if (offerers.length === 0) return out;
-  for (const [id, e] of model.entities) {
+  if (!offering(model)) return out;
+  for (const id of model.entities.keys()) {
     if (id === entity) continue;
-    const components = e.components as Readonly<Record<string, unknown>>;
-    for (const [component, offers] of offerers)
-      if (components[component] !== undefined) out.push({ id, offers });
+    for (const offers of offersOf(model, id))
+      if (offers.after !== undefined) out.push({ id, offers });
   }
   return out;
 }
@@ -358,32 +345,29 @@ function yawKeeping(
   return Math.abs(normal) < 1e-12 ? undefined : normal;
 }
 
-/** The landing rules of each behaviour that has any, by its type. */
-function rulesByBehaviour(): Readonly<Record<string, LandingRules>> {
-  // A part's moves, in its row or in none yet, are its row type's `row-member`'s, a whole
-  // row's its `row-group`'s (see "A row's moves are its row type's landing rules" in the
-  // spec).
-  return {
-    "row-member": rowLanding,
-    "row-group": rowGroupLanding,
-  };
-}
-
 /**
- * The landing rules of the behaviours `entity` carries: its type's, and those a row gives
- * it, a row's own or a part's while it is in one.
+ * The landing rules of the behaviours `entity` carries, however it is given them (see
+ * "Ninth slice, the one registry" under "Rows are entities" in the spec): each
+ * behaviour's own intent hook, as registered (see `intentBehaviours`).
  */
 function rulesOf(model: Model, entity: EntityId): LandingRules[] {
-  const ref = model.entities.get(entity)?.components.instanceOf;
-  const type = ref === undefined ? undefined : model.types.get(ref);
-  const rules = rulesByBehaviour();
-  return [
-    ...(type?.behaviours ?? []),
-    ...rowBehavioursOf(model, entity),
-  ].flatMap((b) => {
-    const r = rules[b.type];
-    return r ? [r] : [];
-  });
+  return behavioursOn(model, entity).flatMap(({ behaviour }) =>
+    behaviour.landing ? [behaviour.landing] : [],
+  );
+}
+
+/** The places the behaviours `id` carries offer (see `PlaceOffers`). */
+function offersOf(model: Model, id: EntityId): PlaceOffers[] {
+  return behavioursOn(model, id).flatMap(({ behaviour }) =>
+    behaviour.offers ? [behaviour.offers] : [],
+  );
+}
+
+/** Whether any behaviour the model's registry knows offers places at all. */
+function offering(model: Model): boolean {
+  for (const behaviour of model.behaviours?.values() ?? [])
+    if (behaviour.offers) return true;
+  return false;
 }
 
 /**

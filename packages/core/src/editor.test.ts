@@ -323,7 +323,7 @@ describe("RemoveFromGroup", () => {
     editor.dispatch({ type: "RemoveFromGroup", group: "set", member: "a" });
     const replayed = editor.log.reduce(
       (m, entry) => applyChanges(m, entry.changes),
-      emptyModel(),
+      emptyModel(undefined, editor.model.behaviours),
     );
     expect(replayed).toEqual(editor.model);
 
@@ -409,7 +409,7 @@ describe("command log", () => {
 
     const replayed = editor.log.reduce(
       (m, entry) => applyChanges(m, entry.changes),
-      emptyModel(),
+      emptyModel(undefined, editor.model.behaviours),
     );
 
     expect(replayed).toEqual(editor.model);
@@ -601,7 +601,7 @@ describe("undo and redo", () => {
     editor.redo();
     const replayed = editor.log.reduce(
       (m, entry) => applyChanges(m, entry.changes),
-      emptyModel(),
+      emptyModel(undefined, editor.model.behaviours),
     );
     expect(replayed).toEqual(editor.model);
   });

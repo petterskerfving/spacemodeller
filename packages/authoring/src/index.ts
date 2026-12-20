@@ -68,6 +68,7 @@ export {
   isHost,
   worldOf,
 } from "./hosts.js";
+export { intentBehaviours, registerIntents } from "./intents.js";
 export {
   type Landing,
   type LandingRules,
