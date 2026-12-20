@@ -40,6 +40,7 @@ import {
   topFor,
   topOf,
 } from "./tops.js";
+import { wayTo } from "./way.js";
 
 function refuse(code: string, message: string, entity?: EntityId) {
   const violation: Violation =
@@ -1217,15 +1218,90 @@ function transformSlotGroup(
       `${slotType} in ${label(model, group)} is a slot of its own, with no slot group: move its article instead`,
       group,
     );
-  const said = session.editor.movedBy(slotGroup, ask);
-  if (said === undefined)
+  const asked = movesFor(session.editor, slotGroup, found.members, ask);
+  if (asked === undefined)
     return refuse(
       "not-movable",
       `${slotType} in ${label(model, group)} has no arrangement that moves it`,
       group,
     );
-  if ("refuse" in said) return { ok: false, violations: said.refuse };
+  if (!asked.ok && asked.blocked && ask.forward) {
+    // A push or pull into a wall stops against it (see "Walls keep furniture out" in
+    // the spec): the farthest it can go, found by halving, to within 0.1 mm.
+    const tries = (forward: number) => {
+      const moved = movesFor(session.editor, slotGroup, found.members, {
+        ...ask,
+        forward,
+      });
+      return moved?.ok ? moved.commands : undefined;
+    };
+    let lo = 0;
+    let hi = 1;
+    while ((hi - lo) * Math.abs(ask.forward) > 1e-4) {
+      const mid = (lo + hi) / 2;
+      if (tries(ask.forward * mid)) lo = mid;
+      else hi = mid;
+    }
+    const stopped =
+      lo * Math.abs(ask.forward) > 1e-4 ? tries(ask.forward * lo) : undefined;
+    if (stopped)
+      return dispatchSlotMoves(session, stopped, model, group, slotType, text);
+  }
+  if (!asked.ok) return { ok: false, violations: asked.violations };
+  return dispatchSlotMoves(
+    session,
+    asked.commands,
+    model,
+    group,
+    slotType,
+    text,
+  );
+}
+
+/**
+ * The commands that transform `slotGroup` as `ask` says, tried on a fork: refused where
+ * they would be, or where the way an article goes is through a wall (`blocked`; see
+ * "Walls keep furniture out" in the spec: a move never passes through one). Undefined
+ * where its arrangement does not move it.
+ */
+function movesFor(
+  editor: Editor,
+  slotGroup: EntityId,
+  members: readonly EntityId[],
+  ask: TransformAsk,
+):
+  | { ok: true; commands: readonly Command[] }
+  | { ok: false; violations: readonly Violation[]; blocked: boolean }
+  | undefined {
+  const said = editor.movedBy(slotGroup, ask);
+  if (said === undefined) return undefined;
+  if ("refuse" in said)
+    return { ok: false, violations: said.refuse, blocked: false };
   const commands = said as readonly Command[];
+  const fork = editor.fork();
+  for (const command of commands) {
+    const result = fork.dispatch(command);
+    if (!result.ok)
+      return {
+        ok: false,
+        violations: result.violations,
+        blocked: result.violations.some((v) => v.code === "crosses-obstacle"),
+      };
+  }
+  const through = wayTo(editor.model, fork.model, members);
+  if (through) return { ok: false, violations: [through], blocked: true };
+  return { ok: true, commands };
+}
+
+/** Sends the commands that move a slot type, as one step labelled `text`. */
+function dispatchSlotMoves(
+  session: Session,
+  commands: readonly Command[],
+  model: Model,
+  group: EntityId,
+  slotType: string,
+  text: (what: string) => string,
+): ActionResult {
   return act(session, (editor) => {
     for (const command of commands) {
       const result = editor.dispatch(command);

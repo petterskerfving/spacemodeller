@@ -6,11 +6,13 @@
 
 import {
   type ActionResult,
+  pushSlotType,
   type Session,
   transform,
 } from "@space-model/authoring";
 import {
   applyChanges,
+  crossedObstacles,
   type EntityId,
   type Model,
   type Vec3,
@@ -392,6 +394,42 @@ describe("walls keep furniture out", () => {
     expect(again.ok).toBe(false);
     expect(again.ok ? [] : again.violations.map((v) => v.message)).toEqual([
       `${s.editor.model.entities.get(placed.id)?.components.label ?? placed.id} would go through w3`,
+    ]);
+  });
+
+  it("stop a set's chairs pulled back into a wall against it, never through it", () => {
+    const placed = added(
+      placeOnFloorAt(room(), "dining-set@7", [-0.5, 0, -0.5], 0),
+    );
+    const set = placed.id;
+    const chairs = Object.entries(
+      placed.s.editor.model.entities.get(set)?.components.slots ?? {},
+    )
+      .filter(([slot]) => slot.startsWith("chair-"))
+      .map(([, id]) => id);
+    expect(chairs.length).toBeGreaterThan(0);
+    // Pulled back 3 m, the chairs would end wholly outside the 3 m room.
+    const s = done(pushSlotType(placed.s, set, "chair", -3));
+    expect(s.steps.at(-1)?.label).toMatch(/^Pull back Chair/);
+    // They went back, but each stayed in the room, the first to meet a wall touching it.
+    const inside = (id: EntityId) => {
+      const p = at(s, id);
+      return p[0] > -2 && p[0] < 1 && p[2] > -2 && p[2] < 1;
+    };
+    expect(chairs.every(inside)).toBe(true);
+    expect(crossedObstacles(s.editor.model)).toEqual([]);
+    const moved = chairs.some(
+      (id) =>
+        Math.hypot(
+          at(s, id)[0] - at(placed.s, id)[0],
+          at(s, id)[2] - at(placed.s, id)[2],
+        ) > 0.01,
+    );
+    expect(moved).toBe(true);
+    // Against a wall already, a pull that way goes nowhere: refused.
+    const again = pushSlotType(s, set, "chair", -0.5);
+    expect(again.ok ? [] : again.violations.map((v) => v.code)).toEqual([
+      "crosses-obstacle",
     ]);
   });
 });

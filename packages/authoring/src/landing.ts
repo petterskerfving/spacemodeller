@@ -53,6 +53,7 @@ import { rowLanding } from "./runs.js";
 import { type ActionResult, act, type Session } from "./session.js";
 import { setOffers } from "./templates.js";
 import { parentOnTop } from "./tops.js";
+import { refusalFor, wayTo } from "./way.js";
 
 /**
  * One place the moving thing could land, and how far off it is: where a required
@@ -1280,40 +1281,6 @@ export function landOn(
   // It cannot move that way at all, such as into a wall it touches: say so.
   const refusal = obstacleRefusal(editor.model, moving, by);
   return refusal ? { ok: false, violations: [refusal] } : first;
-}
-
-/** The refusal for a wall on the way, worded as no-overlap words a crossing. */
-function refusalFor(
-  model: Model,
-  blocked: { entity: EntityId; obstacle: EntityId },
-): Violation {
-  const label = (id: EntityId) =>
-    model.entities.get(id)?.components.label ?? id;
-  return {
-    code: "crosses-obstacle",
-    message: `${label(blocked.entity)} would go through ${label(blocked.obstacle)}`,
-    entity: blocked.entity,
-  };
-}
-
-/**
- * Whether the way each of `parts` went from `before` to `after`, in a straight line, is
- * through a wall: the refusal if so (see "Walls keep furniture out" in the spec).
- */
-function wayTo(
-  before: Model,
-  after: Model,
-  parts: readonly EntityId[],
-): Violation | undefined {
-  for (const id of parts) {
-    const from = placement(before, id)?.position;
-    const to = placement(after, id)?.position;
-    if (!from || !to) continue;
-    const by: Vec3 = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-    const blocked = obstacleOnTheWay(before, [id], by);
-    if (blocked) return refusalFor(before, blocked);
-  }
-  return undefined;
 }
 
 /**
