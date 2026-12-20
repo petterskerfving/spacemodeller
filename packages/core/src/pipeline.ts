@@ -18,6 +18,7 @@ import { rulesFor } from "./domains.js";
 import { descendants } from "./hierarchies.js";
 import { applyChanges } from "./model.js";
 import { solve } from "./placement.js";
+import { rowTypeIn } from "./rows.js";
 
 export type Registry = ReadonlyMap<string, Behaviour>;
 
@@ -281,6 +282,7 @@ function behavioursOf(
     ...(entity.components.behaviours ?? []),
     ...rulesFor(model, components),
     ...arrangementSpecs(registry, entity),
+    ...rowSpecs(model, entity),
   ].filter((spec) => {
     const key = JSON.stringify(spec);
     if (seen.has(key)) return false;
@@ -290,6 +292,24 @@ function behavioursOf(
   const attached = specs.map((spec) => attach(registry, spec, entity.id));
   const problems = attached.filter(isViolation);
   return problems.length > 0 ? problems : (attached as Attached[]);
+}
+
+/**
+ * The behaviours a row gives (see "Rows are entities" in the spec): a row carries its row
+ * type's behaviours, and a part whose parent is a row carries the row type's `members`.
+ */
+function rowSpecs(model: Model, entity: Entity): readonly BehaviourSpec[] {
+  const own = entity.components.rowType;
+  const parent = entity.components.parent;
+  const parentRow =
+    parent === undefined
+      ? undefined
+      : model.entities.get(parent)?.components.rowType;
+  return [
+    ...((own !== undefined && rowTypeIn(model, own)?.behaviours) || []),
+    ...((parentRow !== undefined && rowTypeIn(model, parentRow)?.members) ||
+      []),
+  ];
 }
 
 function arrangementSpecs(registry: Registry, entity: Entity): BehaviourSpec[] {
@@ -302,9 +322,16 @@ function arrangementSpecs(registry: Registry, entity: Entity): BehaviourSpec[] {
 function specProblems(registry: Registry, command: Command): Violation[] {
   const specs: [string, BehaviourSpec][] =
     command.type === "InstallCatalog"
-      ? command.catalog.types.flatMap((t) =>
-          typeBehaviours(t).map((s): [string, BehaviourSpec] => [t.id, s]),
-        )
+      ? [
+          ...command.catalog.types.flatMap((t) =>
+            typeBehaviours(t).map((s): [string, BehaviourSpec] => [t.id, s]),
+          ),
+          ...(command.catalog.rowTypes ?? []).flatMap((r) =>
+            [...(r.behaviours ?? []), ...(r.members ?? [])].map(
+              (s): [string, BehaviourSpec] => [r.id, s],
+            ),
+          ),
+        ]
       : command.type === "AttachBehaviour"
         ? [[command.entity, command.behaviour]]
         : [];
@@ -444,6 +471,60 @@ export function execute(
         if (!result.ok) return result;
         next = result.model;
         changes.push(...result.changes);
+      }
+    }
+  }
+
+  // A member hands the command up to its group where one of its behaviours says it
+  // concerns the group (see "A part hands its events up to its row" in the spec), with
+  // the behaviours it had before the command or has after it, so joining and leaving a
+  // row both reach it; the group's behaviours answer, before it and after it alike.
+  for (const { entity, attached } of plan) {
+    const current = next.entities.get(entity.id) ?? entity;
+    // Its behaviours change only with what gives them, such as its parent.
+    const was = entity.components;
+    const now = current.components;
+    const same =
+      now.parent === was.parent &&
+      now.instanceOf === was.instanceOf &&
+      now.behaviours === was.behaviours &&
+      now.ext === was.ext &&
+      now.rowType === was.rowType;
+    const afterwards =
+      same || !next.entities.has(entity.id)
+        ? []
+        : behavioursOf(next, registry, current);
+    if (afterwards.some(isViolation))
+      return { ok: false, violations: afterwards as Violation[] };
+    const handsUp = [...attached, ...(afterwards as Attached[])].some(
+      ({ behaviour, params }) =>
+        behaviour.handsUp?.(adjusted, current, next, params, model) ?? false,
+    );
+    if (!handsUp) continue;
+    const groups = new Set(
+      [entity.components.parent, current.components.parent].filter(
+        (g): g is EntityId => g !== undefined,
+      ),
+    );
+    // A group gone by now, such as a row its last part left, has nothing to answer.
+    for (const id of groups) {
+      const group = next.entities.get(id);
+      if (!group) continue;
+      const answering = behavioursOf(next, registry, group);
+      if (answering.some(isViolation))
+        return { ok: false, violations: answering as Violation[] };
+      for (const { behaviour, params } of answering as Attached[]) {
+        const reaction =
+          behaviour.member?.(adjusted, current, group, next, params, model) ??
+          [];
+        if ("refuse" in reaction)
+          return { ok: false, violations: [...reaction.refuse] };
+        for (const followOn of reaction) {
+          const result = execute(next, registry, followOn, depth + 1);
+          if (!result.ok) return result;
+          next = result.model;
+          changes.push(...result.changes);
+        }
       }
     }
   }

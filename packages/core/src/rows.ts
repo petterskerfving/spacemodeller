@@ -1,0 +1,37 @@
+// Row types (see "Rows are entities" in the spec, decided with the owner 20 Dec 2026): a
+// row is a group entity naming its row type (`rowType`), its parts' parent. A part type
+// names the row type it forms (`row.type`); one that gives only the older `run`, or the
+// `row` behaviour, forms rows of the generic row type the core knows, so models using
+// types published before row types open into rows without exchanging a part. Pure.
+
+import type { CatalogRowType, CatalogType, Model, TypeRef } from "./api.js";
+import { typeRowOf } from "./behaviours/row.js";
+
+/** The id of the generic row type, which the core always knows. */
+export const GENERIC_ROW_TYPE: TypeRef = "row@1";
+
+/** The generic row type: rows of parts whose type names no row type of its own. */
+export const genericRowType: CatalogRowType = {
+  id: GENERIC_ROW_TYPE,
+  label: "Row",
+};
+
+/** The row type `id`, installed in `model` or the generic one; undefined if unknown. */
+export function rowTypeIn(
+  model: Model,
+  id: TypeRef,
+): CatalogRowType | undefined {
+  return (
+    model.rowTypes?.get(id) ??
+    (id === GENERIC_ROW_TYPE ? genericRowType : undefined)
+  );
+}
+
+/**
+ * The row type parts of `type` form: the one it names, or the generic one where it lines
+ * up in rows by `run` or the `row` behaviour; undefined where it does not line up.
+ */
+export function rowTypeOf(type: CatalogType): TypeRef | undefined {
+  if (type.row) return type.row.type;
+  return typeRowOf(type) ? GENERIC_ROW_TYPE : undefined;
+}

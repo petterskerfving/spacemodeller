@@ -34,6 +34,7 @@ import {
 } from "./hierarchies.js";
 import { applyChanges } from "./model.js";
 import { solve } from "./placement.js";
+import { rowTypeIn } from "./rows.js";
 import {
   formSlotGroups,
   holderIn,
@@ -288,6 +289,28 @@ export function resolve(model: Model, command: Command): DispatchResult {
           );
         }
       }
+      if (command.rowType !== undefined) {
+        if (
+          command.instanceOf !== undefined ||
+          command.template !== undefined
+        ) {
+          violations.push(
+            violation(
+              "row-on-part",
+              `${command.id} cannot be a row and ${command.instanceOf !== undefined ? `a part (${command.instanceOf})` : `placed from a template (${command.template})`} at once`,
+              command.id,
+            ),
+          );
+        } else if (!rowTypeIn(model, command.rowType)) {
+          violations.push(
+            violation(
+              "unknown-row-type",
+              `Row type ${command.rowType} is not installed`,
+              command.id,
+            ),
+          );
+        }
+      }
       const ext: Record<string, Json> = {};
       for (const [component, value] of Object.entries(command.ext ?? {})) {
         const parsed = parseComponent(model, command.id, component, value);
@@ -304,6 +327,7 @@ export function resolve(model: Model, command: Command): DispatchResult {
       if (command.container !== undefined) set.container = command.container;
       if (command.parent !== undefined) set.parent = command.parent;
       if (command.template !== undefined) set.template = command.template;
+      if (command.rowType !== undefined) set.rowType = command.rowType;
       if (command.selectsFirst === true) set.selectsFirst = true;
       if (command.parent !== undefined && isSlotGroup(model, command.parent))
         violations.push(
@@ -681,6 +705,19 @@ export function resolve(model: Model, command: Command): DispatchResult {
             );
           }
         }
+        const rowType = type.row?.type;
+        if (
+          rowType !== undefined &&
+          !rowTypeIn(model, rowType) &&
+          !(catalog.rowTypes ?? []).some((r) => r.id === rowType)
+        ) {
+          violations.push(
+            violation(
+              "unknown-row-type",
+              `${type.id}: row type ${rowType} is neither in the catalog nor installed`,
+            ),
+          );
+        }
         const runProblem = runConnectorsProblem(type);
         if (runProblem) {
           violations.push(
@@ -694,6 +731,19 @@ export function resolve(model: Model, command: Command): DispatchResult {
         }
         seen.add(type.id);
         changes.push({ kind: "type-added", type });
+      }
+      const seenRowTypes = new Set<string>();
+      for (const rowType of catalog.rowTypes ?? []) {
+        if (rowTypeIn(model, rowType.id) || seenRowTypes.has(rowType.id)) {
+          violations.push(
+            violation(
+              "row-type-exists",
+              `Row type ${rowType.id} is already defined`,
+            ),
+          );
+        }
+        seenRowTypes.add(rowType.id);
+        changes.push({ kind: "row-type-added", rowType });
       }
       const seenTemplates = new Set<string>();
       for (const template of catalog.templates ?? []) {
@@ -1035,6 +1085,12 @@ export function resolve(model: Model, command: Command): DispatchResult {
 function runConnectorsProblem(type: CatalogType): string | undefined {
   if (type.run && (type.behaviours ?? []).some((b) => b.type === "row")) {
     return "it has both a run and a row behaviour: give one";
+  }
+  if (type.row && (type.behaviours ?? []).some((b) => b.type === "row")) {
+    return "it has both a row and a row behaviour: give one";
+  }
+  if (type.row && type.run) {
+    return "it has both a run and a row: give one";
   }
   const run = typeRowOf(type);
   if (!run) return undefined;
