@@ -1,9 +1,11 @@
 // Opening the page: the catalogs on offer, loaded through the products SDK, then the local
-// demo or a shared model, which must exist. A shared model made before a catalog was offered gets what it
+// demo or a shared model, which must exist, with the store the view changes it through:
+// the one place the web view chooses between local and shared (see "One store, local or
+// shared" in the spec). A shared model made before a catalog was offered gets what it
 // lacks as one step (see "Products domain: catalogs behind an API" in the spec).
 
 import { addCatalogs, missingFrom } from "@space-model/authoring";
-import type { Catalog } from "@space-model/core";
+import type { Catalog, LogEntry } from "@space-model/core";
 import type { LoadedCatalog } from "@space-model/products";
 import {
   markWindowGroups,
@@ -11,25 +13,71 @@ import {
 } from "@space-model/products/modules";
 import { setAssetCatalogs } from "./assets.js";
 import { ulid } from "./ids.js";
-import { open, perform, type Remote } from "./remote.js";
+import {
+  createLocalStore,
+  createOutbox,
+  open,
+  perform,
+  type Remote,
+  type Store,
+} from "./remote.js";
 import { type Session, setDemoCatalogs, startDemoSession } from "./session.js";
 
 export interface Opened {
+  /** The session as opened, which `store` shows at first. */
   session: Session;
+  /** What the view changes the model through, local or shared. */
+  store: Store;
   /** What opening did besides, such as adding catalogs the model lacked. */
   notice?: { tone: "ok" | "error"; text: string };
 }
 
-/** Opens the local demo, or `remote`, with the catalogs `loaded` from the SDK. */
+/**
+ * What others send to a shared model, from the entries after the first `after`: each
+ * batch to `onEntries`, and `onDeleted` once if the model is deleted. Returns how to stop.
+ */
+export type Stream = (
+  remote: Remote,
+  after: number,
+  onEntries: (entries: readonly LogEntry[]) => void,
+  onDeleted: () => void,
+) => () => void;
+
+/**
+ * Opens the local demo, or `remote`, with the catalogs `loaded` from the SDK, and the
+ * store for it. A shared model's store takes in what `stream` brings, if given, and is
+ * closed when the model is deleted.
+ */
 export async function openWith(
   loaded: readonly LoadedCatalog[],
   remote: Remote | undefined,
   newId: () => string = ulid,
+  stream?: Stream,
 ): Promise<Opened> {
   const catalogs = loaded.map((l) => l.catalog);
   setDemoCatalogs(catalogs);
   setAssetCatalogs(loaded);
-  if (!remote) return { session: startDemoSession() };
+  if (!remote) {
+    const session = startDemoSession();
+    return { session, store: createLocalStore(session) };
+  }
+  const shared = await openShared(remote, catalogs, newId);
+  const outbox = createOutbox(remote, shared.session);
+  stream?.(
+    remote,
+    shared.session.editor.log.length,
+    (entries) => outbox.receive(entries),
+    () => outbox.close(`${remote.model} was deleted on the server`),
+  );
+  return { ...shared, store: outbox };
+}
+
+/** `remote` opened, with what it lacks added. */
+async function openShared(
+  remote: Remote,
+  catalogs: readonly Catalog[],
+  newId: () => string,
+): Promise<Omit<Opened, "store">> {
   // A model that does not exist is not made here: `open` throws `MissingModel`.
   const editor = await open(remote);
   const opened = await addMissingCatalogs(
@@ -55,7 +103,7 @@ async function addMissingCatalogs(
   remote: Remote,
   session: Session,
   catalogs: readonly Catalog[],
-): Promise<Opened> {
+): Promise<Omit<Opened, "store">> {
   if (!catalogs.some((c) => missingFrom(session.editor.model, c)))
     return { session };
   const performed = await perform(

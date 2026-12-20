@@ -292,3 +292,44 @@ describe("closing the outbox", () => {
     expect(outbox.pending()).toEqual([]);
   });
 });
+
+describe("a result worked out already", () => {
+  it("is kept if worked out on the view, with its ids, and worked out again if not", async () => {
+    const outbox = await setUp();
+    const view = outbox.view();
+    const worked = { on: view, result: place(0)(view) };
+    let asked = 0;
+    const intent = (s: Session) => {
+      asked += 1;
+      return place(0)(s);
+    };
+    shut();
+    expect(outbox.submit(intent, worked)).toBe(worked.result);
+    expect(asked).toBe(0);
+    // Others write first: worked out again from the intent, with the ids it had.
+    await others("Theirs", box("theirs", 3));
+    open();
+    await outbox.idle();
+    expect(asked).toBe(1);
+    expect(entities(outbox).sort()).toEqual(["id-1", "theirs"]);
+    // Worked out on a view that has moved on since: not kept.
+    const stale = { on: view, result: place(5)(view) };
+    const result = outbox.submit(place(6), stale);
+    expect(result).not.toBe(stale.result);
+    await outbox.idle();
+    expect(labels((await fetchLog(me)) ?? []).at(-1)).toBe("Add Box 2");
+  });
+
+  it("tells every listener, and stops telling one that unsubscribes", async () => {
+    const outbox = await setUp();
+    const told: string[] = [];
+    const stop = outbox.subscribe({ changed: () => told.push("changed") });
+    outbox.subscribe({ closed: (why) => told.push(why) });
+    outbox.submit(place(0));
+    stop();
+    outbox.submit(place(2));
+    outbox.close("Gone");
+    expect(told).toEqual(["changed", "Gone"]);
+    await outbox.idle();
+  });
+});
