@@ -1991,6 +1991,273 @@
         "right": "right",
         "up": 2.23
       }
+    },
+    {
+      "id": "wall-cabinet@2",
+      "label": "Wall cabinet",
+      "categories": ["kitchen-wall-section", "cabinet"],
+      "connectors": [
+        {
+          "name": "back",
+          "kind": "wall-surface-back",
+          "frame": {
+            "position": [0, 0.78, -0.22]
+          },
+          "required": true
+        },
+        {
+          "name": "left",
+          "kind": "kitchen-wall-side",
+          "frame": {
+            "position": [-0.43, 0.78, -0.22]
+          }
+        },
+        {
+          "name": "right",
+          "kind": "kitchen-wall-side",
+          "frame": {
+            "position": [0.43, 0.78, -0.22]
+          }
+        },
+        {
+          "name": "below",
+          "kind": "wall-section-guided",
+          "frame": {
+            "position": [0, 0, -0.22]
+          },
+          "snap": true
+        }
+      ],
+      "envelope": {
+        "size": [0.86, 0.78, 0.44],
+        "min": [-0.43, 0, -0.22]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "row": {
+        "type": "kitchen/wall-row@1",
+        "back": "back",
+        "left": "left",
+        "right": "right",
+        "up": 2.23
+      }
+    },
+    {
+      "id": "wall-cabinet-double@2",
+      "label": "Double wall cabinet",
+      "categories": ["kitchen-wall-section", "cabinet"],
+      "connectors": [
+        {
+          "name": "back",
+          "kind": "wall-surface-back",
+          "frame": {
+            "position": [0, 0.78, -0.22]
+          },
+          "required": true
+        },
+        {
+          "name": "left",
+          "kind": "kitchen-wall-side",
+          "frame": {
+            "position": [-0.43, 0.78, -0.22]
+          }
+        },
+        {
+          "name": "right",
+          "kind": "kitchen-wall-side",
+          "frame": {
+            "position": [0.43, 0.78, -0.22]
+          }
+        },
+        {
+          "name": "below",
+          "kind": "wall-section-guided",
+          "frame": {
+            "position": [0, 0, -0.22]
+          },
+          "snap": true
+        }
+      ],
+      "envelope": {
+        "size": [0.86, 0.78, 0.44],
+        "min": [-0.43, 0, -0.22]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "row": {
+        "type": "kitchen/wall-row@1",
+        "back": "back",
+        "left": "left",
+        "right": "right",
+        "up": 2.23
+      }
+    },
+    {
+      "id": "wall-cabinet-low@2",
+      "label": "Low wall cabinet",
+      "categories": ["kitchen-wall-section", "cabinet"],
+      "connectors": [
+        {
+          "name": "back",
+          "kind": "wall-surface-back",
+          "frame": {
+            "position": [0, 0.39, -0.22]
+          },
+          "required": true
+        },
+        {
+          "name": "left",
+          "kind": "kitchen-wall-side",
+          "frame": {
+            "position": [-0.43, 0.39, -0.22]
+          }
+        },
+        {
+          "name": "right",
+          "kind": "kitchen-wall-side",
+          "frame": {
+            "position": [0.43, 0.39, -0.22]
+          }
+        },
+        {
+          "name": "below",
+          "kind": "wall-section-guided",
+          "frame": {
+            "position": [0, 0, -0.22]
+          },
+          "snap": true
+        }
+      ],
+      "envelope": {
+        "size": [0.86, 0.39, 0.44],
+        "min": [-0.43, 0, -0.22]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "row": {
+        "type": "kitchen/wall-row@1",
+        "back": "back",
+        "left": "left",
+        "right": "right",
+        "up": 2.23
+      }
+    },
+    {
+      "id": "hood-modern@3",
+      "label": "Hood",
+      "categories": ["kitchen-wall-section", "hood", "appliance"],
+      "connectors": [
+        {
+          "name": "stove",
+          "kind": "hood-on-stove",
+          "frame": {
+            "position": [0, 0, -0.285]
+          },
+          "instead": "back",
+          "required": "when-available"
+        },
+        {
+          "name": "back",
+          "kind": "wall-surface-back",
+          "frame": {
+            "position": [0, 0.8, -0.285]
+          },
+          "required": true
+        },
+        {
+          "name": "left",
+          "kind": "kitchen-wall-side",
+          "frame": {
+            "position": [-0.43, 0.8, -0.285]
+          }
+        },
+        {
+          "name": "right",
+          "kind": "kitchen-wall-side",
+          "frame": {
+            "position": [0.43, 0.8, -0.285]
+          }
+        }
+      ],
+      "envelope": {
+        "size": [0.86, 0.8, 0.57],
+        "min": [-0.43, 0, -0.285]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "row": {
+        "type": "kitchen/wall-row@1",
+        "back": "back",
+        "left": "left",
+        "right": "right",
+        "up": 2.23
+      }
+    },
+    {
+      "id": "hood-large@3",
+      "label": "Large hood",
+      "categories": ["kitchen-wall-section", "hood", "appliance"],
+      "connectors": [
+        {
+          "name": "stove",
+          "kind": "hood-on-stove",
+          "frame": {
+            "position": [0, 0, -0.285]
+          },
+          "instead": "back",
+          "required": "when-available"
+        },
+        {
+          "name": "back",
+          "kind": "wall-surface-back",
+          "frame": {
+            "position": [0, 0.74, -0.285]
+          },
+          "required": true
+        },
+        {
+          "name": "left",
+          "kind": "kitchen-wall-side",
+          "frame": {
+            "position": [-0.43, 0.74, -0.285]
+          }
+        },
+        {
+          "name": "right",
+          "kind": "kitchen-wall-side",
+          "frame": {
+            "position": [0.43, 0.74, -0.285]
+          }
+        }
+      ],
+      "envelope": {
+        "size": [0.86, 0.74, 0.57],
+        "min": [-0.43, 0, -0.285]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "row": {
+        "type": "kitchen/wall-row@1",
+        "back": "back",
+        "left": "left",
+        "right": "right",
+        "up": 2.23
+      }
     }
   ],
   "checks": [
@@ -2135,6 +2402,18 @@
       "types": ["wall-cabinet@1", "wall-cabinet-double@1", "wall-cabinet-low@1"]
     },
     {
+      "id": "wall-sections@2",
+      "label": "Wall cabinets",
+      "types": [
+        "wall-cabinet@1",
+        "wall-cabinet@2",
+        "wall-cabinet-double@1",
+        "wall-cabinet-double@2",
+        "wall-cabinet-low@1",
+        "wall-cabinet-low@2"
+      ]
+    },
+    {
       "id": "hoods@1",
       "label": "Hoods",
       "types": ["hood-modern@1", "hood-large@1"]
@@ -2148,12 +2427,38 @@
         "hood-modern@2",
         "hood-large@2"
       ]
+    },
+    {
+      "id": "hoods@3",
+      "label": "Hoods",
+      "types": [
+        "hood-modern@1",
+        "hood-large@1",
+        "hood-modern@2",
+        "hood-large@2",
+        "hood-modern@3",
+        "hood-large@3"
+      ]
     }
   ],
   "rowTypes": [
     {
       "id": "kitchen/base-row@1",
       "label": "Base sections",
+      "behaviours": [
+        {
+          "type": "row-group"
+        }
+      ],
+      "members": [
+        {
+          "type": "row-member"
+        }
+      ]
+    },
+    {
+      "id": "kitchen/wall-row@1",
+      "label": "Wall sections",
       "behaviours": [
         {
           "type": "row-group"

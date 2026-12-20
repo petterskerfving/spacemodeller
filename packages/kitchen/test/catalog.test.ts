@@ -89,6 +89,11 @@ const WALL_SECTIONS = [
   "hood-large@1",
   "hood-modern@2",
   "hood-large@2",
+  "wall-cabinet@2",
+  "wall-cabinet-double@2",
+  "wall-cabinet-low@2",
+  "hood-modern@3",
+  "hood-large@3",
 ];
 const SECTIONS = [...BASE, ...WALL_SECTIONS];
 const baseTypes = kitchenCatalog.types.filter((t) => BASE.includes(t.id));
@@ -114,7 +119,8 @@ describe("the kitchen catalog", () => {
       expect(type.behaviours?.map((b) => b.type)).toEqual(["no-overlap"]);
       expect(type.categories).toContain("kitchen-wall-section");
       // Hung by its top: a row's top line, 2.23 m up the wall unless placed otherwise.
-      expect(type.run).toEqual({
+      const { type: _, ...row } = type.row ?? { type: "" };
+      expect(type.run ?? row).toEqual({
         back: "back",
         left: "left",
         right: "right",
@@ -124,11 +130,17 @@ describe("the kitchen catalog", () => {
   });
 
   it("names the base-section row type in the newest version of each base section", () => {
-    // See "Rows are entities" in the spec, the second slice.
+    // See "Rows are entities" in the spec, the second and fifth slices.
     expect(kitchenCatalog.rowTypes).toEqual([
       {
         id: "kitchen/base-row@1",
         label: "Base sections",
+        behaviours: [{ type: "row-group" }],
+        members: [{ type: "row-member" }],
+      },
+      {
+        id: "kitchen/wall-row@1",
+        label: "Wall sections",
         behaviours: [{ type: "row-group" }],
         members: [{ type: "row-member" }],
       },
@@ -162,6 +174,53 @@ describe("the kitchen catalog", () => {
       (g) => g.id === "base-sections@5",
     );
     expect(five?.types).toEqual(BASE);
+  });
+
+  it("names the wall-section row type in the newest version of each wall cabinet and hood", () => {
+    // See "Rows are entities" in the spec, the fifth slice: wall cabinets and hoods share
+    // one row type.
+    const newest = [
+      ["wall-cabinet", 2],
+      ["wall-cabinet-double", 2],
+      ["wall-cabinet-low", 2],
+      ["hood-modern", 3],
+      ["hood-large", 3],
+    ] as const;
+    for (const [name, version] of newest) {
+      const type = kitchenCatalog.types.find(
+        (t) => t.id === `${name}@${version}`,
+      );
+      const before = kitchenCatalog.types.find(
+        (t) => t.id === `${name}@${version - 1}`,
+      );
+      expect(type?.run).toBeUndefined();
+      expect(type?.row).toEqual({ type: "kitchen/wall-row@1", ...before?.run });
+      // Otherwise as the version before it, with the same asset.
+      const { id: _a, row: _b, ...rest } = type ?? { id: "" };
+      const { id: _c, run: _d, ...was } = before ?? { id: "" };
+      expect(rest).toEqual(was);
+      expect(assetFor(`${name}@${version}`, "real-time")).toBe(
+        assetFor(`${name}@${version - 1}`, "real-time"),
+      );
+    }
+    const group = (id: string) =>
+      kitchenCatalog.exchangeGroups?.find((g) => g.id === id)?.types;
+    expect(group("wall-sections@2")).toEqual([
+      "wall-cabinet@1",
+      "wall-cabinet@2",
+      "wall-cabinet-double@1",
+      "wall-cabinet-double@2",
+      "wall-cabinet-low@1",
+      "wall-cabinet-low@2",
+    ]);
+    expect(group("hoods@3")).toEqual([
+      "hood-modern@1",
+      "hood-large@1",
+      "hood-modern@2",
+      "hood-large@2",
+      "hood-modern@3",
+      "hood-large@3",
+    ]);
   });
 
   it("installs beside the architecture catalog, sharing the wall's back kind", () => {
@@ -576,6 +635,46 @@ describe("kitchen sections in a room", () => {
     expect(at("k4")).toEqual([2.72, 1.84, -1.78]);
     // The sink's row and the cabinets' row are apart.
     expect(runOf(session.editor.model, "k1")).toEqual(["k1"]);
+  });
+
+  it("lines the newest wall cabinets and a hood on the wall up in one wall row", () => {
+    // See "Rows are entities" in the spec, the fifth slice.
+    let session = ok(placeAlong(room(), "wall-cabinet@2", wall, 1));
+    session = ok(placeAlong(session, "hood-modern@3", wall, 1.86));
+    session = ok(placeAlong(session, "wall-cabinet-low@2", wall, 2.72));
+    const model = session.editor.model;
+    const row = rowOfPart(model, "k1");
+    expect(row).toBeDefined();
+    expect(["k2", "k3"].map((id) => rowOfPart(model, id))).toEqual([row, row]);
+    expect(model.entities.get(row as string)?.components.rowType).toBe(
+      "kitchen/wall-row@1",
+    );
+    expect(incomplete(model)).toEqual([]);
+    // The whole row, moved as the row entity, slides along its wall and up it as one.
+    const x = (s: Session, id: string) =>
+      worldTransform(s.editor.model, id).position;
+    const moved = ok(land(session, row as string, [0.5, 0.1, 0]));
+    for (const id of ["k1", "k2", "k3"]) {
+      expect(x(moved, id)[0]).toBeCloseTo(x(session, id)[0] + 0.5, 6);
+      expect(x(moved, id)[1]).toBeCloseTo(x(session, id)[1] + 0.1, 6);
+    }
+  });
+
+  it("holds a newest hood over a stove by the stove, apart from the wall row beside it", () => {
+    let session = ok(placeAlong(room(), "stove@5", junction, 1));
+    session = ok(placeAlong(session, "hood-modern@3", wall, 1.1));
+    session = ok(placeAlong(session, "wall-cabinet@2", wall, 1.86));
+    const model = session.editor.model;
+    // Hung on its stove's line by its `stove` connector instead of its back, the hood is
+    // in no row, as the hoods before it.
+    expect(hostOf(model, "k2")?.host).toBe("k1");
+    expect(rowOfPart(model, "k2")).toBeUndefined();
+    // The wall cabinet beside it stands in a wall row of its own.
+    const row = rowOfPart(model, "k3") as string;
+    expect(model.entities.get(row)?.components.rowType).toBe(
+      "kitchen/wall-row@1",
+    );
+    expect(incomplete(model)).toEqual([]);
   });
 
   it("holds a hood over a stove, high enough for its hob, and moves it with the stove", () => {
