@@ -1,5 +1,11 @@
 export * from "./api.js";
 export {
+  arrangementOf,
+  moveMembers,
+  type Place,
+  rigid,
+} from "./arrangements.js";
+export {
   builtInBehaviours,
   connectorCompatibility,
   type Hold,

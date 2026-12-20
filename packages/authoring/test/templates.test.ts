@@ -33,6 +33,7 @@ import {
   turnSlotType,
   undo,
 } from "../src/index.js";
+import { arrangements } from "./arrangements.js";
 import { placeAt } from "./placing.js";
 
 // A nook: a table anchoring it, a seat on each long side, and a spare seat slot at the
@@ -127,6 +128,8 @@ const catalog: Catalog = {
           slotType: "seats",
         },
       ],
+      // Its seats move round the table, by the test module's arrangement.
+      slotTypes: { seats: { arrangement: "around-anchor" } },
     },
     {
       // Slots that all start empty.
@@ -175,7 +178,8 @@ function codes(result: ActionResult): string[] {
   return result.ok ? [] : result.violations.map((v) => v.code);
 }
 
-const start = () => startSession(catalog, [], { actor: "test" });
+const start = () =>
+  startSession(catalog, [], { actor: "test", modules: [arrangements] });
 
 const withNook = (transform: Transform = { position: [0, 0, 0] }) =>
   ok(placeAt(start(), "nook@1", transform));
@@ -697,6 +701,13 @@ describe("turn", () => {
     const s = ok(transform(withNook(), "seat-2", { turn: -Math.PI / 12 }));
     expectAt(s, "seat-2", { position: [0, 0, -0.8], yaw: -Math.PI / 12 });
     expect(slotOf(s.editor.model, "nook-1", "seat-2")).toBe("back");
+  });
+
+  it("moves an article forward along its own front", () => {
+    // The front seat at +0.8 z faces -z: back 0.1 m takes it to +0.9 z.
+    const s = ok(transform(withNook(), "seat-1", { forward: -0.1 }));
+    expectAt(s, "seat-1", { position: [0, 0, 0.9], yaw: Math.PI });
+    expect(slotOf(s.editor.model, "nook-1", "seat-1")).toBe("front");
   });
 
   it("adds to the facing, keeping yaw in (-π, π]", () => {

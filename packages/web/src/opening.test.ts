@@ -35,7 +35,12 @@ import {
   vi,
 } from "vitest";
 import { openWith } from "./opening.js";
-import { demoSeed, gapsIn, placeOnFloorAt } from "./session.js";
+import {
+  demoSeed,
+  gapsIn,
+  placeOnFloorAt,
+  startDemoSession,
+} from "./session.js";
 
 let loaded: readonly LoadedCatalog[];
 beforeAll(async () => {
@@ -252,6 +257,35 @@ describe("opening a model with window groups made before they were selected firs
     const again = await openWith(loaded, remote("web-b"), newId);
     expect(
       labels(again).filter((l) => l.startsWith("Mark window group")),
+    ).toHaveLength(1);
+  });
+});
+
+describe("opening a model with dining sets placed before their templates named an arrangement", () => {
+  it("arranges their chairs round their tables once, as one step", async () => {
+    // A dining-set@6, placed before it named its chairs' arrangement.
+    const placed = placeOnFloorAt(
+      startDemoSession({ seed: [] }),
+      "dining-set@6",
+      [0, 0, 0],
+    );
+    if (!placed.ok) throw new Error("not placed");
+    const set = placed.step.entity;
+    await start(remote("old-web"), {
+      label: "Set the scene",
+      commands: placed.session.editor.log.map((e) => e.command as Command),
+    });
+    const first = await openWith(loaded, remote("web-a"), newId);
+    expect(
+      first.session.editor.model.entities.get(`${set}.chair`)?.components
+        .arrangement,
+    ).toBe("around-anchor");
+    expect(labels(first)).toContain(
+      "Arrange the chairs and benches of a dining set round their tables",
+    );
+    const again = await openWith(loaded, remote("web-b"), newId);
+    expect(
+      labels(again).filter((l) => l.startsWith("Arrange the chairs")),
     ).toHaveLength(1);
   });
 });

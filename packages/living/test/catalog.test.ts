@@ -223,6 +223,37 @@ describe("living and dining", () => {
     );
   });
 
+  it("has a third version nesting the seventh dining set, whose chairs move round its table", () => {
+    const second = livingCatalog.templates?.find(
+      (t) => t.id === "living-dining@2",
+    );
+    const third = livingCatalog.templates?.find(
+      (t) => t.id === "living-dining@3",
+    );
+    expect(third).toEqual({
+      ...second,
+      id: "living-dining@3",
+      slots: second?.slots.map((s) =>
+        s.fill === "dining-set@6" ? { ...s, fill: "dining-set@7" } : s,
+      ),
+    });
+    const session = startSession(
+      livingCatalog,
+      [{ type: "InstallCatalog", catalog: diningCatalog }],
+      { actor: "test" },
+    );
+    const result = placeAt(session, "living-dining@3", {
+      position: [0, 0, 0],
+    });
+    if (!result.ok) throw new Error(result.violations[0]?.message);
+    const model = result.session.editor.model;
+    const dining =
+      model.entities.get(result.step.entity)?.components.slots?.dining ?? "";
+    expect(model.entities.get(`${dining}.chair`)?.components.arrangement).toBe(
+      "around-anchor",
+    );
+  });
+
   it("leaves the dining set's slot empty without the dining catalog", () => {
     const result = placeAt(
       startSession(livingCatalog, [], { actor: "test" }),

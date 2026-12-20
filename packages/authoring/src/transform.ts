@@ -23,6 +23,11 @@ export interface TransformAsk {
   readonly by?: Vec3;
   /** How far to turn it, anticlockwise seen from above (radians). */
   readonly turn?: number;
+  /**
+   * How far to move it forward, along its own front (metres), negative backwards: for a
+   * part, its +z as it faces; for what says itself how it moves (`moved`), as that says.
+   */
+  readonly forward?: number;
   /** The step a drag snaps to along the floor (metres), if it does. */
   readonly step?: number;
   /** Whether places near where it goes draw it in, as slots do while dragging. */
@@ -58,16 +63,16 @@ export function transform(
   for (const id of ids)
     if (!model.entities.has(id))
       return refusal("unknown-entity", `Entity ${id} does not exist`, id);
-  const by: Vec3 = ask.by ?? [0, 0, 0];
   const turn = ask.turn ?? 0;
-  const moving = session.editor.moving(ids, {
-    by,
+  const forward = ask.forward ?? 0;
+  const core = {
+    by: ask.by ?? ([0, 0, 0] as Vec3),
     ...(turn ? { turn } : {}),
-  });
+    ...(forward ? { forward } : {}),
+  };
+  const moving = session.editor.moving(ids, core);
   // What says how it moves moves so; if all of it does, nothing is left to land.
-  const said = moving.map((id) =>
-    session.editor.movedBy(id, { by, ...(turn ? { turn } : {}) }),
-  );
+  const said = moving.map((id) => session.editor.movedBy(id, core));
   if (said.some((m) => m !== undefined)) {
     const apart = moving.find((_, k) => said[k] === undefined);
     if (apart !== undefined)
@@ -97,9 +102,16 @@ export function transform(
     });
   }
   const rest = moving.filter((id) => id !== first);
+  const at = placement(model, first);
+  // Forward is along the first's own front; the rest move with it.
+  const ahead = rotateY([0, 0, forward], at?.yaw ?? 0);
+  const by: Vec3 = [
+    core.by[0] + ahead[0],
+    core.by[1] + ahead[1],
+    core.by[2] + ahead[2],
+  ];
   // Several turn about their middle: the first moves as its origin turns about it.
   let moved = by;
-  const at = placement(model, first);
   const pivot = turn && rest.length > 0 ? middleOf(model, moving) : undefined;
   if (pivot && at) {
     const off: Vec3 = [at.position[0] - pivot[0], 0, at.position[2] - pivot[2]];

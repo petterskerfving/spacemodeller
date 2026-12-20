@@ -33,8 +33,10 @@ import {
 } from "@space-model/core";
 import { createProducts, type Products } from "@space-model/products";
 import {
+  arrangeSlotGroups,
   domainModules,
   markWindowGroups,
+  unarrangedSlotGroups,
   unmarkedWindowGroups,
 } from "@space-model/products/modules";
 import { CliError } from "./errors.js";
@@ -276,6 +278,12 @@ export function serverTarget(
         (s) => markWindowGroups(s),
         "nothing-to-mark",
         "mark its window groups to be selected first",
+      ],
+      [
+        (s) => unarrangedSlotGroups(s.editor.model).length > 0,
+        (s) => arrangeSlotGroups(s),
+        "nothing-to-arrange",
+        "arrange the chairs and benches of its dining sets round their tables",
       ],
     ];
     for (const [needed, intent, already, what] of steps) {

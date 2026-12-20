@@ -18,6 +18,7 @@ import {
   turnSlotType,
   undo,
 } from "../src/index.js";
+import { arrangements } from "./arrangements.js";
 import { placeAt, placeOnTopAt } from "./placing.js";
 
 // Mating slots (see "Mating slots" in the spec): a set of a table and a vase standing on
@@ -169,6 +170,7 @@ const catalog = {
           on: { slot: "table", along: 0, up: -0.2, yaw: Math.PI },
         },
       ],
+      slotTypes: { setting: { arrangement: "around-anchor" } },
     },
     {
       // Two tables that share a slot type, so one can stop following it.
@@ -254,6 +256,7 @@ function room(): Session {
   let n = 0;
   const session = startSession(catalog, [], {
     actor: "test",
+    modules: [arrangements],
     newId: (type) => `${type.split("@")[0]}-${++n}`,
   });
   const placed = ok(placeAt(session, "set@1", { position: [0, 0, 0] }));

@@ -113,6 +113,21 @@ describe("the CLI against the server", () => {
     expect((await sm("history", "bare")).out).not.toContain("Add catalogs");
   });
 
+  it("arranges the chairs of a dining set placed before its template named one, before the next action", async () => {
+    expect((await sm("new", "dine", "--catalog", "dining")).code).toBe(0);
+    // A dining-set@6, which names no arrangement for its chairs.
+    expect(
+      (await sm("place", "dine", "dining-set@6", "--at", "0,0,0")).code,
+    ).toBe(0);
+    const next = await sm("place", "dine", "chair@2", "--at", "4,0,4");
+    expect(next.code).toBe(0);
+    expect(next.err).toBe(
+      "note: Arrange the chairs and benches of a dining set round their tables",
+    );
+    const after = await sm("place", "dine", "chair@2", "--at", "6,0,6");
+    expect(after.err).toBe("");
+  });
+
   it("says what it added even when the action itself is refused", async () => {
     expect((await sm("new", "bare", "--catalog", "demo-shelf")).code).toBe(0);
     const refused = await sm("delete", "bare", "nothing-here");
