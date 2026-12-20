@@ -7,6 +7,7 @@ import {
   remove,
   type Session,
   startSession,
+  transform,
 } from "@space-model/authoring";
 import { incomplete, rowOfPart, worldTransform } from "@space-model/core";
 import { kitchenCatalog } from "@space-model/kitchen";
@@ -154,6 +155,42 @@ describe("an L row", () => {
   });
 });
 
+describe("an L row, closing up", () => {
+  it("closes the stretch whose corner is at its right end up towards it", () => {
+    // On w2 the corner cabinet is to the right of the sections, as they face the room.
+    let s = done(placeOnFloorAt(corner(), "corner-cabinet@1", [-1, 0, -1]));
+    s = done(placeOnFloorAt(s, "base-cabinet@4", [-1.5, 0, -0.5]));
+    s = done(placeOnFloorAt(s, "sink-cabinet@3", [-1.5, 0, 0.3]));
+    expect(at(s, "k3")).toEqual([-1.55, 0, 0.21]);
+    s = done(remove(s, ["k2"]));
+    expect(at(s, "k3")).toEqual([-1.55, 0, -0.65]);
+    expect(at(s, "k1")).toEqual([-1.54, 0, -1.54]);
+    expect(rowOfPart(s.editor.model, "k3")).toBe(
+      rowOfPart(s.editor.model, "k1"),
+    );
+    expect(incomplete(s.editor.model)).toEqual([]);
+  });
+});
+
+describe("an L row, its corner wall moved", () => {
+  it("keeps the stretch along the other wall against the corner part when the wall goes out", () => {
+    let s = done(placeOnFloorAt(corner(), "corner-cabinet@1", [-1, 0, -1]));
+    s = done(placeOnFloorAt(s, "base-cabinet@4", [-0.5, 0, -1.5]));
+    s = done(placeOnFloorAt(s, "base-cabinet@4", [-1.5, 0, -0.5]));
+    expect(at(s, "k2")).toEqual([-0.65, 0, -1.55]);
+    s = done(transform(s, "w2", { by: [-0.1, 0, 0] }));
+    // The corner part goes with its corner, k2 along w1 with it; k3 with w2.
+    expect(at(s, "k1")).toEqual([-1.64, 0, -1.54]);
+    expect(at(s, "k2")).toEqual([-0.75, 0, -1.55]);
+    expect(at(s, "k3")).toEqual([-1.65, 0, -0.65]);
+    for (const id of ["k2", "k3"])
+      expect(rowOfPart(s.editor.model, id)).toBe(
+        rowOfPart(s.editor.model, "k1"),
+      );
+    expect(incomplete(s.editor.model)).toEqual([]);
+  });
+});
+
 describe("a corner wall cabinet", () => {
   it("hangs up the nearest corner, is raised up it, and takes wall cabinets beside it into its row", () => {
     // From the floor it hangs at the floor's height, as a wall cabinet does (the owner,
@@ -228,6 +265,67 @@ describe("a whole L row", () => {
       expect(moved.violations.map((v) => v.code)).toEqual([
         "row-fits-no-corner",
       ]);
+  });
+
+  /** A corner wall cabinet up the w1/w2 corner, with a wall cabinet on either wall. */
+  function wallL(): { s: Session; row: string } {
+    let s = done(
+      placeOnFloorAt(twoCorners(), "wall-corner-cabinet@1", [-1.5, 0, -1.5]),
+    );
+    s = done(shift(s, "k1", [0, 1.45, 0]));
+    s = done(
+      placeOnFloorAt(s, "wall-cabinet@2", [-1, 0, -1.5], 0, {
+        origin: [-1, 1.84, 0],
+        direction: [0, 0, -1],
+      }),
+    );
+    s = done(
+      placeOnFloorAt(s, "wall-cabinet@2", [-1.5, 0, -1], 0, {
+        origin: [0, 1.84, -1],
+        direction: [-1, 0, 0],
+      }),
+    );
+    const row = rowOfPart(s.editor.model, "k1") as string;
+    for (const id of ["k2", "k3"])
+      expect(rowOfPart(s.editor.model, id)).toBe(row);
+    return { s, row };
+  }
+
+  it("lands a wall row turning a corner in another corner, turned", () => {
+    let { s, row } = wallL();
+    const k2 = at(s, "k2");
+    s = done(shift(s, row, [2.64, 0, 0]));
+    // Up the w1/w3 corner at the same height, its stretch on w1 now on w3.
+    expect(at(s, "k1")[0]).toBeGreaterThan(1);
+    expect(at(s, "k1")[1]).toBe(1.45);
+    expect(at(s, "k3")[2]).toBeCloseTo(k2[2] as number, 6);
+    for (const id of ["k2", "k3"])
+      expect(rowOfPart(s.editor.model, id)).toBe(
+        rowOfPart(s.editor.model, "k1"),
+      );
+    expect(incomplete(s.editor.model)).toEqual([]);
+  });
+
+  it("raises a wall row turning a corner up its corner as a whole", () => {
+    let { s, row } = wallL();
+    s = done(shift(s, row, [0, 0.1, 0]));
+    for (const id of ["k1", "k2", "k3"]) expect(at(s, id)[1]).toBe(1.55);
+    expect(incomplete(s.editor.model)).toEqual([]);
+  });
+
+  it("refuses every part of an L moved together, but as its row", () => {
+    let s = done(placeOnFloorAt(twoCorners(), "corner-cabinet@1", [-1, 0, -1]));
+    s = done(placeOnFloorAt(s, "base-cabinet@4", [-0.5, 0, -1.5]));
+    s = done(placeOnFloorAt(s, "base-cabinet@4", [-1.5, 0, -0.5]));
+    for (const first of ["k1", "k2"]) {
+      const ids = [first, ...["k1", "k2", "k3"].filter((id) => id !== first)];
+      const moved = transform(s, ids, { by: [0.3, 0, 0] });
+      expect(moved.ok).toBe(false);
+      if (!moved.ok)
+        expect(moved.violations.map((v) => v.code)).toEqual([
+          "row-turns-a-corner",
+        ]);
+    }
   });
 
   it("refuses a U row moved as a whole", () => {

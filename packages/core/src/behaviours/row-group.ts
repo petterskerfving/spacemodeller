@@ -562,7 +562,11 @@ export const rowGroup: Behaviour = {
     if (parts.length === 0) return [{ type: "DeleteEntity", entity: group.id }];
     const answer = answering(command, group.id, parts, model);
     if ("refuse" in answer) return answer;
-    return [...answer, ...keepingPlace(model, group.id, parts)];
+    // What the row answers is handed up again by the parts it moves, each time keeping
+    // the row's place on the model it then leaves; worked out here, on the model before
+    // them, it could name a row they took into another, as on closing up towards a
+    // corner.
+    return answer.length > 0 ? answer : keepingPlace(model, group.id, parts);
   },
 };
 
@@ -674,6 +678,10 @@ export const rowMember: Behaviour = {
         (sideAt[1] - backAt[1]) * direction[1] +
         (sideAt[2] - backAt[2]) * direction[2];
       if (by * towards > 0) {
+        // Only closing the gap its corner part left as it moved off with its corner, as
+        // when a wall is moved out, it slides there as any slide of its row.
+        const gap = gapTowards(model, placements, entity.id, side, mate);
+        if (gap !== undefined && Math.abs(by) <= gap + 1e-6) return [];
         const name = entity.components.label ?? entity.id;
         return {
           refuse: [
@@ -787,6 +795,54 @@ function ownSlide(
  * Whether, going from `part` towards `side` along its row's side mates, a part stands
  * on something else than `stand` does, as a corner part in a room's corner does.
  */
+/**
+ * How far the stretch of `part`'s row on its line, towards `side`, is from the part held
+ * beyond it, as a corner part: from its last part's side to what that side is mated with,
+ * measured along the line. Undefined where they cannot be measured.
+ */
+function gapTowards(
+  model: Model,
+  placements: Placements,
+  part: EntityId,
+  side: Side,
+  stand: Mate,
+): number | undefined {
+  let end = part;
+  for (const next of beyond(model, part, side)) {
+    const theirs = standMateOf(model, next);
+    if (
+      !theirs ||
+      theirs.other.entity !== stand.other.entity ||
+      theirs.other.connector !== stand.other.connector
+    )
+      break;
+    end = next;
+  }
+  const run = runOf(model, end);
+  const seam = neighbour(model, end, side);
+  const direction = directionOf(model, placements, stand.other);
+  if (!run || !seam || !direction) return undefined;
+  const own = connectorAt(model, placements, {
+    entity: end,
+    connector: run[side],
+  });
+  const held = connectorAt(model, placements, seam);
+  const back = connectorAt(model, placements, {
+    entity: end,
+    connector: stand.connector,
+  });
+  if (!own || !held || !back) return undefined;
+  const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const sub3 = (a: Vec3, b: Vec3): Vec3 => [
+    a[0] - b[0],
+    a[1] - b[1],
+    a[2] - b[2],
+  ];
+  // Measured the way its side faces from its back.
+  const way = Math.sign(dot(sub3(own, back), direction));
+  return dot(sub3(held, own), direction) * way;
+}
+
 function heldTowards(
   model: Model,
   part: EntityId,
@@ -1022,9 +1078,15 @@ function leaving(
     firstRight === undefined
       ? undefined
       : standMateOf(model, firstRight.entity);
+  const placements = solve(model).placements;
+  // A part standing on a point, as a corner part, cannot slide to close up.
+  const slides = (stand: Mate | undefined) =>
+    stand === undefined ||
+    directionOf(model, placements, stand.other) !== undefined;
   const closes =
     lastLeft !== undefined &&
     firstRight !== undefined &&
+    slides(rightBack) &&
     !(rightBack && heldElsewhere(model, right, rightBack.other));
   const out: Command[] = [];
   if (next)
@@ -1033,17 +1095,38 @@ function leaving(
       from: { entity: x, connector: own[other] },
       to: next,
     });
-  if (closes && lastLeft && firstRight) {
-    const placements = solve(model).placements;
-    const slide = slideTo(
-      model,
-      placements,
-      firstRight.entity,
-      firstRight,
-      lastLeft,
-    );
+  // Held on the right by a part standing elsewhere, as a corner part (see "Seventh slice"
+  // under "Rows are entities" in the spec), the parts before it close up towards it
+  // instead, unless they are held too, as the middle wall of a U. Held there by a part
+  // that stands on their line but is held besides, as perched on a rail, the gap stays.
+  const left =
+    lastLeft === undefined
+      ? []
+      : [lastLeft.entity, ...beyond(model, lastLeft.entity, "left")];
+  const leftBack =
+    lastLeft === undefined ? undefined : standMateOf(model, lastLeft.entity);
+  const closesLeft =
+    !closes &&
+    lastLeft !== undefined &&
+    firstRight !== undefined &&
+    leftBack !== undefined &&
+    slides(leftBack) &&
+    right.some((p) => {
+      const stand = standMateOf(model, p);
+      return (
+        stand !== undefined &&
+        (stand.other.entity !== leftBack.other.entity ||
+          stand.other.connector !== leftBack.other.connector)
+      );
+    }) &&
+    !heldElsewhere(model, left, leftBack.other);
+  if ((closes || closesLeft) && lastLeft && firstRight) {
+    const [moves, to] = closes
+      ? [firstRight, lastLeft]
+      : [lastLeft, firstRight];
+    const slide = slideTo(model, placements, moves.entity, moves, to);
     if (slide) out.push(slide);
-    out.push({ type: "Connect", from: firstRight, to: lastLeft });
+    out.push({ type: "Connect", from: moves, to });
   }
   return out.length > 0 ? out : undefined;
 }
