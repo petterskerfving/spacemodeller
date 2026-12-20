@@ -72,7 +72,11 @@ export interface Landing {
   readonly along?: number;
   /** On a surface, how far up it. */
   readonly up?: number;
-  /** On a point, where the moving thing would be in the world: moved, not turned. */
+  /**
+   * On a point, where the moving thing would be in the world: moved, and on a point of
+   * its own turned to face as the point does, as a corner part into a room's corner; on
+   * a lattice's point not turned.
+   */
   readonly pose?: Frame;
   /** From where the move asks its middle to be (metres): see `landingsOf`. */
   readonly distance: number;
@@ -262,6 +266,18 @@ export interface LandingRules {
    * standing alone.
    */
   optionRank?(model: Model, entity: EntityId): readonly number[];
+  /**
+   * Why `entity` cannot be moved at all, such as a row turning two corners moved as a
+   * whole (see "Seventh slice" under "Rows are entities" in the spec): the move is
+   * refused with it before any landing is tried. Undefined where it can be.
+   */
+  refusal?(model: Model, entity: EntityId): Violation | undefined;
+  /**
+   * Why `entity` has nowhere to go, said in place of `nowhere-to-mate` where no landing
+   * holds it, such as a row turning a corner that fits no other corner. Undefined to leave
+   * the general reason.
+   */
+  nowhere?(model: Model, entity: EntityId): Violation | undefined;
 }
 
 /** An entity that offers places and has something to do once a thing has landed. */
@@ -941,10 +957,23 @@ export function landingsOf(
               ? worldOf(there, frameOf(def)).position
               : connectorPosition(model, target);
           if (!p) continue;
-          const pose: Frame = {
-            position: add(at.position, sub(p, world.position)),
-            yaw: at.yaw,
-          };
+          // On a point of its own, not a lattice's, it is turned to face as the point
+          // does, as a corner section into a room's corner (see "Seventh slice" under
+          // "Rows are entities" in the spec); on a lattice's it keeps its facing.
+          const facing =
+            point === undefined
+              ? normalizeYaw(worldOf(there, frameOf(def)).yaw - world.yaw)
+              : 0;
+          const pose: Frame =
+            Math.abs(facing) < 1e-12
+              ? {
+                  position: add(at.position, sub(p, world.position)),
+                  yaw: at.yaw,
+                }
+              : {
+                  position: sub(p, rotateY(local.position, at.yaw + facing)),
+                  yaw: at.yaw + facing,
+                };
           if (reach !== undefined) {
             const d = aside(p, standIn);
             if (d > reach + 1e-9) continue;
@@ -1589,6 +1618,10 @@ function landed(
     | { tried: Command[]; model: Model; named: string | undefined }
     | undefined;
   const rules = rulesOf(model, entity);
+  for (const r of rules) {
+    const why = r.refusal?.(model, entity);
+    if (why) return { ok: false, violations: [why] };
+  }
   // Whether a landing is on the line or surface its part already mates by that connector.
   const holding = (landing: Landing) =>
     landing.target !== undefined &&
@@ -1874,6 +1907,10 @@ function landed(
     }).length > 0
   )
     return notTurnable();
+  for (const r of rules) {
+    const why = r.nowhere?.(model, entity);
+    if (why) return { ok: false, violations: [why] };
+  }
   return fail(
     "nowhere-to-mate",
     standingOnly

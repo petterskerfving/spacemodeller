@@ -368,6 +368,7 @@ export function execute(
   command: Command,
   depth = 0,
   deletedCalled = false,
+  prepared = false,
 ): Execution {
   if (depth > MAX_REACTION_DEPTH) {
     return fail(
@@ -380,6 +381,41 @@ export function execute(
 
   const first = planFor(model, registry, command);
   if (!first.ok) return first;
+
+  // Behaviours prepare for the command: what they send runs first, and the command then
+  // runs on where that leaves the model, as one step.
+  if (!prepared) {
+    let now = model;
+    const before: Change[] = [];
+    for (const { entity, attached } of first.plan) {
+      for (const { behaviour, params } of attached) {
+        const sent =
+          behaviour.prepare?.(
+            command,
+            now.entities.get(entity.id) ?? entity,
+            now,
+            params,
+          ) ?? [];
+        if ("refuse" in sent)
+          return { ok: false, violations: [...sent.refuse] };
+        for (const c of sent) {
+          const result = execute(now, registry, c, depth + 1);
+          if (!result.ok) return result;
+          now = result.model;
+          before.push(...result.changes);
+        }
+      }
+    }
+    if (before.length > 0) {
+      const rest = execute(now, registry, command, depth, deletedCalled, true);
+      if (!rest.ok) return rest;
+      return {
+        ok: true,
+        model: rest.model,
+        changes: [...before, ...rest.changes],
+      };
+    }
+  }
 
   // Behaviours adjust the command.
   let adjusted = command;
@@ -422,7 +458,7 @@ export function execute(
       }
     }
     if (first.length > 0) {
-      const rest = execute(now, registry, adjusted, depth, true);
+      const rest = execute(now, registry, adjusted, depth, true, true);
       if (!rest.ok) return rest;
       return {
         ok: true,

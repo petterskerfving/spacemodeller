@@ -14,6 +14,7 @@ export * from "./floors.js";
 export {
   type CornerMismatch,
   type EdgeGeometry,
+  edgeBetween,
   edgeGeometry,
   edgesOf,
   junctionEnds,

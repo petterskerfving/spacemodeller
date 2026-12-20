@@ -47,6 +47,20 @@ export const JUNCTION = "junction";
  * hang on it by name.
  */
 export const WALL_SURFACE = "wall-surface";
+/**
+ * Where two walls and a floor meet at a convex corner: a point named `corner`, of a kind
+ * naming the angle inside the room in whole degrees (see `wallCornerKind`), facing into
+ * the room (see "Seventh slice" under "Rows are entities" in the spec).
+ */
+export const CORNER = "corner";
+/** The line up the edge between two walls at a convex corner, from the floor. */
+export const CORNER_EDGE = "corner-edge";
+/** The kind of a corner point whose angle inside the room is `degrees`. */
+export const wallCornerKind = (degrees: number): string =>
+  `wall-corner-${degrees}`;
+/** The kind of a corner's line up its edge whose angle inside the room is `degrees`. */
+export const wallCornerEdgeKind = (degrees: number): string =>
+  `wall-corner-edge-${degrees}`;
 /** The name of that surface connector on its edge, beside the junction. */
 export const WALL = "wall";
 /**

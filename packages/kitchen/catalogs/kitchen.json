@@ -31,6 +31,12 @@
     },
     "floor-surface-bottom": {
       "matesWith": ["floor-surface"]
+    },
+    "wall-corner-90-back": {
+      "matesWith": ["wall-corner-90"]
+    },
+    "wall-corner-edge-90-back": {
+      "matesWith": ["wall-corner-edge-90"]
     }
   },
   "types": [
@@ -2245,6 +2251,119 @@
       "envelope": {
         "size": [0.86, 0.74, 0.57],
         "min": [-0.43, 0, -0.285]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "row": {
+        "type": "kitchen/wall-row@1",
+        "back": "back",
+        "left": "left",
+        "right": "right",
+        "up": 2.23
+      }
+    },
+    {
+      "id": "corner-cabinet@1",
+      "label": "Corner cabinet",
+      "categories": ["kitchen-section", "cabinet", "corner"],
+      "connectors": [
+        {
+          "name": "back",
+          "kind": "wall-corner-90-back",
+          "frame": {
+            "position": [0.46, 0, -0.46],
+            "yaw": -0.7853981633974483
+          },
+          "required": "when-available"
+        },
+        {
+          "name": "left",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [-0.46, 0, -0.01]
+          }
+        },
+        {
+          "name": "right",
+          "kind": "kitchen-side",
+          "frame": {
+            "position": [0.01, 0, 0.46],
+            "yaw": -1.5707963267948966
+          }
+        },
+        {
+          "name": "top",
+          "kind": "top-surface",
+          "frame": {
+            "position": [0, 0.84, 0]
+          },
+          "surface": {
+            "direction": [1, 0, 0],
+            "up": [0, 0, 1],
+            "ends": [-0.46, 0.43],
+            "upEnds": [-0.43, 0.46]
+          }
+        },
+        {
+          "name": "bottom",
+          "kind": "floor-surface-bottom",
+          "frame": {
+            "position": [0, 0, 0]
+          }
+        }
+      ],
+      "envelope": {
+        "size": [0.92, 0.9, 0.92],
+        "min": [-0.46, 0, -0.46]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        }
+      ],
+      "row": {
+        "type": "kitchen/base-row@1",
+        "back": "back",
+        "left": "left",
+        "right": "right"
+      }
+    },
+    {
+      "id": "wall-corner-cabinet@1",
+      "label": "Corner wall cabinet",
+      "categories": ["kitchen-wall-section", "cabinet", "corner"],
+      "connectors": [
+        {
+          "name": "back",
+          "kind": "wall-corner-edge-90-back",
+          "frame": {
+            "position": [0.215, 0.78, -0.21],
+            "yaw": -0.7853981633974483
+          },
+          "required": true
+        },
+        {
+          "name": "left",
+          "kind": "kitchen-wall-side",
+          "frame": {
+            "position": [-0.215, 0.78, -0.21]
+          }
+        },
+        {
+          "name": "right",
+          "kind": "kitchen-wall-side",
+          "frame": {
+            "position": [0.215, 0.78, 0.23],
+            "yaw": -1.5707963267948966
+          }
+        }
+      ],
+      "envelope": {
+        "size": [0.43, 0.78, 0.42],
+        "min": [-0.215, 0, -0.21]
       },
       "behaviours": [
         {

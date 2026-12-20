@@ -251,6 +251,20 @@
       "file": "hood-large.glb",
       "source": "Kenney Furniture Kit 2.0, Models/GLTF format/hoodLarge.glb",
       "licence": "CC0-1.0"
+    },
+    {
+      "type": "corner-cabinet@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "corner-cabinet.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenCabinetCornerInner.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "wall-corner-cabinet@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "wall-corner-cabinet.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenCabinetUpperCorner.glb",
+      "licence": "CC0-1.0"
     }
   ]
 }

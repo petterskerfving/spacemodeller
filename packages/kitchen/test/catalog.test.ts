@@ -5,6 +5,8 @@ import {
   addWall,
   architectureCatalog,
   architectureModule,
+  CORNER,
+  CORNER_EDGE,
   JUNCTION,
   WALL,
 } from "@space-model/architecture";
@@ -22,6 +24,7 @@ import {
 import { placeAlong } from "@space-model/authoring/testing";
 import {
   type Catalog,
+  type Command,
   createEditor,
   incomplete,
   type Model,
@@ -95,7 +98,9 @@ const WALL_SECTIONS = [
   "hood-modern@3",
   "hood-large@3",
 ];
-const SECTIONS = [...BASE, ...WALL_SECTIONS];
+/** Corner sections (see "Seventh slice" under "Rows are entities" in the spec). */
+const CORNERS = ["corner-cabinet@1", "wall-corner-cabinet@1"];
+const SECTIONS = [...BASE, ...WALL_SECTIONS, ...CORNERS];
 const baseTypes = kitchenCatalog.types.filter((t) => BASE.includes(t.id));
 const wallTypes = kitchenCatalog.types.filter((t) =>
   WALL_SECTIONS.includes(t.id),
@@ -837,5 +842,187 @@ describe("kitchen sections in a room", () => {
       -2.55,
       9,
     );
+  });
+
+  /**
+   * A corner of two walls: w1 2 m behind the origin facing +z, w2 through the origin
+   * facing +x, meeting at (0, -2).
+   */
+  function corner(): Session {
+    const session = room();
+    return ok(
+      addWall(session, {
+        space: "kitchen",
+        id: "w2",
+        through: [0, 0],
+        facing: [1, 0],
+        meets: "w1",
+      }),
+    );
+  }
+  const edge = "w2~w1";
+
+  function send(session: Session, command: Command) {
+    const result = session.editor.dispatch(command);
+    if (!result.ok) throw new Error(JSON.stringify(result.violations));
+  }
+
+  const at = (session: Session, id: string) =>
+    worldTransform(session.editor.model, id).position.map(
+      (v) => Math.round(v * 1e6) / 1e6 + 0,
+    );
+
+  it("stands a corner cabinet in the corner, with a base section beside it on each wall", () => {
+    const session = corner();
+    const model = () => session.editor.model;
+    expect(model().entities.has(edge)).toBe(true);
+    send(session, {
+      type: "CreateEntity",
+      id: "c",
+      instanceOf: "corner-cabinet@1",
+    });
+    send(session, {
+      type: "Connect",
+      from: { entity: "c", connector: "back" },
+      to: { entity: edge, connector: CORNER },
+    });
+    // Square in the corner, its back to w2 and its right to w1.
+    expect(at(session, "c")).toEqual([0.46, 0, -1.54]);
+    expect(worldTransform(model(), "c").yaw ?? 0).toBeCloseTo(Math.PI / 2, 9);
+    // On w1, facing +z, beside its right; on w2, facing +x, beside its left.
+    for (const [id, side, other] of [
+      ["a", "left", "right"],
+      ["b", "right", "left"],
+    ] as const) {
+      send(session, { type: "CreateEntity", id, instanceOf: "base-cabinet@4" });
+      send(session, {
+        type: "Connect",
+        from: { entity: id, connector: side },
+        to: { entity: "c", connector: other },
+      });
+    }
+    expect(at(session, "a")).toEqual([1.35, 0, -1.55]);
+    expect(worldTransform(model(), "a").yaw ?? 0).toBeCloseTo(0, 9);
+    expect(at(session, "b")).toEqual([0.45, 0, -0.65]);
+    expect(worldTransform(model(), "b").yaw ?? 0).toBeCloseTo(Math.PI / 2, 9);
+    // In the corner's row, each stands on its own wall by its back.
+    const row = rowOfPart(model(), "c");
+    expect(row).toBeDefined();
+    for (const [id, wall] of [
+      ["a", "w1"],
+      ["b", "w2"],
+    ] as const) {
+      expect(rowOfPart(model(), id)).toBe(row);
+      expect(
+        model()
+          .entities.get(id)
+          ?.components.mates?.find((m) => m.connector === "back")?.other,
+      ).toEqual({ entity: `${wall}~kitchen-floor`, connector: JUNCTION });
+    }
+    expect(incomplete(model())).toEqual([]);
+  });
+
+  it("hangs a corner wall cabinet up the corner, with a wall cabinet beside it on each wall", () => {
+    const session = corner();
+    const model = () => session.editor.model;
+    send(session, {
+      type: "CreateEntity",
+      id: "u",
+      instanceOf: "wall-corner-cabinet@1",
+    });
+    send(session, {
+      type: "Connect",
+      from: { entity: "u", connector: "back" },
+      to: { entity: edge, connector: CORNER_EDGE },
+      along: 2.23,
+    });
+    expect(at(session, "u")).toEqual([0.21, 1.45, -1.785]);
+    for (const [id, side, other] of [
+      ["a", "left", "right"],
+      ["b", "right", "left"],
+    ] as const) {
+      send(session, { type: "CreateEntity", id, instanceOf: "wall-cabinet@2" });
+      send(session, {
+        type: "Connect",
+        from: { entity: id, connector: side },
+        to: { entity: "u", connector: other },
+      });
+    }
+    // On w1 past the corner cabinet and the depth of the wall cabinets on w2; on w2 beside it.
+    expect(at(session, "a")).toEqual([0.87, 1.45, -1.78]);
+    expect(at(session, "b")).toEqual([0.22, 1.45, -1.14]);
+    const row = rowOfPart(model(), "u");
+    expect(row).toBeDefined();
+    for (const [id, wall] of [
+      ["a", "w1"],
+      ["b", "w2"],
+    ] as const) {
+      expect(rowOfPart(model(), id)).toBe(row);
+      expect(
+        model()
+          .entities.get(id)
+          ?.components.mates?.find((m) => m.connector === "back")?.other,
+      ).toEqual({ entity: `${wall}~kitchen-floor`, connector: WALL });
+    }
+    expect(incomplete(model())).toEqual([]);
+  });
+
+  it("slides a part of an L row with the parts towards its open end, opening the seam on the corner's side", () => {
+    const session = corner();
+    const model = () => session.editor.model;
+    send(session, {
+      type: "CreateEntity",
+      id: "c",
+      instanceOf: "corner-cabinet@1",
+    });
+    send(session, {
+      type: "Connect",
+      from: { entity: "c", connector: "back" },
+      to: { entity: edge, connector: CORNER },
+    });
+    // On w1: a beside the corner, then d; on w2: b.
+    for (const [id, side, other, of] of [
+      ["a", "left", "right", "c"],
+      ["d", "left", "right", "a"],
+      ["b", "right", "left", "c"],
+    ] as const) {
+      send(session, { type: "CreateEntity", id, instanceOf: "base-cabinet@4" });
+      send(session, {
+        type: "Connect",
+        from: { entity: id, connector: side },
+        to: { entity: of, connector: other },
+      });
+    }
+    const mate = (id: string) =>
+      model()
+        .entities.get(id)
+        ?.components.mates?.find((m) => m.connector === "back");
+    const line = { entity: "w1~kitchen-floor", connector: JUNCTION };
+    const along = mate("a")?.along ?? 0;
+    // Towards the corner, it stops against it.
+    const towards = session.editor.dispatch({
+      type: "Slide",
+      from: { entity: "a", connector: "back" },
+      to: line,
+      along: along - 0.2,
+    });
+    expect(towards.ok).toBe(false);
+    if (!towards.ok)
+      expect(towards.violations[0]?.code).toBe("row-held-at-corner");
+    // Away from it: a and d go 0.2 m along, a row of their own; the corner and b stay.
+    send(session, {
+      type: "Slide",
+      from: { entity: "a", connector: "back" },
+      to: line,
+      along: along + 0.2,
+    });
+    expect(at(session, "a")).toEqual([1.55, 0, -1.55]);
+    expect(at(session, "d")).toEqual([2.41, 0, -1.55]);
+    expect(at(session, "c")).toEqual([0.46, 0, -1.54]);
+    expect(at(session, "b")).toEqual([0.45, 0, -0.65]);
+    expect(rowOfPart(model(), "d")).toBe(rowOfPart(model(), "a"));
+    expect(rowOfPart(model(), "a")).not.toBe(rowOfPart(model(), "c"));
+    expect(rowOfPart(model(), "b")).toBe(rowOfPart(model(), "c"));
+    expect(incomplete(model())).toEqual([]);
   });
 });

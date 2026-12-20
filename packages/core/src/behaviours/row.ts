@@ -27,11 +27,11 @@ import {
 import { solve, worldFrame } from "../placement.js";
 import { GENERIC_ROW_TYPE, rowTypeOf } from "../rows.js";
 import {
-  standMateOf,
   formRow,
   hangingTogether,
   rowOfPart,
   sharedRowType,
+  standMateOf,
 } from "./row-group.js";
 
 export type Side = "left" | "right";
