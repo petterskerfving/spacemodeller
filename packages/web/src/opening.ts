@@ -4,7 +4,12 @@
 // shared" in the spec). A shared model made before a catalog was offered gets what it
 // lacks as one step (see "Products domain: catalogs behind an API" in the spec).
 
-import { addCatalogs, missingFrom } from "@space-model/authoring";
+import {
+  addCatalogs,
+  formRows,
+  missingFrom,
+  rowlessRuns,
+} from "@space-model/authoring";
 import type { Catalog, LogEntry } from "@space-model/core";
 import type { LoadedCatalog } from "@space-model/products";
 import {
@@ -90,12 +95,14 @@ async function openShared(
   // Window groups made before they were marked to be selected first get the mark, once
   // (see "Select a group first, then drill down" in the spec); the chairs and benches of
   // dining sets placed before their templates named an arrangement get it, once (see
-  // "Moving a whole slot type"). Another browser may have done either first; either way
-  // the view goes on.
+  // "Moving a whole slot type"); parts lined up side by side before rows were entities
+  // get their rows, once (see "Rows are entities"). Another browser may have done any of
+  // them first; either way the view goes on.
   let session = opened.session;
   for (const [needed, step] of [
     [unmarkedWindowGroups, markWindowGroups],
     [unarrangedSlotGroups, arrangeSlotGroups],
+    [rowlessRuns, formRows],
   ] as const) {
     if (needed(session.editor.model).length === 0) continue;
     const current = session;

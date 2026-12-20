@@ -185,6 +185,17 @@ export function fitOn(
   return sent;
 }
 
+/**
+ * What `id` stands under in `model`, past its row: a part in a row stands under its
+ * row's parent, as the row lets its parts be taken out of it.
+ */
+function ownerIn(model: Model, id: EntityId): EntityId | undefined {
+  const parent = model.entities.get(id)?.components.parent;
+  if (parent === undefined) return undefined;
+  const row = model.entities.get(parent)?.components;
+  return row?.rowType !== undefined ? row.parent : parent;
+}
+
 /** The first mate of a reference with a line or surface: the one it moves along. */
 export function primaryMateOf(model: Model, ref: EntityId) {
   return (model.entities.get(ref)?.components.mates ?? []).find(
@@ -197,7 +208,11 @@ export function primaryMateOf(model: Model, ref: EntityId) {
  * the same catalogs, as one group `group` labelled `label`, standing where it stood in
  * `source`. Mates within the selection are kept; a part held only by something left out
  * gets a transform in the world. Refused when part of the selection is in a group or
- * held by a parent it leaves out (`part-of-a-group`).
+ * held by a parent it leaves out (`part-of-a-group`), but for a row: a row lets its
+ * parts be taken out of it, as they leave it any other way (decided with the owner
+ * 20 Dec 2026), so rows are not copied, and the parts copied make rows of their own as
+ * their backs are connected in the copy, under what their rows stood under. A row's own
+ * parent is still taken whole, and the rows made at the top of the copy are in `group`.
  */
 export function copyOn(
   editor: Editor,
@@ -212,16 +227,18 @@ export function copyOn(
   const groupOf = new Map<EntityId, EntityId>();
   for (const [id, e] of source.entities)
     for (const m of e.components.members ?? []) groupOf.set(m, id);
+  const isRow = (id: EntityId | undefined) =>
+    id !== undefined &&
+    source.entities.get(id)?.components.rowType !== undefined;
   for (const id of inside) {
-    const parent = source.entities.get(id)?.components.parent;
+    const parent = ownerIn(source, id);
     const holder = groupOf.get(id);
-    const outside =
-      (parent !== undefined && !inside.has(parent)) ||
-      (holder !== undefined && !inside.has(holder));
-    if (outside)
+    const outsideParent = parent !== undefined && !inside.has(parent);
+    const outsideHolder = holder !== undefined && !inside.has(holder);
+    if (outsideParent || outsideHolder)
       return fail(
         "part-of-a-group",
-        `${id} is part of ${parent ?? holder}; take all of it`,
+        `${id} is part of ${outsideParent ? parent : holder}; take all of it`,
         id,
       );
   }
@@ -234,16 +251,17 @@ export function copyOn(
   };
   // Parents before children, groups before their members.
   const depth = (id: EntityId): number => {
-    const p = source.entities.get(id)?.components.parent;
+    const p = ownerIn(source, id);
     const g = groupOf.get(id);
     return 1 + Math.max(p ? depth(p) : 0, g ? depth(g) : 0);
   };
   const order = [...inside]
-    .filter((id) => !isSlotGroup(source, id))
+    .filter((id) => !isSlotGroup(source, id) && !isRow(id))
     .sort((a, b) => depth(a) - depth(b));
   for (const id of order) {
     const c = source.entities.get(id)?.components;
     if (!c) continue;
+    const owner = ownerIn(source, id);
     const failed = send({
       type: "CreateEntity",
       id,
@@ -251,7 +269,7 @@ export function copyOn(
       ...(c.instanceOf === undefined ? {} : { instanceOf: c.instanceOf }),
       ...(c.template === undefined ? {} : { template: c.template }),
       ...(c.transform === undefined ? {} : { transform: c.transform }),
-      ...(c.parent === undefined ? {} : { parent: c.parent }),
+      ...(owner === undefined ? {} : { parent: owner }),
       ...(c.selectsFirst === true ? { selectsFirst: true as const } : {}),
       ...(c.ext === undefined ? {} : { ext: c.ext }),
     });
@@ -340,7 +358,7 @@ export function copyOn(
     order.filter(
       (id) =>
         editor.model.entities.get(id)?.components.instanceOf !== undefined &&
-        editor.model.entities.get(id)?.components.parent === undefined &&
+        ownerIn(editor.model, id) === undefined &&
         !placement(editor.model, id),
     );
   for (let left = unplaced(); left.length > 0; left = unplaced()) {
@@ -358,13 +376,19 @@ export function copyOn(
   // The group, holding what is at the top of the selection.
   const f = send({ type: "CreateEntity", id: group, label });
   if (f) return { ok: false, violations: f };
+  // A part in a row at the top of the copy is held by its row.
+  const added = new Set<EntityId>();
   for (const id of order) {
-    if (
-      source.entities.get(id)?.components.parent !== undefined ||
-      groupOf.has(id)
-    )
-      continue;
-    const g = send({ type: "AddToGroup", group, member: id });
+    if (ownerIn(source, id) !== undefined || groupOf.has(id)) continue;
+    const parent = editor.model.entities.get(id)?.components.parent;
+    const member =
+      parent !== undefined &&
+      editor.model.entities.get(parent)?.components.rowType !== undefined
+        ? parent
+        : id;
+    if (added.has(member)) continue;
+    added.add(member);
+    const g = send({ type: "AddToGroup", group, member });
     if (g) return { ok: false, violations: g };
   }
   return { ok: true, commands: sent };

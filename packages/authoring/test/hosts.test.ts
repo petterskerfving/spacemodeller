@@ -2,7 +2,9 @@ import {
   type Catalog,
   type Command,
   incomplete,
+  type Model,
   parentOf,
+  rowOfPart,
   worldTransform,
 } from "@space-model/core";
 import { describe, expect, it } from "vitest";
@@ -22,6 +24,12 @@ import {
 } from "../src/index.js";
 import { landAlong, landRowAlong } from "./land-along.js";
 import { placeAlong } from "./placing.js";
+
+/** What `id` moves with, past the row it is in (see "Rows are entities" in the spec). */
+function movesWith(model: Model, id: string): string | undefined {
+  const row = rowOfPart(model, id);
+  return row === undefined ? parentOf(model, id) : parentOf(model, row);
+}
 
 // A wall along x, facing +z: its foot (a line) and its face above it (a surface). Sections
 // and stoves 0.6 m wide stand on the foot; a stove offers a line up the wall from the
@@ -463,7 +471,7 @@ describe("moving a held hood by the landing", () => {
     const session = ok(land(held(), "p2", [0.5, 0, 0]));
     const model = session.editor.model;
     expect(hostOf(model, "p2")).toBeUndefined();
-    expect(parentOf(model, "p2")).toBeUndefined();
+    expect(movesWith(model, "p2")).toBeUndefined();
     expect(at(session, "p2")[0]).toBeCloseTo(2.5, 6);
     expect(heldOn(model, "p1")).toEqual([]);
     expect(gaps(session)).toEqual([]);
@@ -498,7 +506,7 @@ describe("moving a held hood by the landing", () => {
     session = ok(placeAlong(session, "hood@1", face, 4));
     session = ok(landAlong(session, "p2", 2.2));
     expect(hostOf(session.editor.model, "p2")?.host).toBe("p1");
-    expect(parentOf(session.editor.model, "p2")).toBeUndefined();
+    expect(movesWith(session.editor.model, "p2")).toBeUndefined();
     expect(at(session, "p2")).toEqual([2, 1.5, 0.2]);
   });
 
@@ -550,7 +558,7 @@ describe("deleting a stove under a hood", () => {
     const model = session.editor.model;
     expect(model.entities.has("p1")).toBe(false);
     expect(at(session, "p2")).toEqual([2, 1.8, 0.2]);
-    expect(parentOf(model, "p2")).toBeUndefined();
+    expect(movesWith(model, "p2")).toBeUndefined();
     expect(gaps(session)).toEqual([]);
   });
 
@@ -559,7 +567,12 @@ describe("deleting a stove under a hood", () => {
     session = ok(placeAlong(session, "stove@1", foot, 2));
     session = ok(placeAlong(session, "hood@1", face, 2));
     session = ok(remove(session, runOf(session.editor.model, "p1")));
-    expect([...session.editor.model.entities.keys()]).toEqual(["wall", "p3"]);
+    // The hood stays on the wall, in a row of its own.
+    expect([...session.editor.model.entities.keys()]).toEqual([
+      "wall",
+      "p3",
+      "p3.row",
+    ]);
     expect(at(session, "p3")).toEqual([2, 1.5, 0.2]);
     expect(gaps(session)).toEqual([]);
   });
@@ -570,7 +583,7 @@ describe("deleting a stove under a hood", () => {
     session = ok(remove(session, "p1"));
     session = undo(session);
     expect(hostOf(session.editor.model, "p2")?.host).toBe("p1");
-    expect(parentOf(session.editor.model, "p2")).toBeUndefined();
+    expect(movesWith(session.editor.model, "p2")).toBeUndefined();
     expect(at(session, "p2")).toEqual([2, 1.5, 0.2]);
   });
 });

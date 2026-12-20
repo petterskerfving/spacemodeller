@@ -7,8 +7,10 @@ import {
   type ActionResult,
   type AttachResult,
   addCatalogs,
+  formRows,
   missingFrom,
   type RemoveResult,
+  rowlessRuns,
   type Session,
   type Step,
   startSession,
@@ -284,6 +286,12 @@ export function serverTarget(
         (s) => arrangeSlotGroups(s),
         "nothing-to-arrange",
         "arrange the chairs and benches of its dining sets round their tables",
+      ],
+      [
+        (s) => rowlessRuns(s.editor.model).length > 0,
+        (s) => formRows(s),
+        "nothing-to-row",
+        "make rows of the parts lined up side by side",
       ],
     ];
     for (const [needed, intent, already, what] of steps) {
