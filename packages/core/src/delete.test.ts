@@ -236,7 +236,7 @@ describe("DeleteEntity", () => {
     expect(entry?.changes.at(-1)).toEqual({ kind: "removed", entity: "pin-2" });
     const replayed = editor.log.reduce(
       (model, e) => applyChanges(model, e.changes),
-      emptyModel(),
+      emptyModel(undefined, editor.model.behaviours),
     );
     expect(replayed).toEqual(editor.model);
   });

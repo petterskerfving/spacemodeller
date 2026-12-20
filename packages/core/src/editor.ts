@@ -11,7 +11,12 @@ import type {
   Model,
 } from "./api.js";
 import { rigid } from "./arrangements.js";
-import { builtInBehaviours, rowGroup, rowMember } from "./behaviours/index.js";
+import {
+  builtInBehaviours,
+  rowGroup,
+  rowMember,
+  set,
+} from "./behaviours/index.js";
 import { checkModules } from "./domains.js";
 import { historyOf, installsTypes, restore } from "./history.js";
 import { applyChanges, emptyModel } from "./model.js";
@@ -46,6 +51,8 @@ export function createEditor(options: {
     if (!registry.has(always.type)) registry.set(always.type, always);
   // So is how a slot group's articles move when its template names no arrangement.
   if (!registry.has(rigid.type)) registry.set(rigid.type, rigid);
+  // And what a set is, whose places to offer the authoring layer adds.
+  if (!registry.has(set.type)) registry.set(set.type, set);
   for (const module of modules) {
     for (const [component, specs] of Object.entries(module.rules ?? {})) {
       for (const spec of specs) {
@@ -59,7 +66,7 @@ export function createEditor(options: {
       }
     }
   }
-  return editorFrom(options.actor, registry, emptyModel(modules), []);
+  return editorFrom(options.actor, registry, emptyModel(modules, registry), []);
 }
 
 function refuse(code: string, message: string): DispatchResult {
@@ -69,7 +76,7 @@ function refuse(code: string, message: string): DispatchResult {
 /** An editor over `model` and `log`; `fork` makes another from where this one is. */
 function editorFrom(
   actor: string,
-  registry: ReadonlyMap<string, Behaviour>,
+  registry: Map<string, Behaviour>,
   start: Model,
   startLog: readonly LogEntry[],
 ): Editor {
@@ -193,9 +200,40 @@ function editorFrom(
     fork: () => editorFrom(actor, registry, model, log),
     moving: (selection, ask) => moving(model, registry, selection, ask),
     movedBy: (entity, ask) => movesBy(model, registry, entity, ask),
+    register: (behaviours) => register(registry, behaviours),
   };
 
   function dispatch(command: Command): DispatchResult {
     return dispatchAction({ label: command.type, commands: [command] });
   }
+}
+
+/** The hooks the core calls, which registering a behaviour again must keep as they are. */
+const coreHooks = [
+  "parse",
+  "prepare",
+  "adjust",
+  "validate",
+  "react",
+  "deleted",
+  "transformed",
+  "moved",
+  "handsUp",
+  "member",
+] as const;
+
+/** Adds `behaviours` to `registry`, or replaces those it has keeping their core hooks. */
+function register(
+  registry: Map<string, Behaviour>,
+  behaviours: readonly Behaviour[],
+): void {
+  for (const behaviour of behaviours) {
+    const known = registry.get(behaviour.type);
+    const changed = known && coreHooks.find((h) => known[h] !== behaviour[h]);
+    if (changed)
+      throw new Error(
+        `Behaviour ${behaviour.type} is registered again with another ${changed}`,
+      );
+  }
+  for (const behaviour of behaviours) registry.set(behaviour.type, behaviour);
 }

@@ -24,6 +24,7 @@ export {
   rowOf,
   rowOfPart,
   rowParts,
+  set,
   snapToGrid,
   standMateOf,
   standRow,
@@ -49,6 +50,7 @@ export { children, containerOf, contents, parentOf } from "./hierarchies.js";
 export { ulid } from "./ids.js";
 export { applyChanges, emptyModel } from "./model.js";
 export { ParseError, parseCatalog, parseCommand } from "./parse.js";
+export { type Attached, behavioursOn } from "./pipeline.js";
 export {
   referenceMember,
   referenceOf,

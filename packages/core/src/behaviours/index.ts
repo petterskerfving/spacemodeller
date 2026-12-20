@@ -22,6 +22,7 @@ import {
 } from "./row-group.js";
 import { snapToGrid } from "./snap-to-grid.js";
 
+export { set } from "./set.js";
 export {
   connectorCompatibility,
   crossedObstacles,
