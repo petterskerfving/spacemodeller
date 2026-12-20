@@ -4,7 +4,13 @@
 // such as a row raised straight up its wall taking its whole row), where it goes by the
 // landing. Nothing here asks what a thing is to choose what to do.
 
-import type { Command, EntityId, Model, Vec3 } from "@space-model/core";
+import type {
+  Command,
+  ConnectorRef,
+  EntityId,
+  Model,
+  Vec3,
+} from "@space-model/core";
 import { placement } from "./connectors.js";
 import { rotateY } from "./hosts.js";
 import { land } from "./landing.js";
@@ -21,6 +27,11 @@ export interface TransformAsk {
   readonly step?: number;
   /** Whether places near where it goes draw it in, as slots do while dragging. */
   readonly snap?: boolean;
+  /**
+   * The connector it is asked to mate with, such as the wall a drag holds it to: only
+   * places mating with it are tried, where there are any (see `LandingAsk.onto`).
+   */
+  readonly onto?: ConnectorRef;
 }
 
 /**
@@ -99,6 +110,7 @@ export function transform(
     ...(ask.snap ? { snap: true } : {}),
     ...(rest.length > 0 ? { with: rest } : {}),
     ...(turn ? { turn } : {}),
+    ...(ask.onto ? { onto: ask.onto } : {}),
   });
 }
 

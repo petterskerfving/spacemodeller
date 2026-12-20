@@ -10,6 +10,7 @@ import {
   addSpace,
   addWall,
   architectureCatalog,
+  connectDoors,
   DEFAULT_WINDOW,
   domainModules,
   joinPlanes,
@@ -34,13 +35,14 @@ import {
   rooms,
   unionBounds,
   WALL_HEIGHT,
+  wallAimedAt,
   wallFacing,
   wallMesh,
   wallMoveSummary,
   windowGroupDragTo,
   windowGroupSummary,
 } from "./scene.js";
-import { placeOnFloorAt } from "./session.js";
+import { moveOpeningTo, placeOnFloorAt, shift } from "./session.js";
 
 function done(result: ActionResult): Session {
   if (!result.ok)
@@ -485,6 +487,191 @@ describe("doors and windows in the 3D view", () => {
       expect(d.result?.ok).toBe(false);
       expect(lastValid(d).result).toBeUndefined();
       expect(openingOf(at.editor.model, "d1")?.along).toBeCloseTo(0.49, 9);
+    });
+  });
+
+  describe("a dragged door or window goes round a corner", () => {
+    // In the room, w2 is z = 5 in the world, along it x - 10; w3, round the corner at
+    // x = 14, runs on along z - 5. The pointer looks from inside the room.
+    const EYE: Vec3 = [12, 1.2, 7.9];
+    const ray = (at: Vec3) => ({
+      origin: EYE,
+      direction: [at[0] - EYE[0], at[1] - EYE[1], at[2] - EYE[2]] as Vec3,
+    });
+    // The pointer over `at`: where it is on w2's plane, as the view drags on it, from
+    // where it was pressed, and its ray.
+    const pointer = (from: Vec3, at: Vec3): [Vec3, ReturnType<typeof ray>] => {
+      const r = ray(at);
+      const t = (5 - EYE[2]) / r.direction[2];
+      return [
+        [
+          EYE[0] + r.direction[0] * t - from[0],
+          EYE[1] + r.direction[1] * t - from[1],
+          5 - from[2],
+        ],
+        r,
+      ];
+    };
+    const drag = (d: OpeningDrag, at: Vec3) =>
+      dragOpening(d, ...pointer(d.from as Vec3, at));
+    const shown = (d: OpeningDrag, id = "d1") => {
+      const v = lastValid(d);
+      return openingOf(
+        (v.result?.ok ? v.result.session : v.base).editor.model,
+        id,
+      );
+    };
+    const withDoor = () =>
+      done(
+        addOpening(room(), {
+          wall: "w2",
+          id: "d1",
+          along: 1,
+          kind: { door: "door@2" },
+        }),
+      );
+
+    it("finds the wall of its room under the pointer", () => {
+      const m = withDoor().editor.model;
+      const hit = wallAimedAt(m, "living", ray([14, 1, 7]));
+      expect(hit?.wall).toBe("w3");
+      expect(hit?.point[0]).toBeCloseTo(14, 9);
+      expect(hit?.point[2]).toBeCloseTo(7, 9);
+      expect(wallAimedAt(m, "living", ray([12, 1, 5]))?.wall).toBe("w2");
+    });
+
+    it("follows the pointer onto the wall round the corner, and drops there", () => {
+      const from: Vec3 = [11, 1, 5];
+      let d = drag(startOpeningDrag(withDoor(), "d1", "d1", from), [13, 1, 5]);
+      expect(shown(d)).toMatchObject({ plane: "w2", along: 3 });
+      d = drag(d, [14, 1, 7]);
+      expect(d.result?.ok).toBe(true);
+      expect(d.to).toEqual({ along: 2, wall: "w3" });
+      expect(shown(d)).toMatchObject({ plane: "w3", along: 2 });
+      // Dropped, it is moved there in one step, facing into the room from w3.
+      const s = done(
+        moveOpeningTo(d.base, "d1", d.to as NonNullable<typeof d.to>),
+      );
+      expect(openingOf(s.editor.model, "d1")).toMatchObject({
+        plane: "w3",
+        along: 2,
+      });
+      // And back again onto its own wall.
+      d = drag(d, [12, 1, 5]);
+      expect(d.to).toEqual({ along: 2 });
+      expect(shown(d)).toMatchObject({ plane: "w2", along: 2 });
+    });
+
+    it("keeps the place under the pointer it was pressed at", () => {
+      // Pressed 20 cm past its middle, its middle stays 20 cm short of the pointer.
+      const from: Vec3 = [11.2, 1, 5];
+      const d = drag(
+        startOpeningDrag(withDoor(), "d1", "d1", from),
+        [14, 1, 7],
+      );
+      expect(shown(d)).toMatchObject({ plane: "w3", along: 1.8 });
+    });
+
+    it("in the corner, stays flush at its wall's end until it fits round it", () => {
+      const from: Vec3 = [11, 1, 5];
+      let d = drag(startOpeningDrag(withDoor(), "d1", "d1", from), [13, 1, 5]);
+      // On w3 20 cm from the corner it would reach past w3's start: refused, it stays
+      // flush against w2's end, half its width from it, not on the wall across the room.
+      d = drag(d, [14, 1, 5.2]);
+      expect(d.result?.ok).toBe(false);
+      expect(shown(d)?.plane).toBe("w2");
+      expect(shown(d)?.along).toBeCloseTo(3.51, 9);
+      // Far enough round, it fits there.
+      d = drag(d, [14, 1, 5.6]);
+      expect(d.result?.ok).toBe(true);
+      expect(shown(d)).toMatchObject({ plane: "w3", along: 0.6 });
+    });
+
+    it("a window keeps its group and its height round the corner", () => {
+      const s = done(
+        addOpening(room(), {
+          wall: "w2",
+          id: "win1",
+          along: 2,
+          kind: { window: true },
+        }),
+      );
+      const from: Vec3 = [12, 1.36, 5];
+      const d = drag(startOpeningDrag(s, "win1", "win1", from), [14, 1.36, 7]);
+      expect(d.result?.ok).toBe(true);
+      expect(d.to).toEqual({ along: 2, wall: "w3" });
+      const moved = d.result?.ok ? d.result.session.editor.model : undefined;
+      expect(moved && openingOf(moved, "win1")).toMatchObject({
+        plane: "w3",
+        along: 2,
+      });
+      expect(moved && openingOf(moved, "win1")?.sill).toBeCloseTo(
+        DEFAULT_WINDOW.sill,
+        9,
+      );
+      expect(moved?.entities.get("win1")?.components.parent).toBe(
+        "living-windows",
+      );
+    });
+
+    it("blocked on the wall it is taken along, stops there rather than going elsewhere", () => {
+      // A window 3 m along w2 blocks the door from 2.07 m on: it stops flush against
+      // it, not on another wall that has room.
+      const s = done(
+        addOpening(withDoor(), {
+          wall: "w2",
+          id: "win1",
+          along: 3,
+          kind: { window: true },
+        }),
+      );
+      const blocked = moveOpeningTo(s, "d1", { along: 3.4 });
+      expect(blocked.ok).toBe(false);
+      const from: Vec3 = [11, 1, 5];
+      const d = drag(startOpeningDrag(s, "d1", "d1", from), [13.4, 1, 5]);
+      expect(d.result?.ok).toBe(false);
+      expect(shown(d)).toMatchObject({ plane: "w2" });
+      expect(shown(d)?.along).toBeCloseTo(2.07, 9);
+    });
+
+    it("a door matched with another room's stops at its wall's end", () => {
+      let s = withDoor();
+      s = done(addSpace(s, { id: "hall", at: [10, 0, -5] }));
+      s = done(
+        addWall(s, {
+          space: "hall",
+          id: "h1",
+          through: [0, 0],
+          facing: [0, -1],
+        }),
+      );
+      s = done(
+        addOpening(s, {
+          wall: "h1",
+          id: "d2",
+          along: -1,
+          kind: { door: "door@2" },
+        }),
+      );
+      s = done(connectDoors(s, { doors: ["d1", "d2"] }));
+      const from: Vec3 = [11, 1, 5];
+      const d = drag(startOpeningDrag(s, "d1", "d1", from), [14, 1, 7]);
+      // Its other side cannot follow it onto another wall: it stops at w2's end.
+      expect(d.result?.ok === false && d.result.violations[0]?.code).toBe(
+        "nowhere-to-mate",
+      );
+      expect(shown(d)?.plane).toBe("w2");
+      expect(shown(d)?.along).toBeCloseTo(3.51, 9);
+    });
+
+    it("moved along the floor, as the arrow keys move it, lands on the nearest wall", () => {
+      const s = done(moveOpeningTo(withDoor(), "d1", { along: 3 }));
+      // From 3 m along w2, 1.5 m into the room: nearer w3 than w2.
+      const turned = done(shift(s, "d1", [0, 0, 1.5]));
+      expect(openingOf(turned.editor.model, "d1")).toMatchObject({
+        plane: "w3",
+        along: 1.5,
+      });
     });
   });
 
