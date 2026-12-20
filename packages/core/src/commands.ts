@@ -214,6 +214,10 @@ function templateProblems(
   if (template.anchor !== undefined && !ids.has(template.anchor)) {
     problems.push(`anchor ${template.anchor} is not a slot`);
   }
+  for (const slotType of Object.keys(template.slotTypes ?? {})) {
+    if (!template.slots.some((s) => (s.slotType ?? s.id) === slotType))
+      problems.push(`slot type ${slotType} is not one of its slot types`);
+  }
   return problems.map((p) =>
     violation("invalid-template", `${template.id}: ${p}`),
   );
@@ -880,6 +884,30 @@ export function resolve(model: Model, command: Command): DispatchResult {
           command.selectsFirst === true
             ? { kind: "set", entity, set: { selectsFirst: true } }
             : { kind: "unset", entity, components: ["selectsFirst"] },
+        ],
+      };
+    }
+
+    case "SetArrangement": {
+      const { group, arrangement } = command;
+      if (!model.entities.has(group))
+        return refused(
+          "unknown-entity",
+          `Entity ${group} does not exist`,
+          group,
+        );
+      if (!isSlotGroup(model, group))
+        return refused(
+          "not-a-slot-group",
+          `${group} is not a slot group, so it takes no arrangement`,
+          group,
+        );
+      return {
+        ok: true,
+        changes: [
+          arrangement === undefined
+            ? { kind: "unset", entity: group, components: ["arrangement"] }
+            : { kind: "set", entity: group, set: { arrangement } },
         ],
       };
     }

@@ -6,7 +6,9 @@ import { addCatalogs, missingFrom } from "@space-model/authoring";
 import type { Catalog } from "@space-model/core";
 import type { LoadedCatalog } from "@space-model/products";
 import {
+  arrangeSlotGroups,
   markWindowGroups,
+  unarrangedSlotGroups,
   unmarkedWindowGroups,
 } from "@space-model/products/modules";
 import { setAssetCatalogs } from "./assets.js";
@@ -38,16 +40,20 @@ export async function openWith(
     catalogs,
   );
   // Window groups made before they were marked to be selected first get the mark, once
-  // (see "Select a group first, then drill down" in the spec). Another browser may have
-  // marked them first; either way the view goes on.
-  if (unmarkedWindowGroups(opened.session.editor.model).length === 0)
-    return opened;
-  const marked = await perform(
-    remote,
-    () => opened.session,
-    (s) => markWindowGroups(s),
-  );
-  return { ...opened, session: marked.session };
+  // (see "Select a group first, then drill down" in the spec); the chairs and benches of
+  // dining sets placed before their templates named an arrangement get it, once (see
+  // "Moving a whole slot type"). Another browser may have done either first; either way
+  // the view goes on.
+  let session = opened.session;
+  for (const [needed, step] of [
+    [unmarkedWindowGroups, markWindowGroups],
+    [unarrangedSlotGroups, arrangeSlotGroups],
+  ] as const) {
+    if (needed(session.editor.model).length === 0) continue;
+    const current = session;
+    session = (await perform(remote, () => current, step)).session;
+  }
+  return { ...opened, session };
 }
 
 /** `session` with the catalogs on offer it lacks added as one step, and what to say. */

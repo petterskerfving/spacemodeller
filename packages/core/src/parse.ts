@@ -374,6 +374,7 @@ function catalogTemplate(value: unknown, path: string): CatalogTemplate {
     "anchor",
     "joinDistance",
     "membersMoveAlone",
+    "slotTypes",
   ]);
   return {
     id: versionedId(rec.id, `${path}.id`),
@@ -404,6 +405,21 @@ function catalogTemplate(value: unknown, path: string): CatalogTemplate {
       "membersMoveAlone",
       optional(rec, "membersMoveAlone", path, (v, p) =>
         typeof v === "boolean" ? v : fail(p, "true or false"),
+      ),
+    ),
+    ...maybe(
+      "slotTypes",
+      optional(rec, "slotTypes", path, (v, p) =>
+        Object.fromEntries(
+          Object.entries(record(v, p)).map(([name, def]) => {
+            const at = `${p}.${name}`;
+            const r = record(def, at, ["arrangement"]);
+            return [
+              name,
+              maybe("arrangement", optional(r, "arrangement", at, string)),
+            ];
+          }),
+        ),
       ),
     ),
   };
@@ -566,6 +582,13 @@ export function parseCommand(value: unknown, path = "command"): Command {
           ),
         ),
       };
+    case "SetArrangement":
+      only("group", "arrangement");
+      return {
+        type: "SetArrangement",
+        group: string(rec.group, `${path}.group`),
+        ...maybe("arrangement", optional(rec, "arrangement", path, string)),
+      };
     case "SetParent":
       only("entity", "parent", "transform");
       return {
@@ -705,7 +728,7 @@ export function parseCommand(value: unknown, path = "command"): Command {
     default:
       return fail(
         `${path}.type`,
-        "one of CreateEntity, AddToGroup, RemoveFromGroup, SetContainer, SetSelectsFirst, SetParent, Connect, Disconnect, Slide, MoveEntity, InstallCatalog, AttachBehaviour, DetachBehaviour, DeleteEntity, SetSlotTypeArticle, SetSlotFollows, SetDomainComponent",
+        "one of CreateEntity, AddToGroup, RemoveFromGroup, SetContainer, SetSelectsFirst, SetArrangement, SetParent, Connect, Disconnect, Slide, MoveEntity, InstallCatalog, AttachBehaviour, DetachBehaviour, DeleteEntity, SetSlotTypeArticle, SetSlotFollows, SetDomainComponent",
       );
   }
 }

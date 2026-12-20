@@ -11,6 +11,7 @@ import type {
   Model,
   TemplateSlot,
   Transform,
+  TransformAsk,
   TypeRef,
   Vec3,
   Violation,
@@ -34,7 +35,6 @@ import {
   refuseLooseOnTop,
   reseat,
   ridersOn,
-  slideOnTop,
   standingConnectorOf,
   standOn,
   topFor,
@@ -1190,16 +1190,19 @@ function slotTypeLabel(model: Model, group: EntityId, slotType: string) {
 }
 
 /**
- * Moves each article of `slotType` in `group` (those following it) by its own new world
- * transform from `next`, as one step labelled `text`. The articles stay in the group and
- * their slots whatever the distance (see "Moving a whole slot type" in the spec); the
- * core refuses the step if any would overlap.
+ * Transforms the slot group of `slotType` in `group` as `ask` says, as one step labelled
+ * `text`: one transform of the group, whose arrangement's `moved` lifecycle function says
+ * how its articles move, each with its floor or top mate (decided with the owner 20 Dec
+ * 2026, see "Moving a whole slot type" in the spec). The articles stay in the group and
+ * their slots whatever the distance; the core refuses the step if any would overlap. A
+ * slot type alone in its slot has no slot group (`no-slot-group`): its article is moved
+ * as itself.
  */
-function reposition(
+function transformSlotGroup(
   session: Session,
   group: EntityId,
   slotType: string,
-  next: (world: Transform) => Transform,
+  ask: TransformAsk,
   text: (what: string) => string,
 ): ActionResult {
   const model = session.editor.model;
@@ -1207,68 +1210,30 @@ function reposition(
   if (!found.ok) return found;
   const held = refuseHeld(model, found.members, "moved");
   if (held) return held;
-  const moves: Command[] = [];
-  for (const member of found.members) {
-    const at = placement(model, member);
-    if (!at)
-      return refuse(
-        "not-placed",
-        `${label(model, member)} is not placed`,
-        member,
-      );
-    const world = next({ position: at.position, yaw: at.yaw });
-    // One standing on a top, such as a plate on a table, slides along it: the mate
-    // places it, not a transform of its own.
-    if (topOf(model, member)) {
-      const slide = slideOnTop(
-        model,
-        member,
-        [
-          world.position[0] - at.position[0],
-          0,
-          world.position[2] - at.position[2],
-        ],
-        (world.yaw ?? 0) - at.yaw,
-      );
-      if (slide) {
-        moves.push(slide);
-        continue;
-      }
-    }
-    const parent = model.entities.get(member)?.components.parent;
-    const frame = parent === undefined ? undefined : placement(model, parent);
-    if (parent !== undefined && !frame)
-      return refuse(
-        "not-placed",
-        `${label(model, parent)} is not placed`,
-        parent,
-      );
-    moves.push({
-      type: "MoveEntity",
-      entity: member,
-      transform: frame
-        ? relativeTo(frame, world)
-        : { position: world.position, yaw: normaliseYaw(world.yaw ?? 0) },
-    });
-  }
+  const slotGroup = slotGroupOf(model, group, slotType);
+  if (slotGroup === undefined)
+    return refuse(
+      "no-slot-group",
+      `${slotType} in ${label(model, group)} is a slot of its own, with no slot group: move its article instead`,
+      group,
+    );
+  const said = session.editor.movedBy(slotGroup, ask);
+  if (said === undefined)
+    return refuse(
+      "not-movable",
+      `${slotType} in ${label(model, group)} has no arrangement that moves it`,
+      group,
+    );
+  if ("refuse" in said) return { ok: false, violations: said.refuse };
+  const commands = said as readonly Command[];
   return act(session, (editor) => {
-    // Those standing on the floor let go of it first, so their transforms place them,
-    // and stand on it again where they are moved to (as a member moved in its group).
-    const sent: Command[] = [];
-    for (const command of moves) {
-      if (command.type === "MoveEntity") {
-        const failed = liftOn(editor, sent, command.entity);
-        if (failed) return failed;
-      }
+    for (const command of commands) {
       const result = editor.dispatch(command);
       if (!result.ok) return result;
-      sent.push(command);
     }
-    const failed = lowerOn(editor, sent, group);
-    if (failed) return failed;
     return {
       ok: true,
-      commands: sent,
+      commands: [...commands],
       label: text(slotTypeLabel(model, group, slotType)),
       entity: group,
     };
@@ -1276,10 +1241,11 @@ function reposition(
 }
 
 /**
- * Moves every article of `slotType` in `group` that follows it `by` metres along its own
- * facing (its +z), as one step: positive pushes each in towards what it faces, such as a
- * chair towards its table, negative pulls each back. They stay in the group whatever the
- * distance (see "Moving a whole slot type" in the spec).
+ * Moves the articles of `slotType` in `group` that follow it `by` metres forward, as one
+ * step: what forward is, is the slot group's arrangement's to say. Round a table
+ * (`around-anchor`), each moves along its own facing, so positive pushes each in towards
+ * the table and negative pulls each back; a slot group whose arrangement says nothing of
+ * forward, such as `rigid`, refuses it (`no-forward`).
  */
 export function pushSlotType(
   session: Session,
@@ -1287,28 +1253,19 @@ export function pushSlotType(
   slotType: string,
   by: number,
 ): ActionResult {
-  return reposition(
+  return transformSlotGroup(
     session,
     group,
     slotType,
-    (world) => {
-      const step = rotateY([0, 0, by], world.yaw ?? 0);
-      return {
-        position: [
-          world.position[0] + step[0],
-          world.position[1] + step[1],
-          world.position[2] + step[2],
-        ],
-        yaw: world.yaw ?? 0,
-      };
-    },
+    { by: [0, 0, 0], forward: by },
     (what) => `${by > 0 ? "Push in" : "Pull back"} ${what}`,
   );
 }
 
 /**
- * Turns every article of `slotType` in `group` that follows it `by` radians
- * (anticlockwise seen from above) about its own origin where it stands, as one step.
+ * Turns the articles of `slotType` in `group` that follow it `by` radians (anticlockwise
+ * seen from above), as one step: round a table each where it stands; with `rigid`, all of
+ * them together about the set's origin.
  */
 export function turnSlotType(
   session: Session,
@@ -1316,11 +1273,11 @@ export function turnSlotType(
   slotType: string,
   by: number,
 ): ActionResult {
-  return reposition(
+  return transformSlotGroup(
     session,
     group,
     slotType,
-    (world) => ({ position: world.position, yaw: (world.yaw ?? 0) + by }),
+    { by: [0, 0, 0], turn: by },
     (what) => `Turn ${what}`,
   );
 }

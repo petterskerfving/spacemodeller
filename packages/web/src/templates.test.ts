@@ -9,6 +9,10 @@ import {
 } from "@space-model/authoring";
 import { type Catalog, type Command, worldTransform } from "@space-model/core";
 import { paletteOf } from "@space-model/interaction";
+import {
+  arrangeSlotGroups,
+  unarrangedSlotGroups,
+} from "@space-model/products/modules";
 import { demoShelfCatalog } from "@space-model/storage";
 import { describe, expect, it } from "vitest";
 import {
@@ -94,12 +98,12 @@ describe("the demo's catalog", () => {
     const items = furnitureOffered();
     expect(items.filter((f) => f.kind === "set").map((f) => f.id)).toEqual([
       "bookcase@3",
-      "dining-set@6",
-      "dining-set-round@5",
-      "dining-set-glass@5",
-      "dining-set-benches@5",
+      "dining-set@7",
+      "dining-set-round@6",
+      "dining-set-glass@6",
+      "dining-set-benches@6",
       "lounge@4",
-      "living-dining@2",
+      "living-dining@3",
     ]);
     const articles = items.filter((f) => f.kind === "article");
     expect(articles.map((f) => f.id)).toEqual(
@@ -705,7 +709,17 @@ describe("moving all the chairs of a set", () => {
 
   it("pulls back, turns and deletes all the chairs, each one step", () => {
     const { session, set, table, chair } = withSet();
-    let s = ok(pushSlotType(session, set, "chair", -0.3));
+    // Placed from dining-set@1, before templates named an arrangement: opening the model
+    // gives its chairs the one dining-set@7 names, round the table.
+    expect(unarrangedSlotGroups(session.editor.model)).toEqual([
+      `${set}.chair`,
+    ]);
+    let s = ok(arrangeSlotGroups(session));
+    expect(s.steps.at(-1)?.label).toBe(
+      "Arrange the chairs and benches of a dining set round their tables",
+    );
+    expect(unarrangedSlotGroups(s.editor.model)).toEqual([]);
+    s = ok(pushSlotType(s, set, "chair", -0.3));
     expect(s.steps.at(-1)?.label).toBe("Pull back Chair ×6 in Dining set 1");
     // Still all six in the set, now further out.
     expect(slotInfo(s.editor.model, chair)?.members).toHaveLength(6);
@@ -716,31 +730,38 @@ describe("moving all the chairs of a set", () => {
     expect(s.editor.model.entities.has(table)).toBe(true);
   });
 
-  it("pulls back and turns the chairs of a set placed in the demo, on the world's floor", () => {
-    const placed = placeOnFloorAt(
-      startDemoSession({ seed: [] }),
-      "dining-set@6",
-      [0, 0, 0],
-      0,
-    );
-    if (!placed.ok) throw new Error("not placed");
-    const set = placed.step.entity;
-    const chair =
-      placed.session.editor.model.entities.get(set)?.components.slots?.[
-        "chair-1"
-      ];
-    if (!chair) throw new Error("no chair");
-    const was = worldTransform(placed.session.editor.model, chair);
-    let s = ok(pushSlotType(placed.session, set, "chair", -0.1));
-    const now = worldTransform(s.editor.model, chair);
-    // Chair 1 faces -z, so pulling it back moves it 0.1 m towards +z.
-    expect(now.position[2] - was.position[2]).toBeCloseTo(0.1, 9);
-    expect(
-      s.editor.model.entities.get(chair)?.components.mates?.[0]?.other,
-    ).toEqual({ entity: "world", connector: "floor" });
-    s = ok(turnSlotType(s, set, "chair", TURN_STEP));
-    expect(s.steps.at(-1)?.label).toBe("Turn Chair ×6 in Dining set 1");
-  });
+  it.each(["dining-set@7", "dining-set@6"])(
+    "pulls back and turns the chairs of a %s placed in the demo, on the world's floor",
+    (template) => {
+      const placed = placeOnFloorAt(
+        startDemoSession({ seed: [] }),
+        template,
+        [0, 0, 0],
+        0,
+      );
+      if (!placed.ok) throw new Error("not placed");
+      // A set placed now has its chairs' arrangement; one placed from dining-set@6 before
+      // it was named gets it when the model is opened.
+      if (unarrangedSlotGroups(placed.session.editor.model).length > 0)
+        placed.session = ok(arrangeSlotGroups(placed.session));
+      const set = placed.step.entity;
+      const chair =
+        placed.session.editor.model.entities.get(set)?.components.slots?.[
+          "chair-1"
+        ];
+      if (!chair) throw new Error("no chair");
+      const was = worldTransform(placed.session.editor.model, chair);
+      let s = ok(pushSlotType(placed.session, set, "chair", -0.1));
+      const now = worldTransform(s.editor.model, chair);
+      // Chair 1 faces -z, so pulling it back moves it 0.1 m towards +z.
+      expect(now.position[2] - was.position[2]).toBeCloseTo(0.1, 9);
+      expect(
+        s.editor.model.entities.get(chair)?.components.mates?.[0]?.other,
+      ).toEqual({ entity: "world", connector: "floor" });
+      s = ok(turnSlotType(s, set, "chair", TURN_STEP));
+      expect(s.steps.at(-1)?.label).toBe("Turn Chair ×6 in Dining set 1");
+    },
+  );
 });
 
 describe("breaking up a set", () => {

@@ -24,7 +24,6 @@ import { compatibleKinds, placement } from "./connectors.js";
 import {
   type Frame,
   frameOf,
-  normalizeYaw,
   partFor,
   rotateY,
   unit,
@@ -531,33 +530,6 @@ function footprintOn(
     }
   }
   return { along, up };
-}
-
-/**
- * The `Slide` that moves `entity`, standing on a top, by `by` across the floor (metres,
- * in the world) and turns it by `turnBy` (radians), staying on the same top; undefined
- * for a part standing on none. Used to move a slot type's articles together.
- */
-export function slideOnTop(
-  model: Model,
-  entity: EntityId,
-  by: Vec3,
-  turnBy: number,
-): Command | undefined {
-  const on = topOf(model, entity);
-  const def = on && connectorDefinition(model, on.top);
-  const host = on && placement(model, on.host);
-  if (!on || !def?.surface || !host) return undefined;
-  const frame = worldOf(host, frameOf(def));
-  const local = rotateY([by[0], 0, by[2]], -frame.yaw);
-  return {
-    type: "Slide",
-    from: on.connector,
-    to: on.top,
-    along: on.along + dot(local, unit(def.surface.direction)),
-    up: on.up + dot(local, unit(def.surface.up)),
-    yaw: normalizeYaw(on.yaw + turnBy),
-  };
 }
 
 /**

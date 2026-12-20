@@ -127,6 +127,8 @@ export function formSlotGroups(
       slotType,
     };
     if (article !== undefined) set_.article = article;
+    const arrangement = template.slotTypes?.[slotType]?.arrangement;
+    if (arrangement !== undefined) set_.arrangement = arrangement;
     changes.push({ kind: "set", entity: id, set: set_ });
     members.push(id);
   }

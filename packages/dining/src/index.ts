@@ -1,16 +1,20 @@
 // Furniture domain: dining. A table and chairs, placed together as the dining set
-// template, and the first parts drawn with real assets. Data and assets only: the
-// template's actions are the authoring layer's. See "Furniture domain: dining" in the spec.
+// template, and the first parts drawn with real assets. Data and assets, and one piece of
+// code: how the chairs or benches round a table move together (`around-anchor`, in
+// `arrangement.ts`). The template's other actions are the authoring layer's. See
+// "Furniture domain: dining" and "Moving a whole slot type" in the spec.
 
-import { type Catalog, parseCatalog, type TypeRef } from "@space-model/core";
+import type { TypeRef } from "@space-model/core";
 import manifestJson from "../assets/manifest.json" with { type: "json" };
-import diningJson from "../catalogs/dining.json" with { type: "json" };
 
-/**
- * The dining table and chair, with their origin at the bottom centre and front at +z, and
- * the dining set template: the table anchoring it and a chair at each of six slots.
- */
-export const diningCatalog: Catalog = parseCatalog(diningJson, "dining");
+export {
+  AROUND_ANCHOR,
+  aroundAnchor,
+  arrangeSlotGroups,
+  diningModule,
+  unarrangedSlotGroups,
+} from "./arrangement.js";
+export { diningCatalog } from "./catalog.js";
 
 /** An asset file for a type version and the purposes it serves. */
 export interface AssetEntry {
