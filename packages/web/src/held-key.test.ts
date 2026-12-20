@@ -40,9 +40,8 @@ describe("a held arrow key", () => {
     expect(x(drawn.session) - x(start)).toBeCloseTo(0.3, 9);
     const released = release(store, held);
     expect(released.ok).toBe(true);
-    // One step for the whole hold, the move that was shown, kept as it was.
+    // One step for the whole hold, worked out again on release, landing where it was shown.
     expect(actions(store.view())).toBe(actions(start) + 1);
-    expect(store.view()).toBe(drawn.session);
     expect(x(store.view()) - x(start)).toBeCloseTo(0.3, 9);
   });
 
@@ -54,7 +53,7 @@ describe("a held arrow key", () => {
     store.submit((s) => shift(s, UNIT, [0, 0, 0.5]));
     const between = store.view();
     const drawn = whileHeld(between, held);
-    expect(drawn.hold?.worked.on).toBe(between);
+    expect(drawn.hold?.preview.on).toBe(between);
     expect(x(drawn.session) - x(start)).toBeCloseTo(0.2, 9);
     expect(release(store, held).ok).toBe(true);
     expect(actions(store.view())).toBe(actions(between) + 1);

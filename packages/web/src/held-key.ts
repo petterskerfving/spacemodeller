@@ -1,19 +1,22 @@
 // A held arrow key makes one step, committed when the key is released, on the local demo
 // and a shared model alike (the owner, 20 Dec 2026; see "Interaction layer" in the spec).
 // Each press adds to one move from where the hold began, worked out on what the store
-// shows and drawn at once; nothing is submitted until the key is released.
+// shows and drawn at once; nothing is submitted until the key is released, and then the
+// whole move is worked out again on what the store shows then.
 
 import type { Vec3 } from "@space-model/core";
-import type { Store, Worked } from "./remote.js";
+import type { Store } from "./remote.js";
 import { type ActionResult, type Session, shift } from "./session.js";
 
-/** A held key's move: what it moves, how far so far, and that move worked out. */
+/** A held key's move: what it moves, how far so far, and that move worked out to draw. */
 export interface Hold {
   readonly entity: string;
   /** True when the whole row moves. */
   readonly whole: boolean;
   readonly total: Vec3;
-  readonly worked: Worked & {
+  /** The move worked out on `on`, drawn while the key is held; never submitted as is. */
+  readonly preview: {
+    readonly on: Session;
     readonly result: Extract<ActionResult, { ok: true }>;
   };
 }
@@ -40,7 +43,7 @@ export function press(
   if (!result.ok) return result;
   return {
     ok: true,
-    hold: { entity, whole, total, worked: { on: view, result } },
+    hold: { entity, whole, total, preview: { on: view, result } },
   };
 }
 
@@ -54,18 +57,18 @@ export function whileHeld(
   hold: Hold | undefined,
 ): { session: Session; hold: Hold | undefined } {
   if (!hold) return { session: view, hold };
-  if (hold.worked.on === view)
-    return { session: hold.worked.result.session, hold };
+  if (hold.preview.on === view)
+    return { session: hold.preview.result.session, hold };
   const again = shift(view, hold.entity, hold.total, hold.whole);
   if (!again.ok) return { session: view, hold };
-  const next = { ...hold, worked: { on: view, result: again } };
+  const next = { ...hold, preview: { on: view, result: again } };
   return { session: again.session, hold: next };
 }
 
-/** The key let go: the whole hold submitted to `store` as one step. */
+/**
+ * The key let go: the whole hold submitted to `store` as one step, worked out again on
+ * what it shows now.
+ */
 export function release(store: Store, hold: Hold) {
-  return store.submit(
-    (s) => shift(s, hold.entity, hold.total, hold.whole),
-    hold.worked,
-  );
+  return store.submit((s) => shift(s, hold.entity, hold.total, hold.whole));
 }

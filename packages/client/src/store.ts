@@ -5,7 +5,7 @@
 // the outbox (`outbox.ts`); the local one is here.
 
 import { redo, type Session, undo } from "@space-model/authoring";
-import type { EntityId, Violation } from "@space-model/core";
+import type { Violation } from "@space-model/core";
 import type { Intent } from "./remote.js";
 
 /** What a store tells those listening to it. */
@@ -26,15 +26,6 @@ export interface PendingItem {
   readonly kind: "action" | "undo" | "redo";
 }
 
-/**
- * An intent's result worked out already, such as a drag's preview, and the session it
- * was worked out on.
- */
-export interface Worked {
-  readonly on: Session;
-  readonly result: ReturnType<Intent>;
-}
-
 export interface Store {
   /** What the user sees: the session with anything pending on top. */
   view(): Session;
@@ -43,11 +34,11 @@ export interface Store {
   /** What is waiting to be kept, oldest first; nothing when local. */
   pending(): readonly PendingItem[];
   /**
-   * Works `intent` out on the view and, if it works, shows it at once. `worked`, a
-   * result worked out already, is used instead only if it was worked out on the view as
-   * it is now (`reusable`). The result is the core's answer; a refusal changes nothing.
+   * Works `intent` out on the view as it is now and, if it works, shows it at once, even
+   * if the client worked it out before, such as for a drag's preview. The result is the
+   * core's answer; a refusal changes nothing.
    */
-  submit(intent: Intent, worked?: Worked): ReturnType<Intent>;
+  submit(intent: Intent): ReturnType<Intent>;
   /** Undoes or redoes the newest action, whoever took it; when shared, once confirmed. */
   travel(which: "undo" | "redo"): void;
   /** Resolves once nothing is waiting. */
@@ -56,24 +47,6 @@ export interface Store {
   close(why: string): void;
   /** Tells `listener` what happens from now on, until the returned function is called. */
   subscribe(listener: StoreListener): () => void;
-}
-
-/**
- * The one rule for reusing a result worked out already, such as a hover or drag preview:
- * only if it was worked out on `view`, the session the store shows now; otherwise the
- * intent is worked out again.
- */
-export function reusable(
-  view: Session,
-  worked: Worked | undefined,
-): ReturnType<Intent> | undefined {
-  return worked !== undefined && worked.on === view ? worked.result : undefined;
-}
-
-/** The ids of the entities in `after` that are not in `before`, in the model's order. */
-export function newIds(before: Session, after: Session): EntityId[] {
-  const was = before.editor.model.entities;
-  return [...after.editor.model.entities.keys()].filter((id) => !was.has(id));
 }
 
 /** Listeners of a store, told in the order they subscribed. */
@@ -114,10 +87,10 @@ export function createLocalStore(
     view: () => view,
     followed: () => view,
     pending: () => [],
-    submit(intent, worked) {
+    submit(intent) {
       if (closed !== undefined)
         return { ok: false, violations: failure(closed) };
-      const result = reusable(view, worked) ?? intent(view);
+      const result = intent(view);
       if (!result.ok) return result;
       view = result.session;
       tell.changed();

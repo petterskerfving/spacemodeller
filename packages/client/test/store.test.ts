@@ -5,7 +5,7 @@ import { type Session, startSession } from "@space-model/authoring";
 import { placeAt } from "@space-model/authoring/testing";
 import type { Catalog, Violation } from "@space-model/core";
 import { describe, expect, it } from "vitest";
-import { createLocalStore, reusable } from "../src/index.js";
+import { createLocalStore } from "../src/index.js";
 
 const catalog: Catalog = {
   name: "test",
@@ -68,21 +68,24 @@ describe("the local store", () => {
     expect(dropped).toEqual(["Undo: nothing-to-undo", "Redo: nothing-to-redo"]);
   });
 
-  it("keeps a result worked out on the view, and works it out again otherwise", () => {
+  it("works every intent out on the view as it is now", () => {
     const store = createLocalStore(scene());
-    const view = store.view();
-    const worked = { on: view, result: place(0)(view) };
-    let asked = 0;
+    const seen: Session[] = [];
     const intent = (s: Session) => {
-      asked += 1;
+      seen.push(s);
       return place(0)(s);
     };
-    expect(store.submit(intent, worked)).toBe(worked.result);
-    expect(asked).toBe(0);
-    // The view has moved on: the result worked out on the old one is not kept.
-    const old = { on: view, result: place(3)(view) };
-    const again = store.submit((s) => place(3)(s), old);
-    expect(again).not.toBe(old.result);
+    // As a preview would: worked out once by the client, then submitted.
+    intent(store.view());
+    store.submit(intent);
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).toBe(seen[0]);
+    const before = store.view();
+    store.submit((s) => {
+      seen.push(s);
+      return place(3)(s);
+    });
+    expect(seen[2]).toBe(before);
     expect(count(store.view())).toBe(2);
   });
 
@@ -100,15 +103,5 @@ describe("the local store", () => {
     ]);
     store.travel("undo");
     expect(told).toEqual(["Gone", "Undo"]);
-  });
-});
-
-describe("reusing a result worked out already", () => {
-  it("is only for the session it was worked out on", () => {
-    const s = scene();
-    const result = place(0)(s);
-    expect(reusable(s, { on: s, result })).toBe(result);
-    expect(reusable(scene(), { on: s, result })).toBeUndefined();
-    expect(reusable(s, undefined)).toBeUndefined();
   });
 });

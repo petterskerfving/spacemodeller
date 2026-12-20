@@ -33,8 +33,6 @@ export {
 export {
   createLocalStore,
   type PendingItem,
-  reusable,
   type Store,
   type StoreListener,
-  type Worked,
 } from "./store.js";

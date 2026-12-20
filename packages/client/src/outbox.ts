@@ -7,13 +7,7 @@
 import type { Session } from "@space-model/authoring";
 import type { EntityId, LogEntry, Violation } from "@space-model/core";
 import { catchUp, type Intent, type Remote, send } from "./remote.js";
-import {
-  listeners,
-  newIds,
-  reusable,
-  type Store,
-  type StoreListener,
-} from "./store.js";
+import { listeners, type Store, type StoreListener } from "./store.js";
 
 type Done = Extract<ReturnType<Intent>, { ok: true }>;
 
@@ -217,15 +211,10 @@ export function createOutbox(
               kind: item.which,
             },
       ),
-    submit(intent, worked) {
+    submit(intent) {
       if (closed !== undefined)
         return { ok: false, violations: failure(closed) };
-      // A result worked out on the view already is kept, with the ids it handed out, so
-      // working it out again after others wrote gives its new parts the same ids.
-      const done = reusable(view, worked);
-      const { result, used } = done
-        ? { result: done, used: done.ok ? newIds(view, done.session) : [] }
-        : workOut(intent, view, []);
+      const { result, used } = workOut(intent, view, []);
       if (!result.ok) return result;
       queue.push({
         kind: "action",

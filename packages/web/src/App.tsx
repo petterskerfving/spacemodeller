@@ -80,7 +80,6 @@ import {
   type PendingItem,
   type Remote,
   type Store,
-  type Worked,
 } from "./remote.js";
 import {
   metres,
@@ -935,16 +934,14 @@ function Builder({
   }, [finishHold]);
   /**
    * Carries out a user action through the store, local or shared alike: the intent is
-   * worked out on what the user sees and shown at once; `worked`, a result worked out
-   * already such as a drag's preview, is reused only if it was worked out on what the
-   * store shows now. On a shared model, if the server later refuses it, it is taken
+   * worked out on what the store shows now, even where a preview worked it out before,
+   * and shown at once. On a shared model, if the server later refuses it, it is taken
    * back and the status says why. `report` says what happened; a refusal is reported
    * with `refused`.
    */
   const act = useCallback(
     async (
       intent: Intent,
-      worked: Worked | undefined,
       refused: string,
       report: (
         result: Extract<ReturnType<Intent>, { ok: true }>,
@@ -952,7 +949,7 @@ function Builder({
       ) => void,
     ) => {
       finishHold();
-      const result = store.submit(intent, worked);
+      const result = store.submit(intent);
       if (!result.ok) setStatus(refusal(refused, result.violations));
       else report(result, false);
     },
@@ -1406,7 +1403,7 @@ function Builder({
         );
         interaction.dispatch({ type: "stop-offering" });
         if (!intent) return;
-        void act(intent, undefined, "Won't fit there", (result, redone) =>
+        void act(intent, "Won't fit there", (result, redone) =>
           reportPlaced(item, result, redone),
         );
         return;
@@ -1425,7 +1422,7 @@ function Builder({
       const intent = state && pickIntent(state, index);
       interaction.dispatch({ type: "stop-offering" });
       if (!state || !intent) return;
-      void act(intent, undefined, "Won't fit there", (result, redone) =>
+      void act(intent, "Won't fit there", (result, redone) =>
         reportPlaced(state.item, result, redone),
       );
     },
@@ -1438,7 +1435,6 @@ function Builder({
       const set = placing;
       void act(
         (s) => placeOnFloorAt(s, set, point, placingYaw, ray),
-        undefined,
         "Won't fit here",
         (result, redone) => {
           setPlacing(undefined);
@@ -1462,7 +1458,6 @@ function Builder({
       }
       void act(
         (s) => placeAsked(s, d.item, d.ask),
-        undefined,
         "Won't fit here",
         (result, redone) => reportPlaced(d.item, result, redone),
       );
@@ -1562,13 +1557,8 @@ function Builder({
     (spot: Spot) => {
       if (!selected) return;
       const type = selected;
-      const worked =
-        preview && hovered?.key === spot.key
-          ? { on: session, result: preview }
-          : undefined;
       void act(
         (s) => attach(s, type, spot.ref),
-        worked,
         "Rejected by the core",
         (result, redone) => {
           setHovered(undefined);
@@ -1581,7 +1571,7 @@ function Builder({
         },
       );
     },
-    [selected, preview, hovered, session, act, nameOf],
+    [selected, act, nameOf],
   );
 
   /**
@@ -1829,7 +1819,6 @@ function Builder({
       };
       void act(
         (s) => replaceWithReference(s, selection, name, reference),
-        undefined,
         `Made ${name}, but can't place it here`,
         (result, redone) => {
           choose(result.step.entity);
@@ -2059,7 +2048,6 @@ function Builder({
         setConnecting(undefined);
         void act(
           (s) => connectDoors(s, { doors: [first, entity] }),
-          undefined,
           "Not connected",
           (result, redone) => {
             setChosen(first);
@@ -2134,7 +2122,6 @@ function Builder({
     const door = chosen;
     void act(
       (s) => separateDoors(s, door),
-      undefined,
       "Not taken apart",
       (_result, redone) =>
         setStatus({
@@ -2184,7 +2171,6 @@ function Builder({
         const id = nextRoomId(m);
         void act(
           (s) => addSpace(s, { id, at: point }),
-          undefined,
           "Room not started",
           () => {
             setDrawing({
@@ -2228,7 +2214,6 @@ function Builder({
         void act(
           (s) =>
             joinPlanes(s, { space, planes: [lastWall, firstWall], corner }),
-          undefined,
           "Room not closed",
           () => {
             setDrawing(undefined);
@@ -2274,7 +2259,6 @@ function Builder({
               ? { closes: firstWall, closingCorner }
               : {}),
           }),
-        undefined,
         "Wall not added",
         () => {
           if (closing) {
@@ -2328,7 +2312,6 @@ function Builder({
       const wall = chosenWall;
       void act(
         (s) => pushWall(s, wall, by),
-        undefined,
         "Not moved",
         (result, redone) =>
           setStatus({
@@ -2351,7 +2334,6 @@ function Builder({
     const wall = chosenWall;
     void act(
       (s) => remove(s, wall),
-      undefined,
       "Not deleted",
       () => {
         setChosenPlane(undefined);
@@ -2391,7 +2373,6 @@ function Builder({
     const { wall, along } = d;
     void act(
       (s) => pushWall(s, wall, along),
-      { on: d.base, result: d.result },
       "Not moved",
       (result) =>
         setStatus({
@@ -2449,7 +2430,6 @@ function Builder({
     const { opening, to } = d;
     void act(
       (s) => moveOpeningTo(s, opening, to),
-      { on: d.base, result: d.result },
       "Not moved",
       (result) => {
         // A window that left its group stays selected on its own.
@@ -2478,7 +2458,6 @@ function Builder({
               };
         void act(
           (s) => moveOpening(s, { opening: group, ...to }),
-          undefined,
           "Not moved",
           (result, redone) =>
             setStatus({
@@ -2510,7 +2489,6 @@ function Builder({
                 sill: Math.max(0, Math.round((value.sill + by[1]) * 100) / 100),
               })
             : shift(s, opening, by),
-        undefined,
         "Not moved",
         (result, redone) =>
           setStatus({
@@ -2583,9 +2561,9 @@ function Builder({
       hold.current = { hold: pressed.hold, axis };
       show();
       setHighlight(undefined);
-      const { total, worked } = pressed.hold;
+      const { total, preview } = pressed.hold;
       setStatus(
-        movedStatus(entity, axis, total, worked.result, view.editor.model),
+        movedStatus(entity, axis, total, preview.result, view.editor.model),
       );
     },
     [chosen, store, show, finishHold, nameOf, runLevel],
@@ -2602,7 +2580,6 @@ function Builder({
       const selection = runLevel ? runOf(model, chosen) : chosen;
       void act(
         (s) => rotate(s, selection, by),
-        undefined,
         "Won't turn",
         (result, redone) => {
           setHighlight(undefined);
@@ -2668,11 +2645,9 @@ function Builder({
       });
       return;
     }
-    // The preview is kept if the store still shows the session the drag began on;
-    // otherwise, such as when others wrote meanwhile, the move is worked out again.
+    // Worked out again on what the store shows now, not taken from the preview.
     void act(
       (s) => shift(s, d.entity, d.offset, d.whole, true),
-      { on: d.base, result: d.result },
       "Not moved",
       (result, redone) => {
         setHighlight(undefined);
@@ -2710,7 +2685,6 @@ function Builder({
             : what === "turn"
               ? turnSlotType(s, group, slotType, by)
               : deleteSlotType(s, group, slotType),
-        undefined,
         what === "push"
           ? "Won't move"
           : what === "turn"
@@ -2791,7 +2765,6 @@ function Builder({
     const { group, slotType, along } = d.slot;
     void act(
       (s) => pushSlotType(s, group, slotType, along),
-      { on: d.base, result: d.result },
       "Not moved",
       (result, redone) => {
         setHighlight(undefined);
@@ -2896,7 +2869,6 @@ function Builder({
     }
     void act(
       (s) => remove(s, selection),
-      undefined,
       "Not deleted",
       (result, redone) => {
         setChosen(undefined);
@@ -3228,7 +3200,6 @@ function Builder({
               const row = runLevel;
               void act(
                 (s) => exchangeWith(s, entities, item.id, all),
-                undefined,
                 "Can't exchange it",
                 (result, redone) => {
                   // The selection stays on what now stands in its place.
@@ -3288,7 +3259,6 @@ function Builder({
           const entity = replacing;
           void act(
             (s) => followSlotType(s, entity),
-            undefined,
             "Can't follow the set",
             (result, redone) => {
               choose(result.step.entity);
@@ -3660,7 +3630,6 @@ function Builder({
                             entries.at(-1)?.action ?? r.version,
                             connectors,
                           ),
-                        undefined,
                         `Can't update ${nameOf(ref)}`,
                         (result, redone) =>
                           setStatus({
@@ -3702,7 +3671,6 @@ function Builder({
                       const group = chosen;
                       void act(
                         (s) => breakTemplate(s, group),
-                        undefined,
                         "Can't break up the set",
                         (result, redone) => {
                           setChosen(undefined);
