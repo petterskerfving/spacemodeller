@@ -29,6 +29,7 @@ import {
   rowKindOf,
   rowMember,
   rowOfPart,
+  standRow,
 } from "./row-group.js";
 import { snapToGrid } from "./snap-to-grid.js";
 
@@ -57,6 +58,7 @@ export {
   rowOfPart,
   rowParts,
   snapToGrid,
+  standRow,
   typeBehaviours,
   typeRowOf,
 };

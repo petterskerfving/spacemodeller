@@ -28,7 +28,7 @@ import { solve, worldFrame } from "../placement.js";
 import { rowTypeOf } from "../rows.js";
 import { formRow, hangingTogether, rowKindOf, rowOfPart } from "./row-group.js";
 
-type Side = "left" | "right";
+export type Side = "left" | "right";
 type Connect = Extract<Command, { type: "Connect" }>;
 type Disconnect = Extract<Command, { type: "Disconnect" }>;
 
@@ -81,6 +81,14 @@ export const row: Behaviour<RunConnectors> = {
   },
 
   react(command, entity, model, params, before) {
+    // A part in a row entity stands on its line by its back, and its row answers for its
+    // seams (see `row-group`); what follows is for parts lined up without one, such as a
+    // run on the floor, until the eighth slice removes it.
+    if (
+      (command.type === "Disconnect" || command.type === "Connect") &&
+      rowOfPart(before, entity.id) !== undefined
+    )
+      return [];
     if (command.type === "Disconnect")
       return leaving(command, entity.id, model, params, before);
     if (command.type === "Connect") {
@@ -130,6 +138,12 @@ function departing(model: Model, entity: EntityId): Reaction {
   const own = partRow(model, entity) as RunConnectors;
   const side = mateSide(model, entity, own, next);
   if (!side) return [];
+  // In a row entity every part stands on its line by its back, so nothing is handed
+  // over: cutting a side is enough, and its row closes up (see `row-group`).
+  if (rowOfPart(model, entity) !== undefined)
+    return [
+      { type: "Disconnect", from: { entity, connector: own[side] }, to: next },
+    ];
   const out: Command[] = [];
   let stand: Command | undefined;
   if (holdOf(model, entity)) {
@@ -304,7 +318,10 @@ export function metByRow(
 }
 
 /** Which side of its row `connector` is, if it is one. */
-function sideOf(row: RunConnectors, connector: string): Side | undefined {
+export function sideOf(
+  row: RunConnectors,
+  connector: string,
+): Side | undefined {
   if (connector === row.left) return "left";
   if (connector === row.right) return "right";
   return undefined;
@@ -316,7 +333,7 @@ const opposite = (side: Side): Side => (side === "left" ? "right" : "left");
  * The neighbour mated with `entity`'s `side`: a side of another part in a row. Undefined
  * where the side is free.
  */
-function neighbour(
+export function neighbour(
   model: Model,
   entity: EntityId,
   side: Side,
@@ -335,7 +352,7 @@ function neighbour(
  * The parts `entity`'s row reaches from it on `side`, nearest first, following each
  * part's neighbour on that side.
  */
-function beyond(model: Model, entity: EntityId, side: Side): EntityId[] {
+export function beyond(model: Model, entity: EntityId, side: Side): EntityId[] {
   const out: EntityId[] = [];
   const seen = new Set<EntityId>([entity]);
   for (let at = neighbour(model, entity, side); at; ) {

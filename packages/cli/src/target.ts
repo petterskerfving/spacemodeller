@@ -13,7 +13,9 @@ import {
   rowlessRuns,
   type Session,
   type Step,
+  standRows,
   startSession,
+  unstoodRows,
 } from "@space-model/authoring";
 import {
   fetchLog,
@@ -292,6 +294,12 @@ export function serverTarget(
         (s) => formRows(s),
         "nothing-to-row",
         "make rows of the parts lined up side by side",
+      ],
+      [
+        (s) => unstoodRows(s.editor.model).length > 0,
+        (s) => standRows(s),
+        "nothing-to-stand",
+        "stand every part of a row on its wall",
       ],
     ];
     for (const [needed, intent, already, what] of steps) {

@@ -212,16 +212,17 @@ describe("runs along a line", () => {
     expect(x(session, "s2")).toBeCloseTo(1.6, 9);
     expect(x(session, "s3")).toBeCloseTo(0.4, 9);
     expect(runOf(model, "s1")).toEqual(["s3", "s1", "s2"]);
-    expect(runRootOf(model, "s2")?.root).toBe("s1");
-    // Only the root stands on the line itself.
+    // Every part stands on the line by its back (the owner, 20 Dec 2026), so the run's
+    // root is its first part on it.
+    expect(runRootOf(model, "s2")?.root).toBe("s3");
     const onLine = (id: string) =>
       model.entities
         .get(id)
         ?.components.mates?.some((m) => m.along !== undefined);
     expect([onLine("s1"), onLine("s2"), onLine("s3")]).toEqual([
       true,
-      false,
-      false,
+      true,
+      true,
     ]);
   });
 
@@ -516,14 +517,14 @@ describe("runs along a line", () => {
       expect(x(session, "s3")).toBeCloseTo(1.6, 9);
     });
 
-    it("refuses to delete it, saying why, where it holds the row alone in a way its neighbour cannot", () => {
-      // On the rail first, so that is its hold; its back on the wall comes second.
-      const result = remove(perched("p"), "p");
-      expect(result.ok).toBe(false);
-      if (!result.ok)
-        expect(result.violations.map((v) => v.code)).toEqual([
-          "row-cannot-close",
-        ]);
+    it("deletes it where it stood the row on the wall, as no hold is handed over", () => {
+      // Its back on the wall stood the others on it too (the owner, 20 Dec 2026), so they
+      // close up behind it on their own backs.
+      const session = ok(remove(perched("p"), "p"));
+      const model = session.editor.model;
+      expect(runOf(model, "s1")).toEqual(["s1", "s3"]);
+      expect(x(session, "s1")).toBeCloseTo(1, 9);
+      expect(x(session, "s3")).toBeCloseTo(1.6, 9);
     });
   });
 

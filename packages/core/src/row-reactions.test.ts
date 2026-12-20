@@ -157,28 +157,31 @@ describe("the row's reactions", () => {
         "back>wall.base",
         "right>cap.side",
       ]);
-      expect(neighbours(editor, "c")).toEqual(["left>b.right"]);
+      expect(neighbours(editor, "c")).toEqual([
+        "left>b.right",
+        "back>wall.base",
+      ]);
     });
 
-    it("closes up towards the side that holds the row, here the right", () => {
-      // Held at its right end (the owner, 17 Dec 2026, as by a corner): the right side
-      // stays and the left side shifts towards it.
+    it("closes up from the right whichever part stood the row first", () => {
+      // Every part stands on the line by its back (the owner, 20 Dec 2026), so the parts
+      // after it slide back, wherever the row first stood.
       const editor = rowOn(["a", "b", "c", "d"], "d");
       ok(editor, { type: "Disconnect", from: right("b"), to: left("c") });
-      expect(along(editor, "a", "c", "d")).toEqual([1.6, 2.2, 2.8]);
+      expect(along(editor, "a", "c", "d")).toEqual([1, 1.6, 2.2]);
       expect(neighbours(editor, "d")).toContain("back>wall.base");
-      expect(neighbours(editor, "a")).toContain("right>c.left");
+      expect(neighbours(editor, "c")).toContain("left>a.right");
       expect(neighbours(editor, "b")).toEqual([]);
     });
 
-    it("stands the left side on the line where it stood when the part held the row", () => {
+    it("takes a part leaving the middle off its line, handing nothing over", () => {
       const editor = rowOn(["a", "b", "c", "d"], "b");
       ok(editor, { type: "Disconnect", from: left("b"), to: right("a") });
       expect(along(editor, "a", "c", "d")).toEqual([1, 1.6, 2.2]);
-      expect(neighbours(editor, "a")).toContain("back>wall.base");
-      expect(neighbours(editor, "c")).toEqual(["right>d.left", "left>a.right"]);
-      // The part leaving keeps its own hold, for the action to deal with.
-      expect(neighbours(editor, "b")).toEqual(["back>wall.base"]);
+      for (const id of ["a", "c", "d"])
+        expect(neighbours(editor, id)).toContain("back>wall.base");
+      expect(neighbours(editor, "c")).toContain("left>a.right");
+      expect(neighbours(editor, "b")).toEqual([]);
     });
 
     it("only stands the rest where it was when an end part holding the row leaves", () => {
@@ -188,10 +191,11 @@ describe("the row's reactions", () => {
       expect(neighbours(editor, "b")).toContain("back>wall.base");
     });
 
-    it("leaves the rest alone when an end part not holding it leaves", () => {
+    it("leaves an end part standing where it was, a row of its own", () => {
       const editor = rowOn(["a", "b", "c"], "a");
       ok(editor, { type: "Disconnect", from: left("c"), to: right("b") });
-      expect(along(editor, "a", "b", "c")).toEqual([1, 1.6, undefined]);
+      expect(along(editor, "a", "b", "c")).toEqual([1, 1.6, 2.2]);
+      expect(neighbours(editor, "c")).toEqual(["back>wall.base"]);
     });
 
     it("gives a row standing on its own a transform where it stood", () => {
@@ -221,7 +225,11 @@ describe("the row's reactions", () => {
       const editor = rowOn(["a", "b", "c"], "a");
       ok(editor, { type: "Connect", from: left("x"), to: right("b") });
       expect(along(editor, "a", "b", "x", "c")).toEqual([1, 1.6, 2.2, 2.8]);
-      expect(neighbours(editor, "c")).toEqual(["left>x.right"]);
+      expect(neighbours(editor, "c")).toEqual([
+        "back>wall.base",
+        "left>x.right",
+      ]);
+      expect(neighbours(editor, "x")).toContain("back>wall.base");
     });
 
     it("opens either way, the parts beyond going the newcomer's way", () => {
@@ -230,12 +238,15 @@ describe("the row's reactions", () => {
       expect(along(editor, "b", "c", "x", "a")).toEqual([1.6, 2.2, 1, 0.4]);
     });
 
-    it("stands the seam's part where it is when the parts beyond held the row", () => {
+    it("opens the same wherever the row first stood", () => {
       const editor = rowOn(["a", "b", "c"], "c");
       ok(editor, { type: "Connect", from: left("x"), to: right("b") });
       expect(along(editor, "a", "b", "x", "c")).toEqual([1, 1.6, 2.2, 2.8]);
       expect(neighbours(editor, "b")).toContain("back>wall.base");
-      expect(neighbours(editor, "c")).toEqual(["left>x.right"]);
+      expect(neighbours(editor, "c")).toEqual([
+        "back>wall.base",
+        "left>x.right",
+      ]);
     });
   });
 
@@ -285,15 +296,26 @@ describe("the row's reactions", () => {
   describe("wall ends", () => {
     it("refuses taking a row past its line's end", () => {
       const editor = rowOn(["a", "b", "c"], "a");
+      // Its last part's side past the end; its back, carried along, still on the line.
       const result = editor.dispatch({
+        type: "Slide",
+        from: back("a"),
+        to: line,
+        along: 2.6,
+      });
+      expect(result.ok).toBe(false);
+      if (!result.ok)
+        expect(result.violations.map((v) => v.code)).toEqual(["past-line-end"]);
+      // Further, its back is taken off the line, which the core refuses first.
+      const further = editor.dispatch({
         type: "Slide",
         from: back("a"),
         to: line,
         along: 3,
       });
-      expect(result.ok).toBe(false);
-      if (!result.ok)
-        expect(result.violations.map((v) => v.code)).toEqual(["past-line-end"]);
+      expect(further.ok).toBe(false);
+      if (!further.ok)
+        expect(further.violations.map((v) => v.code)).toEqual(["off-the-line"]);
     });
 
     it("refuses opening a row that has no room left on its line", () => {
@@ -389,7 +411,10 @@ describe("the row's reactions", () => {
       expect(neighbours(editor, "a")).toEqual(["back>wall.base"]);
       // Past both holds, a part leaves as ever.
       ok(editor, { type: "Disconnect", from: left("c"), to: right("h") });
-      expect(neighbours(editor, "h")).toEqual(["perch>rail.line"]);
+      expect(neighbours(editor, "h")).toEqual([
+        "perch>rail.line",
+        "back>wall.base",
+      ]);
     });
 
     it("leaves the gap open where the part holding the row stood the parts before it as it left", () => {
@@ -399,7 +424,10 @@ describe("the row's reactions", () => {
       ok(editor, { type: "Disconnect", from: right("e"), to: left("b") });
       expect(along(editor, "a", "b", "h")).toEqual([1, 2.2, 2.8]);
       expect(neighbours(editor, "a")).toEqual(["back>wall.base"]);
-      expect(neighbours(editor, "b")).toEqual(["right>h.left"]);
+      expect(neighbours(editor, "b")).toEqual([
+        "right>h.left",
+        "back>wall.base",
+      ]);
     });
 
     it("lets the part holding the row in a place of its own leave it", () => {
@@ -455,19 +483,10 @@ describe("the row's reactions", () => {
       expect(neighbours(editor, "b")).toContain("back>wall.base");
     });
 
-    it("closes up towards the right where the row is held at its right end", () => {
+    it("closes up from the right wherever the row first stood", () => {
       const editor = rowOn(["a", "b", "c", "d"], "d");
       ok(editor, del("b"));
-      expect(along(editor, "a", "c", "d")).toEqual([1.6, 2.2, 2.8]);
-    });
-
-    it("leaves the gap open where the row is held on both sides", () => {
-      const editor = rowOn(["a", "b", "c"], "a");
-      ok(editor, { type: "Connect", from: back("c"), to: line, along: 2.2 });
-      ok(editor, del("b"));
-      expect(along(editor, "a", "c")).toEqual([1, 2.2]);
-      expect(neighbours(editor, "a")).toEqual(["back>wall.base"]);
-      expect(neighbours(editor, "c")).toEqual(["back>wall.base"]);
+      expect(along(editor, "a", "c", "d")).toEqual([1, 1.6, 2.2]);
     });
 
     it("is one command, undone at once", () => {

@@ -13,6 +13,7 @@ import {
   rowOf,
   rowOfPart,
   rowTypeOf,
+  standRow,
 } from "@space-model/core";
 import { type ActionResult, act, type Session } from "./session.js";
 
@@ -86,6 +87,58 @@ export function formRows(session: Session): ActionResult {
       commands,
       label: `Make ${made === 1 ? "a row" : `${made} rows`} of the parts lined up side by side`,
       entity: (commands[0] as { id?: EntityId } | undefined)?.id ?? "",
+    };
+  });
+}
+
+/**
+ * The rows in `model` with a part standing on no line while another of the row does: made
+ * before every part held its row by its back (see "Rows made before hold by every back
+ * once opened" in the spec).
+ */
+export function unstoodRows(model: Model): EntityId[] {
+  return [...model.entities.values()]
+    .filter(
+      (e) =>
+        e.components.rowType !== undefined && standRow(model, e.id).length > 0,
+    )
+    .map((e) => e.id);
+}
+
+/**
+ * Stands every part of each row `unstoodRows` finds on the line its row stands on, where
+ * it is, as one step. Refused as `nothing-to-stand` where there is none.
+ */
+export function standRows(session: Session): ActionResult {
+  const rows = unstoodRows(session.editor.model);
+  if (rows.length === 0)
+    return {
+      ok: false,
+      violations: [
+        {
+          code: "nothing-to-stand",
+          message: "Every part of every row stands on its line",
+        },
+      ],
+    };
+  return act(session, (editor) => {
+    const commands: Command[] = [];
+    // One at a time: a part's back connected stands the rest of its row with it.
+    for (const row of rows)
+      for (
+        let next = standRow(editor.model, row)[0];
+        next !== undefined;
+        next = standRow(editor.model, row)[0]
+      ) {
+        const result = editor.dispatch(next);
+        if (!result.ok) return result;
+        commands.push(next);
+      }
+    return {
+      ok: true,
+      commands,
+      label: "Stand every part of a row on its wall",
+      entity: rows[0] as EntityId,
     };
   });
 }
