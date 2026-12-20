@@ -8,8 +8,10 @@ import {
   formRows,
   rowlessRuns,
   type Session,
+  standRows,
   startSession,
   undo,
+  unstoodRows,
 } from "../src/index.js";
 
 const catalog: Catalog = {
@@ -127,4 +129,78 @@ describe("making rows of a model made before rows were entities", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.violations[0]?.code).toBe("nothing-to-row");
   });
+});
+
+describe("standing every part of a row made before on its wall", () => {
+  /** A row a b c on a wall whose b and c stand on nothing, as rows made before did. */
+  function unstood(): Session {
+    const session = startSession(catalog, [], { actor: "test" });
+    send(session, {
+      type: "CreateEntity",
+      id: "wall",
+      instanceOf: "wall@1",
+      transform: { position: [0, 0, 0] },
+    });
+    for (const [i, id] of ["a", "b", "c"].entries()) {
+      send(session, { type: "CreateEntity", id, instanceOf: "section@1" });
+      send(
+        session,
+        i === 0
+          ? {
+              type: "Connect",
+              from: ref(id, "back"),
+              to: ref("wall", "foot"),
+              along: 1,
+            }
+          : {
+              type: "Connect",
+              from: ref(id, "left"),
+              to: ref(["a", "b", "c"][i - 1] as EntityId, "right"),
+            },
+      );
+    }
+    for (const id of ["b", "c"])
+      send(session, {
+        type: "Disconnect",
+        from: ref(id, "back"),
+        to: ref("wall", "foot"),
+      });
+    return session;
+  }
+
+  it("finds the rows with a part standing on nothing", () => {
+    expect(unstoodRows(unstood().editor.model)).toEqual(["a.row"]);
+  });
+
+  it("stands each of them on the wall where it is, as one step", () => {
+    const before = unstood();
+    const result = standRows(before);
+    if (!result.ok) throw new Error(JSON.stringify(result.violations));
+    const model = result.session.editor.model;
+    for (const id of ["b", "c"]) {
+      expect(
+        model.entities
+          .get(id)
+          ?.components.mates?.find((m) => m.connector === "back")?.along,
+      ).toBeCloseTo(id === "b" ? 1.6 : 2.2, 9);
+      expect(worldTransform(model, id)).toEqual(
+        worldTransform(before.editor.model, id),
+      );
+    }
+    expect(result.step.label).toBe("Stand every part of a row on its wall");
+    expect(unstoodRows(model)).toEqual([]);
+    expect(undo(result.session).editor.model).toEqual(before.editor.model);
+  });
+
+  it("is refused where every part stands on its line", () => {
+    const result = standRows(standRowsOnce());
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.violations[0]?.code).toBe("nothing-to-stand");
+  });
+
+  function standRowsOnce(): Session {
+    const result = standRows(unstood());
+    if (!result.ok) throw new Error(JSON.stringify(result.violations));
+    return result.session;
+  }
 });

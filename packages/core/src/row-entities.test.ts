@@ -228,16 +228,18 @@ describe("only parts of one kind share a row", () => {
 });
 
 describe("a row cut or emptied", () => {
-  it("leaves a part cut loose with nothing placing it out of any row", () => {
+  it("leaves an end part cut loose standing on its line, a row of its own", () => {
     const editor = room();
     stand(editor, "a", 1);
     hang(editor, "b", "a");
+    // b stood on the wall by its back when it came in (the third slice).
     ok(editor, {
       type: "Disconnect",
       from: ref("b", "left"),
       to: ref("a", "right"),
     });
-    expect(editor.model.entities.get("b")?.components.parent).toBeUndefined();
+    expect(rowOfPart(editor.model, "b")).toBe("b.row");
+    expect(x(editor, "b")).toBe(1.6);
     expect(partsOf(editor, "a.row")).toEqual(["a"]);
   });
 
@@ -252,6 +254,28 @@ describe("a row cut or emptied", () => {
     expect([x(editor, "a"), x(editor, "c")]).toEqual([1, 1.6]);
   });
 
+  it("only splits a row where a seam is cut alone, every part still standing", () => {
+    const editor = room();
+    stand(editor, "a", 1);
+    hang(editor, "b", "a");
+    hang(editor, "c", "b");
+    ok(editor, {
+      type: "Disconnect",
+      from: ref("b", "right"),
+      to: ref("c", "left"),
+    });
+    expect(rows(editor)).toEqual(["a.row", "c.row"]);
+    expect([x(editor, "a"), x(editor, "b"), x(editor, "c")]).toEqual([
+      1, 1.6, 2.2,
+    ]);
+    for (const id of ["a", "b", "c"])
+      expect(
+        editor.model.entities
+          .get(id)
+          ?.components.mates?.some((m) => m.connector === "back"),
+      ).toBe(true);
+  });
+
   it("deletes a row once its last part is deleted", () => {
     const editor = room();
     stand(editor, "a", 1);
@@ -259,7 +283,7 @@ describe("a row cut or emptied", () => {
     expect(rows(editor)).toEqual([]);
   });
 
-  it("takes a part leaving into a row of its own, the rest closing up in one row", () => {
+  it("takes a part leaving the middle off its line, the rest closing up in one row", () => {
     const editor = room();
     stand(editor, "a", 1);
     hang(editor, "b", "a");
@@ -273,44 +297,43 @@ describe("a row cut or emptied", () => {
     // Two rows alike: the one the side was connected from keeps its parts.
     expect(rows(editor)).toEqual(["c.row"]);
     expect(partsOf(editor, "c.row")).toEqual(["a", "b", "c", "d"]);
-    // c leaves, still standing on the wall by its back; d closes up behind it.
+    // c leaves: it lets go of the wall, then of b, and d closes up behind it.
     ok(editor, {
       type: "Disconnect",
-      from: ref("c", "left"),
-      to: ref("b", "right"),
+      from: ref("c", "back"),
+      to: ref("wall", "base"),
+    });
+    ok(editor, {
+      type: "Disconnect",
+      from: ref("b", "right"),
+      to: ref("c", "left"),
     });
     expect(partsOf(editor, "c.row")).toEqual(["a", "b", "d"]);
-    expect(rowOfPart(editor.model, "c")).toBe("c.row2");
-    expect(partsOf(editor, "c.row2")).toEqual(["c"]);
+    expect(editor.model.entities.get("c")?.components.parent).toBeUndefined();
+    expect(editor.model.entities.get("c")?.components.mates ?? []).toEqual([]);
     expect([x(editor, "b"), x(editor, "d")]).toEqual([1.6, 2.2]);
+    expect(rows(editor)).toEqual(["c.row"]);
   });
 
-  it("makes two rows of a row cut where it is held on both sides", () => {
+  it("stands every part on its line by its back, so a slide of one slides the row", () => {
     const editor = room();
     stand(editor, "a", 1);
     hang(editor, "b", "a");
-    stand(editor, "h", 2.2);
-    hang(editor, "c", "h");
-    ok(editor, {
-      type: "Connect",
-      from: ref("h", "left"),
-      to: ref("b", "right"),
-    });
-    // b leaves; a and h each stand on the wall, so the gap stays open.
-    ok(editor, {
-      type: "Disconnect",
-      from: ref("b", "left"),
-      to: ref("a", "right"),
-    });
-    const ofA = rowOfPart(editor.model, "a");
-    const ofH = rowOfPart(editor.model, "h");
-    expect(ofA).toBeDefined();
-    expect(ofH).toBeDefined();
-    expect(ofA).not.toBe(ofH);
-    expect(partsOf(editor, ofH as EntityId)).toEqual(["h", "c"]);
-    expect(partsOf(editor, ofA as EntityId)).toEqual(["a"]);
-    // b, placed by nothing now, is in no row.
-    expect(editor.model.entities.get("b")?.components.parent).toBeUndefined();
-    expect(rows(editor)).toHaveLength(2);
+    hang(editor, "c", "b");
+    for (const id of ["b", "c"])
+      expect(
+        editor.model.entities
+          .get(id)
+          ?.components.mates?.some((m) => m.connector === "back"),
+      ).toBe(true);
+    ok(editor, { type: "Slide", from: ref("c", "back"), to: line, along: 3 });
+    expect([x(editor, "a"), x(editor, "b"), x(editor, "c")]).toEqual([
+      1.8, 2.4, 3,
+    ]);
+    const before = editor.model;
+    editor.undo();
+    ok(editor, { type: "Slide", from: ref("a", "back"), to: line, along: 2 });
+    expect(x(editor, "c")).toBe(3.2);
+    expect(before).not.toBe(editor.model);
   });
 });

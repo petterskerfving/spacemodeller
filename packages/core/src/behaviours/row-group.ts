@@ -9,16 +9,206 @@
 import type {
   Behaviour,
   Command,
+  ConnectorRef,
   EntityId,
+  Mate,
   Model,
   Reaction,
+  SlideMove,
   TypeRef,
+  Vec3,
 } from "../api.js";
-import { relativeFrame, solve } from "../placement.js";
+import {
+  alongLine,
+  connectorDefinition,
+  type Frame,
+  localFrame,
+  rotateY,
+  unit,
+} from "../connectors.js";
+import { relativeFrame, solve, worldFrame } from "../placement.js";
 import { rowTypeOf } from "../rows.js";
-import { rowOf } from "./row.js";
+import {
+  beyond,
+  holdOf,
+  neighbour,
+  rowlessRunOf,
+  rowOf,
+  type Side,
+  sideOf,
+} from "./row.js";
 
 type Connect = Extract<Command, { type: "Connect" }>;
+type Disconnect = Extract<Command, { type: "Disconnect" }>;
+type Placements = ReadonlyMap<EntityId, Frame>;
+
+const opposite = (side: Side): Side => (side === "left" ? "right" : "left");
+
+/** The connectors `entity` lines up in rows by, if it does. */
+function runOf(model: Model, entity: EntityId) {
+  return rowOf(model, model.entities.get(entity)?.components.instanceOf);
+}
+
+/**
+ * The mate `part` stands on its line by: its back's with a line or a surface (see "Every
+ * part holds the row by its back" in the spec).
+ */
+export function backMateOf(model: Model, part: EntityId): Mate | undefined {
+  const back = runOf(model, part)?.back;
+  if (back === undefined) return undefined;
+  return model.entities.get(part)?.components.mates?.find((m) => {
+    if (m.connector !== back) return false;
+    const def = connectorDefinition(model, m.other);
+    return (
+      def !== undefined && (def.line !== undefined || def.surface !== undefined)
+    );
+  });
+}
+
+/** Where `ref`'s connector is in the world, if its part is placed. */
+function connectorAt(
+  model: Model,
+  placements: Placements,
+  ref: ConnectorRef,
+): Vec3 | undefined {
+  const at = placements.get(ref.entity);
+  const def = connectorDefinition(model, ref);
+  if (!at || !def) return undefined;
+  return worldFrame(at, localFrame(def, ref.at)).position;
+}
+
+/** The way `target`, a line or a surface, runs in the world: along it. */
+function directionOf(
+  model: Model,
+  placements: Placements,
+  target: ConnectorRef,
+): Vec3 | undefined {
+  const def = connectorDefinition(model, target);
+  const line = def && alongLine(def);
+  const at = placements.get(target.entity);
+  if (!line || !at) return undefined;
+  return rotateY(unit(line.direction), at.yaw);
+}
+
+/**
+ * The slide that takes `part`, standing on its line by its back, along so that its
+ * connector `from` comes to `to`, measured along the line: a row's parts slide with it
+ * (see `rowMember`). Undefined for a part standing on no line.
+ */
+function slideTo(
+  model: Model,
+  placements: Placements,
+  part: EntityId,
+  from: ConnectorRef,
+  to: ConnectorRef,
+): Command | undefined {
+  const mate = backMateOf(model, part);
+  if (!mate) return undefined;
+  const a = connectorAt(model, placements, from);
+  const b = connectorAt(model, placements, to);
+  const direction = directionOf(model, placements, mate.other);
+  if (!a || !b || !direction) return undefined;
+  const by =
+    (b[0] - a[0]) * direction[0] +
+    (b[1] - a[1]) * direction[1] +
+    (b[2] - a[2]) * direction[2];
+  if (Math.abs(by) < 1e-12) return undefined;
+  return {
+    type: "Slide",
+    from: { entity: part, connector: mate.connector },
+    to: mate.other,
+    along: (mate.along ?? 0) + by,
+  };
+}
+
+/**
+ * Whether any of `parts` is held in a place of its own other than standing by its back
+ * on `line`, as a part on a second line, or with a transform of its own, is: a slide
+ * along `line` cannot take it along, so such parts do not close up or open (corners and
+ * rows on the floor come in later slices).
+ */
+function heldElsewhere(
+  model: Model,
+  parts: readonly EntityId[],
+  line: ConnectorRef,
+): boolean {
+  return parts.some((p) => {
+    const hold = holdOf(model, p);
+    if (!hold) return false;
+    if (hold.kind === "transform") return true;
+    const back = backMateOf(model, p);
+    const others = (model.entities.get(p)?.components.mates ?? []).filter(
+      (m) => {
+        if (m === back) return false;
+        const def = connectorDefinition(model, m.other);
+        return (
+          def !== undefined &&
+          (def.line !== undefined || def.surface !== undefined)
+        );
+      },
+    );
+    return (
+      others.length > 0 ||
+      (back !== undefined &&
+        (back.other.entity !== line.entity ||
+          back.other.connector !== line.connector))
+    );
+  });
+}
+
+/**
+ * The command that stands `part` on the line a part of its row stands on by its back,
+ * where it stands now: its own back mated there, as `holder`'s is. Nothing where it
+ * stands on a line already, or no part given stands on one.
+ */
+function standing(
+  model: Model,
+  part: EntityId,
+  holders: readonly EntityId[],
+): Command[] {
+  const back = runOf(model, part)?.back;
+  if (back === undefined || backMateOf(model, part)) return [];
+  const holder = holders.find(
+    (h) => h !== part && backMateOf(model, h) !== undefined,
+  );
+  const mate = holder === undefined ? undefined : backMateOf(model, holder);
+  if (!mate) return [];
+  // Where its back is now, measured on the line or surface the holder's back is on.
+  const placements = solve(model).placements;
+  const own = connectorAt(model, placements, { entity: part, connector: back });
+  const def = connectorDefinition(model, mate.other);
+  const lineAt = placements.get(mate.other.entity);
+  if (!own || !def || !lineAt) return [];
+  const start = worldFrame(lineAt, localFrame(def, mate.other.at)).position;
+  const local = rotateY(
+    [own[0] - start[0], own[1] - start[1], own[2] - start[2]],
+    -lineAt.yaw,
+  );
+  const along = (axis: Vec3) => {
+    const u = unit(axis);
+    return local[0] * u[0] + local[1] * u[1] + local[2] * u[2];
+  };
+  const from = { entity: part, connector: back };
+  if (def.line)
+    return [
+      {
+        type: "Connect",
+        from,
+        to: mate.other,
+        along: along(def.line.direction),
+      },
+    ];
+  if (!def.surface) return [];
+  return [
+    {
+      type: "Connect",
+      from,
+      to: mate.other,
+      along: along(def.surface.direction),
+      up: along(def.surface.up),
+    },
+  ];
+}
 
 /** The row `entity` is in: its parent, where that is a row. */
 export function rowOfPart(
@@ -120,20 +310,22 @@ function rowId(
 
 /**
  * `part` into `row`, keeping where it stands, its mates alone placing it where it has
- * any, as a set's articles are placed. Nothing for a part not placed, which has no place
- * to keep.
+ * any, as a set's articles are placed, and standing on the line by its back as the first
+ * of `holders` that does. Nothing for a part not placed, which has no place to keep.
  */
 function intoRow(
   model: Model,
   part: EntityId,
   row: EntityId,
   placements: ReadonlyMap<EntityId, unknown>,
+  holders: readonly EntityId[] = [],
 ): Command[] {
   if (!placements.has(part)) return [];
   const mated = (model.entities.get(part)?.components.mates?.length ?? 0) > 0;
   return [
     { type: "SetParent", entity: part, parent: row },
     ...(mated ? [{ type: "ClearTransform" as const, entity: part }] : []),
+    ...(mated ? standing(model, part, holders) : []),
   ];
 }
 
@@ -142,7 +334,9 @@ function intoRow(
  * 20 Dec 2026): it stands where the first of them stands, as a child of `parent` where
  * given, and each part becomes its child, placed by its mates alone. Nothing where the
  * first part is not placed, or `parent` is not, so it has no place to stand. `taken`
- * holds ids already given to rows made in the same reaction.
+ * holds ids already given to rows made in the same reaction. A part not standing on a
+ * line stands on one as the first of them that does, unless `stand` is false, as for a
+ * row cut in two, whose parts stand as they did.
  */
 export function formRow(
   model: Model,
@@ -150,6 +344,7 @@ export function formRow(
   rowType: TypeRef,
   parent: EntityId | undefined,
   taken: Set<string> = new Set(),
+  stand = true,
 ): Command[] {
   const first = parts[0];
   if (first === undefined) return [];
@@ -168,7 +363,9 @@ export function formRow(
       ...(parent === undefined ? {} : { parent }),
       transform: { position: local.position, yaw: local.yaw },
     },
-    ...parts.flatMap((p) => intoRow(model, p, id, placements)),
+    ...parts.flatMap((p) =>
+      intoRow(model, p, id, placements, stand ? parts : []),
+    ),
   ];
 }
 
@@ -193,8 +390,21 @@ export const rowGroup: Behaviour = {
     if (parts.length === 0) return [{ type: "DeleteEntity", entity: group.id }];
     // Only sides connected or cut, and parts deleted, change how parts hang together;
     // parts the row's own answers move in or out only make it delete itself once empty.
-    if (command.type === "Connect") return joining(command, group.id, model);
-    if (command.type === "Disconnect" || command.type === "DeleteEntity")
+    if (command.type === "Connect") {
+      const opened = opening(command, group.id, model);
+      if ("refuse" in opened) return opened;
+      return [
+        ...joining(command, group.id, model),
+        ...opened,
+        ...stood(command, group.id, parts, model),
+      ];
+    }
+    if (command.type === "Disconnect")
+      return (
+        leaving(command, group.id, model) ??
+        splitting(command, group.id, parts, model)
+      );
+    if (command.type === "DeleteEntity")
       return splitting(command, group.id, parts, model);
     return [];
   },
@@ -209,6 +419,56 @@ export const rowMember: Behaviour = {
 
   parse() {
     return { ok: true, params: {} };
+  },
+
+  // A slide of its back slides its whole row (the owner, 20 Dec 2026): every part of the
+  // row standing on the same line by its back slides the same way, in the same command.
+  adjust(command, entity, model) {
+    if (command.type !== "Slide") return command;
+    const own =
+      command.from.entity === entity.id
+        ? { mine: command.from, line: command.to }
+        : command.to.entity === entity.id
+          ? { mine: command.to, line: command.from }
+          : undefined;
+    const mate = backMateOf(model, entity.id);
+    const row = rowOfPart(model, entity.id);
+    if (
+      !own ||
+      !mate ||
+      row === undefined ||
+      own.mine.connector !== mate.connector ||
+      own.line.entity !== mate.other.entity ||
+      own.line.connector !== mate.other.connector
+    )
+      return command;
+    const by = command.along - (mate.along ?? 0);
+    const up =
+      command.up === undefined ? undefined : command.up - (mate.up ?? 0);
+    const moving = new Set<EntityId>([
+      command.from.entity,
+      command.to.entity,
+      ...(command.with ?? []).flatMap((w) => [w.from.entity, w.to.entity]),
+    ]);
+    const more: SlideMove[] = [];
+    for (const part of partsOfRow(model, row)) {
+      if (moving.has(part)) continue;
+      const theirs = backMateOf(model, part);
+      if (
+        !theirs ||
+        theirs.other.entity !== mate.other.entity ||
+        theirs.other.connector !== mate.other.connector
+      )
+        continue;
+      more.push({
+        from: { entity: part, connector: theirs.connector },
+        to: theirs.other,
+        along: (theirs.along ?? 0) + by,
+        ...(up === undefined ? {} : { up: (theirs.up ?? 0) + up }),
+      });
+    }
+    if (more.length === 0) return command;
+    return { ...command, with: [...(command.with ?? []), ...more] };
   },
 
   handsUp(command, entity) {
@@ -239,8 +499,12 @@ function joining(command: Connect, row: EntityId, model: Model): Command[] {
   const rowA = rowOfPart(model, a);
   const rowB = rowOfPart(model, b);
   if (rowA === rowB || rowKindOf(model, a) !== rowKindOf(model, b)) return [];
-  const partsA = rowA === undefined ? [a] : partsOfRow(model, rowA);
-  const partsB = rowB === undefined ? [b] : partsOfRow(model, rowB);
+  // A part in no row comes with the parts in no row hanging on it, as in a run lined up
+  // before its first part stood on a line.
+  const partsA =
+    rowA === undefined ? rowlessRunOf(model, a) : partsOfRow(model, rowA);
+  const partsB =
+    rowB === undefined ? rowlessRunOf(model, b) : partsOfRow(model, rowB);
   // The larger row stays; of two alike, the one the side was connected from.
   const stays =
     rowA === undefined
@@ -252,8 +516,190 @@ function joining(command: Connect, row: EntityId, model: Model): Command[] {
           : rowA;
   if (stays !== row) return [];
   const coming = stays === rowA ? partsB : partsA;
+  const staying = stays === rowA ? partsA : partsB;
+  // Each part coming in stands on the line as the part it joins does, else any of the row
+  // or of those coming; and a part of the row standing on no line, as when a part filling
+  // the gap between two rows took them off it to join them, stands on it too.
+  const joined = stays === rowA ? a : b;
+  const holders = [
+    joined,
+    ...staying.filter((p) => p !== joined),
+    ...coming.filter((p) => p !== joined),
+  ];
   const placements = solve(model).placements;
-  return coming.flatMap((p) => intoRow(model, p, row, placements));
+  return [
+    ...coming.flatMap((p) => intoRow(model, p, row, placements, holders)),
+    ...staying.flatMap((p) => standing(model, p, holders)),
+  ];
+}
+
+/**
+ * A back of a part of `row` connected to a line while no other part of it stands on one,
+ * as when a whole row is taken onto another wall by one part: every part of the row
+ * comes to stand on it too, where it is (see "Every part holds the row by its back" in the spec).
+ */
+function stood(
+  command: Connect,
+  row: EntityId,
+  parts: readonly EntityId[],
+  model: Model,
+): Command[] {
+  const by = [command.from, command.to].find(
+    (ref) =>
+      model.entities.get(ref.entity)?.components.parent === row &&
+      backMateOf(model, ref.entity)?.connector === ref.connector,
+  );
+  if (!by) return [];
+  // Only the first part of the row to stand stands the rest, so the parts it stands do
+  // not each stand them again, nor do the parts another reaction stands (joining).
+  if (parts.some((p) => p !== by.entity && backMateOf(model, p) !== undefined))
+    return [];
+  return parts.flatMap((p) => standing(model, p, [by.entity]));
+}
+
+/**
+ * The commands that stand every part of `row` standing on no line on the line its other
+ * parts stand on by their backs, where it is: for rows made before every part held its
+ * row by its back (see "Rows made before hold by every back once opened" in the spec).
+ */
+export function standRow(model: Model, row: EntityId): Command[] {
+  const parts = partsOfRow(model, row);
+  return parts.flatMap((p) => standing(model, p, parts));
+}
+
+/**
+ * Opening (see "Rows are entities" in the spec): a side of a part in `row` connected to a
+ * newcomer's while it is mated with a neighbour's opens the row there. The neighbour lets
+ * go, slides along its line with the parts beyond it (its row, once cut, widening the
+ * slide) until it meets the far end of the newcomer's run, and mates with it there.
+ */
+function opening(command: Connect, row: EntityId, model: Model): Reaction {
+  for (const [mine, theirs] of [
+    [command.from, command.to],
+    [command.to, command.from],
+  ] as const) {
+    if (model.entities.get(mine.entity)?.components.parent !== row) continue;
+    const own = runOf(model, mine.entity);
+    const newcomer = runOf(model, theirs.entity);
+    const side = newcomer && sideOf(newcomer, theirs.connector);
+    if (!own || !side || !sideOf(own, mine.connector)) continue;
+    const was = model.entities.get(mine.entity)?.components.mates?.find(
+      (m) =>
+        m.connector === mine.connector &&
+        m.other.entity !== theirs.entity &&
+        (() => {
+          const r = runOf(model, m.other.entity);
+          return r !== undefined && sideOf(r, m.other.connector) !== undefined;
+        })(),
+    )?.other;
+    if (!was) continue;
+    const far = opposite(side);
+    const end = beyond(model, theirs.entity, far).at(-1) ?? theirs.entity;
+    const endRun = runOf(model, end);
+    if (!endRun) continue;
+    const endSide = { entity: end, connector: endRun[far] };
+    const wasBack = backMateOf(model, was.entity);
+    const past = [
+      was.entity,
+      ...beyond(model, was.entity, sideOf(own, mine.connector) as Side),
+    ];
+    if (wasBack && heldElsewhere(model, past, wasBack.other)) {
+      const name =
+        model.entities.get(mine.entity)?.components.label ?? mine.entity;
+      return {
+        refuse: [
+          {
+            code: "row-cannot-close",
+            message: `${name}: its row is held in more than one place, so it cannot open there`,
+            entity: mine.entity,
+          },
+        ],
+      };
+    }
+    const placements = solve(model).placements;
+    const slide = slideTo(model, placements, was.entity, was, endSide);
+    return [
+      { type: "Disconnect", from: mine, to: was },
+      ...(slide ? [slide] : []),
+      { type: "Connect", from: was, to: endSide },
+    ];
+  }
+  return [];
+}
+
+/**
+ * Leaving (see "Rows are entities" in the spec): a side of a part in `row` cut from its
+ * neighbour's while the part stands on no line, as it has let go of it to be placed
+ * elsewhere, takes the part out of its row. It lets go of its other side, and the parts
+ * after it slide back along their line, their row widening the slide, to close up behind
+ * it: no hold is handed over, as every part stands on its line by its back. A side cut
+ * while both parts still stand on their line only splits the row (see `splitting`), so
+ * a seam cut alone leaves no part unplaced. Undefined where the command is not such a
+ * cut.
+ */
+function leaving(
+  command: Disconnect,
+  row: EntityId,
+  model: Model,
+): Command[] | undefined {
+  // The part leaving is the one of the two that stands on no line.
+  const off = [command.from, command.to].filter(
+    (ref) =>
+      model.entities.get(ref.entity)?.components.parent === row &&
+      backMateOf(model, ref.entity) === undefined,
+  );
+  if (off.length !== 1) return undefined;
+  const [leaver] = off as [ConnectorRef];
+  const stayer = leaver === command.from ? command.to : command.from;
+  const x = leaver.entity;
+  const own = runOf(model, x);
+  const cut = own && sideOf(own, leaver.connector);
+  const theirs = runOf(model, stayer.entity);
+  if (!own || !cut || !theirs || !sideOf(theirs, stayer.connector))
+    return undefined;
+  // A side still mated, as at a seam being opened, is not left.
+  if (
+    model.entities
+      .get(x)
+      ?.components.mates?.some((m) => m.connector === leaver.connector)
+  )
+    return undefined;
+  const other = opposite(cut);
+  const next = neighbour(model, x, other);
+  const lastLeft = cut === "left" ? stayer : next;
+  const firstRight = cut === "left" ? next : stayer;
+  // The parts after it close up behind it, unless held in a place of their own; then the
+  // gap stays open and the row is two rows.
+  const right =
+    firstRight === undefined
+      ? []
+      : [firstRight.entity, ...beyond(model, firstRight.entity, "right")];
+  const rightBack =
+    firstRight === undefined ? undefined : backMateOf(model, firstRight.entity);
+  const closes =
+    lastLeft !== undefined &&
+    firstRight !== undefined &&
+    !(rightBack && heldElsewhere(model, right, rightBack.other));
+  const out: Command[] = [];
+  if (next)
+    out.push({
+      type: "Disconnect",
+      from: { entity: x, connector: own[other] },
+      to: next,
+    });
+  if (closes && lastLeft && firstRight) {
+    const placements = solve(model).placements;
+    const slide = slideTo(
+      model,
+      placements,
+      firstRight.entity,
+      firstRight,
+      lastLeft,
+    );
+    if (slide) out.push(slide);
+    out.push({ type: "Connect", from: firstRight, to: lastLeft });
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 /** Splitting: see `rowGroup`. */
@@ -279,7 +725,7 @@ function splitting(
   return groups
     .filter((g) => g !== stays)
     .flatMap((g) => {
-      const formed = formRow(model, g, rowType, own?.parent, taken);
+      const formed = formRow(model, g, rowType, own?.parent, taken, false);
       return formed.length > 0
         ? formed
         : g.map((entity): Command => ({ type: "SetParent", entity }));

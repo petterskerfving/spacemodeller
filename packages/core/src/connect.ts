@@ -231,7 +231,9 @@ export function resolveSlide(model: Model, slide: Slide): DispatchResult {
   let working = model;
   const changes: Change[] = [];
   for (const move of [slide, ...slide.with]) {
-    const resolved = resolveSlideMove(working, move);
+    // Loops are checked once all have slid: a row of parts each mated with the line and
+    // with its neighbours slides together, and no one slide alone keeps it consistent.
+    const resolved = resolveSlideMove(working, move, false);
     if (!resolved.ok) return resolved;
     changes.push(...resolved.changes);
     working = applyChanges(working, resolved.changes);
@@ -242,6 +244,7 @@ export function resolveSlide(model: Model, slide: Slide): DispatchResult {
 function resolveSlideMove(
   model: Model,
   { from, to, along, up, yaw }: SlideMove,
+  checkLoops = true,
 ): DispatchResult {
   const fromFound = lookupConnector(model, from);
   const toFound = lookupConnector(model, to);
@@ -306,20 +309,19 @@ function resolveSlideMove(
           })
         : m,
     );
-  return closesLoops(
-    model,
-    [
-      {
-        kind: "set",
-        entity: from.entity,
-        set: { mates: moved(fromMates, from, to) },
-      },
-      {
-        kind: "set",
-        entity: to.entity,
-        set: { mates: moved(toMates, to, from) },
-      },
-    ],
-    from.entity,
-  );
+  const changes: Change[] = [
+    {
+      kind: "set",
+      entity: from.entity,
+      set: { mates: moved(fromMates, from, to) },
+    },
+    {
+      kind: "set",
+      entity: to.entity,
+      set: { mates: moved(toMates, to, from) },
+    },
+  ];
+  return checkLoops
+    ? closesLoops(model, changes, from.entity)
+    : { ok: true, changes };
 }

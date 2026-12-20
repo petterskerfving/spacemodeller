@@ -212,16 +212,17 @@ describe("runs along a line", () => {
     expect(x(session, "s2")).toBeCloseTo(1.6, 9);
     expect(x(session, "s3")).toBeCloseTo(0.4, 9);
     expect(runOf(model, "s1")).toEqual(["s3", "s1", "s2"]);
-    expect(runRootOf(model, "s2")?.root).toBe("s1");
-    // Only the root stands on the line itself.
+    // Every part stands on the line by its back (the owner, 20 Dec 2026), so the run's
+    // root is its first part on it.
+    expect(runRootOf(model, "s2")?.root).toBe("s3");
     const onLine = (id: string) =>
       model.entities
         .get(id)
         ?.components.mates?.some((m) => m.along !== undefined);
     expect([onLine("s1"), onLine("s2"), onLine("s3")]).toEqual([
       true,
-      false,
-      false,
+      true,
+      true,
     ]);
   });
 
@@ -288,6 +289,28 @@ describe("runs along a line", () => {
     expect(x(session, "s3")).toBeCloseTo(0.6, 9);
     expect(x(session, "s2")).toBeCloseTo(1.2, 9);
     expect(runRootOf(model, "s2")?.root).toBe("s1");
+  });
+
+  it("stands every part of two runs joined by a part filling the gap on the line", () => {
+    // The larger run, taken off the line to be joined, stands on it again (fixed after a
+    // review, 20 Dec 2026).
+    const session = withSections(1, 2.2, 2.8, 3.4, 1.6);
+    const model = session.editor.model;
+    expect(runOf(model, "s1")).toEqual(["s1", "s5", "s2", "s3", "s4"]);
+    for (const [id, along] of [
+      ["s1", 1],
+      ["s5", 1.6],
+      ["s2", 2.2],
+      ["s3", 2.8],
+      ["s4", 3.4],
+    ] as const) {
+      expect(x(session, id)).toBeCloseTo(along, 9);
+      expect(
+        model.entities
+          .get(id)
+          ?.components.mates?.find((m) => m.connector === "back")?.along,
+      ).toBeCloseTo(along, 9);
+    }
   });
 
   it("slides a whole run, whichever part it is moved by", () => {
@@ -516,14 +539,14 @@ describe("runs along a line", () => {
       expect(x(session, "s3")).toBeCloseTo(1.6, 9);
     });
 
-    it("refuses to delete it, saying why, where it holds the row alone in a way its neighbour cannot", () => {
-      // On the rail first, so that is its hold; its back on the wall comes second.
-      const result = remove(perched("p"), "p");
-      expect(result.ok).toBe(false);
-      if (!result.ok)
-        expect(result.violations.map((v) => v.code)).toEqual([
-          "row-cannot-close",
-        ]);
+    it("deletes it where it stood the row on the wall, as no hold is handed over", () => {
+      // Its back on the wall stood the others on it too (the owner, 20 Dec 2026), so they
+      // close up behind it on their own backs.
+      const session = ok(remove(perched("p"), "p"));
+      const model = session.editor.model;
+      expect(runOf(model, "s1")).toEqual(["s1", "s3"]);
+      expect(x(session, "s1")).toBeCloseTo(1, 9);
+      expect(x(session, "s3")).toBeCloseTo(1.6, 9);
     });
   });
 

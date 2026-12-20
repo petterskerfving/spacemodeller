@@ -22,6 +22,7 @@ import {
   type RunConnectors,
   releaseHold,
   rowOf,
+  rowOfPart,
   rowParts,
   type TypeRef,
   typeRowOf,
@@ -655,6 +656,32 @@ function mates(model: Model, a: ConnectorRef, b: ConnectorRef): boolean {
   );
 }
 
+/**
+ * The commands that take every one of `parts` off the line or surface it stands on by its
+ * back, `root` last, so the rest hang on it until it goes too: in a row entity every part
+ * stands on its line by its back (see "Every part holds the row by its back" in the spec).
+ */
+function backsOff(
+  model: Model,
+  parts: Iterable<EntityId>,
+  root: EntityId,
+): Command[] {
+  const out: Command[] = [];
+  const last: Command[] = [];
+  for (const p of parts) {
+    const back = runConnectorsOf(model, p)?.back;
+    for (const mate of lineMatesOf(model, p)) {
+      if (mate.part.connector !== back) continue;
+      (p === root ? last : out).push({
+        type: "Disconnect",
+        from: mate.part,
+        to: mate.line,
+      });
+    }
+  }
+  return [...out, ...last];
+}
+
 function apply(editor: Editor, commands: Command[], command: Command) {
   const result = editor.dispatch(command);
   if (!result.ok) return result;
@@ -695,7 +722,17 @@ function leaveRow(
   // Only a part holding the row alone hands its hold over; any other hold it has, such
   // as a hood's on its stove, it keeps, and a row held besides needs none.
   const holds = rowParts(m, entity).filter((p) => holdOf(m, p) !== undefined);
-  if (holds.length === 1 && holds[0] === entity) {
+  const alone = holds.length === 1 && holds[0] === entity;
+  // In a row entity every part stands on its line by its back: it lets go of its line
+  // first, so cutting its side then takes it out of its row and the rest close up behind
+  // it (see `row-group` in the core); a side cut with its back still on the line only
+  // splits the row.
+  if (!alone && rowOfPart(m, entity) !== undefined)
+    for (const mate of lineMatesOf(m, entity)) {
+      if (mate.part.connector !== run.back) continue;
+      steps.push({ type: "Disconnect", from: mate.part, to: mate.line });
+    }
+  if (alone) {
     // Worked out where the neighbour stands now, and sent once the row is cut.
     stand = holdLike(m, entity, next.other.entity);
     const letGo = releaseHold(m, entity, entity);
@@ -1235,10 +1272,12 @@ function settleOn(
   if (second) {
     const back = lineMate(second.end.root);
     if (!back) return refuse("no-line", "The run has no part on the line");
-    out.push({ type: "Disconnect", from: back, to: line });
+    out.push(
+      ...backsOff(model, runOf(model, second.end.root), second.end.root),
+    );
   }
   if (moving.onLine) {
-    out.push({ type: "Disconnect", from: moving.back, to: line });
+    out.push(...backsOff(model, moving.parts, moving.root));
   }
   out.push({ type: "Connect", from: first.own, to: first.end.ref });
   if (second) {
@@ -1323,11 +1362,9 @@ function insertInto(
       const tried: Command[] = [];
       let failed: Commands | undefined =
         (moving.onLine
-          ? apply(trial, tried, {
-              type: "Disconnect",
-              from: moving.back,
-              to: line,
-            })
+          ? backsOff(trial.model, moving.parts, moving.root).reduce<
+              Commands | undefined
+            >((f, c) => f ?? apply(trial, tried, c), undefined)
           : undefined) ??
         placeIn(trial, tried, self, first.id, k, line, from, rowUp);
       failed ??= pastLineEnd(trial.model, moving.root);
@@ -1396,12 +1433,10 @@ function ontoLine(
   to: ConnectorRef,
 ): Moving | { ok: false; violations: readonly Violation[] } {
   if (sameRef(from, to)) return moving;
-  const failed = apply(editor, commands, {
-    type: "Disconnect",
-    from: moving.back,
-    to: from,
-  });
-  if (failed) return failed;
+  for (const command of backsOff(editor.model, moving.parts, moving.root)) {
+    const failed = apply(editor, commands, command);
+    if (failed) return failed;
+  }
   const type = editor.model.entities.get(moving.root)?.components.instanceOf;
   const offsets =
     moving.parts.size === 1 && type

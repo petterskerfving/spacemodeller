@@ -111,7 +111,12 @@ export {
   updateReference,
 } from "./references.js";
 export { type Moving, releaseOf, whatMoves } from "./release.js";
-export { formRows, rowlessRuns } from "./rows.js";
+export {
+  formRows,
+  rowlessRuns,
+  standRows,
+  unstoodRows,
+} from "./rows.js";
 export {
   changeKeepingRuns,
   isFreeRun,

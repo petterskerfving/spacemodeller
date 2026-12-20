@@ -31,6 +31,7 @@ export {
   rowOfPart,
   rowParts,
   snapToGrid,
+  standRow,
   typeBehaviours,
   typeRowOf,
 } from "./behaviours/index.js";
