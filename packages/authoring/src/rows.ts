@@ -13,15 +13,16 @@ import {
   rowOf,
   rowOfPart,
   rowTypeOf,
+  standMateOf,
   standRow,
 } from "@space-model/core";
 import { type ActionResult, act, type Session } from "./session.js";
 
 /**
  * The runs of parts in `model` that line up in rows and are in no row, each as its parts
- * hanging together side by side: those with a part's back connected, as a row is made
- * when a part's back is connected now. Parts standing on the floor with no back
- * connected, such as sections before a room is drawn, get rows in a later slice.
+ * hanging together side by side: those with a part standing by its back on a line, or
+ * on the floor by its bottom, as a row is made when a part comes to stand now (see "A
+ * part on the floor is in a row once placed, even alone" in the spec).
  */
 export function rowlessRuns(model: Model): EntityId[][] {
   const backOf = (id: EntityId) =>
@@ -37,13 +38,7 @@ export function rowlessRuns(model: Model): EntityId[][] {
   }
   return [...kinds.values()]
     .flatMap((parts) => hangingTogether(model, parts))
-    .filter((run) =>
-      run.some((id) =>
-        model.entities
-          .get(id)
-          ?.components.mates?.some((m) => m.connector === backOf(id)),
-      ),
-    );
+    .filter((run) => run.some((id) => standMateOf(model, id) !== undefined));
 }
 
 /**
@@ -92,9 +87,9 @@ export function formRows(session: Session): ActionResult {
 }
 
 /**
- * The rows in `model` with a part standing on no line while another of the row does: made
- * before every part held its row by its back (see "Rows made before hold by every back
- * once opened" in the spec).
+ * The rows in `model` with a part standing on nothing while another of the row stands,
+ * by its back on a line or its bottom on the floor: made before every part held its row
+ * (see "Rows made before hold by every back once opened" in the spec).
  */
 export function unstoodRows(model: Model): EntityId[] {
   return [...model.entities.values()]
@@ -106,8 +101,8 @@ export function unstoodRows(model: Model): EntityId[] {
 }
 
 /**
- * Stands every part of each row `unstoodRows` finds on the line its row stands on, where
- * it is, as one step. Refused as `nothing-to-stand` where there is none.
+ * Stands every part of each row `unstoodRows` finds where its row stands, on a line or
+ * the floor, where it is, as one step. Refused as `nothing-to-stand` where there is none.
  */
 export function standRows(session: Session): ActionResult {
   const rows = unstoodRows(session.editor.model);
@@ -123,7 +118,7 @@ export function standRows(session: Session): ActionResult {
     };
   return act(session, (editor) => {
     const commands: Command[] = [];
-    // One at a time: a part's back connected stands the rest of its row with it.
+    // One at a time: a part stood stands the rest of its row with it.
     for (const row of rows)
       for (
         let next = standRow(editor.model, row)[0];
@@ -137,7 +132,7 @@ export function standRows(session: Session): ActionResult {
     return {
       ok: true,
       commands,
-      label: "Stand every part of a row on its wall",
+      label: "Stand every part of a row where its row stands",
       entity: rows[0] as EntityId,
     };
   });

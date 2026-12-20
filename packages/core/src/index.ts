@@ -31,6 +31,7 @@ export {
   rowOfPart,
   rowParts,
   snapToGrid,
+  standMateOf,
   standRow,
   typeBehaviours,
   typeRowOf,

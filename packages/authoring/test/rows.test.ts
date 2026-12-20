@@ -20,8 +20,21 @@ const catalog: Catalog = {
     foot: { matesWith: ["back"] },
     back: { matesWith: ["foot"] },
     side: { matesWith: ["side"] },
+    bottom: { matesWith: ["floor"] },
+    floor: { matesWith: ["bottom"] },
   },
   types: [
+    {
+      id: "floor@1",
+      connectors: [
+        {
+          name: "floor",
+          kind: "floor",
+          frame: { position: [0, 0, 0] },
+          surface: { direction: [1, 0, 0], up: [0, 0, 1] },
+        },
+      ],
+    },
     {
       id: "wall@1",
       connectors: [
@@ -39,6 +52,7 @@ const catalog: Catalog = {
         { name: "back", kind: "back", frame: { position: [0, 0, -0.3] } },
         { name: "left", kind: "side", frame: { position: [-0.3, 0, 0] } },
         { name: "right", kind: "side", frame: { position: [0.3, 0, 0] } },
+        { name: "bottom", kind: "bottom", frame: { position: [0, 0, 0] } },
       ],
       run: { back: "back", left: "left", right: "right" },
     },
@@ -187,7 +201,9 @@ describe("standing every part of a row made before on its wall", () => {
         worldTransform(before.editor.model, id),
       );
     }
-    expect(result.step.label).toBe("Stand every part of a row on its wall");
+    expect(result.step.label).toBe(
+      "Stand every part of a row where its row stands",
+    );
     expect(unstoodRows(model)).toEqual([]);
     expect(undo(result.session).editor.model).toEqual(before.editor.model);
   });
@@ -203,4 +219,72 @@ describe("standing every part of a row made before on its wall", () => {
     if (!result.ok) throw new Error(JSON.stringify(result.violations));
     return result.session;
   }
+});
+
+describe("a run on the floor made before rows were entities", () => {
+  /**
+   * A run a b c on the floor, as one was made before: only a stands on the floor, by its
+   * bottom, and b and c hang on it by their sides, with no row.
+   */
+  function onTheFloor(): Session {
+    const session = startSession(catalog, [], { actor: "test" });
+    send(session, {
+      type: "CreateEntity",
+      id: "floor",
+      instanceOf: "floor@1",
+      transform: { position: [0, 0, 0] },
+    });
+    for (const [i, id] of ["a", "b", "c"].entries()) {
+      send(session, { type: "CreateEntity", id, instanceOf: "section@1" });
+      send(
+        session,
+        i === 0
+          ? {
+              type: "Connect",
+              from: ref(id, "bottom"),
+              to: ref("floor", "floor"),
+              along: 1,
+              up: 2,
+            }
+          : {
+              type: "Connect",
+              from: ref(id, "left"),
+              to: ref(["a", "b", "c"][i - 1] as EntityId, "right"),
+            },
+      );
+    }
+    for (const id of ["b", "c"])
+      send(session, {
+        type: "Disconnect",
+        from: ref(id, "bottom"),
+        to: ref("floor", "floor"),
+      });
+    for (const id of ["a", "b", "c"]) {
+      send(session, { type: "SetParent", entity: id });
+      send(session, { type: "ClearTransform", entity: id });
+    }
+    expect(rows(session.editor.model)).toEqual([]);
+    return session;
+  }
+
+  it("gets a row when opened, every part standing on the floor by its bottom", () => {
+    const before = onTheFloor();
+    expect(rowlessRuns(before.editor.model)).toEqual([["a", "b", "c"]]);
+    const formed = formRows(before);
+    if (!formed.ok) throw new Error(JSON.stringify(formed.violations));
+    // Making the row stands its parts where its first part stands, so none is left to stand.
+    const model = formed.session.editor.model;
+    expect(rows(model)).toEqual(["a.row"]);
+    expect(unstoodRows(model)).toEqual([]);
+    for (const id of ["a", "b", "c"]) {
+      expect(rowOfPart(model, id)).toBe("a.row");
+      const mate = model.entities
+        .get(id)
+        ?.components.mates?.find((m) => m.connector === "bottom");
+      expect(mate?.up).toBeCloseTo(2, 9);
+      expect(worldTransform(model, id)).toEqual(
+        worldTransform(before.editor.model, id),
+      );
+    }
+  });
 });

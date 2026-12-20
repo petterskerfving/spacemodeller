@@ -22,7 +22,9 @@ import {
   alongLine,
   connectorDefinition,
   type Frame,
+  isLevel,
   localFrame,
+  normalizeYaw,
   rotateY,
   unit,
 } from "../connectors.js";
@@ -50,19 +52,31 @@ function runOf(model: Model, entity: EntityId) {
 }
 
 /**
- * The mate `part` stands on its line by: its back's with a line or a surface (see "Every
- * part holds the row by its back" in the spec).
+ * The mate `part` stands by, holding its row: its back's with a line or a surface (see
+ * "Every part holds the row by its back" in the spec), else, standing on no line, its
+ * mate with a surface by a connector other than its sides, as a base section stands on
+ * the floor by its bottom before a room is drawn (see
+ * "Every part stands on the floor by its bottom" in the spec).
  */
-export function backMateOf(model: Model, part: EntityId): Mate | undefined {
-  const back = runOf(model, part)?.back;
-  if (back === undefined) return undefined;
-  return model.entities.get(part)?.components.mates?.find((m) => {
-    if (m.connector !== back) return false;
+export function standMateOf(model: Model, part: EntityId): Mate | undefined {
+  const run = runOf(model, part);
+  if (run === undefined) return undefined;
+  const mates = model.entities.get(part)?.components.mates ?? [];
+  const onLineOrSurface = (m: Mate) => {
     const def = connectorDefinition(model, m.other);
     return (
       def !== undefined && (def.line !== undefined || def.surface !== undefined)
     );
-  });
+  };
+  return (
+    mates.find((m) => m.connector === run.back && onLineOrSurface(m)) ??
+    mates.find(
+      (m) =>
+        m.connector !== run.left &&
+        m.connector !== run.right &&
+        connectorDefinition(model, m.other)?.surface !== undefined,
+    )
+  );
 }
 
 /** Where `ref`'s connector is in the world, if its part is placed. */
@@ -91,9 +105,10 @@ function directionOf(
 }
 
 /**
- * The slide that takes `part`, standing on its line by its back, along so that its
- * connector `from` comes to `to`, measured along the line: a row's parts slide with it
- * (see `rowMember`). Undefined for a part standing on no line.
+ * The slide that takes `part`, standing by its back on a line, or on a surface such as
+ * the floor, so that its connector `from` comes to `to`, measured along the line, or
+ * along and up the surface: a row's parts slide with it (see `rowMember`). Undefined for
+ * a part standing on nothing.
  */
 function slideTo(
   model: Model,
@@ -102,23 +117,37 @@ function slideTo(
   from: ConnectorRef,
   to: ConnectorRef,
 ): Command | undefined {
-  const mate = backMateOf(model, part);
+  const mate = standMateOf(model, part);
   if (!mate) return undefined;
   const a = connectorAt(model, placements, from);
   const b = connectorAt(model, placements, to);
   const direction = directionOf(model, placements, mate.other);
   if (!a || !b || !direction) return undefined;
-  const by =
-    (b[0] - a[0]) * direction[0] +
-    (b[1] - a[1]) * direction[1] +
-    (b[2] - a[2]) * direction[2];
-  if (Math.abs(by) < 1e-12) return undefined;
+  const d: Vec3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const dot = (v: Vec3) => d[0] * v[0] + d[1] * v[1] + d[2] * v[2];
+  const by = dot(direction);
+  const upAxis = upOf(model, placements, mate.other);
+  const rise = upAxis ? dot(upAxis) : 0;
+  if (Math.abs(by) < 1e-12 && Math.abs(rise) < 1e-12) return undefined;
   return {
     type: "Slide",
     from: { entity: part, connector: mate.connector },
     to: mate.other,
     along: (mate.along ?? 0) + by,
+    ...(upAxis ? { up: (mate.up ?? 0) + rise } : {}),
   };
+}
+
+/** The way up `target` runs in the world, where it is a surface. */
+function upOf(
+  model: Model,
+  placements: Placements,
+  target: ConnectorRef,
+): Vec3 | undefined {
+  const surface = connectorDefinition(model, target)?.surface;
+  const at = placements.get(target.entity);
+  if (!surface || !at) return undefined;
+  return rotateY(unit(surface.up), at.yaw);
 }
 
 /**
@@ -136,7 +165,7 @@ function heldElsewhere(
     const hold = holdOf(model, p);
     if (!hold) return false;
     if (hold.kind === "transform") return true;
-    const back = backMateOf(model, p);
+    const back = standMateOf(model, p);
     const others = (model.entities.get(p)?.components.mates ?? []).filter(
       (m) => {
         if (m === back) return false;
@@ -157,22 +186,24 @@ function heldElsewhere(
 }
 
 /**
- * The command that stands `part` on the line a part of its row stands on by its back,
- * where it stands now: its own back mated there, as `holder`'s is. Nothing where it
- * stands on a line already, or no part given stands on one.
+ * The command that stands `part` on the line or surface a part of its row stands on,
+ * where it stands now: its connector of the same name mated there, as `holder`'s is, its
+ * back on a wall or its bottom on the floor. Nothing where it stands already, or no part
+ * given stands.
  */
 function standing(
   model: Model,
   part: EntityId,
   holders: readonly EntityId[],
 ): Command[] {
-  const back = runOf(model, part)?.back;
-  if (back === undefined || backMateOf(model, part)) return [];
+  if (runOf(model, part) === undefined || standMateOf(model, part)) return [];
   const holder = holders.find(
-    (h) => h !== part && backMateOf(model, h) !== undefined,
+    (h) => h !== part && standMateOf(model, h) !== undefined,
   );
-  const mate = holder === undefined ? undefined : backMateOf(model, holder);
+  const mate = holder === undefined ? undefined : standMateOf(model, holder);
   if (!mate) return [];
+  const back = mate.connector;
+  if (!connectorDefinition(model, { entity: part, connector: back })) return [];
   // Where its back is now, measured on the line or surface the holder's back is on.
   const placements = solve(model).placements;
   const own = connectorAt(model, placements, { entity: part, connector: back });
@@ -199,6 +230,16 @@ function standing(
       },
     ];
   if (!def.surface) return [];
+  // On a level surface, as the floor, it keeps its facing on it.
+  const at = placements.get(part);
+  const ownDef = connectorDefinition(model, from);
+  const yaw =
+    at && ownDef
+      ? normalizeYaw(
+          worldFrame(at, localFrame(ownDef)).yaw -
+            worldFrame(lineAt, localFrame(def, mate.other.at)).yaw,
+        )
+      : 0;
   return [
     {
       type: "Connect",
@@ -206,6 +247,7 @@ function standing(
       to: mate.other,
       along: along(def.surface.direction),
       up: along(def.surface.up),
+      ...(isLevel(def.surface) && Math.abs(yaw) > 1e-12 ? { yaw } : {}),
     },
   ];
 }
@@ -493,7 +535,8 @@ function keepingPlace(
 
 /**
  * A part's behaviour while it is in a row: it hands up to its row what concerns it, a
- * side or its back connected or cut, the part moved into or out of a row, or deleted.
+ * side or what it stands by connected or cut, a transform of its own given or taken
+ * away, the part moved into or out of a row, or deleted.
  */
 export const rowMember: Behaviour = {
   type: "row-member",
@@ -512,7 +555,7 @@ export const rowMember: Behaviour = {
         : command.to.entity === entity.id
           ? { mine: command.to, line: command.from }
           : undefined;
-    const mate = backMateOf(model, entity.id);
+    const mate = standMateOf(model, entity.id);
     const row = rowOfPart(model, entity.id);
     if (
       !own ||
@@ -534,7 +577,7 @@ export const rowMember: Behaviour = {
     const more: SlideMove[] = [];
     for (const part of partsOfRow(model, row)) {
       if (moving.has(part)) continue;
-      const theirs = backMateOf(model, part);
+      const theirs = standMateOf(model, part);
       if (
         !theirs ||
         theirs.other.entity !== mate.other.entity ||
@@ -563,6 +606,10 @@ export const rowMember: Behaviour = {
         return [command, ...(command.with ?? [])].some(
           (s) => s.from.entity === entity.id || s.to.entity === entity.id,
         );
+      // A transform of its own given or taken away, as while it is stood on the floor,
+      // moves where the row stands.
+      case "MoveEntity":
+      case "ClearTransform":
       case "SetParent":
       case "DeleteEntity":
         return command.entity === entity.id;
@@ -658,12 +705,12 @@ function stood(
   const by = [command.from, command.to].find(
     (ref) =>
       model.entities.get(ref.entity)?.components.parent === row &&
-      backMateOf(model, ref.entity)?.connector === ref.connector,
+      standMateOf(model, ref.entity)?.connector === ref.connector,
   );
   if (!by) return [];
   // Only the first part of the row to stand stands the rest, so the parts it stands do
   // not each stand them again, nor do the parts another reaction stands (joining).
-  if (parts.some((p) => p !== by.entity && backMateOf(model, p) !== undefined))
+  if (parts.some((p) => p !== by.entity && standMateOf(model, p) !== undefined))
     return [];
   return parts.flatMap((p) => standing(model, p, [by.entity]));
 }
@@ -709,7 +756,7 @@ function opening(command: Connect, row: EntityId, model: Model): Reaction {
     const endRun = runOf(model, end);
     if (!endRun) continue;
     const endSide = { entity: end, connector: endRun[far] };
-    const wasBack = backMateOf(model, was.entity);
+    const wasBack = standMateOf(model, was.entity);
     const past = [
       was.entity,
       ...beyond(model, was.entity, sideOf(own, mine.connector) as Side),
@@ -757,7 +804,7 @@ function leaving(
   const off = [command.from, command.to].filter(
     (ref) =>
       model.entities.get(ref.entity)?.components.parent === row &&
-      backMateOf(model, ref.entity) === undefined,
+      standMateOf(model, ref.entity) === undefined,
   );
   if (off.length !== 1) return undefined;
   const [leaver] = off as [ConnectorRef];
@@ -786,7 +833,9 @@ function leaving(
       ? []
       : [firstRight.entity, ...beyond(model, firstRight.entity, "right")];
   const rightBack =
-    firstRight === undefined ? undefined : backMateOf(model, firstRight.entity);
+    firstRight === undefined
+      ? undefined
+      : standMateOf(model, firstRight.entity);
   const closes =
     lastLeft !== undefined &&
     firstRight !== undefined &&
