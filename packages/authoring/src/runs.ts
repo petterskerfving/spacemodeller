@@ -18,6 +18,7 @@ import {
   isGround,
   lineSpan,
   type Model,
+  partsOfRow,
   previewCommand,
   type RunConnectors,
   releaseHold,
@@ -1565,6 +1566,52 @@ function letGoOfAll(
     return apply(editor, commands, { type: "ClearTransform", entity });
   return undefined;
 }
+
+/**
+ * The `row` behaviour's landing rules, for a part lined up in no row entity, such as one
+ * in a row on the floor: a part in a row moves by its row type's (`rowLanding`, as
+ * `row-member`'s), so these stand back for it (until the eighth slice removes them).
+ */
+export const freeRowLanding: LandingRules = {
+  leave(editor, entity) {
+    return rowOfPart(editor.model, entity) === undefined
+      ? rowLanding.leave(editor, entity)
+      : { ok: true, commands: [] };
+  },
+  optionRank(model, entity) {
+    return rowOfPart(model, entity) === undefined
+      ? (rowLanding.optionRank?.(model, entity) ?? [])
+      : [];
+  },
+  landings(model, entity, by, found, moving, turn) {
+    return rowOfPart(model, entity) === undefined
+      ? rowLanding.landings(model, entity, by, found, moving, turn)
+      : [...found];
+  },
+};
+
+/**
+ * A row's own landing rules, as its `row-group`'s (decided with the owner 20 Dec 2026,
+ * the fourth slice of "Rows are entities"): moved as one, it lands where its parts' backs
+ * can mate again, as a whole row selected with a part did (`wholeRowLandings`), carried
+ * out on its parts' backs; the row then stands where its first part does (see `row-group`
+ * in the core). It lets go of nothing of its own.
+ */
+export const rowGroupLanding: LandingRules = {
+  leave() {
+    return { ok: true, commands: [] };
+  },
+  landings(model, row, by, found, _moving, turn) {
+    const parts = partsOfRow(model, row);
+    const any = parts[0];
+    if (any === undefined) return [...found];
+    const order = runOf(model, any);
+    const first = order[0];
+    const run = first === undefined ? undefined : runConnectorsOf(model, first);
+    if (first === undefined || !run) return [...found];
+    return wholeRowLandings(model, first, by, found, run.back, order, turn);
+  },
+};
 
 /**
  * A landing's carrying out as a row's (see `rowLanding`): `run`, then taking onto the

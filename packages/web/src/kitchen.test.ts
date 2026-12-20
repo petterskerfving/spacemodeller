@@ -11,6 +11,7 @@ import {
 import {
   incomplete,
   parentOf,
+  rowOfPart,
   type Vec3,
   worldTransform,
 } from "@space-model/core";
@@ -33,6 +34,8 @@ import {
   placeOnFloorAt,
   pushWall,
   rotate,
+  rowPartsInOrder,
+  rowToChoose,
   runOf,
   shift,
 } from "./session.js";
@@ -119,6 +122,23 @@ describe("kitchen sections in the web view", () => {
       expect.closeTo(-1.55, 9),
     ]);
     expect(incomplete(s.editor.model)).toEqual([]);
+  });
+
+  it("are chosen as their row entity by a second click, dragged as its first part", () => {
+    let s = done(placeOnFloorAt(kitchen(), "base-cabinet@1", [0, 0, -1.5]));
+    s = done(placeOnFloorAt(s, "sink-cabinet@1", [0.9, 0, -1.5]));
+    const model = s.editor.model;
+    const row = rowToChoose(model, "k2");
+    expect(row).toBe(rowOfPart(model, "k2"));
+    expect(rowPartsInOrder(model, row as string)).toEqual(["k1", "k2"]);
+    expect(dragAxis(model, row as string)).toEqual(dragAxis(model, "k1"));
+    // The row moves as one, by its parts' backs.
+    const moved = done(shift(s, row as string, [0.5, 0, 0]));
+    for (const id of ["k1", "k2"])
+      expect(x(moved, id)).toBeCloseTo(x(s, id) + 0.5, 6);
+    // A lone part has no row to choose.
+    const one = done(placeOnFloorAt(kitchen(), "base-cabinet@1", [0, 0, -1.5]));
+    expect(rowToChoose(one.editor.model, "k1")).toBeUndefined();
   });
 
   it("drag along the floor, one alone or the whole row, along the wall only", () => {
@@ -404,6 +424,18 @@ describe("kitchen sections with no room", () => {
     const turned = done(rotate(s, runOf(s.editor.model, "k2"), -Math.PI / 2));
     expect(at(turned, "k1").yaw).toBeCloseTo(0, 9);
     expect(at(turned, "k2").yaw).toBeCloseTo(0, 9);
+  });
+
+  it("have no row entity yet, so a second click selects their run with the part", () => {
+    // Until the sixth slice of "Rows are entities": the web view keeps its whole-run flag
+    // for them, and moves, turns and deletes the run through it.
+    let s = done(placeOnFloorAt(empty(), CABINET, [0, 0, 0]));
+    s = done(placeOnFloorAt(s, CABINET, [0.9, 0, 0]));
+    const model = s.editor.model;
+    expect(rowOfPart(model, "k1")).toBeUndefined();
+    expect(rowToChoose(model, "k1")).toBeUndefined();
+    expect(rowPartsInOrder(model, "k1")).toEqual([]);
+    expect(runOf(model, "k1")).toEqual(["k1", "k2"]);
   });
 
   it("drag anywhere on the floor, alone or as a whole row", () => {

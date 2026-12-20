@@ -1,5 +1,5 @@
 import type { Catalog, Command, Transform } from "@space-model/core";
-import { incomplete, worldTransform } from "@space-model/core";
+import { incomplete, rowOfPart, worldTransform } from "@space-model/core";
 import { describe, expect, it } from "vitest";
 import {
   type ActionResult,
@@ -20,7 +20,7 @@ import {
   transform,
   undo,
 } from "../src/index.js";
-import { landAlong, landRow, landRowAlong } from "./land-along.js";
+import { byTo, landAlong, landRow, landRowAlong } from "./land-along.js";
 import { placeAlong, placeAt } from "./placing.js";
 
 // A wall whose foot is a line without end along its x axis, and sections 0.6 m wide and
@@ -311,6 +311,36 @@ describe("runs along a line", () => {
           ?.components.mates?.find((m) => m.connector === "back")?.along,
       ).toBeCloseTo(along, 9);
     }
+  });
+
+  it("slides the row itself along its wall, its parts' backs with it", () => {
+    const session = withSections(1, 1.6, 2.2);
+    const row = rowOfPart(session.editor.model, "s1") as string;
+    const moved = ok(land(session, row, byTo(session, "s1", 2)));
+    const model = moved.editor.model;
+    expect(["s1", "s2", "s3"].map((id) => x(moved, id))).toEqual([2, 2.6, 3.2]);
+    for (const [id, along] of [
+      ["s1", 2],
+      ["s2", 2.6],
+      ["s3", 3.2],
+    ] as const)
+      expect(
+        model.entities
+          .get(id)
+          ?.components.mates?.find((m) => m.connector === "back")?.along,
+      ).toBeCloseTo(along, 9);
+    // The row stands where its first part does.
+    expect(worldTransform(model, row)).toEqual(worldTransform(model, "s1"));
+  });
+
+  it("deletes the row itself with its parts, as one step", () => {
+    const session = withSections(1, 1.6, 2.2);
+    const row = rowOfPart(session.editor.model, "s1") as string;
+    const done = ok(remove(session, row));
+    const model = done.editor.model;
+    for (const id of [row, "s1", "s2", "s3"])
+      expect(model.entities.has(id)).toBe(false);
+    expect(undo(done).editor.model).toEqual(session.editor.model);
   });
 
   it("slides a whole run, whichever part it is moved by", () => {
@@ -677,6 +707,29 @@ describe("runs round a corner", () => {
     // would be in s1: it stops at s1's front instead, its middle 0.9 m from the corner.
     session = ok(landAlong(session, "s2", 4.6, wallB));
     expect(at(session, "s2").slice(0, 2)).toEqual([0.3, 0.9]);
+  });
+
+  it("turns the row itself onto the other wall, it standing where its first part does", () => {
+    let session = ok(placeAlong(corner(), "section@1", foot, 2));
+    session = ok(placeAlong(session, "section@1", foot, 2.6));
+    const row = rowOfPart(session.editor.model, "s1") as string;
+    session = ok(land(session, row, byTo(session, "s1", 3, wallB)));
+    const model = session.editor.model;
+    expect(runOf(model, "s1")).toEqual(["s1", "s2"]);
+    expect(rowOfPart(model, "s2")).toBe(row);
+    for (const id of ["s1", "s2"])
+      expect(
+        model.entities
+          .get(id)
+          ?.components.mates?.find((m) => m.connector === "back")?.other,
+      ).toEqual(wallB);
+    // Along wall B, left to right as seen facing the parts, runs towards -z; the row is
+    // moved from its own origin, its first part's, not from its first part's middle.
+    const [s1x, s1z] = at(session, "s1");
+    const [s2x, s2z] = at(session, "s2");
+    expect([s1x, s2x]).toEqual([0.3, 0.3]);
+    expect((s1z as number) - (s2z as number)).toBeCloseTo(0.6, 9);
+    expect(worldTransform(model, row)).toEqual(worldTransform(model, "s1"));
   });
 
   it("turns a whole row onto the other wall, keeping it together", () => {

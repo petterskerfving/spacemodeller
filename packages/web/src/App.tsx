@@ -152,7 +152,9 @@ import {
   type Ray,
   remove,
   rotate,
+  rowPartsInOrder,
   rowPitch,
+  rowToChoose,
   runOf,
   runRootOf,
   type Session,
@@ -739,11 +741,10 @@ function Builder({
   const slotLevelFor = istate.selection.slotLevelFor;
   const setSlotLevelFor = useSelectionSetter(interaction, "slotLevelFor");
   const slotLevel = chosen !== undefined && slotLevelFor === chosen;
-  // The part whose whole row is selected (a second click on a part that lines up along a
-  // wall, such as a kitchen section), if any: see "Runs along a line" in the spec.
+  // The part whose whole run is selected, for a run standing free on the floor, which
+  // has no row entity yet (until the sixth slice of "Rows are entities").
   const runLevelFor = istate.selection.runLevelFor;
   const setRunLevelFor = useSelectionSetter(interaction, "runLevelFor");
-  const runLevel = chosen !== undefined && runLevelFor === chosen;
   // Articles added to the selection with Shift- or ⌘-click, beside the chosen one: an
   // article picked under Furniture then exchanges them all (see "Exchanging articles" in
   // the spec). Moving and deleting several together is not built yet.
@@ -756,6 +757,25 @@ function Builder({
   const camera = useRef<Camera | undefined>(undefined);
 
   const model = session.editor.model;
+  // A row chosen as one (a second click on a part that lines up along a wall, such as a
+  // kitchen section): the row entity itself, and its parts left to right (see "The
+  // second click chooses the row entity" in the spec).
+  // A free run selected whole is its parts with the part chosen (`runLevelFor`).
+  const freeRun =
+    chosen !== undefined &&
+    runLevelFor === chosen &&
+    model.entities.has(chosen) &&
+    rowPartsInOrder(model, chosen).length === 0;
+  const rowParts = useMemo(
+    () =>
+      chosen === undefined || !model.entities.has(chosen)
+        ? []
+        : freeRun
+          ? runOf(model, chosen)
+          : rowPartsInOrder(model, chosen),
+    [model, chosen, freeRun],
+  );
+  const runLevel = rowParts.length > 0;
   // The newest session, also between a move and the render it causes, so a held arrow
   // key, whose presses can come faster than renders, moves from where the last one left.
   const latest = useRef(session);
@@ -857,13 +877,13 @@ function Builder({
       !placing &&
       !selected &&
       model.entities.has(chosen) &&
-      isArticle(model, chosen) &&
-      heldBy(model, chosen) === undefined
+      isArticle(model, rowParts[0] ?? chosen) &&
+      heldBy(model, rowParts[0] ?? chosen) === undefined
         ? runLevel
-          ? runOf(model, chosen)
+          ? rowParts
           : [chosen, ...others]
         : undefined,
-    [chosen, placing, selected, model, runLevel, others],
+    [chosen, placing, selected, model, runLevel, rowParts, others],
   );
   const replacing = exchanging?.[0];
   const replacingSlot = replacing ? slotInfo(model, replacing) : undefined;
@@ -1172,13 +1192,13 @@ function Builder({
       chosen && model.entities.has(chosen)
         ? slotLevel
           ? new Set(slotInfo(model, chosen)?.members ?? [chosen])
-          : runLevel
-            ? new Set(runOf(model, chosen))
+          : freeRun
+            ? new Set(rowParts)
             : new Set(
                 [chosen, ...others].flatMap((id) => [...subtree(model, id)]),
               )
         : new Set<string>(),
-    [model, chosen, slotLevel, runLevel, others],
+    [model, chosen, slotLevel, freeRun, rowParts, others],
   );
   // F and the fit button frame the selection while there is one in the scene.
   const fitsSelection = outlined.size > 0 && !selected && !placing;
@@ -1755,9 +1775,9 @@ function Builder({
       model,
       labelOf,
       setChosen,
-      setRunLevelFor,
       setAlsoChosen,
       setSlotLevelFor,
+      setRunLevelFor,
       finishHold,
     ],
   );
@@ -1821,7 +1841,7 @@ function Builder({
   const makeModelOfSelection = useCallback(
     async (name: string) => {
       if (!remote || chosen === undefined) return;
-      const selection = runLevel ? runOf(model, chosen) : [chosen, ...others];
+      const selection = runLevel ? rowParts : [chosen, ...others];
       if (!MODEL_NAME.test(name)) {
         setStatus({
           tone: "error",
@@ -1884,7 +1904,7 @@ function Builder({
         },
       );
     },
-    [remote, chosen, runLevel, model, others, act, choose],
+    [remote, chosen, runLevel, model, others, act, choose, rowParts],
   );
 
   // A selected reference: what the newest version of its model is, read again.
@@ -1910,7 +1930,7 @@ function Builder({
       // With a row selected, Shift- or ⌘-click adds another row, or takes it out: then
       // the parts of the rows are selected together.
       if (adding && entity !== undefined && runLevel && chosen !== undefined) {
-        const now = [...runOf(model, chosen), ...others];
+        const now = [...rowParts, ...others];
         const add = isRunPart(model, entity) ? runOf(model, entity) : [entity];
         const next = add.every((id) => now.includes(id))
           ? now.filter((id) => !add.includes(id))
@@ -1962,25 +1982,40 @@ function Builder({
         });
         return;
       }
-      // A part that lines up along a wall: a second click selects its whole row, a third
-      // the part clicked again.
+      // A part in a row: a second click chooses its row, the row entity itself, a third
+      // the part clicked again (see "The second click chooses the row entity").
       if (
         entity !== undefined &&
         chosen !== undefined &&
-        model.entities.has(chosen) &&
-        isRunPart(model, chosen)
+        model.entities.has(chosen)
       ) {
-        const row = runOf(model, chosen);
-        if (entity === chosen && !runLevel && row.length > 1) {
+        const row = entity === chosen ? rowToChoose(model, chosen) : undefined;
+        if (row !== undefined) {
+          choose(row);
+          finishHold();
+          setStatus({
+            tone: "info",
+            text: `Selected the row of ${rowPartsInOrder(model, row).length} with ${nameOf(chosen)}. Drag it along its wall, or use the arrow keys, ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; dropped near the end of another row, the two join. Delete removes the whole row; click again to select just this part; Esc lets go.`,
+          });
+          return;
+        }
+        // A run standing free on the floor has no row entity yet: its whole run is
+        // selected with the part (until the sixth slice of "Rows are entities").
+        if (
+          entity === chosen &&
+          !runLevel &&
+          isRunPart(model, chosen) &&
+          runOf(model, chosen).length > 1
+        ) {
           setRunLevelFor(chosen);
           finishHold();
           setStatus({
             tone: "info",
-            text: `Selected the row of ${row.length} with ${nameOf(chosen)}. Drag it along its wall, or use the arrow keys, ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; dropped near the end of another row, the two join. Delete removes the whole row; click again to select just this part; Esc lets go.`,
+            text: `Selected the row of ${runOf(model, chosen).length} with ${nameOf(chosen)}. Drag it, or use the arrow keys, ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; dropped near the end of another row, the two join. Delete removes the whole row; click again to select just this part; Esc lets go.`,
           });
           return;
         }
-        if (runLevel && row.includes(entity)) {
+        if (runLevel && rowParts.includes(entity)) {
           choose(entity);
           return;
         }
@@ -1999,12 +2034,13 @@ function Builder({
       model,
       slotLevel,
       runLevel,
+      rowParts,
       nameOf,
       others,
-      setRunLevelFor,
       setChosen,
       setAlsoChosen,
       finishHold,
+      setRunLevelFor,
     ],
   );
 
@@ -2608,7 +2644,8 @@ function Builder({
       }
       const axis = dragAxis(model, target);
       const entity = target;
-      const whole = runLevel;
+      // A free run selected whole moves with the part chosen (no row entity yet).
+      const whole = freeRun;
       // A held key adds to one move from where the hold began, shown at once and
       // submitted as one step when the key is released; a new press starts a new step.
       holdKey(
@@ -2621,7 +2658,7 @@ function Builder({
           movedStatus(entity, axis, total, result, before),
       );
     },
-    [chosen, holdKey, nameOf, runLevel],
+    [chosen, holdKey, nameOf, freeRun],
   );
 
   // Option/Alt + ←/→ turns the chosen set or article (see "Turning furniture"), one step
@@ -2632,7 +2669,7 @@ function Builder({
       // One turn for whatever is selected (see "The transform intent" in the spec): a
       // whole row turns about its middle, and a place that sets the facing, such as a
       // wall, refuses it; that is the model's to say.
-      const selection = runLevel ? runOf(model, chosen) : chosen;
+      const selection = freeRun ? runOf(model, chosen) : chosen;
       void act(
         (s) => rotate(s, selection, by),
         "Won't turn",
@@ -2645,7 +2682,7 @@ function Builder({
         },
       );
     },
-    [chosen, act, model, runLevel],
+    [chosen, act, model, freeRun],
   );
 
   // Dragging the chosen part or assembly: each new snapped offset is tried through the
@@ -2676,9 +2713,9 @@ function Builder({
       base: latest.current,
       offset: [0, 0, 0],
       result: undefined,
-      whole: runLevel,
+      whole: freeRun,
     });
-  }, [chosenTarget, chosenAxis, setDrag, runLevel, finishHold]);
+  }, [chosenTarget, chosenAxis, setDrag, freeRun, finishHold]);
   const dragMove = useCallback(
     (raw: Vec3) => {
       const d = dragRef.current;
@@ -2919,7 +2956,7 @@ function Builder({
     if (!chosen) return;
     // One delete for whatever is selected (see "Three intents" in the spec): what else
     // goes, a row closing up, a wall closing over a door, is the model's to say.
-    const selection = runLevel ? runOf(model, chosen) : [chosen, ...others];
+    const selection = freeRun ? runOf(model, chosen) : [chosen, ...others];
     // A group that does not hold its members, such as a dining set, is not offered here,
     // whichever of the selection it is.
     if (deleteNotOffered(model, selection)) {
@@ -2941,7 +2978,7 @@ function Builder({
         });
       },
     );
-  }, [chosen, model, act, runLevel, others, setChosen]);
+  }, [chosen, model, act, freeRun, others, setChosen]);
 
   // H hides the panels and brings them back, but not mid-drag: the view would resize under it.
   useEffect(() => {
@@ -3271,8 +3308,14 @@ function Builder({
                   const [first, ...rest] = all ? made : [...made, ...kept];
                   choose(first);
                   if (all && first !== undefined) setSlotLevelFor(first);
-                  else if (row && first !== undefined) setRunLevelFor(first);
-                  else if (rest.length > 0) setAlsoChosen(rest);
+                  else if (row && first !== undefined) {
+                    const newRow = rowToChoose(
+                      result.session.editor.model,
+                      first,
+                    );
+                    if (newRow !== undefined) choose(newRow);
+                    else setRunLevelFor(first);
+                  } else if (rest.length > 0) setAlsoChosen(rest);
                   setStatus({
                     tone: "ok",
                     text: `${result.step.label}.${redone ? REDONE : ""}`,

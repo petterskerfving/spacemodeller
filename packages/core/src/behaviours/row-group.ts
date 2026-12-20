@@ -388,27 +388,76 @@ export const rowGroup: Behaviour = {
   member(command, _part, group, model): Reaction {
     const parts = partsOfRow(model, group.id);
     if (parts.length === 0) return [{ type: "DeleteEntity", entity: group.id }];
-    // Only sides connected or cut, and parts deleted, change how parts hang together;
-    // parts the row's own answers move in or out only make it delete itself once empty.
-    if (command.type === "Connect") {
-      const opened = opening(command, group.id, model);
-      if ("refuse" in opened) return opened;
-      return [
-        ...joining(command, group.id, model),
-        ...opened,
-        ...stood(command, group.id, parts, model),
-      ];
-    }
-    if (command.type === "Disconnect")
-      return (
-        leaving(command, group.id, model) ??
-        splitting(command, group.id, parts, model)
-      );
-    if (command.type === "DeleteEntity")
-      return splitting(command, group.id, parts, model);
-    return [];
+    const answer = answering(command, group.id, parts, model);
+    if ("refuse" in answer) return answer;
+    return [...answer, ...keepingPlace(model, group.id, parts)];
   },
 };
+
+/** What `row` answers `command`, handed up by one of its `parts`. */
+function answering(
+  command: Command,
+  row: EntityId,
+  parts: readonly EntityId[],
+  model: Model,
+): Reaction {
+  // Only sides connected or cut, and parts deleted, change how parts hang together;
+  // parts the row's own answers move in or out only make it delete itself once empty.
+  if (command.type === "Connect") {
+    const opened = opening(command, row, model);
+    if ("refuse" in opened) return opened;
+    return [
+      ...joining(command, row, model),
+      ...opened,
+      ...stood(command, row, parts, model),
+    ];
+  }
+  if (command.type === "Disconnect")
+    return (
+      leaving(command, row, model) ?? splitting(command, row, parts, model)
+    );
+  if (command.type === "DeleteEntity")
+    return splitting(command, row, parts, model);
+  return [];
+}
+
+/**
+ * A row stands where its first part stands, the one with no neighbour on its left (the
+ * owner, 20 Dec 2026): once its parts have moved, it moves there, so it always says where
+ * the row is. Nothing where it stands there already, or its first part is not placed.
+ */
+function keepingPlace(
+  model: Model,
+  row: EntityId,
+  parts: readonly EntityId[],
+): Command[] {
+  // A part still standing on its own, as while it is moved into the row, has its place
+  // from the row: the row waits until it is placed by its mates alone.
+  if (parts.some((p) => model.entities.get(p)?.components.transform)) return [];
+  const first =
+    parts.find((p) => neighbour(model, p, "left") === undefined) ?? parts[0];
+  if (first === undefined) return [];
+  const placements = solve(model).placements;
+  const at = placements.get(first);
+  const parent = model.entities.get(row)?.components.parent;
+  const base = parent === undefined ? undefined : placements.get(parent);
+  if (!at || (parent !== undefined && !base)) return [];
+  const local = base ? relativeFrame(base, at) : at;
+  const now = model.entities.get(row)?.components.transform;
+  const close = (a: number, b: number) => Math.abs(a - b) < 1e-9;
+  if (
+    now?.position.every((v, i) => close(v, local.position[i] as number)) &&
+    close(now.yaw ?? 0, local.yaw)
+  )
+    return [];
+  return [
+    {
+      type: "MoveEntity",
+      entity: row,
+      transform: { position: local.position, yaw: local.yaw },
+    },
+  ];
+}
 
 /**
  * A part's behaviour while it is in a row: it hands up to its row what concerns it, a
@@ -477,6 +526,10 @@ export const rowMember: Behaviour = {
       case "Disconnect":
         return (
           command.from.entity === entity.id || command.to.entity === entity.id
+        );
+      case "Slide":
+        return [command, ...(command.with ?? [])].some(
+          (s) => s.from.entity === entity.id || s.to.entity === entity.id,
         );
       case "SetParent":
       case "DeleteEntity":

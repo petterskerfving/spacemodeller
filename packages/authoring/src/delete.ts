@@ -4,7 +4,13 @@
 // behind a part, a wall takes its openings along, a room its walls. Nothing here asks
 // what a thing is to choose what to do.
 
-import type { Command, EntityId, Model, Violation } from "@space-model/core";
+import {
+  type Command,
+  type EntityId,
+  type Model,
+  partsOfRow,
+  type Violation,
+} from "@space-model/core";
 import { heldBy, holdsMembers, wholeOf } from "./assembly.js";
 import { settleOn } from "./ground.js";
 import { ownRunsOn, releaseHeld } from "./runs.js";
@@ -39,7 +45,15 @@ export function remove(
   selection: EntityId | readonly EntityId[],
 ): RemoveResult {
   const model = session.editor.model;
-  const ids = typeof selection === "string" ? [selection] : [...selection];
+  // A row deleted is its parts deleted, the row deleting itself once empty (see "The
+  // second click chooses the row entity" in the spec).
+  const ids = (typeof selection === "string" ? [selection] : [...selection])
+    .flatMap((id) =>
+      model.entities.get(id)?.components.rowType === undefined
+        ? [id]
+        : partsOfRow(model, id),
+    )
+    .filter((id, i, all) => all.indexOf(id) === i);
   const name = (id: EntityId) => model.entities.get(id)?.components.label ?? id;
   for (const entity of ids) {
     if (!model.entities.has(entity)) {

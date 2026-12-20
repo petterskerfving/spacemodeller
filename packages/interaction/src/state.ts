@@ -22,7 +22,11 @@ export interface Selection {
   readonly also: readonly EntityId[];
   /** The article whose whole slot type is selected, a level counted while it is chosen. */
   readonly slotLevelFor?: EntityId;
-  /** The part whose whole row is selected, a level counted while it is chosen. */
+  /**
+   * The part whose whole run is selected, a level counted while it is chosen: only for a
+   * run standing free on the floor, which has no row entity yet (until the sixth slice of
+   * "Rows are entities"); a row entity is chosen itself instead.
+   */
   readonly runLevelFor?: EntityId;
   /** The plane picked, such as a wall or a floor. */
   readonly plane?: EntityId;
