@@ -1,7 +1,7 @@
 // Rows as entities (see "Rows are entities" in the spec, the second slice): the behaviours
 // a row type gives a row (`row-group`) and its parts (`row-member`), and how a row is
 // made. A part that lines up in rows is always in a row once it is placed: connecting its
-// back makes a row of one (see `forming` in `row.ts`), a side connected to a part of
+// back makes a row of one (see `forming`), a side connected to a part of
 // another row brings its whole row into that one, a row cut in two becomes two rows, and
 // a row left empty is deleted. Pure and deterministic: a row's id comes from its first
 // part's.
@@ -29,12 +29,14 @@ import {
   rotateY,
   unit,
 } from "../connectors.js";
+import { groundAt, makeGroundAt } from "../ground.js";
 import { relativeFrame, solve, worldFrame } from "../placement.js";
+import { previewCommand } from "../preview.js";
 import { GENERIC_ROW_TYPE, rowTypeOf } from "../rows.js";
 import {
   beyond,
-  holdOf,
   neighbour,
+  pastLineEnd,
   rowlessRunOf,
   rowOf,
   type Side,
@@ -158,9 +160,7 @@ function heldElsewhere(
   line: ConnectorRef,
 ): boolean {
   return parts.some((p) => {
-    const hold = holdOf(model, p);
-    if (!hold) return false;
-    if (hold.kind === "transform") return true;
+    if (model.entities.get(p)?.components.transform) return true;
     const back = standMateOf(model, p);
     const others = (model.entities.get(p)?.components.mates ?? []).filter(
       (m) => {
@@ -640,11 +640,183 @@ function keepingPlace(
  * side or what it stands by connected or cut, a transform of its own given or taken
  * away, the part moved into or out of a row, or deleted.
  */
+/**
+ * Forming (see "Rows are entities" in the spec, decided with the owner 20 Dec 2026): a
+ * part whose back is connected while it is in no row makes a row of one, of the row type
+ * its type forms, standing where it stands, under its parent; parts hanging on it by
+ * their sides that are in no row either, as in a model made before rows were entities,
+ * come into it too.
+ */
+function forming(command: Connect, entity: EntityId, model: Model): Command[] {
+  const run = runOf(model, entity);
+  if (!run) return [];
+  // Its back connected, or, standing on no line, what it stands by, such as its bottom on
+  // the floor (see "A part on the floor is in a row once placed, even alone" in the spec).
+  const stands = standMateOf(model, entity)?.connector ?? run.back;
+  const own = (ref: ConnectorRef) =>
+    ref.entity === entity && ref.connector === stands;
+  if (!own(command.from) && !own(command.to)) return [];
+  return formRun(model, entity, rowlessRunOf(model, entity));
+}
+
+/** The commands that make the parts of `run` in no row, `entity` first, a row. */
+function formRun(
+  model: Model,
+  entity: EntityId,
+  run: readonly EntityId[],
+): Command[] {
+  const self = model.entities.get(entity)?.components;
+  const type = self?.instanceOf ? model.types.get(self.instanceOf) : undefined;
+  const formed = type ? rowTypeOf(type) : undefined;
+  if (!formed) return [];
+  // A run of older parts and newer ones forms a row of the newer ones' row type.
+  const rowType =
+    run
+      .map((id) => sharedRowType(model, entity, id))
+      .find((t) => t !== undefined && t !== GENERIC_ROW_TYPE) ?? formed;
+  return formRow(model, run, rowType, self?.parent);
+}
+
+/**
+ * Forming by a side (the owner, 20 Dec 2026, the eighth slice of "Rows are entities"): a
+ * side of `entity` connected to a side of a part in no row, neither standing on anything,
+ * as parts lined up by raw commands with a place of their own, stands it on the floor
+ * under it, by the connector of it that lies on the floor and mates with it, as its
+ * bottom, the floor made first where the model has none there; standing, it makes its
+ * row (see `forming`), which stands the rest of the run there too. Where any part of the
+ * run lies on no floor, or the run stands somewhere already, they stay in no row, only
+ * mated side by side.
+ */
+function formingBySide(
+  command: Connect,
+  entity: EntityId,
+  model: Model,
+): Command[] {
+  const other = command.to.entity;
+  if (
+    command.from.entity !== entity ||
+    !isSide(model, entity, command.from.connector) ||
+    !isSide(model, other, command.to.connector) ||
+    rowOfPart(model, other) !== undefined
+  )
+    return [];
+  const run = rowlessRunOf(model, entity);
+  if (run.some((p) => standMateOf(model, p) !== undefined)) return [];
+  const at = solve(model).placements.get(entity);
+  if (!at) return [];
+  const made =
+    groundAt(model, at.position) === undefined
+      ? makeGroundAt(model, at.position)
+      : [];
+  let after: Model | undefined = model;
+  for (const c of made) after = after && previewCommand(after, c);
+  if (!after) return [];
+  const placements = solve(after).placements;
+  let stand: Command[] = [];
+  for (const part of run) {
+    const where = placements.get(part);
+    const ground = where && groundAt(after, where.position);
+    if (ground === undefined) return [];
+    const sides = runOf(after, part);
+    const on = connectorsOf(after, part)
+      .filter(
+        (d) =>
+          d.name !== sides?.left &&
+          d.name !== sides?.right &&
+          d.name !== sides?.back,
+      )
+      .flatMap((d) => {
+        const from = { entity: part, connector: d.name };
+        const to = connectorsOf(after as Model, ground)
+          .filter((g) => g.surface !== undefined && isLevel(g.surface))
+          .map((g) => ({ entity: ground, connector: g.name }))
+          .find(
+            (t) =>
+              kindsMate(after as Model, from, t) &&
+              liesOn(after as Model, placements, from, t),
+          );
+        return to ? [{ from, to }] : [];
+      })[0];
+    if (!on) return [];
+    if (part === entity) stand = standOn(after, placements, on.from, on.to);
+  }
+  return stand.length === 0 ? [] : [...made, ...stand];
+}
+
 export const rowMember: Behaviour = {
   type: "row-member",
 
   parse() {
     return { ok: true, params: {} };
+  },
+
+  // In no row yet, as a part a type that lines up in rows carries its row type's member
+  // behaviours always (the owner, 20 Dec 2026, the eighth slice of "Rows are entities"):
+  // coming to stand, or connected side by side to a part in no row, it makes a row.
+  react(command, entity, model) {
+    if (command.type !== "Connect" || rowOfPart(model, entity.id) !== undefined)
+      return [];
+    return [
+      ...forming(command, entity.id, model),
+      ...formingBySide(command, entity.id, model),
+    ];
+  },
+
+  validate(_command, entity, model, _params, after) {
+    return pastLineEnd(model, after, entity.id);
+  },
+
+  // Deleted: it lets go of what it stands on, then of a side, so its row closes up behind
+  // it (see `leaving`), whatever deletes it (see "Should a row close up when a part is
+  // deleted by any path" in the spec). Nothing for a part alone or in no row.
+  deleted(entity, model) {
+    if (rowOfPart(model, entity.id) === undefined) return [];
+    const own = runOf(model, entity.id);
+    const next =
+      neighbour(model, entity.id, "left") ??
+      neighbour(model, entity.id, "right");
+    if (!own || !next) return [];
+    const side = (model.entities.get(entity.id)?.components.mates ?? []).find(
+      (m) =>
+        m.other.entity === next.entity && m.other.connector === next.connector,
+    )?.connector;
+    if (side === undefined) return [];
+    const back = standMateOf(model, entity.id);
+    return [
+      ...(back
+        ? [
+            {
+              type: "Disconnect" as const,
+              from: { entity: entity.id, connector: back.connector },
+              to: back.other,
+            },
+          ]
+        : []),
+      {
+        type: "Disconnect",
+        from: { entity: entity.id, connector: side },
+        to: next,
+      },
+    ];
+  },
+
+  // Raised or lowered straight up the surface it hangs on, such as a wall cabinet by ↑, a
+  // part takes its whole row along (the owner, 17 Dec 2026); moved any other way, it
+  // moves alone, and leaving its row closes it up.
+  transformed(entity, model, _params, ask) {
+    // Within a nanometre, so a move worked out from positions, as `sm move --to` is,
+    // counts as straight (after review, 17 Dec 2026).
+    const [x, y, z] = ask.by;
+    const none = (v: number) => Math.abs(v) < 1e-9;
+    if (!none(x) || !none(z) || none(y) || ask.turn) return [];
+    const row = rowOfPart(model, entity.id);
+    if (row === undefined) return [];
+    const parts = partsOfRow(model, row);
+    if (parts.length < 2) return [];
+    const stand = standMateOf(model, entity.id);
+    const surface = stand && connectorDefinition(model, stand.other)?.surface;
+    if (!surface || Math.abs(unit(surface.up)[1]) < 1 - 1e-9) return [];
+    return parts.filter((p) => p !== entity.id);
   },
 
   // A slide of its back in a row turning a corner (see "Seventh slice" under "Rows are

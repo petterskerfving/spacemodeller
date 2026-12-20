@@ -9,7 +9,6 @@ import type {
 import { type Frame, lookupConnector, rotateY } from "../connectors.js";
 import { rulesFor } from "../domains.js";
 import { solve } from "../placement.js";
-import { typeBehaviours } from "./row.js";
 
 /** Penetration (metres) that still counts as touching. */
 const TOUCH = 1e-6;
@@ -110,7 +109,7 @@ function keptOut(model: Model, id: EntityId): boolean {
     ? model.types.get(entity.components.instanceOf)
     : undefined;
   return [
-    ...(type ? typeBehaviours(type) : []),
+    ...(type?.behaviours ?? []),
     ...(entity.components.behaviours ?? []),
     ...rulesFor(model, Object.keys(entity.components.ext ?? {})),
   ].some((b) => b.type === "no-overlap");

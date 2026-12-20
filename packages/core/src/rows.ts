@@ -1,8 +1,8 @@
 // Row types (see "Rows are entities" in the spec, decided with the owner 20 Dec 2026): a
 // row is a group entity naming its row type (`rowType`), its parts' parent. A part type
-// names the row type it forms (`row.type`); one that gives only the older `run`, or the
-// `row` behaviour, forms rows of the generic row type the core knows, so models using
-// types published before row types open into rows without exchanging a part. Pure.
+// names the row type it forms (`row.type`); one that gives only the older `run` forms
+// rows of the generic row type the core knows, so models using types published before
+// row types open into rows without exchanging a part. Pure.
 
 import type {
   BehaviourSpec,
@@ -38,7 +38,7 @@ export function rowTypeIn(
 
 /**
  * The row type parts of `type` form: the one it names, or the generic one where it lines
- * up in rows by `run` or the `row` behaviour; undefined where it does not line up.
+ * up in rows by `run`; undefined where it does not line up.
  */
 export function rowTypeOf(type: CatalogType): TypeRef | undefined {
   if (type.row) return type.row.type;
@@ -48,8 +48,10 @@ export function rowTypeOf(type: CatalogType): TypeRef | undefined {
 /**
  * The behaviours a row gives `entity` (see "Rows are entities" in the spec): a row carries
  * its row type's behaviours, and a part whose parent is a row carries the row type's
- * `members`. Beside its own type's, so the landing reads them too (see "A row's moves are
- * its row type's landing rules" in the spec).
+ * `members`; a part in no row carries the `members` of the row type its type forms, so it
+ * makes its row when it comes to stand (the owner, 20 Dec 2026). Beside its own type's,
+ * so the landing reads them too (see "A row's moves are its row type's landing rules" in
+ * the spec).
  */
 export function rowBehavioursOf(
   model: Model,
@@ -62,9 +64,14 @@ export function rowBehavioursOf(
     parent === undefined
       ? undefined
       : model.entities.get(parent)?.components.rowType;
+  const ownType =
+    components?.instanceOf === undefined
+      ? undefined
+      : model.types.get(components.instanceOf);
+  const memberOf =
+    parentRow ?? (ownType === undefined ? undefined : rowTypeOf(ownType));
   return [
     ...((own !== undefined && rowTypeIn(model, own)?.behaviours) || []),
-    ...((parentRow !== undefined && rowTypeIn(model, parentRow)?.members) ||
-      []),
+    ...((memberOf !== undefined && rowTypeIn(model, memberOf)?.members) || []),
   ];
 }

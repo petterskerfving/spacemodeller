@@ -13,18 +13,14 @@ import {
   connectorDefinition,
   type Editor,
   type EntityId,
-  holdLike,
-  holdOf,
   isGround,
   lineSpan,
   type Model,
   partsOfRow,
   previewCommand,
   type RunConnectors,
-  releaseHold,
   rowOf,
   rowOfPart,
-  rowParts,
   standMateOf,
   type TypeRef,
   typeRowOf,
@@ -798,11 +794,9 @@ type Failure = { ok: false; violations: readonly Violation[] };
 /**
  * Takes `entity` out of its row, the rest closing up behind it and its first part staying
  * where it is (the owner, 16 Dec 2026: a row always closes up when a part leaves it).
- * A part holding its row, on a line or the floor, lets go of it first, and the row is
- * then stood where it stood by that part's neighbour (on its left, else its right) once
- * cut, so that the rest closes up into its place; the row behaviour closes it up when
- * one of the part's sides is cut (see `row` in the core). It is then placed by nothing of
- * its row's. Nothing for a part alone.
+ * In a row entity it lets go of what it stands on first, so cutting a side then takes it
+ * out of its row, which closes up behind it (see `row-group` in the core). It is then
+ * placed by nothing of its row's. Nothing for a part alone.
  */
 function leaveRow(
   editor: Editor,
@@ -822,45 +816,23 @@ function leaveRow(
   const next = mateOn("left") ?? mateOn("right");
   if (!next) return undefined;
   const steps: Command[] = [];
-  let stand: Command | undefined;
-  // Only a part holding the row alone hands its hold over; any other hold it has, such
-  // as a hood's on its stove, it keeps, and a row held besides needs none.
-  const holds = rowParts(m, entity).filter((p) => holdOf(m, p) !== undefined);
-  const alone = holds.length === 1 && holds[0] === entity;
   // In a row entity every part stands by its back on its line, or by its bottom on the
   // floor: it lets go of that first, so cutting its side then takes it out of its row and
   // the rest close up behind it (see `row-group` in the core); a side cut while it still
-  // stands only splits the row.
+  // stands only splits the row. A part in no row, standing on nothing, is only cut loose.
   const stands =
-    alone || rowOfPart(m, entity) === undefined
-      ? undefined
-      : standMateOf(m, entity);
+    rowOfPart(m, entity) === undefined ? undefined : standMateOf(m, entity);
   if (stands)
     steps.push({
       type: "Disconnect",
       from: { entity, connector: stands.connector },
       to: stands.other,
     });
-  if (alone) {
-    // Worked out where the neighbour stands now, and sent once the row is cut.
-    stand = holdLike(m, entity, next.other.entity);
-    const letGo = releaseHold(m, entity, entity);
-    if (!stand || !letGo) {
-      const name = m.entities.get(entity)?.components.label ?? entity;
-      return refuse(
-        "row-cannot-close",
-        `${name}: the rest of its row cannot be held where it stands once it leaves`,
-        entity,
-      );
-    }
-    steps.push(letGo);
-  }
   steps.push({
     type: "Disconnect",
     from: { entity, connector: next.connector },
     to: next.other,
   });
-  if (stand) steps.push(stand);
   for (const command of steps) {
     const failed = apply(editor, commands, command);
     if (failed) return failed;
@@ -897,7 +869,7 @@ function leaveRun(
  * Puts `self`, a part placed by nothing, in the row of `member` on `line` as its `k`th part
  * from the line's start (the row as it stands, without `self`), with the row's first part's
  * left side `from` metres along the line: the row slides there, and `self` is mated in at
- * its seam, which the row behaviour opens, the parts after it shifting along, or at its
+ * its seam, which its row opens (see `row-group` in the core), the parts after it shifting along, or at its
  * front. With no row (`member` undefined) it stands on the line by itself, its back `up`
  * metres up a surface.
  */
@@ -1758,29 +1730,6 @@ function letGoOfAll(
 }
 
 /**
- * The `row` behaviour's landing rules, for a part lined up in no row entity, such as one
- * in a row on the floor: a part in a row moves by its row type's (`rowLanding`, as
- * `row-member`'s), so these stand back for it (until the eighth slice removes them).
- */
-export const freeRowLanding: LandingRules = {
-  leave(editor, entity) {
-    return rowOfPart(editor.model, entity) === undefined
-      ? rowLanding.leave(editor, entity)
-      : { ok: true, commands: [] };
-  },
-  optionRank(model, entity) {
-    return rowOfPart(model, entity) === undefined
-      ? (rowLanding.optionRank?.(model, entity) ?? [])
-      : [];
-  },
-  landings(model, entity, by, found, moving, turn) {
-    return rowOfPart(model, entity) === undefined
-      ? rowLanding.landings(model, entity, by, found, moving, turn)
-      : [...found];
-  },
-};
-
-/**
  * A row's own landing rules, as its `row-group`'s (decided with the owner 20 Dec 2026,
  * the fourth slice of "Rows are entities"): moved as one, it lands where its parts' backs
  * can mate again, as a whole row selected with a part did (`wholeRowLandings`), carried
@@ -1962,8 +1911,9 @@ function rowsOn(
 }
 
 /**
- * The `row` behaviour's landing rules (see "One move for everything" in the spec): how a
- * part that lines up in rows lands, when moved alone. Its back's places on each line or
+ * The `row-member` behaviour's landing rules (see "One move for everything" and "A row's
+ * moves are its row type's landing rules" in the spec): how a part that lines up in rows
+ * lands, when moved alone. Its back's places on each line or
  * surface (as `landingsOf` finds them, nearest line first) become, on that line:
  * - **Over a part that can hold it**, such as a hood over a stove within `RUN_SNAP` of
  *   where it would stop: held there, and nothing else on that line.
@@ -2233,7 +2183,15 @@ export const rowLanding: LandingRules = {
         });
       }
     }
-    return [...out, ...floor];
+    // On the floor, its row's places are where it goes, not the floor's own for what it
+    // stands on, which would move or turn it alone out of its row (see "Every part stands
+    // on the floor by its bottom" in the spec).
+    const stand = standMateOf(model, entity)?.connector;
+    const onFloor =
+      floor.length > 0 && stand !== undefined && stand !== run.back
+        ? out.filter((l) => !(l.part === entity && l.connector === stand))
+        : out;
+    return [...onFloor, ...floor];
   },
 };
 
@@ -3194,8 +3152,8 @@ function rebuildFree(
 /**
  * Puts `self` in the row on the floor of `member` as its `k`th part from the left (the row
  * as it stands, without `self`), with the row's first part's left connector at `left`:
- * the row moves there, its part holding it standing on the floor again, and `self`, taken
- * off the floor, is mated in at its seam, which the row behaviour opens, or at its front.
+ * the row moves there, every part standing on the floor again, and `self`, taken off the
+ * floor, is mated in at its seam, which its row opens, or at its front.
  */
 function placeInFree(
   editor: Editor,
@@ -3213,15 +3171,17 @@ function placeInFree(
   const want = k === 0 ? add(left, scale(row.axis, width)) : left;
   const by = sub(want, row.origin);
   if (Math.hypot(...by) > 1e-9) {
-    const holder = row.parts.find((p) => holdOf(editor.model, p.id))?.id;
-    const at =
-      holder === undefined ? undefined : placement(editor.model, holder);
-    if (holder === undefined || !at)
-      return refuse("not-in-a-run", "The row is not placed", member);
-    const moved = standFreeOn(editor, commands, holder, {
-      position: add(at.position, by),
-      yaw: at.yaw,
-    });
+    // Every part of it stands on the floor (see "Rows are entities" in the spec, the
+    // sixth slice), so it moves as a whole, each part standing again where it goes.
+    const ids = row.parts.map((p) => p.id);
+    const moved = rebuildFree(
+      editor,
+      commands,
+      ids,
+      new Set(ids),
+      want,
+      row.yaw,
+    );
     if (moved) return moved;
   }
   const off = offGroundOn(editor, commands, self);

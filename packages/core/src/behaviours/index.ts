@@ -8,19 +8,7 @@ import {
   obstacleRefusal,
   obstacleShift,
 } from "./no-overlap.js";
-import {
-  type Hold,
-  holdLike,
-  holdOf,
-  metByRow,
-  release,
-  row,
-  rowlessRunOf,
-  rowOf,
-  rowParts,
-  typeBehaviours,
-  typeRowOf,
-} from "./row.js";
+import { rowlessRunOf, rowOf, rowParts, typeRowOf } from "./row.js";
 import {
   formRow,
   hangingTogether,
@@ -34,23 +22,17 @@ import {
 } from "./row-group.js";
 import { snapToGrid } from "./snap-to-grid.js";
 
-export type { Hold };
 export {
   connectorCompatibility,
   crossedObstacles,
   formRow,
   hangingTogether,
-  holdLike,
-  holdOf,
-  metByRow,
   noOverlap,
   obstacleCrossings,
   obstacleOnTheWay,
   obstacleRefusal,
   obstacleShift,
   partsOfRow,
-  release as releaseHold,
-  row,
   rowGroup,
   rowKindOf,
   rowlessRunOf,
@@ -61,7 +43,6 @@ export {
   snapToGrid,
   standMateOf,
   standRow,
-  typeBehaviours,
   typeRowOf,
 };
 
@@ -70,7 +51,6 @@ export const builtInBehaviours: readonly Behaviour[] = [
   snapToGrid,
   connectorCompatibility,
   noOverlap,
-  row,
   rowGroup,
   rowMember,
 ];

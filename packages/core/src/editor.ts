@@ -11,12 +11,7 @@ import type {
   Model,
 } from "./api.js";
 import { rigid } from "./arrangements.js";
-import {
-  builtInBehaviours,
-  row,
-  rowGroup,
-  rowMember,
-} from "./behaviours/index.js";
+import { builtInBehaviours, rowGroup, rowMember } from "./behaviours/index.js";
 import { checkModules } from "./domains.js";
 import { historyOf, installsTypes, restore } from "./history.js";
 import { applyChanges, emptyModel } from "./model.js";
@@ -45,10 +40,9 @@ export function createEditor(options: {
     }
     registry.set(behaviour.type, behaviour);
   }
-  // Rows are how parts line up (see `row`), and rows are entities with behaviours of
-  // their own and of their parts (see `rowGroup`): always known, even to an editor given
-  // behaviours of its own.
-  for (const always of [row, rowGroup, rowMember])
+  // Rows are entities with behaviours of their own and of their parts (see `rowGroup`):
+  // always known, even to an editor given behaviours of its own.
+  for (const always of [rowGroup, rowMember])
     if (!registry.has(always.type)) registry.set(always.type, always);
   // So is how a slot group's articles move when its template names no arrangement.
   if (!registry.has(rigid.type)) registry.set(rigid.type, rigid);

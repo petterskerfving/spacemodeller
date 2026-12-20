@@ -4,7 +4,7 @@ import {
   createEditor,
   parseCatalog,
   rowOf,
-  typeBehaviours,
+  typeRowOf,
 } from "./index.js";
 
 // A section of a run: its back mates with a line, and neighbours mate at its sides.
@@ -86,7 +86,7 @@ describe("run connectors on a catalog type", () => {
   });
 });
 
-describe("the row behaviour", () => {
+describe("a type's run", () => {
   const run = { back: "back", left: "left", right: "right" };
   const catalog = (type: unknown) =>
     parseCatalog({
@@ -106,44 +106,24 @@ describe("the row behaviour", () => {
     return { editor, result };
   }
 
-  it("is what a type's run stands for, so the type carries it", () => {
+  it("is read from a type's run, which gives the type no behaviour of its own", () => {
     const type = catalog(section(run)).types[0] as CatalogType;
-    expect(typeBehaviours(type)).toEqual([{ type: "row", ...run }]);
+    expect(typeRowOf(type)).toEqual(run);
+    expect(type.behaviours ?? []).toEqual([]);
     const { editor, result } = installed(section(run));
     expect(result.ok).toBe(true);
     expect(rowOf(editor.model, "section@1")).toEqual(run);
   });
 
-  it("can be attached as a behaviour instead, with the same parameters", () => {
-    const { editor, result } = installed(
-      section(undefined, {
-        behaviours: [{ type: "row", ...run, up: 2.23 }],
-      }),
-    );
-    expect(result.ok).toBe(true);
-    expect(rowOf(editor.model, "section@1")).toEqual({ ...run, up: 2.23 });
-  });
-
-  it("is checked as a run is, and refused with both or without its connectors", () => {
+  it("is no behaviour a type can name any more", () => {
+    // The per-part `row` behaviour went with the eighth slice of "Rows are entities"
+    // (the owner, 20 Dec 2026): a type names its connectors by `run` or `row`.
     expect(
       installed(
         section(undefined, {
-          behaviours: [
-            { type: "row", back: "back", left: "left", right: "nope" },
-          ],
+          behaviours: [{ type: "row", ...run, up: 2.23 }],
         }),
       ).result.ok,
-    ).toBe(false);
-    expect(
-      installed(
-        section(undefined, {
-          behaviours: [{ type: "row", back: "back", left: "left" }],
-        }),
-      ).result.ok,
-    ).toBe(false);
-    expect(
-      installed(section(run, { behaviours: [{ type: "row", ...run }] })).result
-        .ok,
     ).toBe(false);
   });
 

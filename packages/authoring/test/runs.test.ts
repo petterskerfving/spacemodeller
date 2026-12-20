@@ -22,12 +22,14 @@ import {
 } from "../src/index.js";
 import { byTo, landAlong, landRow, landRowAlong } from "./land-along.js";
 import { placeAlong, placeAt } from "./placing.js";
+import { bottom, floorKinds, world } from "./world.js";
 
 // A wall whose foot is a line without end along its x axis, and sections 0.6 m wide and
 // deep that stand on it by their back and line up side by side.
 const catalog: Catalog = {
   name: "runs",
   connectorKinds: {
+    ...floorKinds,
     foot: { matesWith: ["back"] },
     back: { matesWith: ["foot"] },
     side: { matesWith: ["side"] },
@@ -73,6 +75,7 @@ const catalog: Catalog = {
         },
         { name: "left", kind: "side", frame: { position: [-0.3, 0, 0] } },
         { name: "right", kind: "side", frame: { position: [0.3, 0, 0] } },
+        bottom,
       ],
       envelope: { size: [0.6, 0.9, 0.6], min: [-0.3, 0, -0.3] },
       behaviours: [{ type: "no-overlap" }],
@@ -91,6 +94,7 @@ const catalog: Catalog = {
         },
         { name: "left", kind: "side", frame: { position: [-0.3, 0, 0] } },
         { name: "right", kind: "side", frame: { position: [0.3, 0, 0] } },
+        bottom,
       ],
       envelope: { size: [0.6, 0.9, 0.9], min: [-0.3, 0, -0.45] },
       behaviours: [{ type: "no-overlap" }],
@@ -116,6 +120,7 @@ const catalog: Catalog = {
           frame: { position: [0, 0.9, 0] },
           required: true,
         },
+        bottom,
       ],
       envelope: { size: [0.6, 0.9, 0.6], min: [-0.3, 0, -0.3] },
       behaviours: [{ type: "no-overlap" }],
@@ -130,6 +135,7 @@ const catalog: Catalog = {
         { name: "rest", kind: "rest", frame: { position: [0, 0, -0.4] } },
         { name: "left", kind: "table-end", frame: { position: [-0.6, 0, 0] } },
         { name: "right", kind: "table-end", frame: { position: [0.6, 0, 0] } },
+        bottom,
       ],
       envelope: { size: [1.2, 0.75, 0.8], min: [-0.6, 0, -0.4] },
       behaviours: [{ type: "no-overlap" }],
@@ -147,6 +153,7 @@ function start(wall: Transform = { position: [0, 0, 0] }): Session {
   let n = 0;
   return startSession(catalog, seed, {
     actor: "test",
+    modules: [world],
     newId: () => `s${++n}`,
   });
 }
@@ -904,13 +911,17 @@ describe("runs standing free on the floor", () => {
     let n = 0;
     return startSession(catalog, [], {
       actor: "test",
+      modules: [world],
       newId: () => `s${++n}`,
     });
   }
   const at = (session: Session, id: string) =>
     worldTransform(session.editor.model, id);
+  /** Whether `id` stands on the floor by its bottom, as every part of a row there does. */
   const own = (session: Session, id: string) =>
-    session.editor.model.entities.get(id)?.components.transform !== undefined;
+    (session.editor.model.entities.get(id)?.components.mates ?? []).some(
+      (m) => m.connector === "bottom" && m.other.entity === "world",
+    );
   /** Sections placed at x = each value, on z = 0, facing +z. */
   function row(...xs: number[]): Session {
     let session = floor();
@@ -926,17 +937,19 @@ describe("runs standing free on the floor", () => {
     expect(at(session, "s2").position[0]).toBeCloseTo(1.6, 9);
     expect(runOf(model, "s1")).toEqual(["s1", "s2"]);
     expect(isFreeRun(model, "s1")).toBe(true);
-    // The first stands on its own; the other hangs on it.
-    expect([own(session, "s1"), own(session, "s2")]).toEqual([true, false]);
+    // Each stands on the floor by its bottom (the owner, 20 Dec 2026, see "Rows are
+    // entities" in the spec), and they are one row.
+    expect([own(session, "s1"), own(session, "s2")]).toEqual([true, true]);
+    expect(rowOfPart(model, "s2")).toBe(rowOfPart(model, "s1"));
     // With nothing to stand against, its back is not missing.
     expect(incomplete(model)).toEqual([]);
   });
 
-  it("joins a part placed by the left end, which then stands on its own", () => {
+  it("joins a part placed by the left end, which then stands on the floor too", () => {
     const session = row(1, 0.3);
     expect(runOf(session.editor.model, "s1")).toEqual(["s2", "s1"]);
     expect(at(session, "s2").position[0]).toBeCloseTo(0.4, 9);
-    expect([own(session, "s2"), own(session, "s1")]).toEqual([true, false]);
+    expect([own(session, "s2"), own(session, "s1")]).toEqual([true, true]);
   });
 
   it("turns a part placed by a row's end to face the row's way", () => {
@@ -957,6 +970,7 @@ describe("runs standing free on the floor", () => {
       "back",
       "left",
       "right",
+      "bottom",
     ]);
   });
 
@@ -1049,12 +1063,26 @@ describe("runs standing free on the floor", () => {
       own(session, "s1"),
       own(session, "s2"),
       own(session, "s3"),
-    ]).toEqual([true, true, false]);
+    ]).toEqual([true, true, true]);
   });
 
   it("reorders a part dragged along its row, the row staying put", () => {
     const base = row(1, 1.6, 2.2);
-    const session = ok(land(base, "s1", [0.7, 0, 0]));
+    const r = land(base, "s1", [0.7, 0, 0]);
+    console.log(
+      "PROBE",
+      JSON.stringify(
+        r.ok
+          ? [...r.session.editor.model.entities.values()].map((e) => [
+              e.id,
+              e.components.parent,
+              e.components.mates,
+              e.components.transform,
+            ])
+          : r.violations,
+      ),
+    );
+    const session = ok(r);
     expect(runOf(session.editor.model, "s1")).toEqual(["s2", "s1", "s3"]);
     expect(at(session, "s2").position[0]).toBeCloseTo(1, 9);
     expect(at(session, "s3").position[0]).toBeCloseTo(2.2, 9);
@@ -1204,7 +1232,14 @@ describe("runs standing free on the floor", () => {
     expect(placed.steps.at(-1)?.label).toBe("Add Section 3");
     expect(runOf(model, "s3")).toHaveLength(3);
     expect(at(placed, "s3").position[1]).toBe(0);
-    expect([...model.entities.keys()]).toEqual(["s1", "s2", "s3"]);
+    // Besides the world's floor and the row, made with the first part.
+    expect([...model.entities.keys()]).toEqual([
+      "s1",
+      "world",
+      "s1.row",
+      "s2",
+      "s3",
+    ]);
     // Where nothing is in the way it is made where asked, exactly.
     const free = ok(place(row(1, 1.6), "section@1", { at: [5.13, 0, 2.07] }));
     expect(at(free, "s3").position).toEqual([5.13, 0, 2.07]);
@@ -1239,7 +1274,7 @@ describe("runs standing free on the floor", () => {
     expect(runOf(model, "s1")).toEqual(["s1", "s3"]);
     expect(at(session, "s1").position[0]).toBeCloseTo(1, 9);
     expect(at(session, "s3").position[0]).toBeCloseTo(1.6, 9);
-    expect(own(session, "s3")).toBe(false);
+    expect(own(session, "s3")).toBe(true);
   });
 
   it("stands a row from the floor on a line it is taken to", () => {

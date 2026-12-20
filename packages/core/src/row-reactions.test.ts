@@ -222,7 +222,9 @@ describe("the row's reactions", () => {
       expect(neighbours(editor, "c")).toEqual(["back>wall.base"]);
     });
 
-    it("gives a row standing on its own a transform where it stood", () => {
+    it("leaves parts lined up with no floor in no row, only mated side by side", () => {
+      // With nothing to stand on, they stay in no row (the owner, 20 Dec 2026, the eighth
+      // slice of "Rows are entities"): cut, the parts beyond the cut hang on nothing.
       const editor = createEditor({ actor: "test" });
       ok(editor, { type: "InstallCatalog", catalog });
       ok(editor, {
@@ -235,12 +237,13 @@ describe("the row's reactions", () => {
         ok(editor, { type: "CreateEntity", id, instanceOf: "section@1" });
       ok(editor, { type: "Connect", from: left("b"), to: right("a") });
       ok(editor, { type: "Connect", from: left("c"), to: right("b") });
-      ok(editor, { type: "Disconnect", from: right("a"), to: left("b") });
+      for (const id of ["a", "b", "c"])
+        expect(
+          editor.model.entities.get(id)?.components.parent,
+        ).toBeUndefined();
       expect(along(editor, "a", "b", "c")).toEqual([1, 1.6, 2.2]);
-      expect(editor.model.entities.get("b")?.components.transform).toEqual({
-        position: [1.6, 0, 0],
-        yaw: 0,
-      });
+      ok(editor, { type: "Disconnect", from: right("a"), to: left("b") });
+      expect(along(editor, "a", "b", "c")).toEqual([1, undefined, undefined]);
     });
   });
 
@@ -280,34 +283,49 @@ describe("the row's reactions", () => {
     const solid = parseCatalog({
       name: "solid",
       connectorKinds: { side: { matesWith: ["side"] } },
-      types: [0.6, 0.9].map((width) => ({
-        id: `solid-${width * 10}@1`,
-        envelope: { min: [-width / 2, 0, -0.3], size: [width, 0.9, 0.6] },
-        connectors: [
-          { name: "back", kind: "side", frame: { position: [0, 0, -0.3] } },
-          {
-            name: "left",
-            kind: "side",
-            frame: { position: [-width / 2, 0, 0] },
-          },
-          {
-            name: "right",
-            kind: "side",
-            frame: { position: [width / 2, 0, 0] },
-          },
-        ],
-        run: { back: "back", left: "left", right: "right" },
-        behaviours: [{ type: "no-overlap" }],
-      })),
+      types: [
+        {
+          id: "wall@1",
+          connectors: [
+            {
+              name: "base",
+              kind: "side",
+              frame: { position: [0, 0, 0] },
+              line: { direction: [1, 0, 0], ends: [0, 6] },
+            },
+          ],
+        },
+        ...[0.6, 0.9].map((width) => ({
+          id: `solid-${width * 10}@1`,
+          envelope: { min: [-width / 2, 0, -0.3], size: [width, 0.9, 0.6] },
+          connectors: [
+            { name: "back", kind: "side", frame: { position: [0, 0, -0.3] } },
+            {
+              name: "left",
+              kind: "side",
+              frame: { position: [-width / 2, 0, 0] },
+            },
+            {
+              name: "right",
+              kind: "side",
+              frame: { position: [width / 2, 0, 0] },
+            },
+          ],
+          run: { back: "back", left: "left", right: "right" },
+          behaviours: [{ type: "no-overlap" }],
+        })),
+      ],
     });
     const editor = createEditor({ actor: "test" });
     ok(editor, { type: "InstallCatalog", catalog: solid });
     ok(editor, {
       type: "CreateEntity",
-      id: "a",
-      instanceOf: "solid-6@1",
-      transform: { position: [1, 0, 0] },
+      id: "wall",
+      instanceOf: "wall@1",
+      transform: { position: [0, 0, 0] },
     });
+    ok(editor, { type: "CreateEntity", id: "a", instanceOf: "solid-6@1" });
+    ok(editor, { type: "Connect", from: back("a"), to: line, along: 1 });
     for (const id of ["b", "c"])
       ok(editor, { type: "CreateEntity", id, instanceOf: "solid-6@1" });
     ok(editor, { type: "CreateEntity", id: "w", instanceOf: "solid-9@1" });
@@ -412,20 +430,6 @@ describe("the row's reactions", () => {
       expect(editor.model).toBe(was);
     }
 
-    it("refuses an end part leaving whose hold the rest cannot take", () => {
-      const editor = perchedRow(["h", "a", "b"], "h");
-      refused(editor, { type: "Disconnect", from: right("h"), to: left("a") });
-    });
-
-    it("shifts the parts before it towards the hold of those after, which they need not share", () => {
-      // It used to stand the parts before it by a hold like h's, which they lack, and so
-      // refused; now the side held stays (the owner, 17 Dec 2026).
-      const editor = perchedRow(["a", "b", "h"], "h");
-      ok(editor, { type: "Disconnect", from: left("b"), to: right("a") });
-      expect(along(editor, "a", "h")).toEqual([1.6, 2.2]);
-      expect(neighbours(editor, "a")).toEqual(["right>h.left"]);
-    });
-
     it("leaves the gap open where the row is held on both sides of the part leaving", () => {
       // A gap is not illegal (the owner, 17 Dec 2026): the row becomes two rows.
       const editor = perchedRow(["a", "b", "h", "c"], "h", "a");
@@ -474,11 +478,6 @@ describe("the row's reactions", () => {
 
     it("refuses opening a row held in more than one place before a hold", () => {
       const editor = perchedRow(["a", "b", "h"], "h", "a");
-      refused(editor, { type: "Connect", from: left("x"), to: right("a") });
-    });
-
-    it("refuses opening a row whose hold beyond the seam its part cannot take", () => {
-      const editor = perchedRow(["a", "h"], "h");
       refused(editor, { type: "Connect", from: left("x"), to: right("a") });
     });
   });

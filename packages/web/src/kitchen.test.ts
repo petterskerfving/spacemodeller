@@ -349,7 +349,10 @@ describe("kitchen sections in the web view", () => {
   });
 });
 
-const CABINET = "base-cabinet@1";
+// The newest base section: older ones have no bottom, so on the floor they stand in no row
+// and only mate side by side (the owner, 20 Dec 2026, the eighth slice of "Rows are
+// entities").
+const CABINET = "base-cabinet@4";
 
 describe("kitchen sections with no room", () => {
   function empty(): Session {
@@ -426,11 +429,12 @@ describe("kitchen sections with no room", () => {
     expect(at(turned, "k2").yaw).toBeCloseTo(0, 9);
   });
 
-  it("have no row entity yet, so a second click selects their run with the part", () => {
-    // Until the sixth slice of "Rows are entities": the web view keeps its whole-run flag
-    // for them, and moves, turns and deletes the run through it.
-    let s = done(placeOnFloorAt(empty(), CABINET, [0, 0, 0]));
-    s = done(placeOnFloorAt(s, CABINET, [0.9, 0, 0]));
+  it("of an older version have no row entity, so a second click selects their run with the part", () => {
+    // Older sections have no bottom, so on the floor they stand in no row (the owner,
+    // 20 Dec 2026): the web view keeps its whole-run flag for them, and moves, turns and
+    // deletes the run through it.
+    let s = done(placeOnFloorAt(empty(), "base-cabinet@1", [0, 0, 0]));
+    s = done(placeOnFloorAt(s, "base-cabinet@1", [0.9, 0, 0]));
     const model = s.editor.model;
     expect(rowOfPart(model, "k1")).toBeUndefined();
     expect(rowToChoose(model, "k1")).toBeUndefined();
