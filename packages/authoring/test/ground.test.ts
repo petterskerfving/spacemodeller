@@ -23,11 +23,14 @@ import {
   move,
   moveMember,
   ownerOf,
+  pushSlotType,
   remove,
   type Session,
+  slotTypeMembers,
   startSession,
   topOf,
   transform,
+  turnSlotType,
 } from "../src/index.js";
 import { placeAt } from "./placing.js";
 
@@ -135,6 +138,35 @@ const catalog: Catalog = {
         },
         {
           id: "back",
+          categories: ["seat"],
+          fill: "chair@2",
+          transform: { position: [0, 0, -0.7] },
+        },
+      ],
+    },
+    {
+      // As set@1, its two chairs of one slot type, moved together.
+      id: "set@2",
+      label: "Set",
+      anchor: "table",
+      joinDistance: 1,
+      slots: [
+        {
+          id: "table",
+          categories: ["table"],
+          fill: "table@2",
+          transform: { position: [0, 0, 0] },
+        },
+        {
+          id: "front",
+          slotType: "chairs",
+          categories: ["seat"],
+          fill: "chair@2",
+          transform: { position: [0, 0, 0.7], yaw: Math.PI },
+        },
+        {
+          id: "back",
+          slotType: "chairs",
           categories: ["seat"],
           fill: "chair@2",
           transform: { position: [0, 0, -0.7] },
@@ -517,6 +549,64 @@ describe("the article a set is placed from", () => {
     near(at(turned, chair).position, from.position);
     expect(floorMate(turned, chair)).toBeDefined();
     expect(turned.editor.model.entities.get(set)?.components.transform).toBe(
+      undefined,
+    );
+  });
+});
+
+describe("a whole slot type on the floor", () => {
+  function withChairs() {
+    const result = placeAt(withRoom(), "set@2", { position: [12, 0, 6.5] });
+    const s = done(result);
+    const set = result.ok ? result.step.entity : "";
+    const chairs = slotTypeMembers(s.editor.model, set, "chairs");
+    expect(chairs).toHaveLength(2);
+    for (const c of chairs)
+      expect(floorMate(s, c)?.other.entity).toBe("room-floor");
+    return { s, set, chairs };
+  }
+
+  it("is pulled back, each chair mated with the floor where it goes", () => {
+    const { s, set, chairs } = withChairs();
+    const was = chairs.map((c) => at(s, c).position);
+    const moved = done(pushSlotType(s, set, "chairs", -0.1));
+    // The front chair faces -z, so it goes to +z; the back one the other way.
+    near(at(moved, chairs[0] as EntityId).position, [12, 0, 7.3]);
+    near(at(moved, chairs[1] as EntityId).position, [12, 0, 5.7]);
+    chairs.forEach((c, i) => {
+      expect(parentOf(moved, c)).toBe(parentOf(s, c));
+      expect(floorMate(moved, c)?.up).toBeCloseTo(
+        (was[i]?.[2] ?? 0) + (i === 0 ? 0.1 : -0.1) - 5,
+        9,
+      );
+    });
+    expect(moved.editor.model.entities.get(set)?.components.transform).toBe(
+      undefined,
+    );
+  });
+
+  it("is turned where it stands, each chair mated with the floor turned", () => {
+    const { s, set, chairs } = withChairs();
+    const turned = done(turnSlotType(s, set, "chairs", Math.PI / 12));
+    const back = chairs[1] as EntityId;
+    near(at(turned, back).position, at(s, back).position);
+    expect(at(turned, back).yaw).toBeCloseTo(Math.PI / 12, 9);
+    expect(floorMate(turned, back)?.yaw).toBeCloseTo(Math.PI / 12, 9);
+  });
+
+  it("keeps the set placed when it is placed from the chairs moved", () => {
+    const placedPair = placeAt(withRoom(), "pair@1", {
+      position: [12, 0, 6.5],
+    });
+    const s = done(placedPair);
+    const set = placedPair.ok ? placedPair.step.entity : "";
+    const chair = referenceOf(s.editor.model, set) as EntityId;
+    const was = at(s, set);
+    const moved = done(pushSlotType(s, set, "left", 0.1));
+    near(at(moved, set).position, was.position);
+    near(at(moved, chair).position, [11.5, 0, 6.6]);
+    expect(floorMate(moved, chair)).toBeDefined();
+    expect(moved.editor.model.entities.get(set)?.components.transform).toBe(
       undefined,
     );
   });

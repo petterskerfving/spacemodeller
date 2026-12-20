@@ -1207,7 +1207,7 @@ function reposition(
   if (!found.ok) return found;
   const held = refuseHeld(model, found.members, "moved");
   if (held) return held;
-  const commands: Command[] = [];
+  const moves: Command[] = [];
   for (const member of found.members) {
     const at = placement(model, member);
     if (!at)
@@ -1231,7 +1231,7 @@ function reposition(
         (world.yaw ?? 0) - at.yaw,
       );
       if (slide) {
-        commands.push(slide);
+        moves.push(slide);
         continue;
       }
     }
@@ -1243,7 +1243,7 @@ function reposition(
         `${label(model, parent)} is not placed`,
         parent,
       );
-    commands.push({
+    moves.push({
       type: "MoveEntity",
       entity: member,
       transform: frame
@@ -1252,13 +1252,23 @@ function reposition(
     });
   }
   return act(session, (editor) => {
-    for (const command of commands) {
+    // Those standing on the floor let go of it first, so their transforms place them,
+    // and stand on it again where they are moved to (as a member moved in its group).
+    const sent: Command[] = [];
+    for (const command of moves) {
+      if (command.type === "MoveEntity") {
+        const failed = liftOn(editor, sent, command.entity);
+        if (failed) return failed;
+      }
       const result = editor.dispatch(command);
       if (!result.ok) return result;
+      sent.push(command);
     }
+    const failed = lowerOn(editor, sent, group);
+    if (failed) return failed;
     return {
       ok: true,
-      commands,
+      commands: sent,
       label: text(slotTypeLabel(model, group, slotType)),
       entity: group,
     };
