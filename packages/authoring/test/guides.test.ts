@@ -1,7 +1,9 @@
 import {
   type Catalog,
   type Command,
+  type Model,
   parentOf,
+  rowOfPart,
   worldTransform,
 } from "@space-model/core";
 import { describe, expect, it } from "vitest";
@@ -13,6 +15,12 @@ import {
 } from "../src/index.js";
 import { landAlong, landRowAlong } from "./land-along.js";
 import { placeAlong } from "./placing.js";
+
+/** What `id` moves with, past the row it is in (see "Rows are entities" in the spec). */
+function movesWith(model: Model, id: string): string | undefined {
+  const row = rowOfPart(model, id);
+  return row === undefined ? parentOf(model, id) : parentOf(model, row);
+}
 
 // A wall along x, facing +z: its foot (a line) and its face above it (a surface).
 // Sections 0.6 m wide stand on the foot, with a guide line up the wall from the middle
@@ -148,7 +156,7 @@ describe("a wall cabinet lined up over a base section by guides", () => {
     session = ok(placeAlong(session, "cabinet@1", face, 2.25));
     expect(at(session, "p2")).toEqual([2, 1.5, 0.2]);
     const model = session.editor.model;
-    expect(parentOf(model, "p2")).toBeUndefined();
+    expect(movesWith(model, "p2")).toBeUndefined();
     expect(
       model.entities
         .get("p2")

@@ -165,6 +165,7 @@ describe("accessories on tables and counters", () => {
       ...kitchenCatalog.types,
       ...accessoriesCatalog.types,
     ],
+    rowTypes: kitchenCatalog.rowTypes ?? [],
   };
 
   function ok(result: ActionResult): Session {

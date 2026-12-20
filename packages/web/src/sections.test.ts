@@ -86,7 +86,7 @@ describe("the palette's sections", () => {
       "lounge@4",
       "living-dining@3",
     ]);
-    expect(kitchen?.articles.map((f) => f.id)).toContain("base-cabinet@3");
+    expect(kitchen?.articles.map((f) => f.id)).toContain("base-cabinet@4");
   });
 });
 

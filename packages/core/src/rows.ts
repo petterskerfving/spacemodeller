@@ -14,6 +14,8 @@ export const GENERIC_ROW_TYPE: TypeRef = "row@1";
 export const genericRowType: CatalogRowType = {
   id: GENERIC_ROW_TYPE,
   label: "Row",
+  behaviours: [{ type: "row-group" }],
+  members: [{ type: "row-member" }],
 };
 
 /** The row type `id`, installed in `model` or the generic one; undefined if unknown. */

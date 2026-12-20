@@ -562,8 +562,10 @@ describe("runs along a line", () => {
     const before = withSections(1, 1.6, 2.2, 5);
     const session = ok(remove(before, runOf(before.editor.model, "s2")));
     const model = session.editor.model;
+    // s4 stays, in its row.
     expect([...model.entities.keys()].filter((id) => id !== "wall")).toEqual([
       "s4",
+      "s4.row",
     ]);
     expect(session.steps.at(-1)?.label).toBe(
       "Delete Section 1, Section 2 and Section 3",

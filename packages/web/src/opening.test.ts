@@ -289,3 +289,44 @@ describe("opening a model with dining sets placed before their templates named a
     ).toHaveLength(1);
   });
 });
+
+describe("opening a model with kitchen sections placed before rows were entities", () => {
+  it("makes rows of them once, as one step", async () => {
+    let s = startDemoSession({ seed: [] });
+    const done = (r: ActionResult) => {
+      if (!r.ok) throw new Error(r.violations.map((v) => v.message).join("; "));
+      return r.session;
+    };
+    s = done(addSpace(s, { id: "room" }));
+    s = done(
+      addWall(s, { space: "room", id: "w1", through: [0, -2], facing: [0, 1] }),
+    );
+    s = done(placeOnFloorAt(s, "base-cabinet@3", [0, 0, -1.5]));
+    s = done(placeOnFloorAt(s, "sink-cabinet@2", [0.9, 0, -1.5]));
+    const parts = [...s.editor.model.entities.values()]
+      .filter((e) => e.components.instanceOf?.includes("cabinet"))
+      .map((e) => e.id);
+    expect(parts).toHaveLength(2);
+    // As they stood before rows were entities: placed by their mates, with no parent.
+    const older: Command[] = parts.flatMap((entity) => [
+      { type: "SetParent", entity },
+      { type: "ClearTransform", entity },
+    ]);
+    await start(remote("old-web"), {
+      label: "Set the scene",
+      commands: [...s.editor.log.map((e) => e.command as Command), ...older],
+    });
+    const first = await openWith(loaded, remote("web-a"), newId);
+    const model = first.session.editor.model;
+    const rows = parts.map((p) => model.entities.get(p)?.components.parent);
+    expect(rows[0]).toBeDefined();
+    expect(rows[1]).toBe(rows[0]);
+    expect(labels(first)).toContain(
+      "Make a row of the parts lined up side by side",
+    );
+    const again = await openWith(loaded, remote("web-b"), newId);
+    expect(
+      labels(again).filter((l) => l.startsWith("Make a row")),
+    ).toHaveLength(1);
+  });
+});

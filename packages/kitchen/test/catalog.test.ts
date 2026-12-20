@@ -24,13 +24,21 @@ import {
   type Catalog,
   createEditor,
   incomplete,
+  type Model,
   parentOf,
+  rowOfPart,
   worldTransform,
 } from "@space-model/core";
 // The GLB reader is the dining package's tooling, used here by tests only.
 import { bounds, readGlb } from "@space-model/dining/glb";
 import { describe, expect, it } from "vitest";
 import { assetFor, assetManifest, kitchenCatalog } from "../src/index.js";
+
+/** What `id` moves with, past the row it is in (see "Rows are entities" in the spec). */
+function movesWith(model: Model, id: string): string | undefined {
+  const row = rowOfPart(model, id);
+  return row === undefined ? parentOf(model, id) : parentOf(model, row);
+}
 
 /** How far an asset may reach past its type's envelope, or fall short of it (metres). */
 const TOLERANCE = 0.005;
@@ -42,21 +50,27 @@ const BASE = [
   "base-cabinet@1",
   "base-cabinet@2",
   "base-cabinet@3",
+  "base-cabinet@4",
   "drawer-cabinet@1",
   "drawer-cabinet@2",
   "drawer-cabinet@3",
+  "drawer-cabinet@4",
   "sink-cabinet@1",
   "sink-cabinet@2",
+  "sink-cabinet@3",
   "stove@1",
   "stove@2",
   "stove@3",
   "stove@4",
+  "stove@5",
   "stove-electric@1",
   "stove-electric@2",
   "stove-electric@3",
   "stove-electric@4",
+  "stove-electric@5",
   "fridge-built-in@1",
   "fridge-built-in@2",
+  "fridge-built-in@3",
 ];
 /** The newest version of each base section, standing on the floor by its `bottom`. */
 const FLOOR_STANDING = [
@@ -90,7 +104,11 @@ describe("the kitchen catalog", () => {
     for (const type of baseTypes) {
       expect(type.behaviours?.map((b) => b.type)).toEqual(["no-overlap"]);
       expect(type.categories).toContain("kitchen-section");
-      expect(type.run).toEqual({ back: "back", left: "left", right: "right" });
+      expect(type.run ?? type.row).toMatchObject({
+        back: "back",
+        left: "left",
+        right: "right",
+      });
     }
     for (const type of wallTypes) {
       expect(type.behaviours?.map((b) => b.type)).toEqual(["no-overlap"]);
@@ -103,6 +121,47 @@ describe("the kitchen catalog", () => {
         up: 2.23,
       });
     }
+  });
+
+  it("names the base-section row type in the newest version of each base section", () => {
+    // See "Rows are entities" in the spec, the second slice.
+    expect(kitchenCatalog.rowTypes).toEqual([
+      {
+        id: "kitchen/base-row@1",
+        label: "Base sections",
+        behaviours: [{ type: "row-group" }],
+        members: [{ type: "row-member" }],
+      },
+    ]);
+    const newest = [
+      ["base-cabinet", 4],
+      ["drawer-cabinet", 4],
+      ["sink-cabinet", 3],
+      ["stove", 5],
+      ["stove-electric", 5],
+      ["fridge-built-in", 3],
+    ] as const;
+    for (const [name, version] of newest) {
+      const type = kitchenCatalog.types.find(
+        (t) => t.id === `${name}@${version}`,
+      );
+      const before = kitchenCatalog.types.find(
+        (t) => t.id === `${name}@${version - 1}`,
+      );
+      expect(type?.run).toBeUndefined();
+      expect(type?.row).toEqual({ type: "kitchen/base-row@1", ...before?.run });
+      // Otherwise as the version before it, with the same asset.
+      const { id: _a, row: _b, ...rest } = type ?? { id: "" };
+      const { id: _c, run: _d, ...was } = before ?? { id: "" };
+      expect(rest).toEqual(was);
+      expect(assetFor(`${name}@${version}`, "real-time")).toBe(
+        assetFor(`${name}@${version - 1}`, "real-time"),
+      );
+    }
+    const five = kitchenCatalog.exchangeGroups?.find(
+      (g) => g.id === "base-sections@5",
+    );
+    expect(five?.types).toEqual(BASE);
   });
 
   it("installs beside the architecture catalog, sharing the wall's back kind", () => {
@@ -280,7 +339,14 @@ describe("standing on the floor", () => {
       (g) => g.id === "base-sections@4",
     );
     expect(four?.types).toEqual(
-      expect.arrayContaining(["stove@4", "stove-electric@4", ...BASE]),
+      // Every base section published before they named their row type.
+      expect.arrayContaining([
+        "stove@4",
+        "stove-electric@4",
+        ...BASE.filter(
+          (id) => !kitchenCatalog.types.find((t) => t.id === id)?.row,
+        ),
+      ]),
     );
   });
 
@@ -368,8 +434,10 @@ describe("the tops of the base sections", () => {
         [
           "base-cabinet@2",
           "base-cabinet@3",
+          "base-cabinet@4",
           "drawer-cabinet@2",
           "drawer-cabinet@3",
+          "drawer-cabinet@4",
         ].includes(type.id)
       )
         continue;
@@ -425,6 +493,7 @@ describe("the kitchen assets", () => {
 describe("kitchen sections in a room", () => {
   const catalog: Catalog = {
     name: "kitchen-in-a-room",
+    ...(kitchenCatalog.rowTypes ? { rowTypes: kitchenCatalog.rowTypes } : {}),
     connectorKinds: {
       ...architectureCatalog.connectorKinds,
       ...kitchenCatalog.connectorKinds,
@@ -562,8 +631,8 @@ describe("kitchen sections in a room", () => {
     expect(runOf(session.editor.model, "k4")).toEqual(["k3", "k4"]);
     // Held by the wall, its mates alone place it, with no parent (see "The tree is
     // composition; mates give the place").
-    expect(parentOf(session.editor.model, "k4")).toBeUndefined();
-    expect(parentOf(session.editor.model, "k1")).toBeUndefined();
+    expect(movesWith(session.editor.model, "k4")).toBeUndefined();
+    expect(movesWith(session.editor.model, "k1")).toBeUndefined();
     expect(incomplete(session.editor.model)).toEqual([]);
   });
 

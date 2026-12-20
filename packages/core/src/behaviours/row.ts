@@ -25,6 +25,8 @@ import {
   unit,
 } from "../connectors.js";
 import { solve, worldFrame } from "../placement.js";
+import { rowTypeOf } from "../rows.js";
+import { formRow, hangingTogether, rowOfPart } from "./row-group.js";
 
 type Side = "left" | "right";
 type Connect = Extract<Command, { type: "Connect" }>;
@@ -81,8 +83,11 @@ export const row: Behaviour<RunConnectors> = {
   react(command, entity, model, params, before) {
     if (command.type === "Disconnect")
       return leaving(command, entity.id, model, params, before);
-    if (command.type === "Connect")
-      return opening(command, entity.id, model, params, before);
+    if (command.type === "Connect") {
+      const opened = opening(command, entity.id, model, params, before);
+      if ("refuse" in opened) return opened;
+      return [...opened, ...forming(command, entity.id, model, params)];
+    }
     return [];
   },
 
@@ -150,6 +155,44 @@ function departing(model: Model, entity: EntityId): Reaction {
   });
   if (stand) out.push(stand);
   return out;
+}
+
+/**
+ * Forming (see "Rows are entities" in the spec, decided with the owner 20 Dec 2026): a
+ * part whose back is connected while it is in no row makes a row of one, of the row type
+ * its type forms, standing where it stands, under its parent; parts hanging on it by
+ * their sides that are in no row either, as in a model made before rows were entities,
+ * come into it too.
+ */
+function forming(
+  command: Connect,
+  entity: EntityId,
+  model: Model,
+  params: RunConnectors,
+): Command[] {
+  const own = (ref: ConnectorRef) =>
+    ref.entity === entity && ref.connector === params.back;
+  if (!own(command.from) && !own(command.to)) return [];
+  if (rowOfPart(model, entity) !== undefined) return [];
+  const self = model.entities.get(entity)?.components;
+  const type = self?.instanceOf ? model.types.get(self.instanceOf) : undefined;
+  const rowType = type ? rowTypeOf(type) : undefined;
+  if (!rowType) return [];
+  return formRow(model, rowlessRunOf(model, entity), rowType, self?.parent);
+}
+
+/**
+ * The parts hanging together with `entity` by their mates, `entity` first, that line up
+ * in rows and are in no row.
+ */
+export function rowlessRunOf(model: Model, entity: EntityId): EntityId[] {
+  const rowless = [...model.entities.keys()].filter(
+    (id) =>
+      rowOfPart(model, id) === undefined && partRow(model, id) !== undefined,
+  );
+  const group =
+    hangingTogether(model, rowless).find((g) => g.includes(entity)) ?? [];
+  return [entity, ...group.filter((id) => id !== entity)];
 }
 
 /** The side of `entity` mated with `other`. */
