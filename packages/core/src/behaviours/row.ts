@@ -25,13 +25,13 @@ import {
   unit,
 } from "../connectors.js";
 import { solve, worldFrame } from "../placement.js";
-import { rowTypeOf } from "../rows.js";
+import { GENERIC_ROW_TYPE, rowTypeOf } from "../rows.js";
 import {
   backMateOf,
   formRow,
   hangingTogether,
-  rowKindOf,
   rowOfPart,
+  sharedRowType,
 } from "./row-group.js";
 
 export type Side = "left" | "right";
@@ -208,22 +208,27 @@ function forming(
   if (rowOfPart(model, entity) !== undefined) return [];
   const self = model.entities.get(entity)?.components;
   const type = self?.instanceOf ? model.types.get(self.instanceOf) : undefined;
-  const rowType = type ? rowTypeOf(type) : undefined;
-  if (!rowType) return [];
-  return formRow(model, rowlessRunOf(model, entity), rowType, self?.parent);
+  const formed = type ? rowTypeOf(type) : undefined;
+  if (!formed) return [];
+  // A run of older parts and newer ones forms a row of the newer ones' row type.
+  const run = rowlessRunOf(model, entity);
+  const rowType =
+    run
+      .map((id) => sharedRowType(model, entity, id))
+      .find((t) => t !== undefined && t !== GENERIC_ROW_TYPE) ?? formed;
+  return formRow(model, run, rowType, self?.parent);
 }
 
 /**
  * The parts hanging together with `entity` by their mates, `entity` first, that line up
- * in rows, are in no row, and are of its kind (`rowKindOf`).
+ * in rows, are in no row, and may share a row with it (`sharedRowType`).
  */
 export function rowlessRunOf(model: Model, entity: EntityId): EntityId[] {
-  const kind = rowKindOf(model, entity);
   const rowless = [...model.entities.keys()].filter(
     (id) =>
       rowOfPart(model, id) === undefined &&
       partRow(model, id) !== undefined &&
-      rowKindOf(model, id) === kind,
+      sharedRowType(model, entity, id) !== undefined,
   );
   const group =
     hangingTogether(model, rowless).find((g) => g.includes(entity)) ?? [];
