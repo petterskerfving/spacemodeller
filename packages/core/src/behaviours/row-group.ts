@@ -21,6 +21,7 @@ import type {
 import {
   alongLine,
   connectorDefinition,
+  connectorsOf,
   type Frame,
   isLevel,
   localFrame,
@@ -52,8 +53,9 @@ function runOf(model: Model, entity: EntityId) {
 }
 
 /**
- * The mate `part` stands by, holding its row: its back's with a line or a surface (see
- * "Every part holds the row by its back" in the spec), else, standing on no line, its
+ * The mate `part` stands by, holding its row: its back's, with a line, a surface or a
+ * room's corner (see "Every part holds the row by its back" and "Seventh slice" in the
+ * spec), else, its back mated with nothing, its
  * mate with a surface by a connector other than its sides, as a base section stands on
  * the floor by its bottom before a room is drawn (see
  * "Every part stands on the floor by its bottom" in the spec).
@@ -62,14 +64,8 @@ export function standMateOf(model: Model, part: EntityId): Mate | undefined {
   const run = runOf(model, part);
   if (run === undefined) return undefined;
   const mates = model.entities.get(part)?.components.mates ?? [];
-  const onLineOrSurface = (m: Mate) => {
-    const def = connectorDefinition(model, m.other);
-    return (
-      def !== undefined && (def.line !== undefined || def.surface !== undefined)
-    );
-  };
   return (
-    mates.find((m) => m.connector === run.back && onLineOrSurface(m)) ??
+    mates.find((m) => m.connector === run.back) ??
     mates.find(
       (m) =>
         m.connector !== run.left &&
@@ -186,10 +182,11 @@ function heldElsewhere(
 }
 
 /**
- * The command that stands `part` on the line or surface a part of its row stands on,
- * where it stands now: its connector of the same name mated there, as `holder`'s is, its
- * back on a wall or its bottom on the floor. Nothing where it stands already, or no part
- * given stands.
+ * The command that stands `part` where it stands now, by its connector of the same name
+ * as a part of its row stands by: on the line or surface that part stands on, its back
+ * on a wall or its bottom on the floor, or, where it cannot mate with that, as beside a
+ * corner part, on one it lies on (see `lyingOn`). Nothing where it stands already, or no
+ * part given stands.
  */
 function standing(
   model: Model,
@@ -202,15 +199,124 @@ function standing(
   );
   const mate = holder === undefined ? undefined : standMateOf(model, holder);
   if (!mate) return [];
-  const back = mate.connector;
-  if (!connectorDefinition(model, { entity: part, connector: back })) return [];
-  // Where its back is now, measured on the line or surface the holder's back is on.
+  const from = { entity: part, connector: mate.connector };
+  if (!connectorDefinition(model, from)) return [];
   const placements = solve(model).placements;
-  const own = connectorAt(model, placements, { entity: part, connector: back });
-  const def = connectorDefinition(model, mate.other);
-  const lineAt = placements.get(mate.other.entity);
+  // On the line or surface its neighbour stands on, as along a straight row; else, where
+  // its neighbour stands on what it cannot mate with, as a corner part stands on its
+  // corner, on a line or surface its back lies on now and mates with, as the wall beside
+  // the corner (see "Seventh slice" under "Rows are entities" in the spec).
+  const target = kindsMate(model, from, mate.other)
+    ? mate.other
+    : lyingOn(model, placements, from);
+  return target ? standOn(model, placements, from, target) : [];
+}
+
+/** Whether connectors `a` and `b` may mate by their kinds, where either kind says so. */
+function kindsMate(model: Model, a: ConnectorRef, b: ConnectorRef): boolean {
+  const ka = connectorDefinition(model, a)?.kind;
+  const kb = connectorDefinition(model, b)?.kind;
+  if (ka === undefined || kb === undefined) return false;
+  const da = model.connectorKinds.get(ka);
+  const db = model.connectorKinds.get(kb);
+  // Kinds a catalog never declared mate as they always have: by name alone.
+  if (!da && !db) return true;
+  return (
+    da?.matesWith.includes(kb) === true || db?.matesWith.includes(ka) === true
+  );
+}
+
+/** Below this, a connector lies on a line or surface (metres, radians). */
+const ON = 1e-6;
+
+/**
+ * A line or surface, of any entity, that `from` lies on now, facing as it does, and mates
+ * with by kind: the first in the model's order. Undefined where there is none.
+ */
+function lyingOn(
+  model: Model,
+  placements: Placements,
+  from: ConnectorRef,
+): ConnectorRef | undefined {
+  for (const entity of model.entities.keys()) {
+    if (entity === from.entity) continue;
+    for (const def of connectorsOf(model, entity)) {
+      if (!def.line && !def.surface) continue;
+      const to = { entity, connector: def.name };
+      if (kindsMate(model, from, to) && liesOn(model, placements, from, to))
+        return to;
+    }
+  }
+  return undefined;
+}
+
+/** Whether `from` lies on the line or surface `to` now, within its ends, facing as it does. */
+function liesOn(
+  model: Model,
+  placements: Placements,
+  from: ConnectorRef,
+  to: ConnectorRef,
+): boolean {
+  const own = placements.get(from.entity);
+  const ownDef = connectorDefinition(model, from);
+  const def = connectorDefinition(model, to);
+  const at = placements.get(to.entity);
+  if (!own || !ownDef || !def || !at) return false;
+  const point = worldFrame(own, localFrame(ownDef, from.at));
+  const frame = worldFrame(at, localFrame(def, to.at));
+  const local = rotateY(
+    [
+      point.position[0] - frame.position[0],
+      point.position[1] - frame.position[1],
+      point.position[2] - frame.position[2],
+    ],
+    -at.yaw,
+  );
+  const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const within = (t: number, ends?: readonly [number, number]) =>
+    !ends || (t > ends[0] - ON && t < ends[1] + ON);
+  const facing =
+    Math.abs(normalizeYaw(point.yaw - frame.yaw)) < ON ||
+    (def.surface !== undefined && isLevel(def.surface));
+  if (!facing) return false;
+  if (def.line) {
+    const d = unit(def.line.direction);
+    const t = dot(local, d);
+    const off = Math.hypot(
+      local[0] - t * d[0],
+      local[1] - t * d[1],
+      local[2] - t * d[2],
+    );
+    return off < ON && within(t, def.line.ends);
+  }
+  if (!def.surface) return false;
+  const d = unit(def.surface.direction);
+  const u = unit(def.surface.up);
+  const n: Vec3 = [
+    d[1] * u[2] - d[2] * u[1],
+    d[2] * u[0] - d[0] * u[2],
+    d[0] * u[1] - d[1] * u[0],
+  ];
+  return (
+    Math.abs(dot(local, n)) < ON &&
+    within(dot(local, d), def.surface.ends) &&
+    within(dot(local, u), def.surface.upEnds)
+  );
+}
+
+/** The Connect that stands `from` on the line or surface `to`, where it is now. */
+function standOn(
+  model: Model,
+  placements: Placements,
+  from: ConnectorRef,
+  to: ConnectorRef,
+): Command[] {
+  // Where its back is now, measured on the line or surface.
+  const own = connectorAt(model, placements, from);
+  const def = connectorDefinition(model, to);
+  const lineAt = placements.get(to.entity);
   if (!own || !def || !lineAt) return [];
-  const start = worldFrame(lineAt, localFrame(def, mate.other.at)).position;
+  const start = worldFrame(lineAt, localFrame(def, to.at)).position;
   const local = rotateY(
     [own[0] - start[0], own[1] - start[1], own[2] - start[2]],
     -lineAt.yaw,
@@ -219,32 +325,24 @@ function standing(
     const u = unit(axis);
     return local[0] * u[0] + local[1] * u[1] + local[2] * u[2];
   };
-  const from = { entity: part, connector: back };
   if (def.line)
-    return [
-      {
-        type: "Connect",
-        from,
-        to: mate.other,
-        along: along(def.line.direction),
-      },
-    ];
+    return [{ type: "Connect", from, to, along: along(def.line.direction) }];
   if (!def.surface) return [];
   // On a level surface, as the floor, it keeps its facing on it.
-  const at = placements.get(part);
+  const at = placements.get(from.entity);
   const ownDef = connectorDefinition(model, from);
   const yaw =
     at && ownDef
       ? normalizeYaw(
           worldFrame(at, localFrame(ownDef)).yaw -
-            worldFrame(lineAt, localFrame(def, mate.other.at)).yaw,
+            worldFrame(lineAt, localFrame(def, to.at)).yaw,
         )
       : 0;
   return [
     {
       type: "Connect",
       from,
-      to: mate.other,
+      to,
       along: along(def.surface.direction),
       up: along(def.surface.up),
       ...(isLevel(def.surface) && Math.abs(yaw) > 1e-12 ? { yaw } : {}),

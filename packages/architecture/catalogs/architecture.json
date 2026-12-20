@@ -18,6 +18,18 @@
     },
     "floor-surface-bottom": {
       "matesWith": ["floor-surface"]
+    },
+    "wall-corner-90": {
+      "matesWith": ["wall-corner-90-back"]
+    },
+    "wall-corner-90-back": {
+      "matesWith": ["wall-corner-90"]
+    },
+    "wall-corner-edge-90": {
+      "matesWith": ["wall-corner-edge-90-back"]
+    },
+    "wall-corner-edge-90-back": {
+      "matesWith": ["wall-corner-edge-90"]
     }
   },
   "types": [

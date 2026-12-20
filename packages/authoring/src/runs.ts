@@ -44,6 +44,7 @@ import {
   hostOf,
   hostsNear,
   isHost,
+  normalizeYaw,
 } from "./hosts.js";
 import type { Carried, Landing, LandingRules } from "./landing.js";
 import { lineMatesOf, nearestAlong, nearestUp } from "./lines.js";
@@ -256,16 +257,40 @@ export interface RunRoot {
   readonly line: ConnectorRef;
 }
 
-/** The root of `entity`'s run, or undefined if no part of it is mated with a line. */
+/**
+ * The root of `entity`'s run, or undefined if no part of it is mated with a line: the
+ * first part of it standing by its back on the line `entity` stands on, or, where
+ * `entity` stands on none, on any line. In a row turning a corner, so, each part's root
+ * is on its own wall (see "Seventh slice" under "Rows are entities" in the spec).
+ */
 export function runRootOf(model: Model, entity: EntityId): RunRoot | undefined {
+  const own = backLineOf(model, entity);
   for (const part of runOf(model, entity)) {
-    const run = runConnectorsOf(model, part);
-    const mate = lineMatesOf(model, part).find(
-      (m) => m.part.connector === run?.back,
-    );
-    if (mate) return { root: part, line: mate.line };
+    const line = backLineOf(model, part);
+    if (line && (!own || sameRef(line, own))) return { root: part, line };
   }
   return undefined;
+}
+
+/** The line `part` stands on by its back, if any. */
+function backLineOf(model: Model, part: EntityId): ConnectorRef | undefined {
+  const run = runConnectorsOf(model, part);
+  return lineMatesOf(model, part).find((m) => m.part.connector === run?.back)
+    ?.line;
+}
+
+/**
+ * Whether `part` belongs with the parts of its row on `line`: it stands on it by its
+ * back, or by its back on nothing yet, as while it is being put there. A part standing
+ * by its back elsewhere, as a corner part or the parts on the corner's other wall, does
+ * not.
+ */
+function onLine(model: Model, part: EntityId, line: ConnectorRef): boolean {
+  const run = runConnectorsOf(model, part);
+  const back = (model.entities.get(part)?.components.mates ?? []).find(
+    (m) => m.connector === run?.back,
+  );
+  return !back || sameRef(back.other, line);
 }
 
 /** Where a point in the world is along `line`, or undefined while the line is not placed. */
@@ -446,13 +471,24 @@ interface FreeEnd {
   /** On a surface, how far up it the end's side connector is. */
   readonly up?: number;
   readonly root: EntityId;
+  /**
+   * Of a part standing elsewhere, as a corner part in a room's corner: a part snapped to
+   * it must come to stand on `line` too, or it does not fit there.
+   */
+  readonly beside?: true;
 }
 
-/** The free ends of the runs on `line`, leaving out the parts in `except`. */
+/**
+ * The free ends of the runs on `line`, leaving out the parts in `except`; and the other
+ * free sides that face along it, of a row turning a corner whose root stands on another
+ * line, or of a part standing elsewhere, as a corner part's side along the wall beside
+ * its corner (see "Seventh slice" under "Rows are entities" in the spec).
+ */
 function freeEnds(
   model: Model,
   line: ConnectorRef,
   except: ReadonlySet<EntityId>,
+  depth?: number,
 ): FreeEnd[] {
   const out: FreeEnd[] = [];
   const done = new Set<EntityId>();
@@ -461,23 +497,89 @@ function freeEnds(
     const parts = runOf(model, id);
     for (const p of parts) done.add(p);
     if (parts.some((p) => except.has(p))) continue;
-    const root = runRootOf(model, id);
-    if (!root || !sameRef(root.line, line)) continue;
+    const root = parts
+      .map((p) => ({ p, line: backLineOf(model, p) }))
+      .find((r) => r.line && sameRef(r.line, line));
+    if (!root) continue;
     const ends: [EntityId | undefined, Side][] = [
       [parts[0], "left"],
       [parts[parts.length - 1], "right"],
     ];
     for (const [end, side] of ends) {
       const run = end === undefined ? undefined : runConnectorsOf(model, end);
-      if (end === undefined || !run) continue;
+      if (end === undefined || !run || !onLine(model, end, line)) continue;
       const ref = { entity: end, connector: run[side] };
       const along = connectorAlong(model, line, ref);
       const up = connectorUp(model, line, ref);
       if (along !== undefined)
-        out.push({ ref, side, along, ...upField(up), root: root.root });
+        out.push({ ref, side, along, ...upField(up), root: root.p });
+    }
+  }
+  const facing = lineFacing(model, line);
+  const start = frameOnLine(model, line, 0)?.position;
+  if (facing === undefined || depth === undefined || !start) return out;
+  const into: Vec3 = [Math.sin(facing), 0, Math.cos(facing)];
+  for (const [id] of model.entities) {
+    if (except.has(id) || !isRunPart(model, id)) continue;
+    const parts = runOf(model, id);
+    if (parts.some((p) => except.has(p))) continue;
+    // Of a part in a row: not one held over a part, as a hood over its stove.
+    const run = runConnectorsOf(model, id);
+    if (!run || rowOfPart(model, id) === undefined) continue;
+    for (const side of ["left", "right"] as const) {
+      const connector = run[side];
+      if (
+        out.some((e) => sameRef(e.ref, { entity: id, connector })) ||
+        (model.entities.get(id)?.components.mates ?? []).some(
+          (m) => m.connector === connector,
+        )
+      )
+        continue;
+      const frame = connectorPositionFrame(model, id, connector);
+      // Facing along the line, as far out from it as the coming part's side would be.
+      if (
+        !frame ||
+        Math.abs(normalizeYaw(frame.yaw - facing)) > 1e-6 ||
+        Math.abs(dot(sub(frame.position, start), into) - depth) > 1e-3
+      )
+        continue;
+      const ref = { entity: id, connector };
+      const along = connectorAlong(model, line, ref);
+      const up = connectorUp(model, line, ref);
+      if (along !== undefined)
+        out.push({
+          ref,
+          side,
+          along,
+          ...upField(up),
+          root: id,
+          beside: true,
+        });
     }
   }
   return out;
+}
+
+/**
+ * How far out from the line `moving`'s sides stand once its back is on it: its left
+ * side's offset from its back, square to the back.
+ */
+function sideDepth(model: Model, moving: Moving): number | undefined {
+  const side = connectorDefinition(model, moving.left);
+  const back = connectorDefinition(model, moving.back);
+  if (!side || !back) return undefined;
+  const off = rotateY(
+    sub(side.frame.position, back.frame.position),
+    -(back.frame.yaw ?? 0),
+  );
+  return off[2];
+}
+
+/** Which way `line` faces in the world, as a wall's junction faces into its room. */
+function lineFacing(model: Model, line: ConnectorRef): number | undefined {
+  const at = placement(model, line.entity);
+  const def = connectorDefinition(model, line);
+  return at && def ? at.yaw + (def.frame.yaw ?? 0) : undefined;
 }
 
 /** A run being put somewhere on a line: its root, its outer connectors and their kinds. */
@@ -825,6 +927,24 @@ function placeIn(
   const first = parts?.[0];
   if (!parts || !first || !root)
     return refuse("not-in-a-run", "The run is not placed", member);
+  // A stretch of a row turning a corner, held there at one end: the parts towards its
+  // open end yield, as the row opens at the seam (see "Seventh slice" under "Rows are
+  // entities" in the spec); held at both, as the middle wall of a U, it cannot open.
+  const fixed = fixedEnds(model, parts);
+  if (fixed.low || fixed.high) {
+    if (fixed.low && fixed.high && k > 0 && k < parts.length)
+      return refuse(
+        "row-cannot-close",
+        `${nameOf(model, member)}: its row is held at both ends of this wall, so it cannot open there`,
+        member,
+      );
+    const seam = seamOf(parts, k, fixed);
+    return apply(editor, commands, {
+      type: "Connect",
+      from: ref(self.id, self.run[seam.connector]),
+      to: seam.target,
+    });
+  }
   const want = k === 0 ? from + (self.right - self.left) : from;
   if (Math.abs(want - first.left) > 1e-9) {
     const rootRun = runConnectorsOf(model, root.root);
@@ -855,6 +975,57 @@ function placeIn(
           to: ref(first.id, first.run.left),
         },
   );
+}
+
+/**
+ * Where a stretch of a row on a line is held at its ends by parts standing elsewhere,
+ * as a corner part beside it: the connectors its first part's left side and its last
+ * part's right side are mated with there.
+ */
+function fixedEnds(
+  model: Model,
+  parts: readonly Laid[],
+): { readonly low?: ConnectorRef; readonly high?: ConnectorRef } {
+  const ids = new Set(parts.map((p) => p.id));
+  const held = (part: Laid | undefined, connector: string | undefined) =>
+    part === undefined
+      ? undefined
+      : (model.entities.get(part.id)?.components.mates ?? []).find(
+          (m) => m.connector === connector && !ids.has(m.other.entity),
+        )?.other;
+  const first = parts[0];
+  const last = parts[parts.length - 1];
+  const low = held(first, first?.run.left);
+  const high = held(last, last?.run.right);
+  return { ...(low ? { low } : {}), ...(high ? { high } : {}) };
+}
+
+/**
+ * The seam `k` of a stretch `parts`, as a coming part's side and what it is mated with
+ * there. Where the stretch is held at one end (`fixed`), as beside a corner part, that
+ * is towards the held end, so the parts towards the open end yield; otherwise the parts
+ * after the seam yield.
+ */
+function seamOf(
+  parts: readonly Laid[],
+  k: number,
+  fixed: { readonly low?: ConnectorRef; readonly high?: ConnectorRef },
+): { connector: Side; target: ConnectorRef } {
+  const before = parts[k - 1];
+  const after = parts[k] as Laid;
+  const side = (part: Laid, connector: Side) => ({
+    entity: part.id,
+    connector: part.run[connector],
+  });
+  // Held only at its high end, the parts before the seam yield; otherwise those after.
+  if (fixed.high && !fixed.low)
+    return {
+      connector: "right",
+      target: k < parts.length ? side(after, "left") : fixed.high,
+    };
+  if (before) return { connector: "left", target: side(before, "right") };
+  if (fixed.low) return { connector: "left", target: fixed.low };
+  return { connector: "right", target: side(after, "left") };
 }
 
 /**
@@ -1208,7 +1379,7 @@ function settleOn(
       span[1] - moving.offsetRight,
     );
   }
-  const ends = freeEnds(model, line, moving.parts);
+  const ends = freeEnds(model, line, moving.parts, sideDepth(model, moving));
   const leftAt = along + moving.offsetLeft;
   const rightAt = along + moving.offsetRight;
   type Snap = { end: FreeEnd; own: ConnectorRef; shift: number };
@@ -1294,6 +1465,17 @@ function settleOn(
     const failed = apply(editor, commands, command);
     if (failed) return failed;
   }
+  // Beside a part standing elsewhere, it must have come to stand on the line by its back,
+  // as its row stands it where it lies (see `row-group` in the core).
+  if (
+    (first.end.beside || second?.end.beside) &&
+    !lineMatesOf(editor.model, moving.root).some((m) => sameRef(m.line, line))
+  )
+    return refuse(
+      "not-on-line",
+      "It would not stand on the wall beside that part",
+      moving.root,
+    );
   return { ok: true, commands };
 }
 
@@ -1527,6 +1709,8 @@ function laidOut(
 ): Laid[] | undefined {
   const out: Laid[] = [];
   for (const id of runOf(model, entity)) {
+    // In a row turning a corner, only its stretch on `line`.
+    if (!onLine(model, id, line)) continue;
     const run = runConnectorsOf(model, id);
     if (!run) return undefined;
     const at = (connector: string) =>
@@ -1607,10 +1791,27 @@ export const rowGroupLanding: LandingRules = {
   leave() {
     return { ok: true, commands: [] };
   },
+  refusal(model, row) {
+    const turning = partsOfRow(model, row).filter((p) =>
+      standsOnPoint(model, p),
+    );
+    return turning.length > 1
+      ? {
+          code: "row-turns-twice",
+          message: "A row turning two corners cannot be moved as a whole yet",
+          entity: row,
+        }
+      : undefined;
+  },
   landings(model, row, by, found, _moving, turn) {
     const parts = partsOfRow(model, row);
     const any = parts[0];
     if (any === undefined) return [...found];
+    // A row turning a corner (see "Seventh slice" under "Rows are entities" in the
+    // spec): an L goes only into another corner; a U is refused (`refusal`).
+    const corner = parts.find((p) => standsOnPoint(model, p));
+    if (corner !== undefined)
+      return cornerLandings(model, corner, parts, found);
     const order = runOf(model, any);
     const first = order[0];
     const run = first === undefined ? undefined : runConnectorsOf(model, first);
@@ -1618,6 +1819,80 @@ export const rowGroupLanding: LandingRules = {
     return wholeRowLandings(model, first, by, found, run.back, order, turn);
   },
 };
+
+/** Whether `part` stands by its back on a point, as a corner part in a room's corner. */
+function standsOnPoint(model: Model, part: EntityId): boolean {
+  const mate = standMateOf(model, part);
+  if (!mate) return false;
+  const def = connectorDefinition(model, mate.other);
+  return def !== undefined && !def.line && !def.surface;
+}
+
+/**
+ * The places of a whole row turning one corner at `corner` (an L), from those found for
+ * its parts: each other point its corner part's back can stand on, as another room
+ * corner of its angle, the row turned with it there. Every part lets go of what it stands
+ * on, the corner part stands on the point, and the row stands its other parts on the
+ * walls they then lie along (see `row-group`); where one lies along none, as past a
+ * wall's end, it does not fit there.
+ */
+function cornerLandings(
+  model: Model,
+  corner: EntityId,
+  parts: readonly EntityId[],
+  found: readonly Landing[],
+): Landing[] {
+  const back = runConnectorsOf(model, corner)?.back;
+  const now = standMateOf(model, corner)?.other;
+  const out: Landing[] = [];
+  for (const l of found) {
+    if (
+      l.part !== corner ||
+      l.connector !== back ||
+      !l.target ||
+      !l.pose ||
+      (now && sameRef(l.target, now))
+    )
+      continue;
+    const target = l.target;
+    out.push({
+      ...l,
+      movesAll: true,
+      carry: carried((editor, commands) => {
+        for (const command of backsOff(editor.model, parts, corner)) {
+          const failed = apply(editor, commands, command);
+          if (failed) return failed;
+        }
+        const mate = standMateOf(editor.model, corner);
+        if (mate) {
+          const failed = apply(editor, commands, {
+            type: "Disconnect",
+            from: { entity: corner, connector: mate.connector },
+            to: mate.other,
+          });
+          if (failed) return failed;
+        }
+        const failed = apply(editor, commands, {
+          type: "Connect",
+          from: { entity: corner, connector: back as string },
+          to: target,
+        });
+        if (failed) return failed;
+        const loose = parts.find(
+          (p) => standMateOf(editor.model, p) === undefined,
+        );
+        return loose === undefined
+          ? undefined
+          : refuse(
+              "row-does-not-fit",
+              `${nameOf(editor.model, loose)} would stand on no wall there`,
+              loose,
+            );
+      }),
+    });
+  }
+  return out;
+}
 
 /**
  * A landing's carrying out as a row's (see `rowLanding`): `run`, then taking onto the
@@ -1770,19 +2045,12 @@ export const rowLanding: LandingRules = {
           const best = rest.filter((p) => p.back < along).length;
           const rowFrom = parts?.[0]?.left ?? 0;
           const rowUp = runPartUp(model, root.root);
-          const before = rest[best - 1];
           const first = rest[0] as Laid;
+          const seam = seamOf(rest, best, fixedEnds(model, parts ?? []));
           out.push({
             ...near,
-            ...(before
-              ? {
-                  connector: run.left,
-                  target: { entity: before.id, connector: before.run.right },
-                }
-              : {
-                  connector: run.right,
-                  target: { entity: first.id, connector: first.run.left },
-                }),
+            connector: run[seam.connector],
+            target: seam.target,
             rank: [0],
             carry: carried((editor, commands) =>
               best === index
@@ -1879,8 +2147,9 @@ export const rowLanding: LandingRules = {
           continue;
         const seams = [...row.map((p) => p.left), last.right];
         const w = offsets.right - offsets.left;
+        const fixed = fixedEnds(model, row);
         seams.forEach((seam, k) => {
-          const before = row[k - 1];
+          const at = seamOf(row, k, fixed);
           const ways =
             k === 0
               ? [first.left - w, first.left]
@@ -1888,15 +2157,8 @@ export const rowLanding: LandingRules = {
           ways.forEach((from, way) => {
             out.push({
               ...near,
-              ...(before
-                ? {
-                    connector: run.left,
-                    target: { entity: before.id, connector: before.run.right },
-                  }
-                : {
-                    connector: run.right,
-                    target: { entity: first.id, connector: first.run.left },
-                  }),
+              connector: run[at.connector],
+              target: at.target,
               rank: [2, Math.abs(seam - middle), way],
               carry: carried(
                 (editor, commands) =>

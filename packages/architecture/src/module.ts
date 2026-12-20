@@ -19,6 +19,8 @@ import type {
 import { worldTransform } from "@space-model/core";
 import {
   BUILDING,
+  CORNER,
+  CORNER_EDGE,
   DOOR_MATCH,
   EDGE,
   type Edge,
@@ -45,6 +47,8 @@ import {
   WALL_FLOOR_JUNCTION,
   WALL_SURFACE,
   WINDOW_GROUP,
+  wallCornerEdgeKind,
+  wallCornerKind,
   windowGroupOf,
 } from "./components.js";
 import {
@@ -56,9 +60,12 @@ import {
 } from "./floors.js";
 import {
   cross,
+  dot,
+  edgeBetween,
   edgesOf,
   intersect,
   junctionEnds,
+  meet,
   parallel,
   planesOf,
 } from "./geometry.js";
@@ -529,6 +536,64 @@ function wallConnectorsOf(model: Model, id: EntityId): DerivedConnector[] {
 }
 
 /**
+ * What an edge between two walls at a convex corner offers, where a floor meets both:
+ * the corner, a point where the three meet named `corner`, and the line up the edge from
+ * there named `corner-edge`, each of a kind naming the angle inside the room in whole
+ * degrees and facing into the room, halfway between the walls (see "Seventh slice" under
+ * "Rows are entities" in the spec). A concave edge, such as the inside corner of an
+ * L-shaped room, offers none, as no corner section fits there.
+ */
+function cornerConnectorsOf(model: Model, id: EntityId): DerivedConnector[] {
+  const edge = edgeOf(model, id);
+  if (edge?.corner !== "convex") return [];
+  const space = model.entities.get(id)?.components.parent;
+  if (space === undefined) return [];
+  const planes = planesOf(model, space);
+  const [a, b] = edge.planes;
+  const wa = planes.get(a);
+  const wb = planes.get(b);
+  if (wa?.role !== "wall" || wb?.role !== "wall") return [];
+  const edges = edgesOf(model, space);
+  const floor = [...planes].find(
+    ([p, plane]) =>
+      plane.role === "floor" &&
+      edgeBetween(edges, a, p) !== undefined &&
+      edgeBetween(edges, b, p) !== undefined,
+  )?.[1];
+  if (!floor) return [];
+  const point = meet(wa, wb, floor);
+  const line = intersect(wa, wb);
+  if (!point || !line) return [];
+  const na = unit(wa.normal);
+  const nb = unit(wb.normal);
+  // The walls face into the room, so the angle inside it is the half turn less the angle
+  // between them, and halfway between them faces into the room.
+  const degrees = Math.round(
+    180 - (Math.acos(Math.max(-1, Math.min(1, dot(na, nb)))) * 180) / Math.PI,
+  );
+  const into: Vec3 = [na[0] + nb[0], 0, na[2] + nb[2]];
+  const frame = { position: point, yaw: Math.atan2(into[0], into[2]) };
+  const up: Vec3 =
+    line.direction[1] < 0
+      ? [-line.direction[0], -line.direction[1], -line.direction[2]]
+      : line.direction;
+  return [
+    { name: CORNER, kind: wallCornerKind(degrees), frame },
+    {
+      name: CORNER_EDGE,
+      kind: wallCornerEdgeKind(degrees),
+      frame,
+      line: { direction: up, ends: [0, Number.POSITIVE_INFINITY] },
+    },
+  ];
+}
+
+const unit = (v: Vec3): Vec3 => {
+  const n = Math.hypot(v[0], v[1], v[2]);
+  return n < 1e-12 ? v : [v[0] / n, v[1] / n, v[2] / n];
+};
+
+/**
  * What a level floor plane offers: a level surface named `floor` of kind `floor-surface`,
  * without bounds, whose `along` and `up` follow the space's x and z axes from the point
  * of the floor under the space's origin. Whether a point is on the floor is the room
@@ -603,6 +668,7 @@ export const architectureModule: DomainModule = {
   connectors(model, id) {
     return [
       ...wallConnectorsOf(model, id),
+      ...cornerConnectorsOf(model, id),
       ...floorConnectorsOf(model, id),
       ...worldConnectorsOf(model, id, FLOOR_SURFACE, FLOOR),
       ...openingConnectorsOf(model, id),
