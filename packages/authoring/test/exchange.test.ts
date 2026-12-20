@@ -20,6 +20,7 @@ import {
   undo,
 } from "../src/index.js";
 import { placeAlong, placeAt } from "./placing.js";
+import { bottom, floorKinds, world } from "./world.js";
 
 type V = [number, number, number];
 
@@ -52,6 +53,7 @@ function base(id: string, label: string, width: number, stove = false) {
       },
       { name: "left", kind: "side", frame: { position: [-w, 0, 0] as V } },
       { name: "right", kind: "side", frame: { position: [w, 0, 0] as V } },
+      bottom,
     ],
     envelope: { size: [width, 0.9, 0.6] as V, min: [-w, 0, -0.3] as V },
     behaviours: [{ type: "no-overlap" }],
@@ -111,6 +113,7 @@ function free(id: string, label: string, size: number, category: string) {
 const catalog: Catalog = {
   name: "exchange",
   connectorKinds: {
+    ...floorKinds,
     foot: { matesWith: ["back"] },
     back: { matesWith: ["foot"] },
     face: { matesWith: ["hang"] },
@@ -189,6 +192,7 @@ function start(withWall = true): Session {
   let n = 0;
   return startSession(catalog, seed, {
     actor: "test",
+    modules: [world],
     newId: () => `p${++n}`,
   });
 }

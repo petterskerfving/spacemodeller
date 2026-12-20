@@ -313,6 +313,18 @@ describe("a whole L row", () => {
     expect(incomplete(s.editor.model)).toEqual([]);
   });
 
+  it("raises the whole wall row with any part of it raised alone, as by its arrow key", () => {
+    // It hangs up its corner's edge, a line, not a wall's surface; raised straight up, it
+    // still takes its row along (after review, 20 Dec 2026).
+    let { s } = wallL();
+    s = done(transform(s, "k1", { by: [0, 0.1, 0] }));
+    for (const id of ["k1", "k2", "k3"]) expect(at(s, id)[1]).toBe(1.55);
+    expect(incomplete(s.editor.model)).toEqual([]);
+    // So does a wall cabinet of it, on a wall's surface.
+    s = done(transform(s, "k2", { by: [0, 0.1, 0] }));
+    for (const id of ["k1", "k2", "k3"]) expect(at(s, id)[1]).toBe(1.65);
+  });
+
   it("refuses every part of an L moved together, but as its row", () => {
     let s = done(placeOnFloorAt(twoCorners(), "corner-cabinet@1", [-1, 0, -1]));
     s = done(placeOnFloorAt(s, "base-cabinet@4", [-0.5, 0, -1.5]));

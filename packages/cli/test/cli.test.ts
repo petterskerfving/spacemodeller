@@ -638,7 +638,10 @@ describe("edit actions", () => {
 
   it("deletes a section from the middle of a row, the row closing up behind it", async () => {
     // One delete for every client (see "Three intents" in the spec): the row's own
-    // `deleted` lifecycle function closes it up, which `sm delete` used to skip.
+    // `deleted` lifecycle function closes it up, which `sm delete` used to skip. Lined up
+    // by raw commands, sections with a bottom stand on the floor as a row (the owner,
+    // 20 Dec 2026, the eighth slice of "Rows are entities"); older ones, with none, would
+    // stay in no row.
     const model = join(dir, "row.json");
     await cli("new", model, "--catalog", "kitchen");
     const side = (id: string, connector: string) => ({ entity: id, connector });
@@ -649,7 +652,7 @@ describe("edit actions", () => {
         ...["k1", "k2", "k3"].map((id) => ({
           type: "CreateEntity",
           id,
-          instanceOf: "base-cabinet@1",
+          instanceOf: "base-cabinet@4",
           ...(id === "k1" ? { transform: { position: [0, 0, 0] } } : {}),
         })),
         { type: "Connect", from: side("k2", "left"), to: side("k1", "right") },

@@ -13,6 +13,7 @@ import {
 import { placeAt } from "@space-model/authoring/testing";
 import {
   type Command,
+  createEditor,
   type EntityId,
   type Model,
   partsOfRow,
@@ -20,6 +21,7 @@ import {
   type Vec3,
   worldTransform,
 } from "@space-model/core";
+import { domainModules } from "@space-model/products/modules";
 import { describe, expect, it } from "vitest";
 import { rotate, shift, startDemoSession } from "./session.js";
 
@@ -159,15 +161,20 @@ describe("a run on the floor held by a transform of its own, made before", () =>
   /**
    * Three base sections lined up as a run was before the world had a floor: the first
    * held by a transform of its own, standing on nothing, the others hanging on it by
-   * their sides, with no row.
+   * their sides, with no row. Lined up today they would stand on the floor as a row (the
+   * owner, 20 Dec 2026), so they are lined up in an editor with no domain modules, where
+   * there is no floor to make, and its log is followed, as a model's is when opened.
    */
   function heldByItself(): Session {
-    const s = startDemoSession({ seed: [] });
-    const type = installed(s.editor.model, "base-cabinet");
+    const scene = startDemoSession({ seed: [] });
+    const type = installed(scene.editor.model, "base-cabinet");
+    const bare = createEditor({ actor: "web" });
     const send = (command: Command) => {
-      const result = s.editor.dispatch(command);
+      const result = bare.dispatch(command);
       if (!result.ok) throw new Error(JSON.stringify(result.violations));
     };
+    const scened = bare.follow(scene.editor.log);
+    if (!scened.ok) throw new Error(JSON.stringify(scened.violations));
     send({
       type: "CreateEntity",
       id: "a",
@@ -185,6 +192,10 @@ describe("a run on the floor held by a transform of its own, made before", () =>
         to: { entity: prev, connector: "right" },
       });
     }
+    const editor = createEditor({ actor: "web", modules: domainModules });
+    const followed = editor.follow(bare.log);
+    if (!followed.ok) throw new Error(JSON.stringify(followed.violations));
+    const s = startDemoSession({ seed: [], editor });
     expect(["a", "b", "c"].map((id) => rowOfPart(s.editor.model, id))).toEqual([
       undefined,
       undefined,

@@ -20,13 +20,11 @@ import {
   lineSpan,
   type Model,
   makeGroundAt,
-  metByRow,
   obstacleOnTheWay,
   obstacleRefusal,
   obstacleShift,
   rowBehavioursOf,
   type Transform,
-  typeBehaviours,
   type Vec3,
   type Violation,
 } from "@space-model/core";
@@ -50,7 +48,7 @@ import {
 import { nearestAlong, nearestUp } from "./lines.js";
 import { fitOn, partsOf } from "./references.js";
 import { whatMoves } from "./release.js";
-import { freeRowLanding, rowGroupLanding, rowLanding } from "./runs.js";
+import { rowGroupLanding, rowLanding } from "./runs.js";
 import { type ActionResult, act, type Session } from "./session.js";
 import { setOffers } from "./templates.js";
 import { parentOnTop } from "./tops.js";
@@ -129,7 +127,7 @@ export interface LandingAsk {
    * The rest of what is selected, moving with it as one thing (decided with the owner 17
    * Dec 2026, see the twelfth slice of "One move for everything"), such as the other
    * parts of a whole row. It lands only where a behaviour offers a landing that moves all
-   * of it (`Landing.movesAll`); so far only the row behaviour does, for a whole row.
+   * of it (`Landing.movesAll`); so far only a row's do, for a whole row.
    */
   readonly with?: readonly EntityId[];
   /**
@@ -362,11 +360,10 @@ function yawKeeping(
 
 /** The landing rules of each behaviour that has any, by its type. */
 function rulesByBehaviour(): Readonly<Record<string, LandingRules>> {
-  // A part's moves in its row are its row type's `row-member`'s, a whole row's its
-  // `row-group`'s; a part lined up in no row keeps `row`'s (see "A row's moves are its row
-  // type's landing rules" in the spec).
+  // A part's moves, in its row or in none yet, are its row type's `row-member`'s, a whole
+  // row's its `row-group`'s (see "A row's moves are its row type's landing rules" in the
+  // spec).
   return {
-    row: freeRowLanding,
     "row-member": rowLanding,
     "row-group": rowGroupLanding,
   };
@@ -381,7 +378,7 @@ function rulesOf(model: Model, entity: EntityId): LandingRules[] {
   const type = ref === undefined ? undefined : model.types.get(ref);
   const rules = rulesByBehaviour();
   return [
-    ...(type ? typeBehaviours(type) : []),
+    ...(type?.behaviours ?? []),
     ...rowBehavioursOf(model, entity),
   ].flatMap((b) => {
     const r = rules[b.type];
@@ -507,8 +504,7 @@ function neededIn(model: Model, inside: ReadonlySet<EntityId>): Needed[] {
 }
 
 /**
- * What `entity` needs (see `neededBy`) that is not mated with anything outside it, nor
- * met by its row, as a section's back is while its row stands on a line by another part.
+ * What `entity` needs (see `neededBy`) that is not mated with anything outside it.
  */
 export function openNeeds(model: Model, entity: EntityId): Needed[] {
   return openIn(model, partsOf(model, entity));
@@ -520,7 +516,7 @@ function openIn(model: Model, inside: ReadonlySet<EntityId>): Needed[] {
     ({ part, def }) =>
       !(model.entities.get(part)?.components.mates ?? []).some(
         (m) => m.connector === def.name && !inside.has(m.other.entity),
-      ) && !metByRow(model, part, def.name),
+      ),
   );
 }
 

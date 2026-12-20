@@ -12,7 +12,6 @@ import type {
   Violation,
 } from "./api.js";
 import { arrangementOf } from "./arrangements.js";
-import { typeBehaviours } from "./behaviours/row.js";
 import { resolve } from "./commands.js";
 import { rulesFor } from "./domains.js";
 import { descendants } from "./hierarchies.js";
@@ -269,7 +268,7 @@ function behavioursOf(
   const type = entity.components.instanceOf
     ? model.types.get(entity.components.instanceOf)
     : undefined;
-  const typeSpecs = type ? typeBehaviours(type) : [];
+  const typeSpecs = type ? (type.behaviours ?? []) : [];
   const components = new Set([
     ...Object.keys(entity.components.ext ?? {}),
     ...adding,
@@ -306,7 +305,7 @@ function specProblems(registry: Registry, command: Command): Violation[] {
     command.type === "InstallCatalog"
       ? [
           ...command.catalog.types.flatMap((t) =>
-            typeBehaviours(t).map((s): [string, BehaviourSpec] => [t.id, s]),
+            (t.behaviours ?? []).map((s): [string, BehaviourSpec] => [t.id, s]),
           ),
           ...(command.catalog.rowTypes ?? []).flatMap((r) =>
             [...(r.behaviours ?? []), ...(r.members ?? [])].map(

@@ -1,5 +1,4 @@
 import type { ConnectorDef, EntityId, Gap, Mate, Model } from "../api.js";
-import { metByRow } from "../behaviours/row.js";
 import { scope } from "../groups.js";
 import { solve } from "../placement.js";
 
@@ -49,7 +48,7 @@ export function incomplete(
         def.required === "when-available"
           ? available(model, offersNow(), id, def.kind)
           : def.required === true;
-      if (required && !mated && !metByRow(model, id, def.name)) {
+      if (required && !mated) {
         gaps.push({ entity: id, kind: "unconnected", connector: def.name });
       }
     }

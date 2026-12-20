@@ -1,10 +1,4 @@
-import {
-  type Catalog,
-  type Command,
-  type DomainModule,
-  parentOf,
-  worldTransform,
-} from "@space-model/core";
+import type { Catalog, Command } from "@space-model/core";
 import { describe, expect, it } from "vitest";
 import { remove, type Session, startSession } from "../src/index.js";
 
@@ -52,19 +46,6 @@ const catalog: Catalog = {
       ],
     },
   ],
-};
-
-// A room standing in for architecture's: an entity whose child, its floor, is ground.
-const FLOOR = "test/floor";
-const rooms: DomainModule = {
-  name: "test",
-  components: { [FLOOR]: () => true },
-  place: (model, id) =>
-    model.entities.get(id)?.components.ext?.[FLOOR] === undefined
-      ? undefined
-      : { position: [0, 0, 0] },
-  isGround: (model, id) =>
-    model.entities.get(id)?.components.ext?.[FLOOR] !== undefined,
 };
 
 /** A row a, h, b from 1 m along the rail, held by h, perched in the middle. */
@@ -122,67 +103,5 @@ describe("deleting a selection", () => {
         `Delete ${named[0]}, ${named[1]} and ${named[2]}`,
       );
     }
-  });
-
-  it("takes the room away as parent of the rest of a row a part left", () => {
-    // A row from before 15 Dec 2026: its parts its room's children, placed by their mates.
-    const session = startSession(
-      catalog,
-      [
-        {
-          type: "CreateEntity",
-          id: "room",
-          transform: { position: [0, 0, 0] },
-        },
-        {
-          type: "CreateEntity",
-          id: "room-floor",
-          parent: "room",
-          ext: { [FLOOR]: true },
-        },
-        {
-          type: "CreateEntity",
-          id: "rail",
-          instanceOf: "rail@1",
-          transform: { position: [0, 0, 0] },
-        },
-        ...["p", "q", "r"].map(
-          (id): Command => ({
-            type: "CreateEntity",
-            id,
-            instanceOf: "perched@1",
-          }),
-        ),
-        {
-          type: "Connect",
-          from: { entity: "p", connector: "perch" },
-          to: { entity: "rail", connector: "line" },
-          along: 1,
-        },
-        {
-          type: "Connect",
-          from: { entity: "q", connector: "left" },
-          to: { entity: "p", connector: "right" },
-        },
-        {
-          type: "Connect",
-          from: { entity: "r", connector: "left" },
-          to: { entity: "q", connector: "right" },
-        },
-        ...["p", "q", "r"].flatMap((entity): Command[] => [
-          { type: "SetParent", entity, parent: "room" },
-          { type: "ClearTransform", entity },
-        ]),
-      ],
-      { actor: "test", modules: [rooms] },
-    );
-    expect(parentOf(session.editor.model, "q")).toBe("room");
-    const result = remove(session, "p");
-    if (!result.ok) throw new Error(JSON.stringify(result.violations));
-    const model = result.session.editor.model;
-    expect(parentOf(model, "q")).toBeUndefined();
-    expect(parentOf(model, "r")).toBeUndefined();
-    // It stands where it stood, now holding the row on the rail.
-    expect(worldTransform(model, "q").position[0]).toBeCloseTo(1.6, 9);
   });
 });
