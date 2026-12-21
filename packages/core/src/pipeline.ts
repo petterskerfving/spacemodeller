@@ -28,10 +28,25 @@ export type Execution =
 /** How many reactions may trigger further reactions before a command is rejected. */
 const MAX_REACTION_DEPTH = 16;
 
-/** A behaviour an entity carries: its implementation and its parameters. */
+/**
+ * What gives an entity a behaviour: its type, itself (`own`, by `AttachBehaviour`), a
+ * domain's rule for a component it holds, a slot group's arrangement, the template it was
+ * placed from, or a row type. `name` is the type, component, template or row type; an
+ * entity's own and an arrangement's have none, the behaviour itself being all there is.
+ */
+export interface BehaviourSource {
+  readonly kind: "type" | "own" | "rule" | "arrangement" | "template" | "row";
+  readonly name?: string;
+}
+
+/**
+ * A behaviour an entity carries: its implementation, its parameters, and what gives it.
+ * An entity has a behaviour once, so one it is given in several ways has several sources.
+ */
 export interface Attached {
   readonly behaviour: Behaviour;
   readonly params: unknown;
+  readonly sources: readonly BehaviourSource[];
 }
 
 function fail(code: string, message: string, entity?: string): Execution {
@@ -48,6 +63,7 @@ function attach(
   registry: Registry,
   spec: BehaviourSpec,
   where: string,
+  sources: readonly BehaviourSource[] = [],
 ): Attached | Violation {
   const behaviour = registry.get(spec.type);
   if (!behaviour) {
@@ -59,7 +75,7 @@ function attach(
   const parsed = behaviour.parse(spec);
   if (!parsed.ok)
     return { code: "invalid-behaviour", message: `${where}: ${parsed.error}` };
-  return { behaviour, params: parsed.params };
+  return { behaviour, params: parsed.params, sources };
 }
 
 function isViolation(x: Attached | Violation): x is Violation {
@@ -230,19 +246,8 @@ export function movesBy(
 ): Reaction | undefined {
   const entity = model.entities.get(id);
   if (!entity) return undefined;
-  // A slot group's arrangement says how its articles move; one this editor does not
-  // know, as in a model opened without the module that registers it, cannot move them.
-  const arrangement = arrangementOf(entity);
-  if (arrangement !== undefined && !registry.has(arrangement))
-    return {
-      refuse: [
-        {
-          code: "unknown-arrangement",
-          message: `${id} is arranged as ${arrangement}, which this editor does not know`,
-          entity: id,
-        },
-      ],
-    };
+  const unarranged = unknownArrangement(registry, entity);
+  if (unarranged) return { refuse: [unarranged] };
   const attached = behavioursOf(model, registry, entity);
   if (attached.some(isViolation)) return undefined;
   let commands: Command[] | undefined;
@@ -266,40 +271,59 @@ function behavioursOf(
   entity: Entity,
   adding: readonly string[] = [],
 ): Attached[] | Violation[] {
+  const attached = given(model, registry, entity, adding);
+  const problems = attached.filter(isViolation);
+  return problems.length > 0 ? problems : (attached as Attached[]);
+}
+
+/** What `behavioursOf` lists, each behaviour as attached or why it cannot be. */
+function given(
+  model: Model,
+  registry: Registry,
+  entity: Entity,
+  adding: readonly string[],
+): (Attached | Violation)[] {
   const type = entity.components.instanceOf
     ? model.types.get(entity.components.instanceOf)
     : undefined;
-  const typeSpecs = type ? (type.behaviours ?? []) : [];
   const components = new Set([
     ...Object.keys(entity.components.ext ?? {}),
     ...adding,
   ]);
   // An entity has a behaviour once, however many ways it is given it, such as by its
-  // type and by a domain component it holds.
-  const seen = new Set<string>();
-  const specs = [
-    ...typeSpecs,
-    ...(entity.components.behaviours ?? []),
-    ...rulesFor(model, components),
-    ...arrangementSpecs(registry, entity),
-    ...setSpecs(registry, entity),
-    ...rowBehavioursOf(model, entity.id),
-  ].filter((spec) => {
-    const key = JSON.stringify(spec);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-  const attached = specs.map((spec) => attach(registry, spec, entity.id));
-  const problems = attached.filter(isViolation);
-  return problems.length > 0 ? problems : (attached as Attached[]);
+  // type and by a domain component it holds; it then has each of those sources.
+  const specs = new Map<
+    string,
+    { spec: BehaviourSpec; sources: BehaviourSource[] }
+  >();
+  const give = (list: readonly BehaviourSpec[], source: BehaviourSource) => {
+    for (const spec of list) {
+      const key = JSON.stringify(spec);
+      const before = specs.get(key);
+      if (before) before.sources.push(source);
+      else specs.set(key, { spec, sources: [source] });
+    }
+  };
+  if (type) give(type.behaviours ?? [], { kind: "type", name: type.id });
+  give(entity.components.behaviours ?? [], { kind: "own" });
+  for (const component of components)
+    give(rulesFor(model, [component]), { kind: "rule", name: component });
+  give(arrangementSpecs(registry, entity), { kind: "arrangement" });
+  const template = entity.components.template;
+  if (template !== undefined)
+    give(setSpecs(registry), { kind: "template", name: template });
+  for (const { rowType, spec } of rowBehavioursOf(model, entity.id))
+    give([spec], { kind: "row", name: rowType });
+  return [...specs.values()].map(({ spec, sources }) =>
+    attach(registry, spec, entity.id, sources),
+  );
 }
 
 /**
  * The behaviours `id` carries in `model`, by the registry the model carries (see
- * `Model.behaviours`), however it is given them: by its type, its own, its domain's
- * rules, its arrangement, a set's, and its row's. None where the model carries no
- * registry, or one names a behaviour it does not know.
+ * `Model.behaviours`), however it is given them (`Attached.sources`): by its type, its
+ * own, its domain's rules, its arrangement, a set's, and its row's. None where the model
+ * carries no registry, or one names a behaviour it does not know.
  */
 export function behavioursOn(model: Model, id: EntityId): readonly Attached[] {
   const entity = model.entities.get(id);
@@ -308,11 +332,51 @@ export function behavioursOn(model: Model, id: EntityId): readonly Attached[] {
   return attached.filter((a): a is Attached => !isViolation(a));
 }
 
-/** A group placed from a template is a set (see the `set` behaviour). */
-function setSpecs(registry: Registry, entity: Entity): BehaviourSpec[] {
-  return entity.components.template !== undefined && registry.has("set")
-    ? [{ type: "set" }]
-    : [];
+/**
+ * What `id` is given in `model`, also where some of it cannot be run: the behaviours the
+ * registry knows, and why each other one is not among them. For showing an entity as it
+ * is, such as in an inspector; what runs behaviours asks `behavioursOn`, which gives none
+ * where there is a problem, as commands are then refused.
+ */
+export function behavioursGiven(
+  model: Model,
+  id: EntityId,
+): {
+  readonly behaviours: readonly Attached[];
+  readonly problems: readonly Violation[];
+} {
+  const entity = model.entities.get(id);
+  if (entity === undefined || model.behaviours === undefined)
+    return { behaviours: [], problems: [] };
+  const all = given(model, model.behaviours, entity, []);
+  const unarranged = unknownArrangement(model.behaviours, entity);
+  return {
+    behaviours: all.filter((a): a is Attached => !isViolation(a)),
+    problems: [...all.filter(isViolation), ...(unarranged ? [unarranged] : [])],
+  };
+}
+
+/**
+ * A slot group's arrangement says how its articles move; one this editor does not know,
+ * as in a model opened without the module that registers it, cannot move them.
+ */
+function unknownArrangement(
+  registry: Registry,
+  entity: Entity,
+): Violation | undefined {
+  const arrangement = arrangementOf(entity);
+  return arrangement === undefined || registry.has(arrangement)
+    ? undefined
+    : {
+        code: "unknown-arrangement",
+        message: `${entity.id} is arranged as ${arrangement}, which this editor does not know`,
+        entity: entity.id,
+      };
+}
+
+/** What a group placed from a template is given: it is a set (see the `set` behaviour). */
+function setSpecs(registry: Registry): BehaviourSpec[] {
+  return registry.has("set") ? [{ type: "set" }] : [];
 }
 
 function arrangementSpecs(registry: Registry, entity: Entity): BehaviourSpec[] {

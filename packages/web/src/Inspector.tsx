@@ -1,13 +1,17 @@
 // The model inspector in the right pane: the parent tree of the whole model, each entity's
-// components, and its mates and fellow group members (see "Model inspector" in the spec).
+// components, behaviours and their hooks, and its mates and fellow group members (see
+// "Model inspector" in the spec).
 // Read-only: it only reads the model and says which entity was picked.
 
 import type { EntityId, Model } from "@space-model/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ancestorsOf,
+  behaviourProblemsIn,
+  behavioursIn,
   componentsOf,
   componentText,
+  hooksIn,
   inspectorTree,
   relatedIds,
   relatedTo,
@@ -172,6 +176,8 @@ function EntityDetails({
   readonly onGo: (id: EntityId) => void;
 }) {
   const components = componentsOf(model, id);
+  const behaviours = behavioursIn(model, id);
+  const problems = behaviourProblemsIn(model, id);
   const go = (other: EntityId) => (
     <button
       key={other}
@@ -196,6 +202,55 @@ function EntityDetails({
           <pre>{componentText(c.value)}</pre>
         </details>
       ))}
+      <div className="small">
+        <span className="muted">
+          {behaviours.length + problems.length > 0
+            ? "Behaviours"
+            : "No behaviours"}
+        </span>
+      </div>
+      {behaviours.map((b) => {
+        const said = (
+          <>
+            {b.name}
+            <span className="muted"> · {b.sources.join(", ")}</span>
+          </>
+        );
+        // One without parameters has nothing to open.
+        if (b.params === undefined)
+          return (
+            <div key={b.name} className="behaviour">
+              {said}
+            </div>
+          );
+        const params = componentText(b.params);
+        return (
+          <details key={`${b.name} ${params}`} className="component">
+            <summary>{said}</summary>
+            <pre>{params}</pre>
+          </details>
+        );
+      })}
+      {problems.map((message) => (
+        <div key={message} className="small problem">
+          {message}
+        </div>
+      ))}
+      <div className="small">
+        <span className="muted">Lifecycle</span>
+      </div>
+      <ul className="hooks">
+        {hooksIn(model, id).map((h) =>
+          h.behaviours.length > 0 ? (
+            <li key={h.name}>
+              <strong>{h.name}</strong>
+              <span className="muted"> · {h.behaviours.join(", ")}</span>
+            </li>
+          ) : (
+            <li key={h.name}>{h.name}</li>
+          ),
+        )}
+      </ul>
       {related && related.mates.length > 0 && (
         <div className="small">
           <span className="muted">Mated with</span> {related.mates.map(go)}
