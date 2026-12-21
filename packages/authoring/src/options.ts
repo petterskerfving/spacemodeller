@@ -17,6 +17,7 @@ import type {
 } from "@space-model/core";
 import {
   alongLine,
+  carriersOf,
   connectorDefinition,
   connectorsOf,
   isLevel,
@@ -31,7 +32,7 @@ import {
   isMated,
   placement,
 } from "./connectors.js";
-import { frameOnLine, rotateY, unit } from "./hosts.js";
+import { frameOnLine, normalizeYaw, rotateY, unit } from "./hosts.js";
 import { landingsOf, openNeeds, optionRankOf } from "./landing.js";
 import { type PlaceAsk, place } from "./place.js";
 import { type ActionResult, makerFor, type Session } from "./session.js";
@@ -78,17 +79,24 @@ interface Probe {
   readonly on?: EntityId;
   /** The guide it must then be lined up by. */
   readonly guide?: Guide;
-  /** Whether it must then hang on something (see `hangs`). */
+  /** Whether it must then hang on something (`true`) or not (`false`), see `hangs`. */
   readonly hung?: boolean;
   /**
-   * Offered only where nothing better is (the owner, 21 Dec 2026): 1 for the middle of a
-   * surface that is not level, such as a bare wall. A place where the item lacks what it
-   * needs, such as a hood in a wall row while a stove has none, comes after those too.
+   * The middle of a surface that is not level, such as a bare wall: offered only where
+   * nothing better is (the owner, 21 Dec 2026), and never over a part that guides the
+   * item but says no usual place for it (see `overNoPlace`).
    */
-  readonly lastResort?: 1;
-  /** Beside what is in the model, on the floor: no place for what then hangs. */
-  readonly beside?: boolean;
+  readonly bare?: boolean;
+  /**
+   * Known to leave open what the item needs, such as a hood in a wall row while a stove
+   * has none: tried only while nothing better is found.
+   */
+  readonly lacking?: boolean;
 }
+
+/** How much worse a place is that leaves open what the item needs, or is a bare wall. */
+const LACKING = 2;
+const BARE = 1;
 
 /** A guide of the model's that lines up the item's own guide point `own`. */
 interface Guide {
@@ -121,22 +129,30 @@ export function addOptions(
   if (!model.templates.has(item) && !model.types.has(item)) return [];
   const yaw = ask.yaw ?? 0;
   const made = madeAway(session, item, yaw);
+  const offers = made ? offeredProbes(made) : [];
+  const middles = middleProbes(model, item, yaw);
+  // Hung on a wall without ends, whose middle nothing says, as high as it hangs.
+  const hanging = hungBeside(model, item, besideAll(model, made), yaw);
+  // The better places first, so the rest need not be tried once one is found.
   const probes: Probe[] = [
-    ...(made ? offeredProbes(made) : []).map((a) => ({
-      asks: [a],
-      offered: true,
-    })),
+    ...offers.filter((p) => !p.lacking),
     ...guideProbes(model, item),
-    ...middleProbes(model, item, yaw),
-    // Hung on a wall without ends, whose middle nothing says, as high as it hangs.
-    ...hungBeside(model, item, besideAll(model, made), yaw),
+    ...middles.filter((p) => !p.bare),
+    ...offers.filter((p) => p.lacking),
+    ...middles.filter((p) => p.bare),
+    ...hanging,
     {
       asks: [{ at: besideAll(model, made), yaw }],
       offered: false,
-      beside: true,
+      // On a wall it is only where the floor's point met it: no place for what is
+      // offered one as high as it hangs.
+      ...(hanging.length > 0 ? { hung: false } : {}),
     },
   ];
-  const selected = selectionAround(model, ask.selection ?? []);
+  const selected = selectionAround(
+    model,
+    (ask.selection ?? []).flatMap((id) => [id, ...carriersOf(model, id)]),
+  );
   const middle = middleOfModel(model);
   const found: (PlaceOption & {
     order: readonly number[];
@@ -144,6 +160,19 @@ export function addOptions(
     lastResort: number;
   })[] = [];
   for (const probe of probes) {
+    // No better than what is found already, so it would not be listed.
+    if (
+      (probe.lacking || (probe.bare && selected.size === 0)) &&
+      found.some((o) => o.lastResort === 0)
+    )
+      continue;
+    // Asked where one is found already, it would land there again.
+    const [asked] = probe.asks;
+    if (
+      asked?.at &&
+      found.some((o) => samePose(o.pose, asked.at as Vec3, asked.yaw ?? 0))
+    )
+      continue;
     let tried: { ask: PlaceAsk; result: ActionResult } | undefined;
     for (const a of probe.asks) {
       const result = place(session, item, a);
@@ -158,7 +187,15 @@ export function addOptions(
             new Set([probe.on]),
           )) &&
         (probe.guide === undefined ||
-          linedUp(result.session.editor.model, result.step.entity, probe.guide))
+          linedUp(
+            result.session.editor.model,
+            result.step.entity,
+            probe.guide,
+          )) &&
+        !(
+          probe.bare &&
+          overNoPlace(result.session.editor.model, result.step.entity)
+        )
       ) {
         tried = { ask: a, result };
         break;
@@ -170,11 +207,7 @@ export function addOptions(
     const entity = result.step.entity;
     const pose = placement(after, entity);
     if (!pose) continue;
-    const same = found.find(
-      (o) =>
-        gap(o.pose.position, pose.position) < SAME &&
-        Math.abs(o.pose.yaw - pose.yaw) < SAME,
-    );
+    const same = found.some((o) => samePose(o.pose, pose.position, pose.yaw));
     // Over a part where a row's own place, at the row's height, is offered already.
     if (
       probe.guide &&
@@ -193,11 +226,12 @@ export function addOptions(
     if (same || again) continue;
     const bySelection = touches(after, result.step.created, entity, selected);
     const lacking = openNeeds(after, entity).length > 0;
-    // Beside it all, but on a wall, is only where the floor's point met it, whose own
-    // middle is offered.
     const hung = hangs(after, result.step.created, entity);
-    if (probe.beside ? hung : probe.hung && !hung) continue;
-    const lastResort = lacking ? 2 : bySelection ? 0 : (probe.lastResort ?? 0);
+    if (probe.hung !== undefined && probe.hung !== hung) continue;
+    const bare = !probe.offered && hung && probe.on === undefined;
+    const lastResort =
+      (lacking ? LACKING : 0) +
+      ((probe.bare || bare) && !bySelection ? BARE : 0);
     found.push({
       ask: tried.ask,
       label: result.step.label,
@@ -256,11 +290,12 @@ export function pickOption(
 
 /** True when `a` and `b` land the item at the same place, named the same. */
 export function samePlace(a: PlaceOption, b: PlaceOption): boolean {
-  return (
-    a.label === b.label &&
-    gap(a.pose.position, b.pose.position) < SAME &&
-    Math.abs(a.pose.yaw - b.pose.yaw) < SAME
-  );
+  return a.label === b.label && samePose(a.pose, b.pose.position, b.pose.yaw);
+}
+
+/** True where `pose` is at `position`, facing `yaw`. */
+function samePose(pose: Frame, position: Vec3, yaw: number): boolean {
+  return gap(pose.position, position) < SAME && Math.abs(pose.yaw - yaw) < SAME;
 }
 
 /** The item made out of the way on a fork, as the place intent makes it first. */
@@ -297,9 +332,22 @@ function madeAway(
  * out of the way, is nearest to it, such as the end of a wall. Its middle is asked for
  * instead (see `middleProbes`).
  */
-function offeredProbes(made: Made): PlaceAsk[] {
+function offeredProbes(made: Made): Probe[] {
   const { editor, id, away } = made;
-  const out: PlaceAsk[] = [];
+  const out: Probe[] = [];
+  const seen = new Set<string>();
+  const add = (ask: PlaceAsk & { at: Vec3; yaw: number }, lacking: boolean) => {
+    // Several landings can come to one place, such as a seam opened either way.
+    const key = [...ask.at, ask.yaw].map((v) => Math.round(v * 1e4)).join();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({
+      asks: [ask],
+      offered: true,
+      ...(ask.onto ? { on: ask.onto.entity } : {}),
+      ...(lacking ? { lacking } : {}),
+    });
+  };
   // A place out of the way, as one standing where it was made, is no place to offer.
   const near = (p: Vec3) => Math.abs(p[0] - away) < away / 2;
   for (const landing of landingsOf(editor.model, id, [0, 0, 0], {
@@ -314,14 +362,17 @@ function offeredProbes(made: Made): PlaceAsk[] {
       if (!landing.carry(fork).ok) continue;
       const at = placement(fork.model, id);
       if (at && !near(at.position))
-        out.push({
-          at: at.position,
-          yaw: at.yaw,
-          snap: true,
-          ...(landing.target ? { onto: landing.target } : {}),
-        });
+        add(
+          {
+            at: at.position,
+            yaw: at.yaw,
+            snap: true,
+            ...(landing.target ? { onto: landing.target } : {}),
+          },
+          openNeeds(fork.model, id).length > 0,
+        );
     } else if (landing.pose && !near(landing.pose.position)) {
-      out.push({ at: landing.pose.position, yaw: landing.pose.yaw });
+      add({ at: landing.pose.position, yaw: landing.pose.yaw }, false);
     }
   }
   return out;
@@ -377,7 +428,7 @@ function middleProbes(model: Model, item: TypeRef, yaw: number): Probe[] {
             })),
             offered: false,
             on: id,
-            ...(def.surface && !level ? { lastResort: 1 as const } : {}),
+            ...(def.surface && !level ? { bare: true } : {}),
           });
         continue;
       }
@@ -385,12 +436,31 @@ function middleProbes(model: Model, item: TypeRef, yaw: number): Probe[] {
         const target = at === undefined ? ref : { ...ref, at };
         if (isMated(model, target)) continue;
         const point = connectorPosition(model, target);
-        if (point)
+        if (!point) continue;
+        if (template || at !== undefined) {
           out.push({
             asks: [{ at: originFor(point, mine, yaw), yaw }],
             offered: false,
             on: id,
           });
+          continue;
+        }
+        // By each connector of its own that mates there, facing as the point does: a
+        // wall cabinet beside a corner one goes on either side of it by its other side.
+        const there = placement(model, id)?.yaw ?? 0;
+        for (const by of own) {
+          if (!compatibleKinds(model, by.kind).has(def.kind)) continue;
+          const facing = normalizeYaw(
+            there + (def.frame.yaw ?? 0) - (by.frame.yaw ?? 0),
+          );
+          out.push({
+            asks: [
+              { at: originFor(point, by, facing), yaw: facing, onto: target },
+            ],
+            offered: true,
+            on: id,
+          });
+        }
       }
     }
   }
@@ -489,7 +559,7 @@ function hungBeside(
       asks: [{ at: [at[0], at[1] + up, at[2]], yaw }],
       offered: false,
       hung: true,
-      lastResort: 1,
+      bare: true,
     },
   ];
 }
@@ -510,6 +580,70 @@ function linedUp(model: Model, entity: EntityId, guide: Guide): boolean {
   const off: Vec3 = [own[0] - g[0], own[1] - g[1], own[2] - g[2]];
   const along = off[0] * d[0] + off[1] * d[1] + off[2] * d[2];
   return gap(off, [along * d[0], along * d[1], along * d[2]]) < SAME;
+}
+
+/**
+ * True where `entity` hangs over a part on the same wall that guides it but says no usual
+ * place for it on its guide, such as a stove, which a hood goes over: both mate with one
+ * entity, and seen from above their envelopes overlap.
+ */
+function overNoPlace(model: Model, entity: EntityId): boolean {
+  const kinds = new Set(
+    connectorsOf(model, entity)
+      .filter((d) => d.snap && !d.line)
+      .flatMap((d) => [...compatibleKinds(model, d.kind)]),
+  );
+  if (kinds.size === 0) return false;
+  const matesOf = (id: EntityId) =>
+    (model.entities.get(id)?.components.mates ?? []).map((m) => m.other.entity);
+  const on = new Set(matesOf(entity));
+  for (const [id] of model.entities) {
+    if (id === entity || !matesOf(id).some((m) => on.has(m))) continue;
+    const guides = connectorsOf(model, id).some(
+      (d) =>
+        d.snap && d.line && kinds.has(d.kind) && d.line.usual === undefined,
+    );
+    if (guides && overlapFromAbove(model, entity, id)) return true;
+  }
+  return false;
+}
+
+/** True where the envelopes of `a` and `b` overlap, seen from above, along `b`'s axes. */
+function overlapFromAbove(model: Model, a: EntityId, b: EntityId): boolean {
+  const boxIn = (id: EntityId) => {
+    const type = model.entities.get(id)?.components.instanceOf;
+    const envelope =
+      type === undefined ? undefined : model.types.get(type)?.envelope;
+    const at = placement(model, id);
+    const from = placement(model, b);
+    if (!envelope || !at || !from) return undefined;
+    const { size, min = [0, 0, 0] } = envelope;
+    const corners = [min[0], min[0] + size[0]].flatMap((x) =>
+      [min[2], min[2] + size[2]].map((z) => {
+        const p = rotateY([x, 0, z], at.yaw);
+        return rotateY(
+          [
+            at.position[0] + p[0] - from.position[0],
+            0,
+            at.position[2] + p[2] - from.position[2],
+          ],
+          -from.yaw,
+        );
+      }),
+    );
+    const xs = corners.map((c) => c[0]);
+    const zs = corners.map((c) => c[2]);
+    return {
+      x: [Math.min(...xs), Math.max(...xs)] as const,
+      z: [Math.min(...zs), Math.max(...zs)] as const,
+    };
+  };
+  const p = boxIn(a);
+  const q = boxIn(b);
+  if (!p || !q) return false;
+  const over = (m: readonly [number, number], n: readonly [number, number]) =>
+    Math.min(m[1], n[1]) - Math.max(m[0], n[0]) > SAME;
+  return over(p.x, q.x) && over(p.z, q.z);
 }
 
 /** True for a line straight up, such as the edge where two walls meet. */

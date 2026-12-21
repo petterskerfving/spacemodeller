@@ -6,10 +6,12 @@ import {
   startSession,
 } from "@space-model/authoring";
 import { worldTransform } from "@space-model/core";
+import { initialState, reduce } from "@space-model/interaction";
 import { kitchenCatalog } from "@space-model/kitchen";
 import {
   addSpace,
   addWall,
+  architectureCatalog,
   domainModules,
   joinPlanes,
 } from "@space-model/products/modules";
@@ -192,15 +194,66 @@ describe("click to add for what hangs on a wall", () => {
     }
   });
 
-  it("offers a bare wall when it is selected", () => {
+  it("offers a bare wall first when it is selected", () => {
     const s = base(room(), KITCHEN);
-    const wall = addOptions(room(), CABINET).find(
-      (o) => r(o.pose.position[0]) === 2.78,
+    expect(places(s, CABINET, ["right"])).toEqual([
+      [2.78, 1.45, 0],
+      [-0.14, 1.45, -1.78],
+      [-1, 1.45, -1.78],
+    ]);
+    // As the web view selects it: the plane picked, beside no entity chosen.
+    const picked = reduce(initialState(s), { type: "plane", plane: "right" });
+    const { adding } = reduce(picked, { type: "offer", item: CABINET });
+    const [first] = adding?.options ?? [];
+    expect(first?.bySelection).toBe(true);
+    expect(r(first?.pose.position[0] ?? 0)).toBe(2.78);
+    // The floor picked is not every wall that meets it.
+    expect(places(s, CABINET, ["room-floor"])).toEqual(places(s, CABINET));
+  });
+
+  it("offers no bare wall right over a stove or the fridge", () => {
+    for (const type of ["stove@6", "fridge-built-in@3"]) {
+      const s = done(placeOnFloorAt(room(), type, [0, 0, -1.4]));
+      const back = places(s, CABINET).filter(([, , z]) => z === -1.78);
+      expect(back).toEqual([[-1.5, 1.45, -1.78]]);
+    }
+  });
+
+  it("offers a hood no bare wall while a wall row has room, where its stove is taken", () => {
+    let s = base(room(), ["base-cabinet@5", "stove@6"]);
+    s = hang(hang(s, -0.14), -1);
+    const options = addOptions(s, HOOD);
+    expect(options.length).toBeGreaterThan(1);
+    for (const o of options)
+      expect(
+        matesOf(o.preview, o.entity).some((c) => c === "left" || c === "right"),
+      ).toBe(true);
+  });
+
+  it("offers a wall cabinet and a hood both sides of a corner cabinet", () => {
+    const empty = room();
+    let s = done(place(empty, CORNER, addOptions(empty, CORNER)[0]?.ask ?? {}));
+    const [corner] = places(empty, CORNER);
+    expect(corner).toEqual([2.785, 1.45, -1.79]);
+    expect(places(s, CABINET)).toHaveLength(2);
+    expect(places(s, CABINET)).toEqual(
+      expect.arrayContaining([
+        [2.14, 1.45, -1.78],
+        [2.78, 1.45, -1.13],
+      ]),
     );
-    const on = wall?.preview.editor.model.entities
-      .get(wall.entity)
-      ?.components.mates?.find((m) => m.connector === "back")?.other.entity;
-    expect(places(s, CABINET, [on as string])[0]).toEqual([2.78, 1.45, 0]);
+    expect(places(s, HOOD)).toHaveLength(2);
+    // Still both once one side is taken: the row's two ends, and its seam.
+    s = done(place(s, CABINET, addOptions(s, CABINET)[0]?.ask ?? {}));
+    const walls = new Set(places(s, CABINET).map(([, , z]) => z === -1.78));
+    expect(walls.size).toBe(2);
+  });
+
+  it("offers a window a wall of a room not yet closed", () => {
+    const editor = room(false).editor.fork();
+    expect(editor.install(architectureCatalog).ok).toBe(true);
+    const s = { ...room(false), editor };
+    expect(places(s, "window@1")).toEqual([[0, 0.7, -2]]);
   });
 
   it("offers a corner wall cabinet each corner, at the height of a wall row", () => {

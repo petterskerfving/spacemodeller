@@ -778,6 +778,13 @@ export interface DomainModule {
    */
   middle?(model: Model, ref: ConnectorRef): Vec3 | undefined;
   /**
+   * The entities whose connectors parts mate with when they are on `id`, where those are
+   * not its own, such as the edges that join a wall: what hangs on a wall mates with its
+   * edge to the floor. Click to add counts a place on one of them as on `id` (see "Click
+   * to add" in the spec). Pure.
+   */
+  carriers?(model: Model, id: EntityId): readonly EntityId[];
+  /**
    * What parts may not cross besides each other, such as the walls of rooms (see "Walls
    * keep furniture out" in the spec): no-overlap refuses a command that leaves a part
    * it moves crossing one, or an obstacle it changes crossing a part. Pure.

@@ -55,3 +55,13 @@ export function middleAsDomainSays(
   }
   return undefined;
 }
+
+/**
+ * The entities whose connectors parts mate with when they are on `id`, besides its own,
+ * as the model's domain modules say (see `DomainModule.carriers`). Pure.
+ */
+export function carriersOf(model: Model, id: EntityId): EntityId[] {
+  return (model.modules ?? []).flatMap((m) => [
+    ...(m.carriers?.(model, id) ?? []),
+  ]);
+}
