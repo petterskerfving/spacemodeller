@@ -3,7 +3,7 @@
 // outermost group it is in; each further click on it goes one level down, to a set
 // nested in it, the slot group it is in, and the part itself.
 
-import { holdsMembers } from "@space-model/authoring";
+import { deletedWhole } from "@space-model/authoring";
 import type { EntityId, Model } from "@space-model/core";
 import { isSlotGroup } from "@space-model/core";
 
@@ -88,8 +88,8 @@ function sameLevel(
 }
 
 /**
- * True if Delete is not offered for `selection` here: any of it a group that does not
- * hold its members, such as a dining set (see "A bookcase is deleted whole" in the spec),
+ * True if Delete is not offered for `selection` here: any of it a group that is not
+ * deleted whole, one placed from no template (see "A set is deleted whole" in the spec),
  * a choice of this view's.
  */
 export function deleteNotOffered(
@@ -99,6 +99,6 @@ export function deleteNotOffered(
   return selection.some(
     (id) =>
       model.entities.get(id)?.components.members !== undefined &&
-      !holdsMembers(model, id),
+      !deletedWhole(model, id),
   );
 }

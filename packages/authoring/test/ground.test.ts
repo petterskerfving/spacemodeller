@@ -31,6 +31,7 @@ import {
   topOf,
   transform,
   turnSlotType,
+  undo,
 } from "../src/index.js";
 import { arrangements } from "./arrangements.js";
 import { placeAt } from "./placing.js";
@@ -659,25 +660,43 @@ describe("a whole slot type on the floor", () => {
   });
 });
 
-describe("a set deleted on its own", () => {
-  it("leaves its articles where they were, placed by the floor alone", () => {
+describe("deleting a set", () => {
+  it("takes all its articles with it in one step, and undo brings them back", () => {
     const placedSet = placeAt(withRoom(), "set@1", {
       position: [12, 0, 6.5],
     });
     const s = done(placedSet);
     const set = placedSet.ok ? placedSet.step.entity : "";
     const members = s.editor.model.entities.get(set)?.components.members ?? [];
+    expect(members.length).toBeGreaterThan(1);
     const was = members.map((m) => at(s, m).position);
     const removed = remove(s, set);
     if (!removed.ok) throw new Error("not removed");
-    const t = removed.session;
-    expect(t.editor.model.entities.has(set)).toBe(false);
+    const left = removed.session.editor.model.entities;
+    for (const id of [set, ...members]) expect(left.has(id), id).toBe(false);
+    expect(removed.session.steps.length).toBe(s.steps.length + 1);
+    const back = undo(removed.session);
     members.forEach((m, i) => {
-      const c = t.editor.model.entities.get(m)?.components;
-      expect(c?.parent).toBeUndefined();
-      expect(c?.transform).toBeUndefined();
-      expect(floorMate(t, m)).toBeDefined();
-      near(at(t, m).position, was[i] ?? []);
+      near(at(back, m).position, was[i] ?? []);
     });
+  });
+
+  it("leaves the members of a group placed from no template where they were", () => {
+    const placed = placeAt(withRoom(), "set@1", { position: [12, 0, 6.5] });
+    const s = done(placed);
+    const set = placed.ok ? placed.step.entity : "";
+    const [member = ""] =
+      s.editor.model.entities.get(set)?.components.members ?? [];
+    const editor = s.editor.fork();
+    for (const command of [
+      { type: "CreateEntity", id: "bunch", transform: { position: [0, 0, 0] } },
+      { type: "AddToGroup", group: "bunch", member },
+    ] as const)
+      expect(editor.dispatch(command).ok).toBe(true);
+    const was = at(s, member).position;
+    const removed = remove({ ...s, editor }, "bunch");
+    if (!removed.ok) throw new Error("not removed");
+    expect(removed.session.editor.model.entities.has("bunch")).toBe(false);
+    near(at(removed.session, member).position, was);
   });
 });

@@ -81,7 +81,6 @@ export {
   deleteSlotType,
   heldBy,
   heldOn,
-  holdsMembers,
   hostOf,
   isFreeRun,
   isRunPart,

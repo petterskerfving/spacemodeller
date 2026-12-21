@@ -129,7 +129,6 @@ import {
   heldBy,
   heldOn,
   heldStatus,
-  holdsMembers,
   hostOf,
   howToMove,
   inWords,
@@ -1731,7 +1730,7 @@ function Builder({
       if (e?.components.members !== undefined) {
         setStatus({
           tone: "info",
-          text: `Selected ${e.components.label ?? entity} and all its parts. Drag it along the floor, or use the arrow keys: ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; Option/Alt + ←/→ turns it 90°, with Shift 15°.${holdsMembers(model, entity) ? " Backspace deletes it with all its parts." : ""} Click one of its parts to go a level down; ${levelUp(model, entity) === undefined ? "Esc lets go." : "Esc goes up a level."}`,
+          text: `Selected ${e.components.label ?? entity} and all its parts. Drag it along the floor, or use the arrow keys: ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; Option/Alt + ←/→ turns it 90°, with Shift 15°.${deleteNotOffered(model, [entity]) ? "" : " Backspace deletes it with all its parts."} Click one of its parts to go a level down; ${levelUp(model, entity) === undefined ? "Esc lets go." : "Esc goes up a level."}`,
         });
         return;
       }
@@ -2908,8 +2907,7 @@ function Builder({
     // One delete for whatever is selected (see "Three intents" in the spec): what else
     // goes, a row closing up, a wall closing over a door, is the model's to say.
     const selection = [chosen, ...others];
-    // A group that does not hold its members, such as a dining set, is not offered here,
-    // whichever of the selection it is.
+    // A group placed from no template is not offered here, whichever of the selection it is.
     if (deleteNotOffered(model, selection)) {
       setStatus({
         tone: "info",

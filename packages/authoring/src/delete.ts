@@ -11,7 +11,7 @@ import {
   partsOfRow,
   type Violation,
 } from "@space-model/core";
-import { heldBy, holdsMembers, wholeOf } from "./assembly.js";
+import { deletedWhole, heldBy, wholeOf } from "./assembly.js";
 import { settleOn } from "./ground.js";
 import { ownRunsOn, releaseHeld } from "./runs.js";
 import {
@@ -31,8 +31,8 @@ export type RemoveResult =
 
 /**
  * Deletes what is selected, one entity or several, as one step. Each goes with what the
- * data says goes with it: a group that holds its members, such as a bookcase, goes whole;
- * the parts that only support it go too, and what stands on it (decided with the owner).
+ * data says goes with it: a set placed from a template, such as a dining set or a bookcase,
+ * goes whole; the parts that only support it go too, and what stands on it (decided with the owner).
  * A part held on its lines, such as a hood on a stove, is let go of first and stays. The
  * core calls each entity's `deleted` lifecycle function as it goes, which takes the rest
  * along: a row closes up behind a part leaving it, a wall's openings and edges go with
@@ -100,7 +100,7 @@ export function remove(
   for (const entity of inTurn(model, ids)) {
     // Taken along already by what went before it.
     if (!editor.model.entities.has(entity)) continue;
-    const whole = holdsMembers(editor.model, entity);
+    const whole = deletedWhole(editor.model, entity);
     const supports = whole ? [] : supportingParts(editor.model, entity);
     const own = whole ? wholeOf(editor.model, entity) : [entity, ...supports];
     // What stands on a part, such as a vase on a table, goes with it; deleted first, so
@@ -110,7 +110,11 @@ export function remove(
       .filter((p) => !own.includes(p));
     supported += supports.length;
     stood += standing.length;
-    parts += whole ? own.length - 1 : 0;
+    // Groups, such as a set nested in it, are no parts of their own.
+    if (whole)
+      parts += own.filter(
+        (p) => editor.model.entities.get(p)?.components.members === undefined,
+      ).length;
     const members = editor.model.entities.get(entity)?.components.members ?? [];
     for (const target of [...standing, ...own]) {
       if (!editor.model.entities.has(target)) continue;
@@ -148,7 +152,7 @@ export function remove(
       ids.length > 1
         ? `Delete ${several(ids.map((id) => what(session, id)))}`
         : parts > 0
-          ? `Delete ${what(session, first)} with its ${parts} parts`
+          ? `Delete ${what(session, first)} with its ${parts} part${parts === 1 ? "" : "s"}${withStanding(stood)}`
           : `Delete ${what(session, first)}${withSupports(supported)}${withStanding(stood)}`,
     entity: first,
     created: [],
