@@ -1,4 +1,5 @@
 import type { ConnectorDef, EntityId, Gap, Mate, Model } from "../api.js";
+import { derivedConnectors } from "../domains.js";
 import { scope } from "../groups.js";
 import { solve } from "../placement.js";
 
@@ -24,7 +25,7 @@ export function incomplete(
     const mates = entity.components.mates ?? [];
     // Connectors a module derives for it, such as a model reference's.
     for (const module of model.modules ?? []) {
-      for (const def of module.connectors?.(model, id) ?? []) {
+      for (const def of derivedConnectors(model, module, id)) {
         const required =
           def.required === "when-available"
             ? available(model, offersNow(), id, def.kind)
@@ -96,8 +97,8 @@ function offered(model: Model): Map<string, Set<EntityId>> {
     const mates = entity.components.mates ?? [];
     for (const c of [
       ...(typeRef ? (model.types.get(typeRef)?.connectors ?? []) : []),
-      ...(model.modules ?? []).flatMap(
-        (module) => module.connectors?.(model, id) ?? [],
+      ...(model.modules ?? []).flatMap((module) =>
+        derivedConnectors(model, module, id),
       ),
     ]) {
       if (hasRoom(c, mates)) add(c.kind, id);

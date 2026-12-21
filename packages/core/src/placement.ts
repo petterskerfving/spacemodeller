@@ -25,11 +25,12 @@ export interface Inconsistency {
   message: string;
 }
 
+/** Where everything is. Shared by every caller of `solve` on the same model: read only. */
 export interface Solution {
-  placements: Map<EntityId, Frame>;
+  readonly placements: ReadonlyMap<EntityId, Frame>;
   /** For each placed entity, the anchored entity its placement was derived from. */
-  anchors: Map<EntityId, EntityId>;
-  inconsistencies: Inconsistency[];
+  readonly anchors: ReadonlyMap<EntityId, EntityId>;
+  readonly inconsistencies: readonly Inconsistency[];
 }
 
 function ref(entity: EntityId, mate: Mate): ConnectorRef {
@@ -156,8 +157,23 @@ export function referenceMember(
  * is a set itself, nested, is placed from its own reference member the same way. Mates or parent links
  * that reach an already placed entity close a loop; those that disagree beyond the
  * tolerance are reported. Pure.
+ *
+ * Solved once per model: a model is never changed once made (every command makes a new
+ * one), so the solution is kept with it and shared by every caller. Never change it.
  */
 export function solve(model: Model): Solution {
+  let solution = solved.get(model);
+  if (!solution) {
+    solution = walk(model);
+    solved.set(model, solution);
+  }
+  return solution;
+}
+
+const solved = new WeakMap<Model, Solution>();
+
+/** Solves the model as `solve` describes, every time. */
+function walk(model: Model): Solution {
   const placements = new Map<EntityId, Frame>();
   const anchors = new Map<EntityId, EntityId>();
   const inconsistencies: Inconsistency[] = [];
@@ -297,7 +313,11 @@ export function solve(model: Model): Solution {
   return { placements, anchors, inconsistencies };
 }
 
-/** Where an entity is in the world, derived from its mates. Throws if it is not placed. */
+/**
+ * Where an entity is in the world, derived from its mates. Throws if it is not placed.
+ * Solves the whole model, once (see `solve`): stopping the walk once `id` is placed was
+ * tried and measured no faster, since nearly every model asked is solved whole anyway.
+ */
 export function worldTransform(
   model: Model,
   id: EntityId,

@@ -37,7 +37,7 @@ export {
   isLevel,
   lineSpan,
 } from "./connectors.js";
-export { domainPlacement } from "./domains.js";
+export { derivedConnectors, domainPlacement } from "./domains.js";
 export { createEditor } from "./editor.js";
 export {
   covers,
