@@ -45,6 +45,12 @@ export function rowTypeOf(type: CatalogType): TypeRef | undefined {
   return typeRowOf(type) ? GENERIC_ROW_TYPE : undefined;
 }
 
+/** A behaviour a row type gives an entity, and which row type. */
+export interface RowBehaviour {
+  readonly rowType: TypeRef;
+  readonly spec: BehaviourSpec;
+}
+
 /**
  * The behaviours a row gives `entity` (see "Rows are entities" in the spec): a row carries
  * its row type's behaviours, and a part whose parent is a row carries the row type's
@@ -56,7 +62,7 @@ export function rowTypeOf(type: CatalogType): TypeRef | undefined {
 export function rowBehavioursOf(
   model: Model,
   entity: EntityId,
-): readonly BehaviourSpec[] {
+): readonly RowBehaviour[] {
   const components = model.entities.get(entity)?.components;
   const own = components?.rowType;
   const parent = components?.parent;
@@ -70,8 +76,15 @@ export function rowBehavioursOf(
       : model.types.get(components.instanceOf);
   const memberOf =
     parentRow ?? (ownType === undefined ? undefined : rowTypeOf(ownType));
-  return [
-    ...((own !== undefined && rowTypeIn(model, own)?.behaviours) || []),
-    ...((memberOf !== undefined && rowTypeIn(model, memberOf)?.members) || []),
-  ];
+  const from = (
+    rowType: TypeRef | undefined,
+    list: "behaviours" | "members",
+  ): RowBehaviour[] =>
+    rowType === undefined
+      ? []
+      : (rowTypeIn(model, rowType)?.[list] ?? []).map((spec) => ({
+          rowType,
+          spec,
+        }));
+  return [...from(own, "behaviours"), ...from(memberOf, "members")];
 }

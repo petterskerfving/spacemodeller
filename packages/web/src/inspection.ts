@@ -1,8 +1,16 @@
-// The model inspector: the whole model as the parent tree, each entity's components, and
-// the entities it is tied to by mates and groups (see "Model inspector" in the spec).
+// The model inspector: the whole model as the parent tree, each entity's components and
+// behaviours, and the entities it is tied to by mates and groups (see "Model inspector" in
+// the spec).
 // Read-only: nothing here changes the model.
 
-import type { EntityId, Json, Model } from "@space-model/core";
+import {
+  type Behaviour,
+  type BehaviourSource,
+  behavioursGiven,
+  type EntityId,
+  type Json,
+  type Model,
+} from "@space-model/core";
 
 /** An entity in the parent tree, with its children in the model's order. */
 export interface TreeNode {
@@ -75,7 +83,95 @@ export function componentsOf(model: Model, id: EntityId): ComponentEntry[] {
   return [...core, ...domain];
 }
 
-/** A component's value for people: as JSON, two spaces in. */
+/** A behaviour an entity carries, its parameters if it has any, and what gives it. */
+export interface BehaviourEntry {
+  readonly name: string;
+  readonly params?: unknown;
+  readonly sources: readonly string[];
+}
+
+const SOURCES: Readonly<Record<BehaviourSource["kind"], string>> = {
+  type: "type",
+  own: "own",
+  rule: "domain rule",
+  arrangement: "arrangement",
+  template: "template",
+  row: "row type",
+};
+
+/**
+ * The behaviours an entity carries, however it is given them, in the order the core runs
+ * them (see `behavioursGiven`), each with every source it has: its kind and which one.
+ * Those that read the same, such as one that spells out a default its type leaves out,
+ * are one entry with the sources of each.
+ */
+export function behavioursIn(model: Model, id: EntityId): BehaviourEntry[] {
+  const entries = new Map<string, BehaviourEntry>();
+  for (const given of behavioursGiven(model, id).behaviours) {
+    const name = given.behaviour.type;
+    const params =
+      Object.keys(given.params ?? {}).length > 0 ? given.params : undefined;
+    const sources = given.sources.map((s) =>
+      s.name === undefined ? SOURCES[s.kind] : `${SOURCES[s.kind]} ${s.name}`,
+    );
+    const key = `${name} ${componentText(params)}`;
+    entries.set(key, {
+      name,
+      ...(params === undefined ? {} : { params }),
+      sources: [...(entries.get(key)?.sources ?? []), ...sources],
+    });
+  }
+  return [...entries.values()];
+}
+
+/** Why behaviours an entity is given are not among `behavioursIn`, for people. */
+export function behaviourProblemsIn(model: Model, id: EntityId): string[] {
+  return [
+    ...new Set(behavioursGiven(model, id).problems.map((p) => p.message)),
+  ];
+}
+
+/** A hook a behaviour can implement: all but its name and how its parameters are read. */
+type HookName = Exclude<keyof Behaviour, "type" | "parse">;
+
+/**
+ * Every hook there is, the core's and then the landing's, in the order they are shown.
+ * A record, so a hook added to `Behaviour` fails the type check until it is here.
+ */
+const HOOKS: Readonly<Record<HookName, true>> = {
+  prepare: true,
+  adjust: true,
+  validate: true,
+  react: true,
+  deleted: true,
+  transformed: true,
+  moved: true,
+  handsUp: true,
+  member: true,
+  landing: true,
+  offers: true,
+};
+
+/** A hook, and which of an entity's behaviours implement it, in the order they run. */
+export interface HookEntry {
+  readonly name: string;
+  readonly behaviours: readonly string[];
+}
+
+/** Every hook there is, with the behaviours `id` carries that implement it, or none. */
+export function hooksIn(model: Model, id: EntityId): HookEntry[] {
+  const carried = behavioursGiven(model, id).behaviours.map((a) => a.behaviour);
+  return (Object.keys(HOOKS) as HookName[]).map((name) => ({
+    name,
+    behaviours: [
+      ...new Set(
+        carried.filter((b) => b[name] !== undefined).map((b) => b.type),
+      ),
+    ],
+  }));
+}
+
+/** A component's or parameters' value for people: as JSON, two spaces in. */
 export function componentText(value: unknown): string {
   return JSON.stringify(value, null, 2) ?? String(value);
 }

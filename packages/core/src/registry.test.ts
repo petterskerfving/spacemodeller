@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import {
   type Behaviour,
+  behavioursGiven,
   behavioursOn,
   type Catalog,
   createEditor,
@@ -63,6 +64,84 @@ describe("the one registry", () => {
   it("finds none where the model carries no registry", () => {
     const { behaviours: _, ...model } = placed().model;
     expect(behavioursOn(model, "g")).toEqual([]);
+  });
+
+  it("says what gives an entity each behaviour, once with every source", () => {
+    const editor = createEditor({ actor: "test" });
+    const { types: _, ...rest } = catalog;
+    expect(
+      editor.install({
+        ...rest,
+        types: [
+          {
+            id: "desk@1",
+            categories: ["desk"],
+            behaviours: [{ type: "no-overlap" }],
+          },
+        ],
+      }).ok,
+    ).toBe(true);
+    const attach = (behaviour: { type: string; margin?: number }) =>
+      editor.dispatch({ type: "AttachBehaviour", entity: "d", behaviour }).ok;
+    expect(
+      editor.dispatch({ type: "CreateEntity", id: "d", instanceOf: "desk@1" })
+        .ok,
+    ).toBe(true);
+    expect(attach({ type: "no-overlap" })).toBe(true);
+    const given = () =>
+      behavioursOn(editor.model, "d").map((a) => ({
+        type: a.behaviour.type,
+        params: a.params,
+        sources: a.sources,
+      }));
+    const ofType = { kind: "type", name: "desk@1" };
+    expect(given()).toEqual([
+      {
+        type: "no-overlap",
+        params: { margin: 0 },
+        sources: [ofType, { kind: "own" }],
+      },
+    ]);
+    // Configured apart from its type's, it is another behaviour, with its own source.
+    expect(attach({ type: "no-overlap", margin: 0.1 })).toBe(true);
+    expect(given()).toEqual([
+      { type: "no-overlap", params: { margin: 0 }, sources: [ofType] },
+      {
+        type: "no-overlap",
+        params: { margin: 0.1 },
+        sources: [{ kind: "own" }],
+      },
+    ]);
+  });
+
+  it("gives what it knows, and why not the rest, where a behaviour is unknown", () => {
+    const { model } = placed();
+    const g = model.entities.get("g");
+    const d = model.entities.get("d");
+    if (!g || !d) throw new Error("not placed");
+    const entities = new Map(model.entities)
+      .set("g", {
+        ...g,
+        components: { ...g.components, behaviours: [{ type: "from-later" }] },
+      })
+      .set("d", {
+        ...d,
+        components: {
+          ...d.components,
+          slotType: "desk",
+          arrangement: "later-arrangement",
+        },
+      });
+    const newer = { ...model, entities };
+    // What runs behaviours gets none, as commands on it are refused.
+    expect(behavioursOn(newer, "g")).toEqual([]);
+    const ofSet = behavioursGiven(newer, "g");
+    expect(ofSet.behaviours.map((a) => a.behaviour.type)).toEqual(["set"]);
+    expect(ofSet.problems.map((p) => p.code)).toEqual(["unknown-behaviour"]);
+    expect(behavioursGiven(newer, "d").problems.map((p) => p.code)).toEqual([
+      "unknown-arrangement",
+    ]);
+    expect(behavioursGiven(model, "g").problems).toEqual([]);
   });
 
   it("adds hooks the core does not call to a behaviour it knows, seen by its models and forks", () => {

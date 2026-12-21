@@ -3632,7 +3632,7 @@ function Builder({
             className={inspecting ? "on" : undefined}
             onClick={() => setInspecting(true)}
             aria-pressed={inspecting}
-            title="The whole model as the parent tree, each entity's components, its mates and groups"
+            title="The whole model as the parent tree, each entity's components and behaviours, its mates and groups"
           >
             Inspector
           </button>
