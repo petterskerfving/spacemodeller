@@ -1625,8 +1625,19 @@ function landed(
     !turn &&
     holding(landing) &&
     violations.some((v) => v.code === "crosses-obstacle");
+  // What it needs itself besides standing, such as a section's back on a wall.
+  const needs = new Set(
+    neededIn(model, inside)
+      .filter((n) => own.has(n.part))
+      .map(key),
+  );
+  const standsBy = (landing: Landing) =>
+    landing.part === entity &&
+    standing.some((n) => n.part === entity && n.def.name === landing.connector);
   // Tried in turn on a fork, so a landing passed over leaves nothing behind.
-  for (const landing of landings) {
+  const queue = [...landings];
+  for (let next = queue.shift(); next; next = queue.shift()) {
+    const landing = next;
     const fork = editor.fork();
     const tried: Command[] = [];
     let named: string | undefined;
@@ -1839,7 +1850,8 @@ function landed(
         tried.push(...sent);
       }
     }
-    if (!landing.carry) tried.push(...fitAll(fork));
+    const fitted = landing.carry ? [] : fitAll(fork);
+    tried.push(...fitted);
     // What offers places keeps up with where it landed, such as a set's mating slots.
     const kept = afterLanding(fork, keepers, entity, model);
     if (!kept.ok) {
@@ -1864,6 +1876,31 @@ function landed(
           ),
       ),
     ];
+    // Standing where what it needs mates as well, such as a section put on the floor with
+    // its back exactly on a wall's junction, it goes where that need takes it instead, the
+    // same line or surface first, so it hangs there and does not also stand on the floor
+    // (see "Standing is needed only while nothing else holds it" in the spec; fixed
+    // 21 Dec 2026). Kept as it is only where nowhere else will do.
+    const held = standsBy(landing)
+      ? fitted.flatMap((c) =>
+          c.type === "Connect" &&
+          needs.has(`${c.from.entity}\u0000${c.from.connector}`)
+            ? [c.to]
+            : [],
+        )
+      : [];
+    if (held.length > 0) {
+      const there = (l: Landing) =>
+        held.some(
+          (to) =>
+            l.target?.entity === to.entity &&
+            l.target.connector === to.connector,
+        );
+      const rest = queue.splice(0);
+      queue.push(...rest.filter(there), ...rest.filter((l) => !there(l)));
+      if (open.length === 0) fallback ??= { tried, model: fork.model, named };
+      continue;
+    }
     const full = open.length === 0;
     // Where only something required when available is left open, such as a hood's hold
     // on a stove while every stove has its hood, it is kept in case nowhere has it all.
