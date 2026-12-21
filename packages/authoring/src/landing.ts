@@ -41,6 +41,7 @@ import {
   type Frame,
   frameOf,
   frameOnLine,
+  HELD_NO_ROOM,
   normalizeYaw,
   partFor,
   worldOf,
@@ -95,6 +96,13 @@ export interface Landing {
    * are tried when more than the thing is selected.
    */
   readonly movesAll?: boolean;
+  /**
+   * Whether it is along the line or surface the thing stands on already, as a place in its
+   * row is. Refused there because what it holds has no room (`HELD_NO_ROOM`), it stays
+   * where it was rather than go somewhere further off, such as the wall across the room
+   * (decided with the owner 21 Dec 2026).
+   */
+  readonly ownLine?: boolean;
   /**
    * Whether `carry` turns it as asked (`LandingAsk.turn`), about its origin as the move
    * does, such as a row on the floor turned where it stands; without it a turn passes
@@ -1631,10 +1639,14 @@ function landed(
   // off onto a place further off, such as the wall across the room: it stops against
   // the wall (see "Walls keep furniture out" in the spec; fixed after the owner found a
   // base section jump out of a sharp corner, 19 Dec 2026).
+  // So too where what it holds has no room (see `Landing.ownLine`).
   const stopsAt = (landing: Landing, violations: readonly Violation[]) =>
     !turn &&
-    holding(landing) &&
-    violations.some((v) => v.code === "crosses-obstacle");
+    violations.some(
+      (v) =>
+        (v.code === "crosses-obstacle" && holding(landing)) ||
+        (v.code === HELD_NO_ROOM && landing.ownLine === true),
+    );
   // What it needs itself besides standing, such as a section's back on a wall.
   const needs = new Set(
     neededIn(model, inside)

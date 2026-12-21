@@ -13,7 +13,7 @@ import {
 } from "@space-model/core";
 import { deletedWhole, heldBy, wholeOf } from "./assembly.js";
 import { settleOn } from "./ground.js";
-import { ownRunsOn, releaseHeld } from "./runs.js";
+import { makingWay, ownRunsOn, releaseHeld } from "./runs.js";
 import {
   labelOf,
   recorded,
@@ -87,11 +87,6 @@ export function remove(
   // A fork, so the session's own editor is never changed.
   const editor = session.editor.fork();
   const commands: Command[] = [];
-  const send = (command: Command) => {
-    const result = editor.dispatch(command);
-    if (result.ok) commands.push(command);
-    return result;
-  };
   // What was mated with what goes, such as the rest of a row it leaves.
   const touched = new Set<EntityId>();
   let supported = 0;
@@ -124,8 +119,17 @@ export function remove(
       // What is held on its lines lets go of it and stays.
       const released = releaseHeld(editor, commands, target);
       if (released) return released;
-      const result = send({ type: "DeleteEntity", entity: target });
-      if (!result.ok) return result;
+      // Its row closing up behind it may take a host along, such as a stove, whose held
+      // part then goes past what hangs beside it (see "A held part and the row beside
+      // it" in the spec).
+      const failed = makingWay(editor, commands, (on, sent) => {
+        const command: Command = { type: "DeleteEntity", entity: target };
+        const result = on.dispatch(command);
+        if (!result.ok) return result;
+        sent.push(command);
+        return undefined;
+      });
+      if (failed) return failed;
     }
     // The core keeps a deleted group's members where they were, each with a transform
     // in the world; one standing on a floor gives it up again, so its floor mate alone

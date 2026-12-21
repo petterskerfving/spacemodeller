@@ -140,6 +140,9 @@ export function hostOf(model: Model, entity: EntityId): Hosting | undefined {
   };
 }
 
+/** Refused so where what a part holds, or is to be held, has no room there. */
+export const HELD_NO_ROOM = "held-no-room";
+
 /** The parts held on the lines of `host`, such as the hood over a stove. */
 export function heldOn(model: Model, host: EntityId): EntityId[] {
   const out: EntityId[] = [];

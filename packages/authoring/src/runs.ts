@@ -34,6 +34,7 @@ import { offGroundOn, ownsGround, regroundOn, standFreeOn } from "./ground.js";
 import { type GuidePoint, guideShift, pointGuidesOf } from "./guides.js";
 import {
   frameOnLine,
+  HELD_NO_ROOM,
   heldAt,
   heldConnectorOf,
   heldOn,
@@ -1001,10 +1002,440 @@ function seamOf(
   return { connector: "right", target: side(after, "left") };
 }
 
+/** Two parts of a row meet, or one is where it was, within this much (metres). */
+const MEETS = 1e-6;
+
+/** A stretch along a line, and how high it reaches in the world. */
+interface Stretch {
+  readonly left: number;
+  readonly right: number;
+  readonly height: readonly [number, number];
+}
+
+/** Where a part's sides are along the surface behind it. */
+interface Spot extends Stretch {
+  readonly surface: ConnectorRef;
+}
+
+/** A part hanging on a surface that can make way along it. */
+interface Hung extends Stretch {
+  readonly id: EntityId;
+}
+
+/** Whether two stretches are as high at some height, so one is in the other's way. */
+const levelWith = (a: Stretch, b: Stretch) =>
+  a.height[0] < b.height[1] - TOUCH && b.height[0] < a.height[1] - TOUCH;
+
+const middleOf = (s: Stretch) => (s.left + s.right) / 2;
+
+/** Where `entity`'s sides are along `line`, and how high it reaches, if it is placed. */
+function stretchOf(
+  model: Model,
+  entity: EntityId,
+  line: ConnectorRef,
+): Stretch | undefined {
+  const run = runConnectorsOf(model, entity);
+  const height = heightInWorld(model, entity);
+  if (!run || !height) return undefined;
+  const a = connectorAlong(model, line, { entity, connector: run.left });
+  const b = connectorAlong(model, line, { entity, connector: run.right });
+  if (a === undefined || b === undefined) return undefined;
+  return { left: Math.min(a, b), right: Math.max(a, b), height };
+}
+
+/**
+ * Where `entity`, held on a line of its host, is along the surface behind it that its
+ * back could mate with, such as the wall behind a hood over a stove. Undefined with no
+ * such surface within `RUN_SNAP`, as over a stove in the middle of the floor.
+ */
+function spotOf(model: Model, entity: EntityId): Spot | undefined {
+  const run = runConnectorsOf(model, entity);
+  const type = model.entities.get(entity)?.components.instanceOf;
+  const back = run
+    ? connectorPosition(model, { entity, connector: run.back })
+    : undefined;
+  if (!type || !back) return undefined;
+  const surface = linesNear(model, type, back).find(
+    (l) => l.up !== undefined && l.distance <= RUN_SNAP,
+  )?.line;
+  const stretch = surface && stretchOf(model, entity, surface);
+  return surface && stretch ? { ...stretch, surface } : undefined;
+}
+
+/**
+ * The parts hanging on the surface of `spot` that make way for what goes there, in order
+ * along it: those as high as it is, with the rest of their rows.
+ */
+function hungBeside(model: Model, spot: Spot, except: EntityId): Hung[] {
+  const all: Hung[] = [];
+  for (const id of model.entities.keys()) {
+    if (id === except || !isRunPart(model, id)) continue;
+    const stand = standMateOf(model, id);
+    if (!stand || !sameRef(stand.other, spot.surface)) continue;
+    const stretch = stretchOf(model, id, spot.surface);
+    if (stretch) all.push({ ...stretch, id });
+  }
+  const level = all.filter((h) => levelWith(h, spot));
+  const rows = new Set(level.flatMap((h) => rowOfPart(model, h.id) ?? []));
+  return all
+    .filter(
+      (h) => level.includes(h) || rows.has(rowOfPart(model, h.id) as EntityId),
+    )
+    .sort((a, b) => middleOf(a) - middleOf(b));
+}
+
+/**
+ * Those of `hung` that a held part passes, moved along their surface from `from` to `to`:
+ * side by side from beside where it was, their middles no further than where it goes.
+ * They shift the other way, into the place it left, as the parts of a row do when one is
+ * moved past them (decided with the owner 21 Dec 2026).
+ */
+function passed(hung: readonly Hung[], from: Spot, to: Spot): Set<EntityId> {
+  const out = new Set<EntityId>();
+  if (!sameRef(from.surface, to.surface)) return out;
+  const on = middleOf(to) - middleOf(from);
+  if (Math.abs(on) <= MEETS) return out;
+  let edge = on > 0 ? from.right : from.left;
+  for (const h of on > 0 ? hung : [...hung].reverse()) {
+    const past = (middleOf(to) - middleOf(h)) * Math.sign(on);
+    if (Math.abs((on > 0 ? h.left : h.right) - edge) > MEETS) continue;
+    if (past < -MEETS || !levelWith(h, from)) break;
+    out.add(h.id);
+    edge = on > 0 ? h.right : h.left;
+  }
+  return out;
+}
+
+/**
+ * How far each of `hung` shifts along its surface to make way for a part going to `to`,
+ * from `from` where it was there already: the ways to try, best first, each leaving out
+ * the parts that stay. What it passes goes to the side it came from (see `passed`); of
+ * the rest, those in its way go to the side their middle is on, else, where they have no
+ * room there, to the other, pushing what they meet. A part between the ends that cannot
+ * make way itself, such as a tall fridge or another held part, stops them.
+ */
+function waysRound(
+  model: Model,
+  entity: EntityId,
+  hung: readonly Hung[],
+  to: Spot,
+  from: Spot | undefined,
+): Map<EntityId, number>[] {
+  const span = spanOf(model, to.surface);
+  const along = from && sameRef(from.surface, to.surface);
+  const on = along ? middleOf(to) - middleOf(from) : 0;
+  const goesBack = from ? passed(hung, from, to) : new Set<EntityId>();
+  // Which side of it each is on: by its middle, one level with it on the side it came
+  // from, or, new there, after it, as the parts after a seam yield.
+  const before = (h: Hung) => {
+    const d = middleOf(h) - middleOf(to);
+    return Math.abs(d) <= MEETS ? on > 0 : d < 0;
+  };
+  // Only what is in its way, and was not passed, may go to its other side.
+  const either = (h: Hung) =>
+    levelWith(h, to) &&
+    h.left < to.right - MEETS &&
+    h.right > to.left + MEETS &&
+    !(
+      from !== undefined &&
+      on !== 0 &&
+      (middleOf(h) - middleOf(from)) * on > 0 &&
+      before(h) === on > 0
+    );
+  const natural = hung.filter(before).length;
+  const ids = new Set(hung.map((h) => h.id));
+  type Box = NonNullable<ReturnType<typeof boxAlong>>;
+  let standing: Box[] | undefined;
+  /** Whether `h` shifted `by` would go past an end, or into what cannot make way. */
+  const stopped = (h: Hung, by: number) => {
+    const lo = Math.min(h.left, h.left + by);
+    const hi = Math.max(h.right, h.right + by);
+    if (span && (lo < span[0] - MEETS || hi > span[1] + MEETS)) return true;
+    standing ??= [...model.entities.keys()].flatMap((id) =>
+      id === entity || ids.has(id)
+        ? []
+        : (boxAlong(model, to.surface, id) ?? []),
+    );
+    const own = boxAlong(model, to.surface, h.id);
+    return standing.some(
+      (b) =>
+        own !== undefined &&
+        b.y0 < own.y1 - TOUCH &&
+        own.y0 < b.y1 - TOUCH &&
+        b.v0 < own.v1 - TOUCH &&
+        own.v0 < b.v1 - TOUCH &&
+        b.u0 < hi - MEETS &&
+        lo < b.u1 - MEETS &&
+        !(b.u0 < h.right - MEETS && h.left < b.u1 - MEETS),
+    );
+  };
+  const ways: { turned: number; far: number; by: Map<EntityId, number> }[] = [];
+  for (let k = 0; k <= hung.length; k++) {
+    if (hung.some((h, i) => i < k !== before(h) && !either(h))) continue;
+    const by = new Map<EntityId, number>();
+    const shift = (side: readonly Hung[], way: 1 | -1) => {
+      // From beside it outwards, each no nearer than what is between it and them.
+      const done: Stretch[] = [to];
+      for (const h of side) {
+        const back = goesBack.has(h.id) ? way * (to.right - to.left) : 0;
+        let d = back;
+        for (const b of done) {
+          if (!levelWith(h, b)) continue;
+          d =
+            way > 0
+              ? Math.max(d, b.right - h.left)
+              : Math.min(d, b.left - h.right);
+        }
+        if (Math.abs(d) <= MEETS) d = 0;
+        if (d !== 0) by.set(h.id, d);
+        done.push({ ...h, left: h.left + d, right: h.right + d });
+      }
+    };
+    shift(hung.slice(0, k).reverse(), -1);
+    shift(hung.slice(k), 1);
+    if (hung.some((h) => by.has(h.id) && stopped(h, by.get(h.id) as number)))
+      continue;
+    const far = [...by.values()].reduce((sum, d) => sum + Math.abs(d), 0);
+    ways.push({ turned: Math.abs(k - natural), far, by });
+  }
+  return ways
+    .sort((a, b) => a.turned - b.turned || a.far - b.far)
+    .map((w) => w.by);
+}
+
+/**
+ * Shifts parts hanging on `surface` along it by `by` metres each, in one command, their
+ * rows cut where one goes and its neighbour does not, or goes another way, and those that
+ * then meet side by side mated again, in one row. Their row type's behaviours split and
+ * join the rows (see `row-group` in the core).
+ */
+function shiftHung(
+  editor: Editor,
+  commands: Command[],
+  hung: readonly Hung[],
+  by: ReadonlyMap<EntityId, number>,
+): Failure | undefined {
+  if (by.size === 0) return undefined;
+  const shiftOf = (id: EntityId) => by.get(id) ?? 0;
+  for (const { id } of hung) {
+    const run = runConnectorsOf(editor.model, id);
+    for (const mate of editor.model.entities.get(id)?.components.mates ?? []) {
+      if (mate.connector !== run?.left && mate.connector !== run?.right)
+        continue;
+      if (Math.abs(shiftOf(id) - shiftOf(mate.other.entity)) <= MEETS) continue;
+      // Cut already from its neighbour's side.
+      if (
+        !editor.model.entities
+          .get(id)
+          ?.components.mates?.some((m) => m.connector === mate.connector)
+      )
+        continue;
+      const failed = apply(editor, commands, {
+        type: "Disconnect",
+        from: { entity: id, connector: mate.connector },
+        to: mate.other,
+      });
+      if (failed) return failed;
+    }
+  }
+  const slides = hung.flatMap(({ id }): SlideCommand[] => {
+    const stand = standMateOf(editor.model, id);
+    return stand && by.has(id)
+      ? [
+          {
+            type: "Slide",
+            from: { entity: id, connector: stand.connector },
+            to: stand.other,
+            along: (stand.along ?? 0) + shiftOf(id),
+            ...upField(stand.up),
+          },
+        ]
+      : [];
+  });
+  for (const slide of together(slides)) {
+    const failed = apply(editor, commands, slide);
+    if (failed) return failed;
+  }
+  const model = editor.model;
+  const free = (id: EntityId, connector: string) =>
+    !model.entities
+      .get(id)
+      ?.components.mates?.some((m) => m.connector === connector);
+  for (const { id } of hung) {
+    const run = runConnectorsOf(model, id);
+    if (!run || !free(id, run.left)) continue;
+    const left = { entity: id, connector: run.left };
+    const at = connectorPosition(model, left);
+    for (const { id: next } of hung) {
+      const other = runConnectorsOf(model, next);
+      if (next === id || (!by.has(id) && !by.has(next))) continue;
+      if (!other || !free(next, other.right)) continue;
+      const right = { entity: next, connector: other.right };
+      const there = connectorPosition(model, right);
+      if (!at || !there || Math.hypot(...sub(at, there)) > MEETS) continue;
+      if (!mates(model, left, right)) continue;
+      const failed = apply(editor, commands, {
+        type: "Connect",
+        from: left,
+        to: right,
+      });
+      if (failed) return failed;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Holds `entity`, placed by nothing, on `line` of a host `along` it, as `holdOn` does,
+ * what hangs in its way on the surface behind it making way along that (decided with the
+ * owner 21 Dec 2026, see "A held part and the row beside it" in the spec): a hood over a
+ * stove goes in between wall cabinets, their row opening for it. `from` is where it was,
+ * moved along that surface. Refused as `HELD_NO_ROOM` where neither side has room.
+ */
+function holdMakingWay(
+  editor: Editor,
+  commands: Command[],
+  entity: EntityId,
+  line: ConnectorRef,
+  along: number,
+  from?: Spot,
+): Failure | undefined {
+  // Where it will be, whatever is in its way there.
+  let there: Model | undefined = editor.model;
+  for (const command of holdCommands(editor.model, entity, line, along) ?? [])
+    there = there && previewCommand(there, command);
+  const to = there && spotOf(there, entity);
+  const hung = to ? hungBeside(editor.model, to, entity) : [];
+  const ways =
+    to && hung.length > 0
+      ? waysRound(editor.model, entity, hung, to, from)
+      : [new Map<EntityId, number>()];
+  for (const by of ways) {
+    const tried = editor.fork();
+    const sent: Command[] = [];
+    if (
+      shiftHung(tried, sent, hung, by) ??
+      holdOn(tried, sent, entity, line, along)
+    )
+      continue;
+    return replay(editor, commands, sent);
+  }
+  return refuse(
+    HELD_NO_ROOM,
+    `There is no room for ${nameOf(editor.model, entity)} over ${nameOf(editor.model, line.entity)} there`,
+    entity,
+  );
+}
+
+/** Sends `sent`, tried on a fork of `editor`, to it. */
+function replay(
+  editor: Editor,
+  commands: Command[],
+  sent: readonly Command[],
+): Failure | undefined {
+  for (const command of sent) {
+    const failed = apply(editor, commands, command);
+    if (failed) return failed;
+  }
+  return undefined;
+}
+
+/**
+ * Does `run`, then what hangs beside the parts it moved the hosts of makes way for them
+ * (decided with the owner 21 Dec 2026, see "A held part and the row beside it" in the
+ * spec): a stove moved along its row takes its hood along, and the wall cabinets the hood
+ * passes shift into the place it left. The held parts are let go of first, so that
+ * nothing is in their way while their hosts move, and held again once room is made. Where
+ * nothing is passed or in the way, only `run`.
+ */
+export function makingWay(
+  editor: Editor,
+  commands: Command[],
+  run: (editor: Editor, commands: Command[]) => Failure | undefined,
+): Failure | undefined {
+  const before = editor.model;
+  const held = [...before.entities.keys()].flatMap((entity) => {
+    const hosting = hostOf(before, entity);
+    return hosting ? [{ entity, hosting, from: spotOf(before, entity) }] : [];
+  });
+  if (held.length === 0) return run(editor, commands);
+  type Held = (typeof held)[number];
+  /** Those of `held` still there whose hosts `after` has elsewhere than they were. */
+  const movedIn = (after: Model) => {
+    const hosts = new Set(movedHosts(before, after));
+    return held.filter(
+      (h) => hosts.has(h.hosting.host) && after.entities.has(h.entity),
+    );
+  };
+  const plain = editor.fork();
+  const sent: Command[] = [];
+  const failed = run(plain, sent);
+  const asIs = () => failed ?? replay(editor, commands, sent);
+  /** `run` with `of` let go of first, on a fork. */
+  const without = (of: readonly Held[]) => {
+    const fork = editor.fork();
+    const out: Command[] = [];
+    for (const h of of)
+      if (letGoOfHost(fork, out, h.entity, h.hosting)) return undefined;
+    return run(fork, out) ? undefined : { fork, out };
+  };
+  let moved: readonly Held[];
+  if (failed) {
+    const free = without(held);
+    if (!free) return failed;
+    moved = movedIn(free.fork.model);
+  } else {
+    const after = plain.model;
+    moved = movedIn(after).filter((h) => hostOf(after, h.entity));
+    const passes = moved.some((h) => {
+      const to = spotOf(after, h.entity);
+      return (
+        h.from !== undefined &&
+        to !== undefined &&
+        passed(hungBeside(after, to, h.entity), h.from, to).size > 0
+      );
+    });
+    if (!passes) return asIs();
+  }
+  if (moved.length === 0) return asIs();
+  const done = without(moved);
+  if (!done) return asIs();
+  for (const { entity, hosting, from } of moved) {
+    const { fork, out } = done;
+    // Held again by what `run` did, such as over a stove it came to.
+    if (hostOf(fork.model, entity)) continue;
+    const refused = holdMakingWay(
+      fork,
+      out,
+      entity,
+      hosting.line,
+      hosting.along,
+      from,
+    );
+    if (refused) return failed ? refused : asIs();
+  }
+  return replay(editor, commands, done.out);
+}
+
+/** Lets `entity` go of its host's line, so that nothing places it. */
+function letGoOfHost(
+  editor: Editor,
+  commands: Command[],
+  entity: EntityId,
+  hosting: { connector: ConnectorRef; line: ConnectorRef },
+): Failure | undefined {
+  const failed = releaseOn(editor, commands, entity, hosting);
+  if (failed) return failed;
+  return editor.model.entities.get(entity)?.components.transform
+    ? apply(editor, commands, { type: "ClearTransform", entity })
+    : undefined;
+}
+
 /**
  * Hangs `entity` on another part's line (see "Parts held over another part" in the
- * spec): out of its run, its neighbours staying put, then the line's part becomes its
- * parent and its held connector is mated `along` the line.
+ * spec): out of its run, its neighbours staying where they are, so a row it was in the
+ * middle of becomes two (decided with the owner 21 Dec 2026), then its held connector is
+ * mated `along` the line, what is in its way making way for it.
  */
 function hang(
   editor: Editor,
@@ -1013,15 +1444,23 @@ function hang(
   line: ConnectorRef,
   along: number,
 ): Failure | undefined {
-  const left = leaveRun(editor, commands, entity);
-  if (left) return left;
-  const hold = holdCommands(editor.model, entity, line, along);
-  if (!hold) return refuse("no-line", "The line is not placed", entity);
-  for (const command of hold) {
-    const failed = apply(editor, commands, command);
-    if (failed) return failed;
+  const from = spotOf(editor.model, entity);
+  // Its sides cut while it still stands on its line, its row is split, not closed up.
+  const run = runConnectorsOf(editor.model, entity);
+  for (const mate of editor.model.entities.get(entity)?.components.mates ??
+    []) {
+    if (mate.connector !== run?.left && mate.connector !== run?.right) continue;
+    const cut = apply(editor, commands, {
+      type: "Disconnect",
+      from: { entity, connector: mate.connector },
+      to: mate.other,
+    });
+    if (cut) return cut;
   }
-  return undefined;
+  return (
+    leaveRun(editor, commands, entity) ??
+    holdMakingWay(editor, commands, entity, line, along, from)
+  );
 }
 
 /** A single part about to settle on `line`, measured as a run of one. */
@@ -1176,8 +1615,8 @@ function hostFor(
  * the parts that could be held there and are not held yet, such as a hood on the wall
  * above (decided with the owner 14 Dec 2026): each line takes the nearest whose held
  * connector is within `RUN_SNAP` of it across the floor, at its height kept within the
- * line's ends. Where the core refuses that, such as a hood that would run into a wall
- * cabinet, the part stays where it is.
+ * line's ends, out of its row if it is in one, the parts beside it staying (see `hang`).
+ * Where there is no room for it there, the part stays where it is.
  */
 function holdUnder(
   editor: Editor,
@@ -1887,7 +2326,7 @@ function carried(
   return (editor) => {
     const before = editor.model;
     const commands: Command[] = [];
-    const failed = run(editor, commands);
+    const failed = makingWay(editor, commands, run);
     if (failed) return failed;
     holdUnder(editor, commands, movedHosts(before, editor.model));
     const owned = ownRunsOn(editor, commands, touchedBy(commands));
@@ -2012,10 +2451,11 @@ export const rowLanding: LandingRules = {
           connector: held.name,
           target: host.line,
           along: host.along,
+          ownLine: root !== undefined && sameRef(line, root.line),
           carry: carried(
             (editor, commands) =>
               letGoOfAll(editor, commands, entity) ??
-              holdOn(editor, commands, entity, host.line, host.along),
+              holdMakingWay(editor, commands, entity, host.line, host.along),
           ),
         });
         continue;
@@ -2055,6 +2495,7 @@ export const rowLanding: LandingRules = {
             ...near,
             connector: run[seam.connector],
             target: seam.target,
+            ownLine: true,
             rank: [0],
             carry: carried((editor, commands) =>
               best === index
@@ -2078,6 +2519,7 @@ export const rowLanding: LandingRules = {
       // Where it is taken, out of its row.
       out.push({
         ...l,
+        ownLine: sameLine,
         rank: [1],
         carry: carried((editor, commands) => {
           let moving: Moving | undefined;
@@ -2165,6 +2607,7 @@ export const rowLanding: LandingRules = {
               ...near,
               connector: run[at.connector],
               target: at.target,
+              ownLine: sameLine,
               rank: [2, Math.abs(seam - middle), way],
               carry: carried(
                 (editor, commands) =>
@@ -2239,9 +2682,11 @@ function wholeRowLandings(
     const line = l.target;
     const along = l.along;
     const up = l.up;
+    const stands = runRootOf(model, entity)?.line;
     out.push({
       ...l,
       movesAll: true,
+      ownLine: stands !== undefined && sameRef(line, stands),
       carry: named((editor, commands) =>
         free
           ? moveFreeOn(editor, commands, entity, [0, 0, 0], { line, along })
@@ -3650,12 +4095,17 @@ export function exchangeRunPart(
     const at = parts.findIndex((p) => p.id === entity);
     const other = parts.find((p) => p.id !== entity)?.id;
     // The old part leaves its row, which closes up, and the new one goes in at its place.
-    const lay = (from: number) => (trial: Editor, out: Command[]) =>
-      leaveRun(trial, out, entity) ??
-      apply(trial, out, { type: "DeleteEntity", entity }) ??
-      apply(trial, out, part) ??
-      placeIn(trial, out, fresh, other, at, root.line, from, rowUp) ??
-      pastLineEnd(trial.model, part.id);
+    const lay = (from: number) => (on: Editor, sent: Command[]) =>
+      makingWay(
+        on,
+        sent,
+        (trial, out) =>
+          leaveRun(trial, out, entity) ??
+          apply(trial, out, { type: "DeleteEntity", entity }) ??
+          apply(trial, out, part) ??
+          placeIn(trial, out, fresh, other, at, root.line, from, rowUp) ??
+          pastLineEnd(trial.model, part.id),
+      );
     const keptStart = tryOn(editor, commands, lay(rowFrom));
     if (keptStart) {
       const keptEnd = tryOn(editor, commands, lay(rowTo - width(order)));

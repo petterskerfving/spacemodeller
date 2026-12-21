@@ -219,9 +219,16 @@ describe("click to add for what hangs on a wall", () => {
     }
   });
 
-  it("offers a hood no bare wall while a wall row has room, where its stove is taken", () => {
+  it("offers a hood over its stove alone, the wall cabinet there making way", () => {
     let s = base(room(), ["base-cabinet@5", "stove@6"]);
     s = hang(hang(s, -0.14), -1);
+    expect(places(s, HOOD)).toEqual([[-0.14, 1.65, -1.715]]);
+  });
+
+  it("offers a hood no bare wall while a wall row has room, where its stove has one", () => {
+    let s = base(room(), ["base-cabinet@5", "stove@6"]);
+    s = done(place(s, HOOD, { at: [-0.14, 1.65, -1.78] }));
+    s = hang(s, -1);
     const options = addOptions(s, HOOD);
     expect(options.length).toBeGreaterThan(1);
     for (const o of options)
