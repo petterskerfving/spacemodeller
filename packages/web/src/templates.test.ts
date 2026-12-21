@@ -28,7 +28,6 @@ import {
   dragAxis,
   exchangeWith,
   facingOf,
-  holdsMembers,
   howToMove,
   isAttachable,
   isTemplateGroup,
@@ -361,17 +360,26 @@ describe("the bookcase template", () => {
     );
   });
 
-  it("deletes Bookcase 1 whole, with its panels; a dining set's group is not", () => {
+  it("deletes Bookcase 1 whole, with its panels, and a dining set with its articles", () => {
     const start = startDemoSession({ seed: bookcaseSeed });
-    expect(holdsMembers(start.editor.model, "unit")).toBe(true);
     const result = remove(start, "unit");
     if (!result.ok) throw new Error(result.violations[0]?.message);
     expect(result.session.editor.model.entities.size).toBe(0);
     const set = placeOnFloorAt(start, "dining-set@1", [0.3, 0, 3]);
     if (!set.ok) throw new Error("not placed");
-    expect(
-      holdsMembers(set.session.editor.model, set.step.created[0] ?? ""),
-    ).toBe(false);
+    const model = set.session.editor.model;
+    const id = set.step.entity;
+    const articles = articlesOf(model, id);
+    const gone = remove(set.session, id);
+    if (!gone.ok) throw new Error(gone.violations[0]?.message);
+    // Its slot group of chairs goes too, but is not counted as a part.
+    expect(gone.step.label).toBe(
+      `Delete ${model.entities.get(id)?.components.label} with its ${articles.length} parts`,
+    );
+    const left = gone.session.editor.model.entities;
+    for (const e of [id, `${id}.chair`, ...articles])
+      expect(left.has(e), e).toBe(false);
+    expect(left.has("unit")).toBe(true);
   });
 
   it("refuses to delete a panel of a bookcase on its own", () => {

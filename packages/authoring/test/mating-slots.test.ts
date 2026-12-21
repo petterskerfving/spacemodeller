@@ -529,16 +529,18 @@ describe("mating slots", () => {
     expect(c?.transform).toBeUndefined();
   });
 
-  it("stays on its host, placed by its mate alone, when the set is deleted", () => {
-    const was = worldTransform(room().editor.model, "vase-3");
-    const removed = remove(room(), "set-1");
-    const session = ok(removed);
-    const model = session.editor.model;
-    expect(topOf(model, "vase-3")?.host).toBe("table-2");
-    const c = model.entities.get("vase-3")?.components;
-    expect(c?.parent).toBeUndefined();
-    expect(c?.transform).toBeUndefined();
-    expect(worldTransform(model, "vase-3").position).toEqual(was.position);
+  it("goes with the set when it is deleted, as does what stands there in no slot", () => {
+    // A lamp on the set's table, a member of nothing.
+    const session = ok(
+      placeOnTopAt(room(), "lamp@1", { top: top("table-2"), along: 0, up: 0 }),
+    );
+    const lamp = session.steps.at(-1)?.entity ?? "";
+    expect(topOf(session.editor.model, lamp)?.host).toBe("table-2");
+    const left = ok(remove(session, "set-1")).editor.model.entities;
+    for (const id of ["set-1", "table-2", "vase-3", lamp])
+      expect(left.has(id), id).toBe(false);
+    // The free table beside it is no part of it.
+    expect(left.has("table-4")).toBe(true);
   });
 
   it("takes no other group it is in as its parent, only its set", () => {

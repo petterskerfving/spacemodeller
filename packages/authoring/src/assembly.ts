@@ -101,22 +101,18 @@ export function addToAssemblyOn(
 }
 
 /**
- * Whether `group` was placed from a template that holds its members
- * (`membersMoveAlone: false`), such as a bookcase. Such a group moves, turns and is
- * deleted whole.
+ * Whether `group` is deleted with everything in it: a set placed from a template, such as
+ * a dining set or a bookcase (see "A set is deleted whole" in the spec).
  */
-export function holdsMembers(model: Model, group: EntityId): boolean {
-  const template = model.entities.get(group)?.components.template;
-  return (
-    template !== undefined &&
-    model.templates.get(template)?.membersMoveAlone === false
-  );
+export function deletedWhole(model: Model, group: EntityId): boolean {
+  return model.entities.get(group)?.components.template !== undefined;
 }
 
 /**
- * Everything a group that holds its members takes with it when deleted: the group, its
+ * Everything a set takes with it when deleted (see `deletedWhole`): the group, its
  * members, and everything under any of them in the parent tree, the deepest first so
- * each part goes before what it rests on.
+ * each part goes before what it rests on. Slot groups are left out: the core deletes them
+ * with their set.
  */
 export function wholeOf(model: Model, group: EntityId): EntityId[] {
   const roots = [
@@ -135,7 +131,9 @@ export function wholeOf(model: Model, group: EntityId): EntityId[] {
       p = model.entities.get(p)?.components.parent;
     return d;
   };
-  return [...all].sort((a, b) => depth(b) - depth(a));
+  return [...all]
+    .filter((id) => setOfSlotGroup(model, id) === undefined)
+    .sort((a, b) => depth(b) - depth(a));
 }
 
 /** An entity and everything under it in the parent tree. */

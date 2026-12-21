@@ -107,12 +107,20 @@ describe("selecting a group first, then drilling down", () => {
 });
 
 describe("what Delete is offered for", () => {
-  it("is not offered for a selection with a dining set in it, wherever it is in it", () => {
+  it("is offered for a dining set, and not for a group placed from no template", () => {
     const { s, set, table, chair } = diningSet();
     const model = s.editor.model;
     expect(deleteNotOffered(model, [chair])).toBe(false);
     expect(deleteNotOffered(model, [chair, table])).toBe(false);
-    expect(deleteNotOffered(model, [set])).toBe(true);
-    expect(deleteNotOffered(model, [chair, set])).toBe(true);
+    expect(deleteNotOffered(model, [set])).toBe(false);
+    const editor = s.editor.fork();
+    expect(editor.dispatch({ type: "CreateEntity", id: "bunch" }).ok).toBe(
+      true,
+    );
+    expect(
+      editor.dispatch({ type: "AddToGroup", group: "bunch", member: chair }).ok,
+    ).toBe(true);
+    expect(deleteNotOffered(editor.model, ["bunch"])).toBe(true);
+    expect(deleteNotOffered(editor.model, [chair, "bunch"])).toBe(true);
   });
 });
