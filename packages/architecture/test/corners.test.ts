@@ -10,6 +10,7 @@ import {
 } from "@space-model/authoring";
 import {
   type Catalog,
+  carriersOf,
   connectorDefinition,
   type EntityId,
   worldTransform,
@@ -179,5 +180,21 @@ describe("a convex corner of a room", () => {
     // whose back faces a quarter turn off its front, faces along w3's facing, -x.
     expect(at.yaw ?? 0).toBeCloseTo(-Math.PI / 2, 9);
     expect(at.position[1]).toBeCloseTo(2.23 - 0.78, 9);
+  });
+});
+
+describe("what carries what is on a plane", () => {
+  it("is a wall's edges, to the floor and to the walls beside it, and a floor itself", () => {
+    const s = room();
+    const { model } = s.editor;
+    expect(new Set(carriersOf(model, "w2"))).toEqual(
+      new Set([
+        cornerOf(s, "w1", "w2"),
+        cornerOf(s, "w2", "w3"),
+        cornerOf(s, "w2", "living-floor"),
+      ]),
+    );
+    expect(carriersOf(model, "living-floor")).toEqual([]);
+    expect(carriersOf(model, "living")).toEqual([]);
   });
 });

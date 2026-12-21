@@ -239,7 +239,7 @@ function connectorDef(value: unknown, path: string): ConnectorDef {
     ...maybe(
       "line",
       optional(rec, "line", path, (v, p) => {
-        const line = record(v, p, ["direction", "length", "ends"]);
+        const line = record(v, p, ["direction", "length", "ends", "usual"]);
         const direction = vec3(line.direction, `${p}.direction`);
         if (direction.every((c) => c === 0)) {
           fail(`${p}.direction`, "a direction that is not zero");
@@ -256,6 +256,10 @@ function connectorDef(value: unknown, path: string): ConnectorDef {
           ...maybe(
             "ends",
             optional(line, "ends", p, (x, q) => span(x, q)),
+          ),
+          ...maybe(
+            "usual",
+            optional(line, "usual", p, (x, q) => number(x, q)),
           ),
         };
       }),

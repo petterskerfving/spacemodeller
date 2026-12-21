@@ -274,15 +274,25 @@ function definitionOf(
 
 /**
  * Why a line cannot be used, or undefined when it can: its direction must be finite and
- * not zero, and its length, if any, finite and above 0.
+ * not zero, its length, if any, finite and above 0, and its usual place, if any, on it.
  */
 export function lineProblem(line: ConnectorLine): string | undefined {
-  const { direction, length } = line;
+  const { direction, length, usual } = line;
   if (!direction.every(Number.isFinite) || direction.every((c) => c === 0)) {
     return "its direction must be finite and not zero";
   }
   if (length !== undefined && !(Number.isFinite(length) && length > 0)) {
     return "its length must be a finite number above 0";
+  }
+  const span = lineSpan(line);
+  if (
+    usual !== undefined &&
+    !(
+      Number.isFinite(usual) &&
+      (!span || (usual >= span[0] && usual <= span[1]))
+    )
+  ) {
+    return "its usual place must be a finite number between its ends";
   }
   return undefined;
 }

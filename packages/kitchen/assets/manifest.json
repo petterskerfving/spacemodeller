@@ -29,6 +29,13 @@
       "licence": "CC0-1.0"
     },
     {
+      "type": "base-cabinet@5",
+      "purposes": ["proxy", "real-time"],
+      "file": "base-cabinet.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenCabinet.glb",
+      "licence": "CC0-1.0"
+    },
+    {
       "type": "drawer-cabinet@1",
       "purposes": ["proxy", "real-time"],
       "file": "drawer-cabinet.glb",
@@ -57,6 +64,13 @@
       "licence": "CC0-1.0"
     },
     {
+      "type": "drawer-cabinet@5",
+      "purposes": ["proxy", "real-time"],
+      "file": "drawer-cabinet.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenCabinetDrawer.glb",
+      "licence": "CC0-1.0"
+    },
+    {
       "type": "sink-cabinet@1",
       "purposes": ["proxy", "real-time"],
       "file": "sink-cabinet.glb",
@@ -72,6 +86,13 @@
     },
     {
       "type": "sink-cabinet@3",
+      "purposes": ["proxy", "real-time"],
+      "file": "sink-cabinet.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenSink.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "sink-cabinet@4",
       "purposes": ["proxy", "real-time"],
       "file": "sink-cabinet.glb",
       "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenSink.glb",
@@ -113,6 +134,13 @@
       "licence": "CC0-1.0"
     },
     {
+      "type": "stove@6",
+      "purposes": ["proxy", "real-time"],
+      "file": "stove.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenStove.glb",
+      "licence": "CC0-1.0"
+    },
+    {
       "type": "stove-electric@1",
       "purposes": ["proxy", "real-time"],
       "file": "stove-electric.glb",
@@ -142,6 +170,13 @@
     },
     {
       "type": "stove-electric@5",
+      "purposes": ["proxy", "real-time"],
+      "file": "stove-electric.glb",
+      "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenStoveElectric.glb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "type": "stove-electric@6",
       "purposes": ["proxy", "real-time"],
       "file": "stove-electric.glb",
       "source": "Kenney Furniture Kit 2.0, Models/GLTF format/kitchenStoveElectric.glb",

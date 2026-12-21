@@ -54,23 +54,28 @@ const BASE = [
   "base-cabinet@2",
   "base-cabinet@3",
   "base-cabinet@4",
+  "base-cabinet@5",
   "drawer-cabinet@1",
   "drawer-cabinet@2",
   "drawer-cabinet@3",
   "drawer-cabinet@4",
+  "drawer-cabinet@5",
   "sink-cabinet@1",
   "sink-cabinet@2",
   "sink-cabinet@3",
+  "sink-cabinet@4",
   "stove@1",
   "stove@2",
   "stove@3",
   "stove@4",
   "stove@5",
+  "stove@6",
   "stove-electric@1",
   "stove-electric@2",
   "stove-electric@3",
   "stove-electric@4",
   "stove-electric@5",
+  "stove-electric@6",
   "fridge-built-in@1",
   "fridge-built-in@2",
   "fridge-built-in@3",
@@ -134,7 +139,7 @@ describe("the kitchen catalog", () => {
     }
   });
 
-  it("names the base-section row type in the newest version of each base section", () => {
+  it("names the base-section row type from the version it came with of each base section", () => {
     // See "Rows are entities" in the spec, the second and fifth slices.
     expect(kitchenCatalog.rowTypes).toEqual([
       {
@@ -175,10 +180,10 @@ describe("the kitchen catalog", () => {
         assetFor(`${name}@${version - 1}`, "real-time"),
       );
     }
-    const five = kitchenCatalog.exchangeGroups?.find(
-      (g) => g.id === "base-sections@5",
+    const group = kitchenCatalog.exchangeGroups?.find(
+      (g) => g.id === "base-sections@6",
     );
-    expect(five?.types).toEqual(BASE);
+    expect(group?.types).toEqual(BASE);
   });
 
   it("names the wall-section row type in the newest version of each wall cabinet and hood", () => {
@@ -312,12 +317,18 @@ describe("the kitchen catalog", () => {
   });
 
   it("has guides that line wall cabinets up over the base sections, never mated", () => {
+    // The newest sections with a worktop say where on it a wall cabinet usually goes, 55 cm
+    // over the counter; not the stoves, which a hood goes over, nor the fridge.
+    const usual = ["base-cabinet@5", "drawer-cabinet@5", "sink-cabinet@4"];
     for (const type of baseTypes) {
       expect(type.connectors?.find((c) => c.name === "above")).toEqual({
         name: "above",
         kind: "wall-section-guide",
         frame: { position: [0, 0, -0.45] },
-        line: { direction: [0, 1, 0] },
+        line: {
+          direction: [0, 1, 0],
+          ...(usual.includes(type.id) ? { usual: 1.45 } : {}),
+        },
         snap: true,
       });
     }
@@ -335,6 +346,22 @@ describe("the kitchen catalog", () => {
         kind: "wall-section-guided",
         frame: { position: [0, 0, -0.22] },
         snap: true,
+      });
+    }
+  });
+
+  it("has the newest stoves say a hood usually hangs as low as the hob allows", () => {
+    for (const [id, low] of [
+      ["stove@6", 1.65],
+      ["stove-electric@6", 1.55],
+    ] as const) {
+      const hood = kitchenCatalog.types
+        .find((t) => t.id === id)
+        ?.connectors?.find((c) => c.name === "hood");
+      expect(hood?.line).toEqual({
+        direction: [0, 1, 0],
+        ends: [low, 1.9],
+        usual: low,
       });
     }
   });
@@ -499,9 +526,11 @@ describe("the tops of the base sections", () => {
           "base-cabinet@2",
           "base-cabinet@3",
           "base-cabinet@4",
+          "base-cabinet@5",
           "drawer-cabinet@2",
           "drawer-cabinet@3",
           "drawer-cabinet@4",
+          "drawer-cabinet@5",
         ].includes(type.id)
       )
         continue;

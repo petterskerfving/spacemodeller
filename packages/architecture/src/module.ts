@@ -681,6 +681,10 @@ export const architectureModule: DomainModule = {
   makeGround: makeWorld,
   covers: floorCovers,
   middle: floorMiddle,
+  // What is on a wall mates with its edge to the floor, or in a corner with the edge to
+  // the wall beside it; what is on a floor mates with the floor itself.
+  carriers: (model, id) =>
+    planeOf(model, id)?.role === "wall" ? edgesJoining(model, id) : [],
   place(model, id) {
     const ext = model.entities.get(id)?.components.ext;
     const opening = openingFrame(model, id);

@@ -1964,7 +1964,7 @@ export const rowLanding: LandingRules = {
     };
   },
 
-  landings(model, entity, by, found, moving, turn) {
+  landings(model, entity, by, found, moving, turn, everywhere) {
     const run = runConnectorsOf(model, entity);
     const type = model.entities.get(entity)?.components.instanceOf;
     if (!run || !type) return [...found];
@@ -2142,8 +2142,10 @@ export const rowLanding: LandingRules = {
           entity: first.id,
           connector: first.run.back,
         });
-        // On a surface, only a row about as high (decided with the owner 14 Dec 2026).
+        // On a surface, only a row about as high (decided with the owner 14 Dec 2026),
+        // unless every place is asked for, as for click to add.
         if (
+          !everywhere &&
           rowUp !== undefined &&
           up !== undefined &&
           Math.abs(rowUp - up) > RUN_SNAP

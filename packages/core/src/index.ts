@@ -40,6 +40,7 @@ export {
 export { derivedConnectors, domainPlacement } from "./domains.js";
 export { createEditor } from "./editor.js";
 export {
+  carriersOf,
   covers,
   groundAt,
   isGround,

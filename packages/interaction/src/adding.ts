@@ -24,11 +24,14 @@ export interface Adding {
   readonly options: readonly PlaceOption[];
 }
 
-/** The entities selected: the chosen one and those beside it. */
+/** What is selected: the chosen entity and those beside it, and the plane picked. */
 function selected(selection: Selection): EntityId[] {
-  return selection.chosen === undefined
-    ? []
-    : [selection.chosen, ...selection.also];
+  return [
+    ...(selection.chosen === undefined
+      ? []
+      : [selection.chosen, ...selection.also]),
+    ...(selection.plane === undefined ? [] : [selection.plane]),
+  ];
 }
 
 /**
