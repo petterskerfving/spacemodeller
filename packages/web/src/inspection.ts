@@ -6,7 +6,7 @@
 import {
   type Behaviour,
   type BehaviourSource,
-  behavioursOn,
+  behavioursGiven,
   type EntityId,
   type Json,
   type Model,
@@ -101,16 +101,34 @@ const SOURCES: Readonly<Record<BehaviourSource["kind"], string>> = {
 
 /**
  * The behaviours an entity carries, however it is given them, in the order the core runs
- * them (see `behavioursOn`), each with every source it has: its kind and which one.
+ * them (see `behavioursGiven`), each with every source it has: its kind and which one.
+ * Those that read the same, such as one that spells out a default its type leaves out,
+ * are one entry with the sources of each.
  */
 export function behavioursIn(model: Model, id: EntityId): BehaviourEntry[] {
-  return behavioursOn(model, id).map(({ behaviour, params, sources }) => ({
-    name: behaviour.type,
-    ...(Object.keys(params ?? {}).length > 0 ? { params } : {}),
-    sources: sources.map(({ kind, name }) =>
-      name === undefined ? SOURCES[kind] : `${SOURCES[kind]} ${name}`,
-    ),
-  }));
+  const entries = new Map<string, BehaviourEntry>();
+  for (const given of behavioursGiven(model, id).behaviours) {
+    const name = given.behaviour.type;
+    const params =
+      Object.keys(given.params ?? {}).length > 0 ? given.params : undefined;
+    const sources = given.sources.map((s) =>
+      s.name === undefined ? SOURCES[s.kind] : `${SOURCES[s.kind]} ${s.name}`,
+    );
+    const key = `${name} ${componentText(params)}`;
+    entries.set(key, {
+      name,
+      ...(params === undefined ? {} : { params }),
+      sources: [...(entries.get(key)?.sources ?? []), ...sources],
+    });
+  }
+  return [...entries.values()];
+}
+
+/** Why behaviours an entity is given are not among `behavioursIn`, for people. */
+export function behaviourProblemsIn(model: Model, id: EntityId): string[] {
+  return [
+    ...new Set(behavioursGiven(model, id).problems.map((p) => p.message)),
+  ];
 }
 
 /** A hook a behaviour can implement: all but its name and how its parameters are read. */
@@ -142,7 +160,7 @@ export interface HookEntry {
 
 /** Every hook there is, with the behaviours `id` carries that implement it, or none. */
 export function hooksIn(model: Model, id: EntityId): HookEntry[] {
-  const carried = behavioursOn(model, id).map((a) => a.behaviour);
+  const carried = behavioursGiven(model, id).behaviours.map((a) => a.behaviour);
   return (Object.keys(HOOKS) as HookName[]).map((name) => ({
     name,
     behaviours: [

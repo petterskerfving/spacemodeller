@@ -7,6 +7,7 @@ import type { EntityId, Model } from "@space-model/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ancestorsOf,
+  behaviourProblemsIn,
   behavioursIn,
   componentsOf,
   componentText,
@@ -176,6 +177,7 @@ function EntityDetails({
 }) {
   const components = componentsOf(model, id);
   const behaviours = behavioursIn(model, id);
+  const problems = behaviourProblemsIn(model, id);
   const go = (other: EntityId) => (
     <button
       key={other}
@@ -202,7 +204,9 @@ function EntityDetails({
       ))}
       <div className="small">
         <span className="muted">
-          {behaviours.length > 0 ? "Behaviours" : "No behaviours"}
+          {behaviours.length + problems.length > 0
+            ? "Behaviours"
+            : "No behaviours"}
         </span>
       </div>
       {behaviours.map((b) => {
@@ -227,6 +231,11 @@ function EntityDetails({
           </details>
         );
       })}
+      {problems.map((message) => (
+        <div key={message} className="small problem">
+          {message}
+        </div>
+      ))}
       <div className="small">
         <span className="muted">Lifecycle</span>
       </div>

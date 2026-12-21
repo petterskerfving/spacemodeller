@@ -13,6 +13,7 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   ancestorsOf,
+  behaviourProblemsIn,
   behavioursIn,
   componentsOf,
   componentText,
@@ -292,6 +293,55 @@ describe("an entity's behaviours", () => {
         sources: ["own"],
       },
     ]);
+  });
+
+  it("are one entry where a spec spells out a default its type leaves out", () => {
+    const { editor } = startDemoSession({ seed: [] });
+    const sent = editor.dispatchAction({
+      label: "Chair",
+      commands: [
+        { type: "CreateEntity", id: "c", instanceOf: "chair@2" },
+        {
+          type: "AttachBehaviour",
+          entity: "c",
+          behaviour: { type: "no-overlap", margin: 0 },
+        },
+      ],
+    });
+    expect(sent.ok).toBe(true);
+    expect(
+      behavioursIn(editor.model, "c").filter((b) => b.name === "no-overlap"),
+    ).toEqual([
+      {
+        name: "no-overlap",
+        params: { margin: 0 },
+        sources: ["type chair@2", "own"],
+      },
+    ]);
+  });
+
+  it("are those known, with what is not said, where a behaviour is unknown", () => {
+    const { model } = withPlainGroup({ type: "no-overlap" });
+    const plain = model.entities.get("plain");
+    if (!plain) throw new Error("no plain");
+    const entities = new Map(model.entities).set("plain", {
+      ...plain,
+      components: {
+        ...plain.components,
+        behaviours: [{ type: "no-overlap" }, { type: "from-later" }],
+      },
+    });
+    const newer = { ...model, entities };
+    expect(behavioursIn(newer, "plain").map((b) => b.name)).toEqual([
+      "no-overlap",
+    ]);
+    expect(
+      hooksIn(newer, "plain").find((h) => h.name === "validate")?.behaviours,
+    ).toEqual(["no-overlap"]);
+    expect(behaviourProblemsIn(newer, "plain")).toEqual([
+      "plain: no behaviour from-later is registered",
+    ]);
+    expect(behaviourProblemsIn(model, "plain")).toEqual([]);
   });
 
   it("are none for an entity nothing gives one, or not in the model", () => {

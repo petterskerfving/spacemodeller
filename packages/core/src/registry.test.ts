@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import {
   type Behaviour,
+  behavioursGiven,
   behavioursOn,
   type Catalog,
   createEditor,
@@ -111,6 +112,36 @@ describe("the one registry", () => {
         sources: [{ kind: "own" }],
       },
     ]);
+  });
+
+  it("gives what it knows, and why not the rest, where a behaviour is unknown", () => {
+    const { model } = placed();
+    const g = model.entities.get("g");
+    const d = model.entities.get("d");
+    if (!g || !d) throw new Error("not placed");
+    const entities = new Map(model.entities)
+      .set("g", {
+        ...g,
+        components: { ...g.components, behaviours: [{ type: "from-later" }] },
+      })
+      .set("d", {
+        ...d,
+        components: {
+          ...d.components,
+          slotType: "desk",
+          arrangement: "later-arrangement",
+        },
+      });
+    const newer = { ...model, entities };
+    // What runs behaviours gets none, as commands on it are refused.
+    expect(behavioursOn(newer, "g")).toEqual([]);
+    const ofSet = behavioursGiven(newer, "g");
+    expect(ofSet.behaviours.map((a) => a.behaviour.type)).toEqual(["set"]);
+    expect(ofSet.problems.map((p) => p.code)).toEqual(["unknown-behaviour"]);
+    expect(behavioursGiven(newer, "d").problems.map((p) => p.code)).toEqual([
+      "unknown-arrangement",
+    ]);
+    expect(behavioursGiven(model, "g").problems).toEqual([]);
   });
 
   it("adds hooks the core does not call to a behaviour it knows, seen by its models and forks", () => {

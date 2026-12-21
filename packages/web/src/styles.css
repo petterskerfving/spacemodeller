@@ -444,6 +444,10 @@ td.num {
   cursor: pointer;
 }
 
+.inspector-details .problem {
+  color: #a33;
+}
+
 .inspector-details .hooks {
   margin: 0;
   padding: 0;

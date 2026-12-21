@@ -53,6 +53,7 @@ export { ParseError, parseCatalog, parseCommand } from "./parse.js";
 export {
   type Attached,
   type BehaviourSource,
+  behavioursGiven,
   behavioursOn,
 } from "./pipeline.js";
 export {

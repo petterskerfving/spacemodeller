@@ -246,19 +246,8 @@ export function movesBy(
 ): Reaction | undefined {
   const entity = model.entities.get(id);
   if (!entity) return undefined;
-  // A slot group's arrangement says how its articles move; one this editor does not
-  // know, as in a model opened without the module that registers it, cannot move them.
-  const arrangement = arrangementOf(entity);
-  if (arrangement !== undefined && !registry.has(arrangement))
-    return {
-      refuse: [
-        {
-          code: "unknown-arrangement",
-          message: `${id} is arranged as ${arrangement}, which this editor does not know`,
-          entity: id,
-        },
-      ],
-    };
+  const unarranged = unknownArrangement(registry, entity);
+  if (unarranged) return { refuse: [unarranged] };
   const attached = behavioursOf(model, registry, entity);
   if (attached.some(isViolation)) return undefined;
   let commands: Command[] | undefined;
@@ -282,6 +271,18 @@ function behavioursOf(
   entity: Entity,
   adding: readonly string[] = [],
 ): Attached[] | Violation[] {
+  const attached = given(model, registry, entity, adding);
+  const problems = attached.filter(isViolation);
+  return problems.length > 0 ? problems : (attached as Attached[]);
+}
+
+/** What `behavioursOf` lists, each behaviour as attached or why it cannot be. */
+function given(
+  model: Model,
+  registry: Registry,
+  entity: Entity,
+  adding: readonly string[],
+): (Attached | Violation)[] {
   const type = entity.components.instanceOf
     ? model.types.get(entity.components.instanceOf)
     : undefined;
@@ -291,16 +292,16 @@ function behavioursOf(
   ]);
   // An entity has a behaviour once, however many ways it is given it, such as by its
   // type and by a domain component it holds; it then has each of those sources.
-  const given = new Map<
+  const specs = new Map<
     string,
     { spec: BehaviourSpec; sources: BehaviourSource[] }
   >();
-  const give = (specs: readonly BehaviourSpec[], source: BehaviourSource) => {
-    for (const spec of specs) {
+  const give = (list: readonly BehaviourSpec[], source: BehaviourSource) => {
+    for (const spec of list) {
       const key = JSON.stringify(spec);
-      const before = given.get(key);
+      const before = specs.get(key);
       if (before) before.sources.push(source);
-      else given.set(key, { spec, sources: [source] });
+      else specs.set(key, { spec, sources: [source] });
     }
   };
   if (type) give(type.behaviours ?? [], { kind: "type", name: type.id });
@@ -313,11 +314,9 @@ function behavioursOf(
     give(setSpecs(registry), { kind: "template", name: template });
   for (const { rowType, spec } of rowBehavioursOf(model, entity.id))
     give([spec], { kind: "row", name: rowType });
-  const attached = [...given.values()].map(({ spec, sources }) =>
+  return [...specs.values()].map(({ spec, sources }) =>
     attach(registry, spec, entity.id, sources),
   );
-  const problems = attached.filter(isViolation);
-  return problems.length > 0 ? problems : (attached as Attached[]);
 }
 
 /**
@@ -331,6 +330,48 @@ export function behavioursOn(model: Model, id: EntityId): readonly Attached[] {
   if (entity === undefined || model.behaviours === undefined) return [];
   const attached = behavioursOf(model, model.behaviours, entity);
   return attached.filter((a): a is Attached => !isViolation(a));
+}
+
+/**
+ * What `id` is given in `model`, also where some of it cannot be run: the behaviours the
+ * registry knows, and why each other one is not among them. For showing an entity as it
+ * is, such as in an inspector; what runs behaviours asks `behavioursOn`, which gives none
+ * where there is a problem, as commands are then refused.
+ */
+export function behavioursGiven(
+  model: Model,
+  id: EntityId,
+): {
+  readonly behaviours: readonly Attached[];
+  readonly problems: readonly Violation[];
+} {
+  const entity = model.entities.get(id);
+  if (entity === undefined || model.behaviours === undefined)
+    return { behaviours: [], problems: [] };
+  const all = given(model, model.behaviours, entity, []);
+  const unarranged = unknownArrangement(model.behaviours, entity);
+  return {
+    behaviours: all.filter((a): a is Attached => !isViolation(a)),
+    problems: [...all.filter(isViolation), ...(unarranged ? [unarranged] : [])],
+  };
+}
+
+/**
+ * A slot group's arrangement says how its articles move; one this editor does not know,
+ * as in a model opened without the module that registers it, cannot move them.
+ */
+function unknownArrangement(
+  registry: Registry,
+  entity: Entity,
+): Violation | undefined {
+  const arrangement = arrangementOf(entity);
+  return arrangement === undefined || registry.has(arrangement)
+    ? undefined
+    : {
+        code: "unknown-arrangement",
+        message: `${entity.id} is arranged as ${arrangement}, which this editor does not know`,
+        entity: entity.id,
+      };
 }
 
 /** What a group placed from a template is given: it is a set (see the `set` behaviour). */
