@@ -358,18 +358,20 @@ describe("a hood held over a stove", () => {
     expect(at(session, "p3")).toEqual([5, 1.5, 0.2]);
   });
 
-  it("stays in its row of wall cabinets, which would close up into its place", () => {
-    // A row always closes up when a part leaves it (the owner, 16 Dec 2026): taken onto
-    // the stove, the hood would have the cabinet after it closing up into it.
+  it("is taken out of the middle of its row by a stove under it, the row staying", () => {
+    // Decided with the owner 21 Dec 2026: the row does not close up into its place.
     let session = ok(placeAlong(start(), "cabinet@1", face, 1));
     session = ok(placeAlong(session, "hood@1", face, 1.6));
     session = ok(placeAlong(session, "cabinet@1", face, 2.2));
     expect(runOf(session.editor.model, "p1")).toEqual(["p1", "p2", "p3"]);
     session = ok(placeAlong(session, "stove@1", foot, 1.6));
     const model = session.editor.model;
-    expect(hostOf(model, "p2")).toBeUndefined();
-    expect(runOf(model, "p1")).toEqual(["p1", "p2", "p3"]);
+    expect(hostOf(model, "p2")?.host).toBe("p4");
+    expect(runOf(model, "p1")).toEqual(["p1"]);
+    expect(runOf(model, "p3")).toEqual(["p3"]);
+    expect(at(session, "p1")).toEqual([1, 1.5, 0.2]);
     expect(at(session, "p3")).toEqual([2.2, 1.5, 0.2]);
+    expect(gaps(session)).toEqual([]);
   });
 
   it("leaves the end of its row of wall cabinets for a stove under it", () => {
@@ -394,12 +396,27 @@ describe("a hood held over a stove", () => {
     expect(at(session, "p1")).toEqual([4.2, 1.5, 0.2]);
   });
 
-  it("is not taken where it would run into something", () => {
-    // A cabinet hung low beside where the hood would go keeps it on the wall.
+  it("is taken where a cabinet in its way can make way", () => {
+    // A cabinet hung low beside where the hood goes shifts along.
     let session = ok(placeAlong(start(), "hood@1", face, 2, 2.9));
     session = ok(placeAlong(session, "cabinet@1", face, 2.6, 2.3));
     session = ok(placeAlong(session, "stove@1", foot, 2.3));
+    expect(hostOf(session.editor.model, "p1")?.host).toBe("p3");
+    expect(at(session, "p1")[0]).toBe(2.3);
+    expect(at(session, "p2")[0]).toBeCloseTo(2.9, 9);
+  });
+
+  it("is not taken where a cabinet in its way has no room to make way", () => {
+    // The wall is full but for 15 cm at its start and 5 cm at its end.
+    let session = ok(placeAlong(start(), "hood@1", face, 7.05, 2.9));
+    for (const along of [7.65, 6.45, 5.85, 5.25, 4.65, 4.05, 3.45, 2.85])
+      session = ok(placeAlong(session, "cabinet@1", face, along, 2.3));
+    for (const along of [2.25, 1.65, 1.05, 0.45])
+      session = ok(placeAlong(session, "cabinet@1", face, along, 2.3));
+    session = ok(placeAlong(session, "stove@1", foot, 7.25));
     expect(hostOf(session.editor.model, "p1")).toBeUndefined();
+    expect(at(session, "p1")[0]).toBeCloseTo(7.05, 9);
+    expect(at(session, "p2")[0]).toBeCloseTo(7.65, 9);
   });
 });
 
