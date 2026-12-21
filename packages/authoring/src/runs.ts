@@ -1062,20 +1062,31 @@ function spotOf(model: Model, entity: EntityId): Spot | undefined {
   return surface && stretch ? { ...stretch, surface } : undefined;
 }
 
+/** A held part on its way to `to`, from `from` where it was held there before the move. */
+interface Going {
+  readonly entity: EntityId;
+  readonly to: Spot;
+  readonly from?: Spot;
+}
+
 /**
- * The parts hanging on the surface of `spot` that make way for what goes there, in order
- * along it: those as high as it is, with the rest of their rows.
+ * The parts hanging on `surface` that make way for what goes there, in order along it:
+ * those as high as any of `going`, with the rest of their rows.
  */
-function hungBeside(model: Model, spot: Spot, except: EntityId): Hung[] {
+function hungBeside(
+  model: Model,
+  surface: ConnectorRef,
+  going: readonly Going[],
+): Hung[] {
   const all: Hung[] = [];
   for (const id of model.entities.keys()) {
-    if (id === except || !isRunPart(model, id)) continue;
+    if (going.some((g) => g.entity === id) || !isRunPart(model, id)) continue;
     const stand = standMateOf(model, id);
-    if (!stand || !sameRef(stand.other, spot.surface)) continue;
-    const stretch = stretchOf(model, id, spot.surface);
+    if (!stand || !sameRef(stand.other, surface)) continue;
+    const stretch = stretchOf(model, id, surface);
     if (stretch) all.push({ ...stretch, id });
   }
-  const level = all.filter((h) => levelWith(h, spot));
+  const level = all.filter((h) => going.some((g) => levelWith(h, g.to)));
   const rows = new Set(level.flatMap((h) => rowOfPart(model, h.id) ?? []));
   return all
     .filter(
@@ -1084,66 +1095,111 @@ function hungBeside(model: Model, spot: Spot, except: EntityId): Hung[] {
     .sort((a, b) => middleOf(a) - middleOf(b));
 }
 
+/** How far `g` goes along its surface; none where it was not held there before. */
+const travelOf = (g: Going) =>
+  g.from && sameRef(g.from.surface, g.to.surface)
+    ? middleOf(g.to) - middleOf(g.from)
+    : 0;
+
+/** Whether `a` and `b` would be in each other's way. */
+const inWay = (a: Stretch, b: Stretch) =>
+  levelWith(a, b) && a.left < b.right - MEETS && b.left < a.right - MEETS;
+
 /**
- * Those of `hung` that a held part passes, moved along their surface from `from` to `to`:
- * side by side from beside where it was, their middles no further than where it goes.
- * They shift the other way, into the place it left, as the parts of a row do when one is
- * moved past them (decided with the owner 21 Dec 2026).
+ * Whether `g` goes past `h`: `h` was ahead of it, and `g` goes at least as far as it
+ * (`wholly`), or, not quite, comes in its way having left a place wide enough for it, as
+ * a wall cabinet hanging a little off a hood that takes its place.
  */
-function passed(hung: readonly Hung[], from: Spot, to: Spot): Set<EntityId> {
-  const out = new Set<EntityId>();
-  if (!sameRef(from.surface, to.surface)) return out;
-  const on = middleOf(to) - middleOf(from);
-  if (Math.abs(on) <= MEETS) return out;
-  let edge = on > 0 ? from.right : from.left;
-  for (const h of on > 0 ? hung : [...hung].reverse()) {
-    const past = (middleOf(to) - middleOf(h)) * Math.sign(on);
-    if (Math.abs((on > 0 ? h.left : h.right) - edge) > MEETS) continue;
-    if (past < -MEETS || !levelWith(h, from)) break;
-    out.add(h.id);
-    edge = on > 0 ? h.right : h.left;
+function goesPast(g: Going, h: Hung, wholly = false): boolean {
+  const on = travelOf(g);
+  if (!g.from || Math.abs(on) <= MEETS) return false;
+  const way = Math.sign(on);
+  if ((middleOf(h) - middleOf(g.from)) * way <= 0) return false;
+  if ((middleOf(g.to) - middleOf(h)) * way >= -MEETS) return true;
+  return !wholly && inWay(h, g.to) && Math.abs(on) >= h.right - h.left - MEETS;
+}
+
+/**
+ * How far those of `hung` that `going` pass shift the other way, into the places left, as
+ * the parts of a row do when one is moved past them (decided with the owner 21 Dec 2026):
+ * those side by side from beside where one was, or no more than `RUN_SNAP` apart, places
+ * others of `going` leave counting as part of the row. Each by the width of what passes.
+ */
+function shiftsBack(
+  hung: readonly Hung[],
+  going: readonly Going[],
+): Map<EntityId, number> {
+  const out = new Map<EntityId, number>();
+  for (const g of going) {
+    const on = travelOf(g);
+    if (!g.from || Math.abs(on) <= MEETS) continue;
+    const { from } = g;
+    const way = Math.sign(on);
+    const near = (s: Stretch) => (way > 0 ? s.left : -s.right);
+    const far = (s: Stretch) => (way > 0 ? s.right : -s.left);
+    const left = going.flatMap((o) =>
+      o !== g && o.from && Math.abs(travelOf(o)) > MEETS ? [o.from] : [],
+    );
+    let edge = far(from);
+    for (const h of [...hung, ...left].sort((a, b) => near(a) - near(b))) {
+      if (near(h) < edge - MEETS || !levelWith(h, from)) continue;
+      if (near(h) > edge + RUN_SNAP) break;
+      if ("id" in h) {
+        const { id } = h as Hung;
+        if (!goesPast(g, h as Hung)) break;
+        out.set(id, (out.get(id) ?? 0) - way * (from.right - from.left));
+      }
+      edge = far(h);
+    }
   }
   return out;
 }
 
 /**
- * How far each of `hung` shifts along its surface to make way for a part going to `to`,
- * from `from` where it was there already: the ways to try, best first, each leaving out
- * the parts that stay. What it passes goes to the side it came from (see `passed`); of
- * the rest, those in its way go to the side their middle is on, else, where they have no
- * room there, to the other, pushing what they meet. A part between the ends that cannot
- * make way itself, such as a tall fridge or another held part, stops them.
+ * How far each of `hung` shifts along `surface` to make way for `going`, which go there
+ * together: the ways to try, best first, each leaving out the parts that stay. What one
+ * passes goes to the side it came from (see `goesPast`); the rest stay on the side of it
+ * their middle is on. Where they have no room there, what is passed or in the way of any
+ * goes on past another, pushing what it meets, but never back past what wholly passed it.
+ * A part that cannot make way itself, such as a tall fridge or a held part that is not
+ * going, stops them.
  */
 function waysRound(
   model: Model,
-  entity: EntityId,
+  surface: ConnectorRef,
   hung: readonly Hung[],
-  to: Spot,
-  from: Spot | undefined,
+  going: readonly Going[],
 ): Map<EntityId, number>[] {
-  const span = spanOf(model, to.surface);
-  const along = from && sameRef(from.surface, to.surface);
-  const on = along ? middleOf(to) - middleOf(from) : 0;
-  const goesBack = from ? passed(hung, from, to) : new Set<EntityId>();
-  // Which side of it each is on: by its middle, one level with it on the side it came
-  // from, or, new there, after it, as the parts after a seam yield.
-  const before = (h: Hung) => {
-    const d = middleOf(h) - middleOf(to);
-    return Math.abs(d) <= MEETS ? on > 0 : d < 0;
+  const span = spanOf(model, surface);
+  const order = [...going].sort((a, b) => middleOf(a.to) - middleOf(b.to));
+  const back = shiftsBack(hung, going);
+  /** Whether `h` is to be before `g` along the surface, if it has room there. */
+  const before = (h: Hung, g: Going) => {
+    if (goesPast(g, h)) return travelOf(g) > 0;
+    // One new there goes in before what is where it goes, as at a row's seam.
+    return middleOf(h) - middleOf(g.to) < -MEETS;
   };
-  // Only what is in its way, and was not passed, may go to its other side.
-  const either = (h: Hung) =>
-    levelWith(h, to) &&
-    h.left < to.right - MEETS &&
-    h.right > to.left + MEETS &&
-    !(
-      from !== undefined &&
-      on !== 0 &&
-      (middleOf(h) - middleOf(from)) * on > 0 &&
-      before(h) === on > 0
-    );
-  const natural = hung.filter(before).length;
-  const ids = new Set(hung.map((h) => h.id));
+  // Each part's place among `going`: how many of them it is after. The one to prefer, and
+  // the others it may go to.
+  const prefers = hung.map((h) => order.filter((g) => !before(h, g)).length);
+  const allowed = hung.map((h, i) => {
+    const displaced = order.some((g) => goesPast(g, h) || inWay(h, g.to));
+    const places: number[] = [];
+    for (let k = 0; k <= order.length; k++) {
+      const [lo, hi] = [k, prefers[i] as number].sort((a, b) => a - b);
+      const crossed = order.slice(lo, hi);
+      if (
+        k === prefers[i] ||
+        (displaced && !crossed.some((g) => goesPast(g, h, true)))
+      )
+        places.push(k);
+    }
+    return places;
+  });
+  const ids = new Set([
+    ...hung.map((h) => h.id),
+    ...going.map((g) => g.entity),
+  ]);
   type Box = NonNullable<ReturnType<typeof boxAlong>>;
   let standing: Box[] | undefined;
   /** Whether `h` shifted `by` would go past an end, or into what cannot make way. */
@@ -1152,11 +1208,9 @@ function waysRound(
     const hi = Math.max(h.right, h.right + by);
     if (span && (lo < span[0] - MEETS || hi > span[1] + MEETS)) return true;
     standing ??= [...model.entities.keys()].flatMap((id) =>
-      id === entity || ids.has(id)
-        ? []
-        : (boxAlong(model, to.surface, id) ?? []),
+      ids.has(id) ? [] : (boxAlong(model, surface, id) ?? []),
     );
-    const own = boxAlong(model, to.surface, h.id);
+    const own = boxAlong(model, surface, h.id);
     return standing.some(
       (b) =>
         own !== undefined &&
@@ -1169,42 +1223,75 @@ function waysRound(
         !(b.u0 < h.right - MEETS && h.left < b.u1 - MEETS),
     );
   };
-  const ways: { turned: number; far: number; by: Map<EntityId, number> }[] = [];
-  for (let k = 0; k <= hung.length; k++) {
-    if (hung.some((h, i) => i < k !== before(h) && !either(h))) continue;
-    const by = new Map<EntityId, number>();
-    const shift = (side: readonly Hung[], way: 1 | -1) => {
-      // From beside it outwards, each no nearer than what is between it and them.
-      const done: Stretch[] = [to];
-      for (const h of side) {
-        const back = goesBack.has(h.id) ? way * (to.right - to.left) : 0;
-        let d = back;
-        for (const b of done) {
-          if (!levelWith(h, b)) continue;
-          d =
-            way > 0
-              ? Math.max(d, b.right - h.left)
-              : Math.min(d, b.left - h.right);
-        }
-        if (Math.abs(d) <= MEETS) d = 0;
-        if (d !== 0) by.set(h.id, d);
-        done.push({ ...h, left: h.left + d, right: h.right + d });
-      }
+  /** The shifts with each part at its place in `places`, if they have room. */
+  const shifts = (places: readonly number[]) => {
+    const at = hung.map((h) => {
+      const by = back.get(h.id) ?? 0;
+      return { ...h, left: h.left + by, right: h.right + by };
+    });
+    const push = (i: number, by: number) => {
+      const h = at[i] as Hung;
+      at[i] = { ...h, left: h.left + by, right: h.right + by };
     };
-    shift(hung.slice(0, k).reverse(), -1);
-    shift(hung.slice(k), 1);
-    if (hung.some((h) => by.has(h.id) && stopped(h, by.get(h.id) as number)))
-      continue;
-    const far = [...by.values()].reduce((sum, d) => sum + Math.abs(d), 0);
-    ways.push({ turned: Math.abs(k - natural), far, by });
-  }
+    for (let k = 0; k <= order.length; k++) {
+      const mine = at.flatMap((_, i) => (places[i] === k ? [i] : []));
+      const low = order[k - 1]?.to;
+      const high = order[k]?.to;
+      // On from the one before them, then back from the one after, each no nearer than
+      // what is between it and them.
+      if (low)
+        mine.forEach((i, n) => {
+          for (const b of [low, ...mine.slice(0, n).map((j) => at[j] as Hung)])
+            if (levelWith(at[i] as Hung, b))
+              push(i, Math.max(0, b.right - (at[i] as Hung).left));
+        });
+      if (high)
+        [...mine].reverse().forEach((i, n, all) => {
+          for (const b of [high, ...all.slice(0, n).map((j) => at[j] as Hung)])
+            if (levelWith(at[i] as Hung, b))
+              push(i, Math.min(0, b.left - (at[i] as Hung).right));
+        });
+    }
+    const all: Stretch[] = [...at, ...order.map((g) => g.to)];
+    if (at.some((h, i) => all.some((o, j) => j > i && inWay(h, o))))
+      return undefined;
+    const by = new Map<EntityId, number>();
+    hung.forEach((h, i) => {
+      const d = (at[i] as Hung).left - h.left;
+      if (Math.abs(d) > MEETS) by.set(h.id, d);
+    });
+    return hung.some((h) => by.has(h.id) && stopped(h, by.get(h.id) as number))
+      ? undefined
+      : by;
+  };
+  const ways: { turned: number; far: number; by: Map<EntityId, number> }[] = [];
+  /** Every way to place them, in the order they are in, from the `i`th on. */
+  const place = (places: readonly number[]): void => {
+    const i = places.length;
+    if (i < hung.length) {
+      for (const k of allowed[i] as number[])
+        if (k >= (places[i - 1] ?? 0)) place([...places, k]);
+      return;
+    }
+    const by = shifts(places);
+    if (!by) return;
+    ways.push({
+      turned: places.reduce(
+        (sum, k, n) => sum + Math.abs(k - (prefers[n] as number)),
+        0,
+      ),
+      far: [...by.values()].reduce((sum, d) => sum + Math.abs(d), 0),
+      by,
+    });
+  };
+  place([]);
   return ways
     .sort((a, b) => a.turned - b.turned || a.far - b.far)
     .map((w) => w.by);
 }
 
 /**
- * Shifts parts hanging on `surface` along it by `by` metres each, in one command, their
+ * Shifts parts hanging on a surface along it by `by` metres each, in one command, their
  * rows cut where one goes and its neighbour does not, or goes another way, and those that
  * then meet side by side mated again, in one row. Their row type's behaviours split and
  * join the rows (see `row-group` in the core).
@@ -1285,46 +1372,90 @@ function shiftHung(
   return undefined;
 }
 
+/** A part to be held, placed by nothing: where, and where it was if held before. */
+interface ToHold {
+  readonly entity: EntityId;
+  readonly line: ConnectorRef;
+  readonly along: number;
+  readonly from?: Spot | undefined;
+}
+
 /**
- * Holds `entity`, placed by nothing, on `line` of a host `along` it, as `holdOn` does,
- * what hangs in its way on the surface behind it making way along that (decided with the
+ * Holds each of `parts`, placed by nothing, on its line of a host, as `holdOn` does, what
+ * hangs in their way on the surface behind them making way along that (decided with the
  * owner 21 Dec 2026, see "A held part and the row beside it" in the spec): a hood over a
- * stove goes in between wall cabinets, their row opening for it. `from` is where it was,
- * moved along that surface. Refused as `HELD_NO_ROOM` where neither side has room.
+ * stove goes in between wall cabinets, their row opening for it. Several, as over two
+ * stoves moved in one row, are made way for together. Refused as `HELD_NO_ROOM` where
+ * there is no room.
  */
 function holdMakingWay(
   editor: Editor,
   commands: Command[],
-  entity: EntityId,
-  line: ConnectorRef,
-  along: number,
-  from?: Spot,
+  parts: readonly ToHold[],
 ): Failure | undefined {
-  // Where it will be, whatever is in its way there.
+  // Where they will be, whatever is in their way there.
   let there: Model | undefined = editor.model;
-  for (const command of holdCommands(editor.model, entity, line, along) ?? [])
-    there = there && previewCommand(there, command);
-  const to = there && spotOf(there, entity);
-  const hung = to ? hungBeside(editor.model, to, entity) : [];
-  const ways =
-    to && hung.length > 0
-      ? waysRound(editor.model, entity, hung, to, from)
-      : [new Map<EntityId, number>()];
-  for (const by of ways) {
-    const tried = editor.fork();
-    const sent: Command[] = [];
-    if (
-      shiftHung(tried, sent, hung, by) ??
-      holdOn(tried, sent, entity, line, along)
-    )
-      continue;
-    return replay(editor, commands, sent);
+  for (const { entity, line, along } of parts)
+    for (const command of holdCommands(editor.model, entity, line, along) ?? [])
+      there = there && previewCommand(there, command);
+  const after = there;
+  const going = parts.map((part) => {
+    const to = after && spotOf(after, part.entity);
+    return { part, to };
+  });
+  // Those behind which is the same surface go together; one with none behind it, alone.
+  const groups: (typeof going)[] = [];
+  for (const g of going) {
+    const group = groups.find(
+      ([first]) => g.to && first?.to && sameRef(first.to.surface, g.to.surface),
+    );
+    if (group) group.push(g);
+    else groups.push([g]);
   }
-  return refuse(
-    HELD_NO_ROOM,
-    `There is no room for ${nameOf(editor.model, entity)} over ${nameOf(editor.model, line.entity)} there`,
-    entity,
-  );
+  for (const group of groups) {
+    const surface = group[0]?.to?.surface;
+    const on = group.flatMap(({ part, to }): Going[] =>
+      to
+        ? [
+            {
+              entity: part.entity,
+              to,
+              ...(part.from ? { from: part.from } : {}),
+            },
+          ]
+        : [],
+    );
+    const hung = surface ? hungBeside(editor.model, surface, on) : [];
+    const ways =
+      surface && hung.length > 0
+        ? waysRound(editor.model, surface, hung, on)
+        : [new Map<EntityId, number>()];
+    const hold = (by: ReadonlyMap<EntityId, number>) => {
+      const tried = editor.fork();
+      const sent: Command[] = [];
+      if (shiftHung(tried, sent, hung, by)) return undefined;
+      for (const { part } of group)
+        if (holdOn(tried, sent, part.entity, part.line, part.along))
+          return undefined;
+      return sent;
+    };
+    let sent: Command[] | undefined;
+    for (const by of ways) {
+      sent = hold(by);
+      if (sent) break;
+    }
+    if (!sent) {
+      const { entity, line } = (group[0] as (typeof going)[number]).part;
+      return refuse(
+        HELD_NO_ROOM,
+        `There is no room for ${nameOf(editor.model, entity)} over ${nameOf(editor.model, line.entity)} there`,
+        entity,
+      );
+    }
+    const failed = replay(editor, commands, sent);
+    if (failed) return failed;
+  }
+  return undefined;
 }
 
 /** Sends `sent`, tried on a fork of `editor`, to it. */
@@ -1387,33 +1518,34 @@ export function makingWay(
   } else {
     const after = plain.model;
     moved = movedIn(after).filter((h) => hostOf(after, h.entity));
-    const passes = moved.some((h) => {
+    const going = moved.flatMap((h): Going[] => {
       const to = spotOf(after, h.entity);
-      return (
-        h.from !== undefined &&
-        to !== undefined &&
-        passed(hungBeside(after, to, h.entity), h.from, to).size > 0
-      );
+      return h.from && to ? [{ entity: h.entity, to, from: h.from }] : [];
     });
+    const passes = going.some(
+      ({ to }) =>
+        shiftsBack(
+          hungBeside(after, to.surface, going),
+          going.filter((g) => sameRef(g.to.surface, to.surface)),
+        ).size > 0,
+    );
     if (!passes) return asIs();
   }
   if (moved.length === 0) return asIs();
   const done = without(moved);
   if (!done) return asIs();
-  for (const { entity, hosting, from } of moved) {
-    const { fork, out } = done;
-    // Held again by what `run` did, such as over a stove it came to.
-    if (hostOf(fork.model, entity)) continue;
-    const refused = holdMakingWay(
-      fork,
-      out,
-      entity,
-      hosting.line,
-      hosting.along,
-      from,
-    );
-    if (refused) return failed ? refused : asIs();
-  }
+  const { fork, out } = done;
+  const refused = holdMakingWay(
+    fork,
+    out,
+    // Unless held again by what `run` did, such as over a stove it came to.
+    moved.flatMap(({ entity, hosting, from }) =>
+      hostOf(fork.model, entity)
+        ? []
+        : [{ entity, line: hosting.line, along: hosting.along, from }],
+    ),
+  );
+  if (refused) return failed ? refused : asIs();
   return replay(editor, commands, done.out);
 }
 
@@ -1459,7 +1591,7 @@ function hang(
   }
   return (
     leaveRun(editor, commands, entity) ??
-    holdMakingWay(editor, commands, entity, line, along, from)
+    holdMakingWay(editor, commands, [{ entity, line, along, from }])
   );
 }
 
@@ -2455,7 +2587,9 @@ export const rowLanding: LandingRules = {
           carry: carried(
             (editor, commands) =>
               letGoOfAll(editor, commands, entity) ??
-              holdMakingWay(editor, commands, entity, host.line, host.along),
+              holdMakingWay(editor, commands, [
+                { entity, line: host.line, along: host.along },
+              ]),
           ),
         });
         continue;

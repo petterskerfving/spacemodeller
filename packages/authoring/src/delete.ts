@@ -13,6 +13,7 @@ import {
 } from "@space-model/core";
 import { deletedWhole, heldBy, wholeOf } from "./assembly.js";
 import { settleOn } from "./ground.js";
+import { heldOn, hostOf } from "./hosts.js";
 import { makingWay, ownRunsOn, releaseHeld } from "./runs.js";
 import {
   labelOf,
@@ -92,7 +93,27 @@ export function remove(
   let supported = 0;
   let stood = 0;
   let parts = 0;
-  for (const entity of inTurn(model, ids)) {
+  // What is held by another goes first, as a hood with its stove, and what is held by
+  // anything that goes, but stays itself, is let go of before any of it goes: a row
+  // closing up behind one of them then takes no hood along with a stove that goes next,
+  // nor makes what hangs beside it make way (see "A held part and the row beside it" in
+  // the spec).
+  const turns = inTurn(model, ids);
+  const order = [
+    ...turns.filter((id) => hostOf(model, id) !== undefined),
+    ...turns.filter((id) => hostOf(model, id) === undefined),
+  ];
+  const going = new Set(
+    ids.flatMap((id) => (deletedWhole(model, id) ? wholeOf(model, id) : [id])),
+  );
+  for (const host of going) {
+    const held = heldOn(model, host);
+    if (held.length === 0 || held.some((h) => going.has(h))) continue;
+    for (const h of held) touched.add(h);
+    const released = releaseHeld(editor, commands, host);
+    if (released) return released;
+  }
+  for (const entity of order) {
     // Taken along already by what went before it.
     if (!editor.model.entities.has(entity)) continue;
     const whole = deletedWhole(editor.model, entity);

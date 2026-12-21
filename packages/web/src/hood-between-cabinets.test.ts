@@ -281,6 +281,105 @@ describe("a stove with a hood between wall cabinets, moved along its row", () =>
   });
 });
 
+describe("two stoves side by side with a hood each, their row changed", () => {
+  /** Stove, stove, cabinet, cabinet from the left, the second stove made first or last. */
+  const pair = (secondFirst = false) => {
+    let s = room();
+    const ids: EntityId[] = [];
+    const order = secondFirst ? [1, 0, 2, 3] : [0, 1, 2, 3];
+    for (const i of order) {
+      const added = base(s, [i < 2 ? STOVE : BASE], -1 + i * W);
+      s = added.session;
+      ids[i] = added.ids[0] as string;
+    }
+    const [one, two, third, fourth] = ids as [string, string, string, string];
+    const a = hang(s, -1, 1.65, HOOD);
+    const b = hang(a.session, -0.14, 1.65, HOOD);
+    const wall = hangAll(b.session, [0.72, 1.58]);
+    const pairs = [
+      { stove: one, hood: a.id },
+      { stove: two, hood: b.id },
+    ];
+    for (const p of pairs) whole(wall.session, p);
+    return {
+      s: wall.session,
+      ids,
+      one,
+      two,
+      third,
+      fourth,
+      pairs,
+      wall: wall.ids,
+    };
+  };
+
+  it.each([false, true])(
+    "moves both hoods past a wall cabinet together (second stove made first: %s)",
+    (secondFirst) => {
+      const k = pair(secondFirst);
+      // The third section before both stoves: its wall cabinet goes along.
+      const third = done(move(k.s, k.third, -1.8));
+      expect(xs(third, k.ids)).toEqual([-0.14, 0.72, -1, 1.58]);
+      expect(xs(third, k.wall)).toEqual([-1, 1.58]);
+      for (const p of k.pairs) whole(third, p);
+      // The fourth to the front.
+      const fourth = done(move(k.s, k.fourth, -2.7));
+      expect(xs(fourth, k.ids)).toEqual([-0.14, 0.72, 1.58, -1]);
+      expect(xs(fourth, k.wall)).toEqual([-1, 1.58]);
+      for (const p of k.pairs) whole(fourth, p);
+    },
+  );
+
+  it("slides the whole row along with both", () => {
+    const k = pair();
+    const parent = k.s.editor.model.entities.get(k.one)?.components
+      .parent as string;
+    const s = done(move(k.s, parent, 0.9));
+    expect(xs(s, k.ids)).toEqual([-0.1, 0.76, 1.62, 2.48]);
+    for (const p of k.pairs) whole(s, p);
+    const [a, b] = xs(s, k.wall) as [number, number];
+    expect(a).toBeLessThanOrEqual(r(-0.1 - W));
+    expect(b).toBeGreaterThanOrEqual(r(0.76 + W));
+  });
+
+  it("closes up with both when a base cabinet before them is deleted", () => {
+    // The further stove made first.
+    const cabinets = base(room(), [BASE, BASE]);
+    const far = base(cabinets.session, [STOVE], -1 + 3 * W);
+    const near = base(far.session, [STOVE], -1 + 2 * W);
+    const b = hang(near.session, -1 + 3 * W, 1.65, HOOD);
+    const a = hang(b.session, -1 + 2 * W, 1.65, HOOD);
+    const wall = hangAll(a.session, [-1, -0.14]);
+    const s = done(remove(wall.session, cabinets.ids[1] as string));
+    whole(s, { stove: near.ids[0] as string, hood: a.id });
+    whole(s, { stove: far.ids[0] as string, hood: b.id });
+    expect(xs(s, [a.id, b.id])).toEqual([-0.14, 0.72]);
+    expect(xs(s, wall.ids)).toEqual([-1, 1.58]);
+  });
+});
+
+describe("a wall cabinet hanging a little off the hood", () => {
+  it.each([0.05, 0.1, 0.25])(
+    "goes into the place the hood left, too, %s m off it",
+    (gap) => {
+      const k = kitchen(5, [-1]);
+      const beside = hang(k.s, 3);
+      const near = done(
+        transform(beside.session, [beside.id], { by: [0.72 - 3, 0, 0] }),
+      );
+      let s = near;
+      if (gap <= 0.1) s = done(move(s, beside.id, gap));
+      else for (const by of [0.1, 0.1, 0.05]) s = done(move(s, beside.id, by));
+      expect(xs(s, [beside.id])).toEqual([r(0.72 + gap)]);
+      const swapped = done(move(s, k.stove, 0.9));
+      whole(swapped, k);
+      expect(xs(swapped, [k.hood, beside.id, ...k.wall])).toEqual([
+        0.72, -0.14, -1,
+      ]);
+    },
+  );
+});
+
 describe("a stove with a hood between wall cabinets, its row changed", () => {
   it("closes up with its hood when a base cabinet before it is deleted", () => {
     const below = base(room(), [BASE, BASE, STOVE, BASE]);
@@ -291,6 +390,24 @@ describe("a stove with a hood between wall cabinets, its row changed", () => {
     expect(xs(s, [stove])).toEqual([-0.14]);
     whole(s, { stove, hood: hood.id });
     expect(xs(s, wall.ids)).toEqual([-1, 0.72, 1.58]);
+  });
+
+  it("leaves the wall as it hangs when the stove goes with the cabinet before it", () => {
+    const below = base(room(), [BASE, BASE, STOVE, BASE]);
+    const [, second, stove] = below.ids as [string, string, string, string];
+    const hood = hang(below.session, 0.72, 1.65, HOOD);
+    const wall = hangAll(hood.session, [-1, -0.14, 1.58]);
+    for (const both of [
+      [second, stove],
+      [stove, second],
+    ]) {
+      const s = done(remove(wall.session, both));
+      expect(xs(s, [hood.id, ...wall.ids])).toEqual([0.72, -1, -0.14, 1.58]);
+    }
+    // With the hood too, it leaves its place on the wall open.
+    const all = done(remove(wall.session, [second, stove, hood.id]));
+    expect(all.editor.model.entities.has(hood.id)).toBe(false);
+    expect(xs(all, wall.ids)).toEqual([-1, -0.14, 1.58]);
   });
 
   it("yields with its hood when a base cabinet is put in before it", () => {
