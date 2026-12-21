@@ -6,6 +6,7 @@
 
 import type {
   ConnectorDef,
+  ConnectorRef,
   Editor,
   EntityId,
   Frame,
@@ -16,10 +17,12 @@ import type {
 } from "@space-model/core";
 import {
   alongLine,
+  connectorDefinition,
   connectorsOf,
   isLevel,
   lineSpan,
   middleAsDomainSays,
+  rowOf,
 } from "@space-model/core";
 import {
   addresses,
@@ -28,8 +31,8 @@ import {
   isMated,
   placement,
 } from "./connectors.js";
-import { frameOnLine, rotateY } from "./hosts.js";
-import { landingsOf, optionRankOf } from "./landing.js";
+import { frameOnLine, rotateY, unit } from "./hosts.js";
+import { landingsOf, openNeeds, optionRankOf } from "./landing.js";
 import { type PlaceAsk, place } from "./place.js";
 import { type ActionResult, makerFor, type Session } from "./session.js";
 import { fillTemplate } from "./templates.js";
@@ -48,7 +51,8 @@ export interface PlaceOption {
   readonly entity: EntityId;
   /**
    * Whether the place is one something offers it, such as a set's free slot, a row's
-   * seam or end, or a free connector, rather than a free line or surface's middle.
+   * seam or end, a free connector, or over a part that guides it, rather than a free
+   * line or surface's middle.
    */
   readonly offered: boolean;
   /** Whether it mates with, or joins, what is selected (see `OptionsAsk.selection`). */
@@ -66,6 +70,33 @@ export interface OptionsAsk {
 /** How far apart two options must land to count as two (metres, radians). */
 const SAME = 1e-3;
 
+/** A place to ask for, with places nearby to try in turn where it is refused. */
+interface Probe {
+  readonly asks: readonly PlaceAsk[];
+  readonly offered: boolean;
+  /** What it must then mate with: whose line, surface or point it is. */
+  readonly on?: EntityId;
+  /** The guide it must then be lined up by. */
+  readonly guide?: Guide;
+  /** Whether it must then hang on something (see `hangs`). */
+  readonly hung?: boolean;
+  /**
+   * Offered only where nothing better is (the owner, 21 Dec 2026): 1 for the middle of a
+   * surface that is not level, such as a bare wall. A place where the item lacks what it
+   * needs, such as a hood in a wall row while a stove has none, comes after those too.
+   */
+  readonly lastResort?: 1;
+  /** Beside what is in the model, on the floor: no place for what then hangs. */
+  readonly beside?: boolean;
+}
+
+/** A guide of the model's that lines up the item's own guide point `own`. */
+interface Guide {
+  readonly line: ConnectorRef;
+  readonly own: string;
+  readonly at: Vec3;
+}
+
 /**
  * The places `item`, a type or a template, could be added in the session's model, best
  * first (decided with the owner 18 Dec 2026, see "Click to add" in the spec): each one a
@@ -73,10 +104,13 @@ const SAME = 1e-3;
  * Looked for where something offers it a place (a set's free slot, a row's seams and
  * ends, a free point connector it mates with) and at the middle of each line or surface
  * it can stand by (a room's floor at the room's middle, a top at its middle), and beside
- * what is in the model, or at the origin of an empty one. Ordered: those that mate with
- * or join what is selected first, then those offered before free middles, then as the
- * behaviours it carries rank them (`LandingRules.optionRank`), then nearest the middle
- * of what is in the model. Pure: the same session and ask give the same list.
+ * what is in the model, or at the origin of an empty one; and over each part that guides
+ * it, where the guide says it usually goes. Ordered: those that mate with or join what
+ * is selected first, then those offered before free middles, then as the behaviours it
+ * carries rank them (`LandingRules.optionRank`), then nearest the middle of what is in
+ * the model. A bare wall's middle is listed only where nothing better is, and a place
+ * that leaves open what the item needs, such as a hood in a wall row while a stove has
+ * none, only where no other is. Pure: the same session and ask give the same list.
  */
 export function addOptions(
   session: Session,
@@ -87,23 +121,28 @@ export function addOptions(
   if (!model.templates.has(item) && !model.types.has(item)) return [];
   const yaw = ask.yaw ?? 0;
   const made = madeAway(session, item, yaw);
-  // Each probe is a place to ask for, with places nearby to try in turn where it is
-  // refused, as the middle of a top where something stands already.
-  const probes: { asks: PlaceAsk[]; offered: boolean; on?: EntityId }[] = [
+  const probes: Probe[] = [
     ...(made ? offeredProbes(made) : []).map((a) => ({
       asks: [a],
       offered: true,
     })),
-    ...middleProbes(model, item, yaw).map(({ asks, on }) => ({
-      asks,
+    ...guideProbes(model, item),
+    ...middleProbes(model, item, yaw),
+    // Hung on a wall without ends, whose middle nothing says, as high as it hangs.
+    ...hungBeside(model, item, besideAll(model, made), yaw),
+    {
+      asks: [{ at: besideAll(model, made), yaw }],
       offered: false,
-      on,
-    })),
-    { asks: [{ at: besideAll(model, made), yaw }], offered: false },
+      beside: true,
+    },
   ];
   const selected = selectionAround(model, ask.selection ?? []);
   const middle = middleOfModel(model);
-  const found: (PlaceOption & { order: readonly number[]; on: string })[] = [];
+  const found: (PlaceOption & {
+    order: readonly number[];
+    on: string;
+    lastResort: number;
+  })[] = [];
   for (const probe of probes) {
     let tried: { ask: PlaceAsk; result: ActionResult } | undefined;
     for (const a of probe.asks) {
@@ -117,7 +156,9 @@ export function addOptions(
             result.step.created,
             result.step.entity,
             new Set([probe.on]),
-          ))
+          )) &&
+        (probe.guide === undefined ||
+          linedUp(result.session.editor.model, result.step.entity, probe.guide))
       ) {
         tried = { ask: a, result };
         break;
@@ -134,6 +175,16 @@ export function addOptions(
         gap(o.pose.position, pose.position) < SAME &&
         Math.abs(o.pose.yaw - pose.yaw) < SAME,
     );
+    // Over a part where a row's own place, at the row's height, is offered already.
+    if (
+      probe.guide &&
+      found.some(
+        (o) =>
+          o.offered &&
+          linedUp(o.preview.editor.model, o.entity, probe.guide as Guide),
+      )
+    )
+      continue;
     // A free middle, or the place beside it all, standing on what another free one
     // stands on already, such as the same top, is that one.
     const on = standsOn(after, result.step.created, entity);
@@ -141,6 +192,12 @@ export function addOptions(
       !probe.offered && found.some((o) => !o.offered && o.on === on);
     if (same || again) continue;
     const bySelection = touches(after, result.step.created, entity, selected);
+    const lacking = openNeeds(after, entity).length > 0;
+    // Beside it all, but on a wall, is only where the floor's point met it, whose own
+    // middle is offered.
+    const hung = hangs(after, result.step.created, entity);
+    if (probe.beside ? hung : probe.hung && !hung) continue;
+    const lastResort = lacking ? 2 : bySelection ? 0 : (probe.lastResort ?? 0);
     found.push({
       ask: tried.ask,
       label: result.step.label,
@@ -150,6 +207,7 @@ export function addOptions(
       offered: probe.offered,
       bySelection,
       on,
+      lastResort,
       order: [
         bySelection ? 0 : 1,
         probe.offered ? 0 : 1,
@@ -158,10 +216,12 @@ export function addOptions(
       ],
     });
   }
+  const best = Math.min(...found.map((o) => o.lastResort));
   return found
+    .filter((o) => o.lastResort === best)
     .map((o, i) => ({ o, i }))
     .sort((a, b) => byOrder(a.o.order, b.o.order) || a.i - b.i)
-    .map(({ o: { order: _, on: __, ...option } }) => option);
+    .map(({ o: { order: _, on: __, lastResort: ___, ...option } }) => option);
 }
 
 /**
@@ -232,7 +292,10 @@ function madeAway(
 /**
  * Where to ask for the places something offers the item, as the landing finds them for
  * one made out of the way: a set's free slot, a row's seam or end, a free point. Each is
- * carried out on a fork and asked for where the item then is, drawn in as a drag is.
+ * carried out on a fork and asked for where the item then is, drawn in as a drag is. A
+ * place anywhere on a line or surface is none of these: it is only where the item, made
+ * out of the way, is nearest to it, such as the end of a wall. Its middle is asked for
+ * instead (see `middleProbes`).
  */
 function offeredProbes(made: Made): PlaceAsk[] {
   const { editor, id, away } = made;
@@ -243,6 +306,9 @@ function offeredProbes(made: Made): PlaceAsk[] {
     made: true,
     everywhere: true,
   })) {
+    const target =
+      landing.target && connectorDefinition(editor.model, landing.target);
+    if (target?.line || target?.surface) continue;
     if (landing.carry) {
       const fork = editor.fork();
       if (!landing.carry(fork).ok) continue;
@@ -264,15 +330,12 @@ function offeredProbes(made: Made): PlaceAsk[] {
 /**
  * Where to ask for the item at the middle of each line or surface, and on each free point,
  * that a point connector of it (or of an article its template fills) mates with: as its
- * domain says (`middleAsDomainSays`), or the middle of its bounds; up a surface that has
- * no top, at its foot. A line or surface without bounds whose domain names no middle,
- * such as the world's floor, offers none here.
+ * domain says (`middleAsDomainSays`), where a line says things usually go on it, or the
+ * middle of its bounds; up a surface that has no top, as high as the item usually hangs
+ * (`hangsAt`). A line or surface without bounds whose domain names no middle, such as the
+ * world's floor, offers none here.
  */
-function middleProbes(
-  model: Model,
-  item: TypeRef,
-  yaw: number,
-): { asks: PlaceAsk[]; on: EntityId }[] {
+function middleProbes(model: Model, item: TypeRef, yaw: number): Probe[] {
   const template = model.templates.get(item);
   const own = template
     ? []
@@ -290,12 +353,7 @@ function middleProbes(
               k,
               own.find((o) => o.name === def.name),
             );
-  // The item's origin asked so that its connector comes to the point.
-  const originFor = (point: Vec3, mine: ConnectorDef | undefined): Vec3 => {
-    const off = mine ? rotateY(mine.frame.position, yaw) : [0, 0, 0];
-    return [point[0] - off[0], point[1] - off[1], point[2] - off[2]];
-  };
-  const out: { asks: PlaceAsk[]; on: EntityId }[] = [];
+  const out: Probe[] = [];
   for (const [id] of model.entities) {
     if (!placement(model, id)) continue;
     for (const def of connectorsOf(model, id)) {
@@ -304,11 +362,22 @@ function middleProbes(
       const ref = { entity: id, connector: def.name };
       if (def.line || def.surface) {
         const domain = middleAsDomainSays(model, ref);
-        const points = domain ? [domain] : spotsOn(model, def, ref);
+        const points = domain
+          ? [domain]
+          : spotsOn(model, def, ref, mine && hangsAt(model, item, mine));
+        // What it stands on sets its facing, but for a level surface.
+        const level = def.surface !== undefined && isLevel(def.surface);
+        const facing =
+          level || !mine ? yaw : (facingAt(model, ref, mine) ?? yaw);
         if (points.length > 0)
           out.push({
-            asks: points.map((p) => ({ at: originFor(p, mine), yaw })),
+            asks: points.map((p) => ({
+              at: originFor(p, mine, facing),
+              yaw: facing,
+            })),
+            offered: false,
             on: id,
+            ...(def.surface && !level ? { lastResort: 1 as const } : {}),
           });
         continue;
       }
@@ -317,11 +386,154 @@ function middleProbes(
         if (isMated(model, target)) continue;
         const point = connectorPosition(model, target);
         if (point)
-          out.push({ asks: [{ at: originFor(point, mine), yaw }], on: id });
+          out.push({
+            asks: [{ at: originFor(point, mine, yaw), yaw }],
+            offered: false,
+            on: id,
+          });
       }
     }
   }
   return out;
+}
+
+/** Where the item's origin is, facing `yaw`, with its connector `mine` at `point`. */
+function originFor(
+  point: Vec3,
+  mine: ConnectorDef | undefined,
+  yaw: number,
+): Vec3 {
+  const off = mine ? rotateY(mine.frame.position, yaw) : [0, 0, 0];
+  return [point[0] - off[0], point[1] - off[1], point[2] - off[2]];
+}
+
+/** How the item faces with its connector `mine` mated on the line or surface `ref`. */
+function facingAt(
+  model: Model,
+  ref: ConnectorRef,
+  mine: ConnectorDef,
+): number | undefined {
+  const at = frameOnLine(model, ref, 0);
+  return at && at.yaw - (mine.frame.yaw ?? 0);
+}
+
+/**
+ * How far up what it hangs on the item's connector `mine` goes where nothing else says:
+ * as its row says for its back (`RunConnectors.up`), such as the top line of a row of
+ * wall cabinets; else as high as leaves the item standing on the foot of it, never below.
+ */
+function hangsAt(
+  model: Model,
+  item: TypeRef,
+  mine: ConnectorDef,
+): { up: number; own: boolean } {
+  const row = rowOf(model, item);
+  if (row?.back === mine.name && row.up !== undefined)
+    return { up: row.up, own: true };
+  const low = model.types.get(item)?.envelope?.min?.[1] ?? 0;
+  return { up: Math.max(0, mine.frame.position[1] - low), own: false };
+}
+
+/**
+ * Over each part of the model that guides the item and says where on its guide things
+ * usually go (`ConnectorLine.usual`): the item with its own guide point there, such as a
+ * wall cabinet centred over a base section, 55 cm over its worktop (the owner, 21 Dec
+ * 2026). Offered only where it then hangs lined up by that guide.
+ */
+function guideProbes(model: Model, item: TypeRef): Probe[] {
+  const points = (model.types.get(item)?.connectors ?? []).filter(
+    (d) => d.snap && !d.line && !d.surface && !d.grid,
+  );
+  const out: Probe[] = [];
+  for (const own of points) {
+    const kinds = compatibleKinds(model, own.kind);
+    for (const [id] of model.entities) {
+      if (!placement(model, id)) continue;
+      for (const def of connectorsOf(model, id)) {
+        const usual = def.snap ? def.line?.usual : undefined;
+        if (usual === undefined || !kinds.has(def.kind)) continue;
+        const line = { entity: id, connector: def.name };
+        const at = frameOnLine(model, line, usual);
+        if (!at) continue;
+        const yaw = at.yaw - (own.frame.yaw ?? 0);
+        out.push({
+          asks: [{ at: originFor(at.position, own, yaw), yaw }],
+          offered: true,
+          guide: { line, own: own.name, at: at.position },
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The item beside what is in the model (`at`), as high as its row says it hangs (see
+ * `hangsAt`): on a wall without ends, as before its room is closed, which has no middle.
+ */
+function hungBeside(
+  model: Model,
+  item: TypeRef,
+  at: Vec3,
+  yaw: number,
+): Probe[] {
+  const back = rowOf(model, item)?.back;
+  const mine = model.types
+    .get(item)
+    ?.connectors?.find((c) => c.name === back && isPoint(c));
+  const hung = mine && hangsAt(model, item, mine);
+  if (!mine || !hung?.own) return [];
+  const up = hung.up - mine.frame.position[1];
+  return [
+    {
+      asks: [{ at: [at[0], at[1] + up, at[2]], yaw }],
+      offered: false,
+      hung: true,
+      lastResort: 1,
+    },
+  ];
+}
+
+/**
+ * True where `entity` hangs with its guide point on `guide`'s line, at any height, as
+ * the row beside it may set that; where it was moved off it, as by a neighbour in the
+ * way, or it hangs on nothing, it is no place over that part.
+ */
+function linedUp(model: Model, entity: EntityId, guide: Guide): boolean {
+  const own = connectorPosition(model, { entity, connector: guide.own });
+  const def = connectorDefinition(model, guide.line);
+  const at = placement(model, guide.line.entity);
+  if (!own || !def?.line || !at || openNeeds(model, entity).length > 0)
+    return false;
+  const d = unit(rotateY(def.line.direction, at.yaw));
+  const g = guide.at;
+  const off: Vec3 = [own[0] - g[0], own[1] - g[1], own[2] - g[2]];
+  const along = off[0] * d[0] + off[1] * d[1] + off[2] * d[2];
+  return gap(off, [along * d[0], along * d[1], along * d[2]]) < SAME;
+}
+
+/** True for a line straight up, such as the edge where two walls meet. */
+function rises(def: ConnectorDef | undefined): boolean {
+  return def?.line !== undefined && unit(def.line.direction)[1] > 1 - 1e-9;
+}
+
+/**
+ * True when what was added mates outside itself with a surface that is not level, such
+ * as a wall, or a line straight up.
+ */
+function hangs(
+  model: Model,
+  created: readonly EntityId[],
+  entity: EntityId,
+): boolean {
+  const own = new Set([entity, ...created]);
+  return [...own].some((id) =>
+    (model.entities.get(id)?.components.mates ?? []).some((m) => {
+      if (own.has(m.other.entity)) return false;
+      const on = connectorDefinition(model, m.other);
+      return on?.surface ? !isLevel(on.surface) : rises(on);
+    }),
+  );
 }
 
 /** A connector that mates at one point: no line, surface, lattice or snap. */
@@ -333,38 +545,52 @@ function isPoint(def: ConnectorDef): boolean {
  * Where to try the item on a bounded line or surface `def` of `ref`, in the world: its
  * middle, then halfway from it to each end and corner, nearest first (chosen while
  * building: the place intent refuses a place on a top where something stands, rather
- * than moving it aside). Up a surface that has no top, at its foot. None on a line or
- * surface without bounds.
+ * than moving it aside). A line that says where things usually go on it is tried there
+ * first. Up a surface that has no top, or a line without bounds that rises, it is where
+ * the item hangs (`hung`, see `hangsAt`), on a line only where its own row says so. None
+ * on any other line or surface without bounds.
  */
 function spotsOn(
   model: Model,
   def: ConnectorDef,
-  ref: { entity: EntityId; connector: string },
+  ref: ConnectorRef,
+  hung: { up: number; own: boolean } | undefined,
 ): Vec3[] {
   const line = alongLine(def);
   const span = line && lineSpan(line);
-  if (!span) return [];
+  const point = (along: number) => {
+    const p = frameOnLine(model, ref, along)?.position;
+    return p ? [p] : [];
+  };
+  const usual = def.line?.usual;
+  if (!span?.every(Number.isFinite)) {
+    if (usual !== undefined) return point(usual);
+    return rises(def) && hung?.own ? point(hung.up) : [];
+  }
   const at = (f: number) => span[0] + (span[1] - span[0]) * f;
   let ups: (number | undefined)[] = [undefined];
   if (def.surface) {
     const [low, high] = def.surface.upEnds ?? [-Infinity, Infinity];
     if (Number.isFinite(low) && Number.isFinite(high))
       ups = [0.5, 0.25, 0.75].map((f) => low + (high - low) * f);
-    else if (Number.isFinite(low)) ups = [low];
+    else if (Number.isFinite(low)) ups = [low + (hung?.up ?? 0)];
     else if (Number.isFinite(high)) ups = [high];
-    else if (!isLevel(def.surface)) ups = [0];
+    else if (!isLevel(def.surface)) ups = [hung?.up ?? 0];
     else return [];
   }
   const tries: { along: number; up: number | undefined; far: number }[] = [];
   for (const [i, f] of [0.5, 0.25, 0.75].entries())
     for (const [j, up] of ups.entries())
       tries.push({ along: at(f), up, far: (i > 0 ? 1 : 0) + (j > 0 ? 1 : 0) });
-  return tries
-    .sort((a, b) => a.far - b.far)
-    .flatMap((t) => {
-      const p = frameOnLine(model, ref, t.along, t.up)?.position;
-      return p ? [p] : [];
-    });
+  return [
+    ...(usual === undefined ? [] : point(usual)),
+    ...tries
+      .sort((a, b) => a.far - b.far)
+      .flatMap((t) => {
+        const p = frameOnLine(model, ref, t.along, t.up)?.position;
+        return p ? [p] : [];
+      }),
+  ];
 }
 
 /**

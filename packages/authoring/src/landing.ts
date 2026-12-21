@@ -231,7 +231,8 @@ function offeredTo(
 export interface LandingRules {
   /**
    * The landings of `entity`, moved by `by`, given those found for its connectors
-   * (`found`, nearest first): the rules may keep, change, replace or add to them.
+   * (`found`, nearest first): the rules may keep, change, replace or add to them. With
+   * `everywhere` they list every place, however far (see `LandingAsk.everywhere`).
    */
   landings(
     model: Model,
@@ -240,6 +241,7 @@ export interface LandingRules {
     found: readonly Landing[],
     moving: ReadonlySet<EntityId>,
     turn: number,
+    everywhere?: boolean,
   ): Landing[];
   /**
    * Lets `entity` go of what the behaviour ties it to, before a landing that carries
@@ -1003,7 +1005,15 @@ export function landingsOf(
   });
   if (options.connectors) return found;
   for (const rules of rulesOf(model, entity))
-    found = rules.landings(model, entity, by, found, inside, options.turn ?? 0);
+    found = rules.landings(
+      model,
+      entity,
+      by,
+      found,
+      inside,
+      options.turn ?? 0,
+      options.everywhere === true,
+    );
   return [...found].sort(nearestFirst);
 }
 

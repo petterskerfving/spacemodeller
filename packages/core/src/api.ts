@@ -497,12 +497,16 @@ export interface SlideMove {
  * both ways; with `length` it spans 0..length metres; with `ends` it spans `ends[0]` to
  * `ends[1]` metres along it, either side of its start, as a wall's junction does between
  * its corners. A point connector mated with it sits `along` metres from the start and
- * takes the frame's yaw, so what is mated stays upright.
+ * takes the frame's yaw, so what is mated stays upright. `usual` is how far along it
+ * something goes where nothing says how far (metres), such as a wall cabinet 55 cm over
+ * the worktop of the base section that guides it: where click to add offers a place on it
+ * (see "Click to add" in the spec). A move or a drag never uses it.
  */
 export interface ConnectorLine {
   readonly direction: Vec3;
   readonly length?: number;
   readonly ends?: readonly [number, number];
+  readonly usual?: number;
 }
 
 export type Command =

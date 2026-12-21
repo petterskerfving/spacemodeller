@@ -621,6 +621,24 @@ describe("lines that cannot be used", () => {
     }
   });
 
+  it("takes a line's usual place, and refuses one that is not on it", () => {
+    const install = (line: Record<string, unknown>) =>
+      createEditor({ actor: "test" }).install(withLine(line));
+    const up = { direction: [0, 1, 0] };
+    expect(install({ ...up, usual: 1.45 }).ok).toBe(true);
+    expect(install({ ...up, ends: [1, 2], usual: 1 }).ok).toBe(true);
+    for (const line of [
+      { ...up, usual: Number.NaN },
+      { ...up, ends: [1, 2], usual: 0.5 },
+      { ...up, length: 1, usual: 1.5 },
+    ])
+      expect(codes(install(line))).toContain("invalid-connector");
+    const read = JSON.parse(JSON.stringify(withLine({ ...up, usual: 1.45 })));
+    expect(parseCatalog(read)).toEqual(read);
+    read.types[0].connectors[0].line.usual = "high";
+    expect(() => parseCatalog(read)).toThrow(/a number/);
+  });
+
   it("refuses mating with a derived line that has no direction", () => {
     const flat: DomainModule = {
       name: "test",
