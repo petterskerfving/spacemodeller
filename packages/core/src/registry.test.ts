@@ -65,6 +65,54 @@ describe("the one registry", () => {
     expect(behavioursOn(model, "g")).toEqual([]);
   });
 
+  it("says what gives an entity each behaviour, once with every source", () => {
+    const editor = createEditor({ actor: "test" });
+    const { types: _, ...rest } = catalog;
+    expect(
+      editor.install({
+        ...rest,
+        types: [
+          {
+            id: "desk@1",
+            categories: ["desk"],
+            behaviours: [{ type: "no-overlap" }],
+          },
+        ],
+      }).ok,
+    ).toBe(true);
+    const attach = (behaviour: { type: string; margin?: number }) =>
+      editor.dispatch({ type: "AttachBehaviour", entity: "d", behaviour }).ok;
+    expect(
+      editor.dispatch({ type: "CreateEntity", id: "d", instanceOf: "desk@1" })
+        .ok,
+    ).toBe(true);
+    expect(attach({ type: "no-overlap" })).toBe(true);
+    const given = () =>
+      behavioursOn(editor.model, "d").map((a) => ({
+        type: a.behaviour.type,
+        params: a.params,
+        sources: a.sources,
+      }));
+    const ofType = { kind: "type", name: "desk@1" };
+    expect(given()).toEqual([
+      {
+        type: "no-overlap",
+        params: { margin: 0 },
+        sources: [ofType, { kind: "own" }],
+      },
+    ]);
+    // Configured apart from its type's, it is another behaviour, with its own source.
+    expect(attach({ type: "no-overlap", margin: 0.1 })).toBe(true);
+    expect(given()).toEqual([
+      { type: "no-overlap", params: { margin: 0 }, sources: [ofType] },
+      {
+        type: "no-overlap",
+        params: { margin: 0.1 },
+        sources: [{ kind: "own" }],
+      },
+    ]);
+  });
+
   it("adds hooks the core does not call to a behaviour it knows, seen by its models and forks", () => {
     const editor = placed();
     const fork = editor.fork();

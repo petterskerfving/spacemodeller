@@ -50,7 +50,11 @@ export { children, containerOf, contents, parentOf } from "./hierarchies.js";
 export { ulid } from "./ids.js";
 export { applyChanges, emptyModel } from "./model.js";
 export { ParseError, parseCatalog, parseCommand } from "./parse.js";
-export { type Attached, behavioursOn } from "./pipeline.js";
+export {
+  type Attached,
+  type BehaviourSource,
+  behavioursOn,
+} from "./pipeline.js";
 export {
   referenceMember,
   referenceOf,
@@ -72,6 +76,7 @@ export {
 export {
   GENERIC_ROW_TYPE,
   genericRowType,
+  type RowBehaviour,
   rowBehavioursOf,
   rowTypeIn,
   rowTypeOf,

@@ -433,10 +433,21 @@ td.num {
   background: #fff;
 }
 
-.inspector-details .component summary {
-  cursor: pointer;
+.inspector-details .component summary,
+.inspector-details .behaviour,
+.inspector-details .hooks {
   font-family: ui-monospace, monospace;
   font-size: 12px;
+}
+
+.inspector-details .component summary {
+  cursor: pointer;
+}
+
+.inspector-details .hooks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .inspector-details pre {
