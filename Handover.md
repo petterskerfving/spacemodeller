@@ -120,6 +120,7 @@
 
 ## Known gaps
 
+- Performance (21 Dec 2026, branch `perf/solve-caches`): placement is solved once per model and derived connectors are worked out once per model and entity. In a kitchen of 24 entities a palette drag step went from ~380 to ~60 ms, a wall cabinet drag from ~65 to ~9 ms, click to add a base section from ~6.8 to ~1.0–1.3 s, still too slow. Further ideas are in the spec's open questions ("Further speed-ups, after the per-model caches").
 - Fixed 13 Dec 2026 ("Web view opens a model the CLI created" card): the web view opens a shared model created by the CLI (`sm new --server`), which has no bookcase; its incomplete list now covers the whole model. Sets and furniture can be placed in such a model; shelf parts cannot, since none is placed on the floor. The camera stays framed on the origin, so a set placed there fills the view.
 
 - The four findings from the review of the authoring layer were fixed and merged (petterskerfving/spacemodeller#8).

@@ -8,7 +8,11 @@ import type {
   Vec3,
   Violation,
 } from "./api.js";
-import { connectorClashes, derivedConnector } from "./domains.js";
+import {
+  connectorClashes,
+  derivedConnector,
+  derivedConnectors,
+} from "./domains.js";
 
 export type { Frame } from "./api.js";
 
@@ -417,7 +421,7 @@ export function connectorsOf(model: Model, entity: string): ConnectorDef[] {
   for (const c of (typeRef ? model.types.get(typeRef)?.connectors : []) ?? [])
     names.add(c.name);
   for (const module of model.modules ?? [])
-    for (const c of module.connectors?.(model, entity) ?? []) names.add(c.name);
+    for (const c of derivedConnectors(model, module, entity)) names.add(c.name);
   const out: ConnectorDef[] = [];
   for (const connector of names) {
     const def = connectorDefinition(model, { entity, connector });

@@ -11,6 +11,7 @@ import {
   type Command,
   type ConnectorRef,
   connectorDefinition,
+  derivedConnectors,
   type Editor,
   type EntityId,
   isGround,
@@ -2419,8 +2420,8 @@ export function linesNear(
     const own = entity.components.instanceOf
       ? (model.types.get(entity.components.instanceOf)?.connectors ?? [])
       : [];
-    const derived = (model.modules ?? []).flatMap(
-      (m) => m.connectors?.(model, id) ?? [],
+    const derived = (model.modules ?? []).flatMap((m) =>
+      derivedConnectors(model, m, id),
     );
     for (const def of [...own, ...derived]) {
       if (!alongLine(def) || !fits(def.kind)) continue;

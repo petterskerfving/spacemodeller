@@ -1,6 +1,7 @@
 import type {
   BehaviourSpec,
   ConnectorDef,
+  DerivedConnector,
   DomainModule,
   EntityId,
   Json,
@@ -8,6 +9,43 @@ import type {
   Transform,
   Violation,
 } from "./api.js";
+
+// Derived connectors, worked out once per model, module and entity: a model is never
+// changed once made (every command makes a new one), and a module derives its connectors
+// from the model alone, so the answer cannot go stale (see "Placement is derived, not
+// stored" in the spec).
+const derivedCache = new WeakMap<
+  Model,
+  Map<DomainModule, Map<EntityId, readonly DerivedConnector[]>>
+>();
+
+/**
+ * The connectors `module` derives for `id` in `model` (see `DomainModule.connectors`),
+ * worked out once per model. The list is shared: never change it. Pure.
+ */
+export function derivedConnectors(
+  model: Model,
+  module: DomainModule,
+  id: EntityId,
+): readonly DerivedConnector[] {
+  if (!module.connectors) return [];
+  let byModule = derivedCache.get(model);
+  if (!byModule) {
+    byModule = new Map();
+    derivedCache.set(model, byModule);
+  }
+  let byId = byModule.get(module);
+  if (!byId) {
+    byId = new Map();
+    byModule.set(module, byId);
+  }
+  let found = byId.get(id);
+  if (!found) {
+    found = module.connectors(model, id);
+    byId.set(id, found);
+  }
+  return found;
+}
 
 /** The module owning a component name, among those the model carries. */
 export function moduleFor(
@@ -87,7 +125,9 @@ export function derivedConnector(
   name: string,
 ): ConnectorDef | undefined {
   for (const module of model.modules ?? []) {
-    const found = module.connectors?.(model, id).find((c) => c.name === name);
+    const found = derivedConnectors(model, module, id).find(
+      (c) => c.name === name,
+    );
     if (found)
       return {
         name: found.name,
@@ -117,7 +157,7 @@ export function connectorClashes(
   );
   if (own.size === 0) return [];
   return (model.modules ?? []).flatMap((module) =>
-    (module.connectors?.(model, id) ?? [])
+    derivedConnectors(model, module, id)
       .filter((c) => own.has(c.name))
       .map((c) => ({
         connector: c.name,
