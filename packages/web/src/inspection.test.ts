@@ -240,6 +240,7 @@ describe("an entity's behaviours", () => {
         params: { margin: 0 },
         sources: [`type ${c?.instanceOf}`],
       },
+      { name: "kitchen/from-corner", sources: [`type ${c?.instanceOf}`] },
       { name: "row-member", sources: [`row type ${rowType}`] },
     ]);
     expect(behavioursIn(model, row)).toEqual([
@@ -376,6 +377,7 @@ describe("an entity's hooks", () => {
       { name: "member", behaviours: [] },
       { name: "landing", behaviours: ["row-member"] },
       { name: "offers", behaviours: [] },
+      { name: "firstPlace", behaviours: ["kitchen/from-corner"] },
     ]);
   });
 
@@ -409,7 +411,7 @@ describe("an entity's hooks", () => {
 
   it("are all without a behaviour for an entity that carries none", () => {
     const { model } = withPlainGroup();
-    expect(hooksIn(model, "plain")).toHaveLength(11);
+    expect(hooksIn(model, "plain")).toHaveLength(12);
     expect(implemented(model, "plain")).toEqual([]);
   });
 

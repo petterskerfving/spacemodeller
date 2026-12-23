@@ -17,6 +17,7 @@ import type {
 } from "@space-model/core";
 import {
   alongLine,
+  behavioursOn,
   carriersOf,
   connectorDefinition,
   connectorsOf,
@@ -58,6 +59,14 @@ export interface PlaceOption {
   readonly offered: boolean;
   /** Whether it mates with, or joins, what is selected (see `OptionsAsk.selection`). */
   readonly bySelection: boolean;
+  /**
+   * Short notes on why it ranks where it does, such as "by the selection", "offered",
+   * "against a line's end" or "chosen by kitchen/from-corner" (see "A domain chooses the
+   * first place" under "Click to add" in the spec).
+   */
+  readonly why: readonly string[];
+  /** Whether it stands against an end of the line or surface it is on (see `endsOn`). */
+  readonly end: boolean;
 }
 
 /** What click to add is given besides the item. */
@@ -66,7 +75,23 @@ export interface OptionsAsk {
   readonly selection?: readonly EntityId[];
   /** Which way it faces where nothing sets its facing (radians); +z by default. */
   readonly yaw?: number;
+  /**
+   * The full list: every legal place tried, those the short list leaves out included,
+   * such as a bare wall where something better is (decided with the owner 23 Dec 2026).
+   */
+  readonly all?: boolean;
 }
+
+/**
+ * Which of the places `options` (every legal place tried, best first) to put first, as
+ * the behaviour `type` says with its `params`; undefined where it names none. The hook a
+ * behaviour may carry (see `Behaviour.firstPlace`), with what it is asked.
+ */
+export type FirstPlace<P = unknown> = (
+  model: Model,
+  options: readonly PlaceOption[],
+  params: P,
+) => number | undefined;
 
 /** How far apart two options must land to count as two (metres, radians). */
 const SAME = 1e-3;
@@ -92,6 +117,12 @@ interface Probe {
    * has none: tried only while nothing better is found.
    */
   readonly lacking?: boolean;
+  /**
+   * Against an end of a line or upright surface: tried where the item carries a
+   * `firstPlace` hook or the full list is asked for, and in the short list only where a
+   * hook chooses it (decided with the owner 23 Dec 2026).
+   */
+  readonly end?: boolean;
 }
 
 /** How much worse a place is that leaves open what the item needs, or is a bare wall. */
@@ -129,17 +160,21 @@ export function addOptions(
   if (!model.templates.has(item) && !model.types.has(item)) return [];
   const yaw = ask.yaw ?? 0;
   const made = madeAway(session, item, yaw);
+  // With a hook to choose the first place, every place is tried, so the short list and
+  // the full one put the same place first.
+  const choosers = made ? choosersOf(made.editor.model, made.id) : [];
+  const thorough = ask.all === true || choosers.length > 0;
   const offers = made ? offeredProbes(made) : [];
-  const middles = middleProbes(model, item, yaw);
+  const middles = middleProbes(model, item, yaw, thorough);
   // Hung on a wall without ends, whose middle nothing says, as high as it hangs.
   const hanging = hungBeside(model, item, besideAll(model, made), yaw);
   // The better places first, so the rest need not be tried once one is found.
   const probes: Probe[] = [
     ...offers.filter((p) => !p.lacking),
     ...guideProbes(model, item),
-    ...middles.filter((p) => !p.bare),
+    ...middles.filter((p) => !p.bare && !p.end),
     ...offers.filter((p) => p.lacking),
-    ...middles.filter((p) => p.bare),
+    ...middles.filter((p) => p.bare && !p.end),
     ...hanging,
     {
       asks: [{ at: besideAll(model, made), yaw }],
@@ -148,6 +183,7 @@ export function addOptions(
       // offered one as high as it hangs.
       ...(hanging.length > 0 ? { hung: false } : {}),
     },
+    ...middles.filter((p) => p.end),
   ];
   const selected = selectionAround(
     model,
@@ -158,19 +194,25 @@ export function addOptions(
     order: readonly number[];
     on: string;
     lastResort: number;
+    extra: boolean;
   })[] = [];
   for (const probe of probes) {
-    // No better than what is found already, so it would not be listed.
-    if (
-      (probe.lacking || (probe.bare && selected.size === 0)) &&
-      found.some((o) => o.lastResort === 0)
-    )
-      continue;
+    // No better than what is found already, so it would not be listed; tried only where
+    // every place is, and then only as an extra: one that never hides a place the short
+    // search finds, so the full list holds every place of the short one.
+    const extra =
+      (probe.lacking === true ||
+        (probe.bare === true && selected.size === 0)) &&
+      found.some((o) => !o.extra && o.lastResort === 0);
+    if (extra && !thorough) continue;
+    // What this one is weighed against: an extra against every place found, any other
+    // only against those the short search finds too.
+    const against = extra ? found : found.filter((o) => !o.extra);
     // Asked where one is found already, it would land there again.
     const [asked] = probe.asks;
     if (
       asked?.at &&
-      found.some((o) => samePose(o.pose, asked.at as Vec3, asked.yaw ?? 0))
+      against.some((o) => samePose(o.pose, asked.at as Vec3, asked.yaw ?? 0))
     )
       continue;
     let tried: { ask: PlaceAsk; result: ActionResult } | undefined;
@@ -207,11 +249,10 @@ export function addOptions(
     const entity = result.step.entity;
     const pose = placement(after, entity);
     if (!pose) continue;
-    const same = found.some((o) => samePose(o.pose, pose.position, pose.yaw));
     // Over a part where a row's own place, at the row's height, is offered already.
     if (
       probe.guide &&
-      found.some(
+      against.some(
         (o) =>
           o.offered &&
           linedUp(o.preview.editor.model, o.entity, probe.guide as Guide),
@@ -219,11 +260,15 @@ export function addOptions(
     )
       continue;
     // A free middle, or the place beside it all, standing on what another free one
-    // stands on already, such as the same top, is that one.
+    // stands on already, such as the same top, is that one; not one against an end.
     const on = standsOn(after, result.step.created, entity);
-    const again =
-      !probe.offered && found.some((o) => !o.offered && o.on === on);
-    if (same || again) continue;
+    const twin = (o: (typeof found)[number]) =>
+      samePose(o.pose, pose.position, pose.yaw) ||
+      (!probe.offered && !probe.end && !o.offered && !o.end && o.on === on);
+    if (against.some(twin)) continue;
+    // An extra this one is: it takes that one's place.
+    for (let i = found.length - 1; i >= 0; i--)
+      if (twin(found[i] as (typeof found)[number])) found.splice(i, 1);
     const bySelection = touches(after, result.step.created, entity, selected);
     const lacking = openNeeds(after, entity).length > 0;
     const hung = hangs(after, result.step.created, entity);
@@ -240,8 +285,17 @@ export function addOptions(
       entity,
       offered: probe.offered,
       bySelection,
+      end: probe.end === true,
+      why: [
+        ...(bySelection ? ["by the selection"] : []),
+        ...(probe.offered ? ["offered"] : []),
+        ...(probe.end ? ["against a line's end"] : []),
+        ...(lacking ? ["leaves open what it needs"] : []),
+        ...(lastResort > 0 ? ["only where nothing better"] : []),
+      ],
       on,
       lastResort,
+      extra,
       order: [
         bySelection ? 0 : 1,
         probe.offered ? 0 : 1,
@@ -250,12 +304,65 @@ export function addOptions(
       ],
     });
   }
-  const best = Math.min(...found.map((o) => o.lastResort));
-  return found
-    .filter((o) => o.lastResort === best)
+  const ranked = found
     .map((o, i) => ({ o, i }))
-    .sort((a, b) => byOrder(a.o.order, b.o.order) || a.i - b.i)
-    .map(({ o: { order: _, on: __, lastResort: ___, ...option } }) => option);
+    .sort(
+      (a, b) =>
+        a.o.lastResort - b.o.lastResort ||
+        byOrder(a.o.order, b.o.order) ||
+        a.i - b.i,
+    )
+    .map(({ o }) => o);
+  const strip = ({
+    order: _,
+    on: __,
+    lastResort: ___,
+    extra: ____,
+    ...option
+  }: (typeof found)[number]): PlaceOption => option;
+  const stripped = new Map(ranked.map((o) => [o, strip(o)]));
+  const as = (o: (typeof found)[number]) => stripped.get(o) as PlaceOption;
+  const every = ranked.map(as);
+  const kept = ranked.filter((o) => !o.extra);
+  const best = Math.min(...kept.map((o) => o.lastResort));
+  const short = kept.filter((o) => o.lastResort === best && !o.end).map(as);
+  const listed = ask.all ? every : short;
+  // The first place as the behaviours the item carries choose it, from every place.
+  for (const { type, choose } of choosers) {
+    const n = choose(model, every);
+    const chosen = n === undefined ? undefined : every[n];
+    if (!chosen) continue;
+    return [
+      { ...chosen, why: [`chosen by ${type}`, ...chosen.why] },
+      ...listed.filter((o) => o !== chosen),
+    ];
+  }
+  return listed;
+}
+
+/**
+ * The `firstPlace` hooks of the behaviours `entity` carries in `model`, in the order it
+ * carries them, each with its parameters (see "A domain chooses the first place" under
+ * "Click to add" in the spec).
+ */
+function choosersOf(
+  model: Model,
+  entity: EntityId,
+): {
+  type: string;
+  choose: (m: Model, o: readonly PlaceOption[]) => number | undefined;
+}[] {
+  return behavioursOn(model, entity).flatMap(({ behaviour, params }) => {
+    const hook = behaviour.firstPlace;
+    return hook
+      ? [
+          {
+            type: behaviour.type,
+            choose: (m: Model, o: readonly PlaceOption[]) => hook(m, o, params),
+          },
+        ]
+      : [];
+  });
 }
 
 /**
@@ -386,7 +493,12 @@ function offeredProbes(made: Made): Probe[] {
  * (`hangsAt`). A line or surface without bounds whose domain names no middle, such as the
  * world's floor, offers none here.
  */
-function middleProbes(model: Model, item: TypeRef, yaw: number): Probe[] {
+function middleProbes(
+  model: Model,
+  item: TypeRef,
+  yaw: number,
+  ends = false,
+): Probe[] {
   const template = model.templates.get(item);
   const own = template
     ? []
@@ -430,6 +542,15 @@ function middleProbes(model: Model, item: TypeRef, yaw: number): Probe[] {
             on: id,
             ...(def.surface && !level ? { bare: true } : {}),
           });
+        if (ends && !domain && !level && !rises(def) && !template && mine)
+          for (const p of endsOn(model, item, def, ref, mine, facing))
+            out.push({
+              asks: [{ at: originFor(p, mine, facing), yaw: facing }],
+              offered: false,
+              on: id,
+              end: true,
+              ...(def.surface ? { bare: true } : {}),
+            });
         continue;
       }
       for (const at of addresses(def)) {
@@ -704,13 +825,9 @@ function spotsOn(
   const at = (f: number) => span[0] + (span[1] - span[0]) * f;
   let ups: (number | undefined)[] = [undefined];
   if (def.surface) {
-    const [low, high] = def.surface.upEnds ?? [-Infinity, Infinity];
-    if (Number.isFinite(low) && Number.isFinite(high))
-      ups = [0.5, 0.25, 0.75].map((f) => low + (high - low) * f);
-    else if (Number.isFinite(low)) ups = [low + (hung?.up ?? 0)];
-    else if (Number.isFinite(high)) ups = [high];
-    else if (!isLevel(def.surface)) ups = [hung?.up ?? 0];
-    else return [];
+    const on = upsOn(def.surface, hung);
+    if (!on) return [];
+    ups = on;
   }
   const tries: { along: number; up: number | undefined; far: number }[] = [];
   for (const [i, f] of [0.5, 0.25, 0.75].entries())
@@ -725,6 +842,67 @@ function spotsOn(
         return p ? [p] : [];
       }),
   ];
+}
+
+/**
+ * Where the item's connector `mine` is, facing `facing`, with the item against each end
+ * of the bounded line or upright surface `def` of `ref`, in the world: its envelope's side
+ * at the end, as high up the surface as its middle is tried (see `spotsOn`). None for a
+ * line or surface without both ends, or an item without an envelope.
+ */
+function endsOn(
+  model: Model,
+  item: TypeRef,
+  def: ConnectorDef,
+  ref: ConnectorRef,
+  mine: ConnectorDef,
+  facing: number,
+): Vec3[] {
+  const line = alongLine(def);
+  const span = line && lineSpan(line);
+  const envelope = model.types.get(item)?.envelope;
+  if (!span?.every(Number.isFinite) || !envelope) return [];
+  const up = def.surface
+    ? upsOn(def.surface, hangsAt(model, item, mine))?.[0]
+    : undefined;
+  if (def.surface && up === undefined) return [];
+  const a = frameOnLine(model, ref, 0, up)?.position;
+  const b = frameOnLine(model, ref, 1, up)?.position;
+  if (!a || !b) return [];
+  const d: Vec3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const dot = (v: Vec3) => v[0] * d[0] + v[1] * d[1] + v[2] * d[2];
+  // The envelope along the line, from the item's connector.
+  const { size, min = [0, 0, 0] } = envelope;
+  const own = dot(rotateY(mine.frame.position, facing));
+  const along = [min[0], min[0] + size[0]].flatMap((x) =>
+    [min[2], min[2] + size[2]].map(
+      (z) => dot(rotateY([x, 0, z], facing)) - own,
+    ),
+  );
+  const lo = Math.min(...along);
+  const hi = Math.max(...along);
+  if (hi - lo > span[1] - span[0]) return [];
+  return [span[0] - lo, span[1] - hi].flatMap((t) => {
+    const p = frameOnLine(model, ref, t, up)?.position;
+    return p ? [p] : [];
+  });
+}
+
+/**
+ * How far up a surface `surface` the item is tried, best first, as it hangs (`hung`, see
+ * `hangsAt`); undefined for a level surface without bounds up it.
+ */
+function upsOn(
+  surface: NonNullable<ConnectorDef["surface"]>,
+  hung: { up: number; own: boolean } | undefined,
+): number[] | undefined {
+  const [low, high] = surface.upEnds ?? [-Infinity, Infinity];
+  if (Number.isFinite(low) && Number.isFinite(high))
+    return [0.5, 0.25, 0.75].map((f) => low + (high - low) * f);
+  if (Number.isFinite(low)) return [low + (hung?.up ?? 0)];
+  if (Number.isFinite(high)) return [high];
+  if (!isLevel(surface)) return [hung?.up ?? 0];
+  return undefined;
 }
 
 /**

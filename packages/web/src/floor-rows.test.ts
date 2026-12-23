@@ -162,13 +162,17 @@ describe("a run on the floor held by a transform of its own, made before", () =>
    * Three base sections lined up as a run was before the world had a floor: the first
    * held by a transform of its own, standing on nothing, the others hanging on it by
    * their sides, with no row. Lined up today they would stand on the floor as a row (the
-   * owner, 20 Dec 2026), so they are lined up in an editor with no domain modules, where
-   * there is no floor to make, and its log is followed, as a model's is when opened.
+   * owner, 20 Dec 2026), so they are lined up in an editor with no domain modules but the
+   * kitchen's, whose behaviours its newest sections carry, where there is no floor to
+   * make, and its log is followed, as a model's is when opened.
    */
   function heldByItself(): Session {
     const scene = startDemoSession({ seed: [] });
     const type = installed(scene.editor.model, "base-cabinet");
-    const bare = createEditor({ actor: "web" });
+    const bare = createEditor({
+      actor: "web",
+      modules: domainModules.filter((m) => m.name === "kitchen"),
+    });
     const send = (command: Command) => {
       const result = bare.dispatch(command);
       if (!result.ok) throw new Error(JSON.stringify(result.violations));

@@ -12,9 +12,11 @@ import {
   type InteractionAction,
   type InteractionState,
   initialState,
+  keepIntent,
   MAX_GHOSTS,
   pickIntent,
   reduce,
+  shownOf,
 } from "../src/index.js";
 
 // Tables with a top a vase stands on, placed by core commands (no domain package).
@@ -102,13 +104,52 @@ describe("click to add in the interaction layer", () => {
     expect(s.adding?.options[0]?.bySelection).toBe(true);
   });
 
-  it("shows at most MAX_GHOSTS of them, the best", () => {
+  it("shows the first as if added, and at most MAX_GHOSTS of the rest, the best", () => {
     const s = run(initialState(tables(7)), { type: "offer", item: "vase@1" });
-    expect(s.adding?.options.length).toBe(7);
-    expect(ghostsOf(s.adding as Adding).map((o) => o.label)).toEqual(
-      s.adding?.options.slice(0, MAX_GHOSTS).map((o) => o.label),
+    const adding = s.adding as Adding;
+    expect(adding.options.length).toBe(7);
+    expect(adding.shown).toBe(0);
+    expect(shownOf(adding)).toBe(adding.options[0]);
+    // Nothing is in the model until it is kept.
+    expect(s.session.editor.model.entities.has("vase-8")).toBe(false);
+    expect(ghostsOf(adding).map((g) => g.index)).toEqual([1, 2, 3, 4, 5]);
+    expect(ghostsOf(adding).map((g) => g.option.label)).toEqual(
+      adding.options.slice(1, 1 + MAX_GHOSTS).map((o) => o.label),
     );
     expect(MAX_GHOSTS).toBe(5);
+  });
+
+  it("moves the item shown to a ghost clicked, and keeps it there as one step", () => {
+    let s = run(
+      initialState(tables(3)),
+      { type: "offer", item: "vase@1" },
+      { type: "show-offered", index: 2 },
+    );
+    const adding = s.adding as Adding;
+    expect(adding.shown).toBe(2);
+    expect(ghostsOf(adding).map((g) => g.index)).toEqual([0, 1]);
+    // An index with no option, or the one shown, changes nothing.
+    expect(reduce(s, { type: "show-offered", index: 9 })).toBe(s);
+    expect(reduce(s, { type: "show-offered", index: 2 })).toBe(s);
+    const kept = keepIntent(adding)?.(s.session);
+    if (!kept?.ok) throw new Error("not kept");
+    expect(kept.step.label).toBe("Add Vase 1 onto Table 3");
+    expect(kept.session.steps.length).toBe(s.session.steps.length + 1);
+    s = reduce(s, { type: "stop-offering" });
+    expect(s.adding).toBeUndefined();
+  });
+
+  it("keeps showing the same place while it is offered as the model changes", () => {
+    let s = run(
+      initialState(tables(3)),
+      { type: "offer", item: "vase@1" },
+      { type: "show-offered", index: 1 },
+    );
+    // Another vase put on the first table by someone else: Table 2 is still offered.
+    const other = place(s.session, "vase@1", { at: [0, 0.75, 0] });
+    if (!other.ok) throw new Error("not placed");
+    s = reduce(s, { type: "session", session: other.session });
+    expect(shownOf(s.adding as Adding)?.label).toBe("Add Vase 2 onto Table 2");
   });
 
   it("picks a ghost by the place intent, and offers again as the model changes", () => {

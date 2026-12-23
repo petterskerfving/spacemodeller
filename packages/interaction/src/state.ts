@@ -64,7 +64,9 @@ export type InteractionAction =
   | { readonly type: "cancel" }
   /** Click to add: offers the places `item`, installed in the model, could go. */
   | { readonly type: "offer"; readonly item: TypeRef }
-  /** Click to add ends: picked, or let go of (Esc). */
+  /** Click to add: shows the item at its option `index` (from 0), a ghost clicked. */
+  | { readonly type: "show-offered"; readonly index: number }
+  /** Click to add ends: kept where it is shown, or taken away (Undo). */
   | { readonly type: "stop-offering" };
 
 /** The state for `session`, with nothing selected and the palette of `catalogs`. */
@@ -134,7 +136,12 @@ export function reduce(
         // Offered again on the model as it is now.
         ...(state.adding
           ? {
-              adding: offerIn(action.session, state.adding.item, selection),
+              adding: offerIn(
+                action.session,
+                state.adding.item,
+                selection,
+                state.adding,
+              ),
             }
           : {}),
         ...(state.drag?.fitted
@@ -147,6 +154,16 @@ export function reduce(
         ...state,
         adding: offerIn(state.session, action.item, state.selection),
       };
+    case "show-offered": {
+      const adding = state.adding;
+      if (
+        !adding ||
+        adding.shown === action.index ||
+        !adding.options[action.index]
+      )
+        return state;
+      return { ...state, adding: { ...adding, shown: action.index } };
+    }
     case "stop-offering": {
       if (!state.adding) return state;
       const { adding: _, ...rest } = state;
