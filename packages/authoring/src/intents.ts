@@ -7,11 +7,13 @@
 import {
   type Behaviour,
   type Editor,
+  type Model,
   rowGroup,
   rowMember,
   set,
 } from "@space-model/core";
 import type { LandingRules, PlaceOffers } from "./landing.js";
+import type { PlaceOption } from "./options.js";
 import { rowGroupLanding, rowLanding } from "./runs.js";
 import { setOffers } from "./templates.js";
 
@@ -21,6 +23,16 @@ declare module "@space-model/core" {
     landing?: LandingRules;
     /** The places what carries it offers a moving thing (see `PlaceOffers`). */
     offers?: PlaceOffers;
+    /**
+     * Which of the places click to add lists for what carries it goes first (see
+     * `FirstPlace` and "A domain chooses the first place" under "Click to add" in the
+     * spec), such as a kitchen section starting in a corner.
+     */
+    firstPlace?(
+      model: Model,
+      options: readonly PlaceOption[],
+      params: P,
+    ): number | undefined;
   }
 }
 

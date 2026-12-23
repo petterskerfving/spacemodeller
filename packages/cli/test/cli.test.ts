@@ -636,6 +636,81 @@ describe("edit actions", () => {
     ).toContain("--seen is an option of pick only");
   });
 
+  it("puts a kitchen section first in a corner, and lists every legal place with --all", async () => {
+    // See "A domain chooses the first place" under "Click to add" in the spec: the same
+    // first place as the web view, and the full list on asking.
+    const model = join(dir, "corner.json");
+    for (const args of [
+      ["new", model, "--catalog", "kitchen"],
+      ["space", model, "room"],
+      ["wall", model, "room", "w1", "--through", "0,-2", "--facing", "0,1"],
+      [
+        "wall",
+        model,
+        "room",
+        "w2",
+        "--through",
+        "3,0",
+        "--facing",
+        "-1,0",
+        "--meets",
+        "w1",
+      ],
+      [
+        "wall",
+        model,
+        "room",
+        "w3",
+        "--through",
+        "0,2",
+        "--facing",
+        "0,-1",
+        "--meets",
+        "w2",
+      ],
+      [
+        "wall",
+        model,
+        "room",
+        "w4",
+        "--through",
+        "-3,0",
+        "--facing",
+        "1,0",
+        "--meets",
+        "w3",
+      ],
+      ["join", model, "w4", "w1"],
+    ]) {
+      const result = await cli(...args);
+      expect(result.err).toBe("");
+    }
+    const short = (await cli("add", model, "base-cabinet@6")).out.split("\n");
+    const options = (lines: string[]) =>
+      lines.filter((l) => /^ +\d+\. Add /.test(l));
+    // The corner first, then the middle of each wall, as before.
+    expect(options(short)).toHaveLength(5);
+    expect(short[1]).toMatch(/^ {2}1\. Add .*, at 2\.55,0,-1\.57 facing -90°$/);
+    const all = (await cli("add", model, "base-cabinet@6", "--all")).out.split(
+      "\n",
+    );
+    expect(all[0]).toMatch(/^Every legal place for base-cabinet@6/);
+    // Both ends of each of the four walls, the chosen one first, with notes.
+    expect(options(all)).toHaveLength(12);
+    expect(all[1]).toContain(
+      "(chosen by kitchen/from-corner; against a line's end)",
+    );
+    expect(all.at(-1)).toMatch(/--all$/);
+    const n = options(all).length;
+    const last = /at ([\d.,-]+) facing/.exec(all[n] ?? "")?.[1];
+    const picked = await cli("pick", model, "base-cabinet@6", `${n}`, "--all");
+    expect(picked.err).toBe("");
+    expect(picked.out).toContain(`at ${last} in ${model}.`);
+    expect((await cli("move", model, "x", "--all")).err).toContain(
+      "--all is an option of add and pick only",
+    );
+  });
+
   it("deletes a section from the middle of a row, the row closing up behind it", async () => {
     // One delete for every client (see "Three intents" in the spec): the row's own
     // `deleted` lifecycle function closes it up, which `sm delete` used to skip. Lined up

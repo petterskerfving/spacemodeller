@@ -35,7 +35,12 @@ import {
 // The GLB reader is the dining package's tooling, used here by tests only.
 import { bounds, readGlb } from "@space-model/dining/glb";
 import { describe, expect, it } from "vitest";
-import { assetFor, assetManifest, kitchenCatalog } from "../src/index.js";
+import {
+  assetFor,
+  assetManifest,
+  kitchenCatalog,
+  kitchenModule,
+} from "../src/index.js";
 
 /** What `id` moves with, past the row it is in (see "Rows are entities" in the spec). */
 function movesWith(model: Model, id: string): string | undefined {
@@ -55,31 +60,46 @@ const BASE = [
   "base-cabinet@3",
   "base-cabinet@4",
   "base-cabinet@5",
+  "base-cabinet@6",
   "drawer-cabinet@1",
   "drawer-cabinet@2",
   "drawer-cabinet@3",
   "drawer-cabinet@4",
   "drawer-cabinet@5",
+  "drawer-cabinet@6",
   "sink-cabinet@1",
   "sink-cabinet@2",
   "sink-cabinet@3",
   "sink-cabinet@4",
+  "sink-cabinet@5",
   "stove@1",
   "stove@2",
   "stove@3",
   "stove@4",
   "stove@5",
   "stove@6",
+  "stove@7",
   "stove-electric@1",
   "stove-electric@2",
   "stove-electric@3",
   "stove-electric@4",
   "stove-electric@5",
   "stove-electric@6",
+  "stove-electric@7",
   "fridge-built-in@1",
   "fridge-built-in@2",
   "fridge-built-in@3",
+  "fridge-built-in@4",
 ];
+/** The base sections that say where click to add puts them first, and how. */
+const CORNER_FIRST: Record<string, string> = {
+  "base-cabinet@6": "kitchen/from-corner",
+  "drawer-cabinet@6": "kitchen/from-corner",
+  "sink-cabinet@5": "kitchen/from-corner",
+  "stove@7": "kitchen/from-corner",
+  "stove-electric@7": "kitchen/from-corner",
+  "fridge-built-in@4": "kitchen/in-corner",
+};
 /** The newest version of each base section, standing on the floor by its `bottom`. */
 const FLOOR_STANDING = [
   "base-cabinet@3",
@@ -113,11 +133,17 @@ const wallTypes = kitchenCatalog.types.filter((t) =>
 
 describe("the kitchen catalog", () => {
   it("installs the base and wall sections that line up in runs", () => {
-    const editor = createEditor({ actor: "test" });
+    // Its newest sections carry the kitchen module's behaviours.
+    const editor = createEditor({ actor: "test", modules: [kitchenModule] });
     expect(editor.install(kitchenCatalog).ok).toBe(true);
     expect([...editor.model.types.keys()]).toEqual(SECTIONS);
     for (const type of baseTypes) {
-      expect(type.behaviours?.map((b) => b.type)).toEqual(["no-overlap"]);
+      // The newest also say where click to add puts them first (see "A domain chooses
+      // the first place" under "Click to add" in the spec).
+      expect(type.behaviours?.map((b) => b.type)).toEqual([
+        "no-overlap",
+        ...(CORNER_FIRST[type.id] ? [CORNER_FIRST[type.id]] : []),
+      ]);
       expect(type.categories).toContain("kitchen-section");
       expect(type.run ?? type.row).toMatchObject({
         back: "back",
@@ -183,6 +209,26 @@ describe("the kitchen catalog", () => {
     const group = kitchenCatalog.exchangeGroups?.find(
       (g) => g.id === "base-sections@6",
     );
+    expect(group?.types).toEqual(BASE.filter((id) => !CORNER_FIRST[id]));
+  });
+
+  it("has new versions of the newest base sections saying where click to add puts them first", () => {
+    // See "A domain chooses the first place" under "Click to add" in the spec.
+    for (const [id, behaviour] of Object.entries(CORNER_FIRST)) {
+      const [name, version] = id.split("@") as [string, string];
+      const was = `${name}@${Number(version) - 1}`;
+      const type = kitchenCatalog.types.find((t) => t.id === id);
+      const before = kitchenCatalog.types.find((t) => t.id === was);
+      const { id: _a, behaviours, ...rest } = type ?? { id: "" };
+      const { id: _b, behaviours: had, ...same } = before ?? { id: "" };
+      // Otherwise as the version before it, with the same asset.
+      expect(rest).toEqual(same);
+      expect(behaviours).toEqual([...(had ?? []), { type: behaviour }]);
+      expect(assetFor(id, "real-time")).toBe(assetFor(was, "real-time"));
+    }
+    const group = kitchenCatalog.exchangeGroups?.find(
+      (g) => g.id === "base-sections@7",
+    );
     expect(group?.types).toEqual(BASE);
   });
 
@@ -237,7 +283,7 @@ describe("the kitchen catalog", () => {
     // Its door types carry the architecture module's behaviours.
     const editor = createEditor({
       actor: "test",
-      modules: [architectureModule],
+      modules: [architectureModule, kitchenModule],
     });
     expect(editor.install(architectureCatalog).ok).toBe(true);
     expect(editor.install(kitchenCatalog).ok).toBe(true);
@@ -319,7 +365,14 @@ describe("the kitchen catalog", () => {
   it("has guides that line wall cabinets up over the base sections, never mated", () => {
     // The newest sections with a worktop say where on it a wall cabinet usually goes, 55 cm
     // over the counter; not the stoves, which a hood goes over, nor the fridge.
-    const usual = ["base-cabinet@5", "drawer-cabinet@5", "sink-cabinet@4"];
+    const usual = [
+      "base-cabinet@5",
+      "drawer-cabinet@5",
+      "sink-cabinet@4",
+      "base-cabinet@6",
+      "drawer-cabinet@6",
+      "sink-cabinet@5",
+    ];
     for (const type of baseTypes) {
       expect(type.connectors?.find((c) => c.name === "above")).toEqual({
         name: "above",
@@ -476,7 +529,7 @@ describe("the tops of the base sections", () => {
   };
 
   function counter(section = "base-cabinet@2") {
-    const editor = createEditor({ actor: "test" });
+    const editor = createEditor({ actor: "test", modules: [kitchenModule] });
     expect(editor.install(kitchenCatalog).ok).toBe(true);
     expect(editor.install(cupCatalog).ok).toBe(true);
     expect(
@@ -527,10 +580,12 @@ describe("the tops of the base sections", () => {
           "base-cabinet@3",
           "base-cabinet@4",
           "base-cabinet@5",
+          "base-cabinet@6",
           "drawer-cabinet@2",
           "drawer-cabinet@3",
           "drawer-cabinet@4",
           "drawer-cabinet@5",
+          "drawer-cabinet@6",
         ].includes(type.id)
       )
         continue;
@@ -610,7 +665,7 @@ describe("kitchen sections in a room", () => {
     let n = 0;
     let session = startSession(catalog, [], {
       actor: "test",
-      modules: [architectureModule],
+      modules: [architectureModule, kitchenModule],
       newId: () => `k${++n}`,
     });
     session = ok(addSpace(session, { id: "kitchen" }));

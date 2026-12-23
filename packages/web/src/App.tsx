@@ -24,11 +24,12 @@ import {
   clickSelects,
   deleteNotOffered,
   ghostsOf,
+  keepIntent,
   lastValid,
   levelUp,
   MAX_GHOSTS,
-  pickIntent,
   type Steps,
+  shownOf,
   shownPreview,
   stepFlush,
 } from "@space-model/interaction";
@@ -1052,10 +1053,11 @@ function Builder({
     : placement;
   const floorShown = paletteDrag ? dragPreview?.ask.at : floorAt;
   const yawShown = paletteDrag ? (paletteDrag.ask.yaw ?? 0) : placingYaw;
-  // Click to add (see "Click to add" in the spec): the places offered for the item
-  // clicked in the palette, the best few drawn as ghosts to pick; the state is the
-  // interaction layer's. Hovering a ghost shows the model as it would be, so a row
-  // opening at a seam is seen opened.
+  // Click to add (see "Click to add" in the spec): the item clicked in the palette is
+  // shown at once where it most likely goes, drawn as added, and the next few places as
+  // ghosts to move it to; it is kept on whatever is done next (see "A domain chooses the
+  // first place"). The state is the interaction layer's. Hovering a ghost shows the model
+  // as it would be, so a row opening at a seam is seen opened.
   const adding = istate.adding;
   const [offerHovered, setOfferHovered] = useState<number | undefined>();
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new offer starts unhovered.
@@ -1063,11 +1065,12 @@ function Builder({
   const offered = useMemo(
     () =>
       adding
-        ? ghostsOf(adding).map((o) => {
+        ? ghostsOf(adding).map(({ option: o, index }) => {
             const created = new Set(o.preview.steps.at(-1)?.created ?? []);
             created.add(o.entity);
             return {
               key: `${o.entity}@${o.pose.position.join(",")}`,
+              index,
               label: o.label,
               parts: parts(o.preview.editor.model).filter((p) =>
                 created.has(p.id),
@@ -1081,6 +1084,8 @@ function Builder({
   );
   const offerShown =
     offerHovered === undefined ? undefined : offered[offerHovered];
+  // The model with the item where it is shown as added, drawn as it would be.
+  const addedShown = adding && shownOf(adding)?.preview.editor.model;
   // While a section in a row is dragged, the model as the core would leave it, so the
   // row closes up behind it, or makes room for it, live; the dragged parts are drawn only
   // as ghosts where they would go, not where they were.
@@ -1111,6 +1116,7 @@ function Builder({
         : (runDrag ??
           runPlacement?.session.editor.model ??
           offerShown?.model ??
+          addedShown ??
           model);
   // Models placed by reference: each version is read from the server once. The newest
   // version of each referenced model is noted when read, and read again on Update.
@@ -1437,10 +1443,25 @@ function Builder({
     [furniture],
   );
 
-  // A palette item clicked: the places it could go, the selection's first. One is taken
-  // at once; several are drawn as ghosts to pick; none says so.
+  // Click to add under way: the item kept where it is shown, as one step, as whatever is
+  // done next does (the owner, 23 Dec 2026). Nothing happens with none under way.
+  const keepOffered = useCallback(() => {
+    const state = interaction.state.adding;
+    if (!state) return;
+    const intent = keepIntent(state);
+    interaction.dispatch({ type: "stop-offering" });
+    if (!intent) return;
+    void act(intent, "Won't fit there", (result, redone) =>
+      reportPlaced(state.item, result, redone),
+    );
+  }, [interaction, act, reportPlaced]);
+
+  // A palette item clicked: the places it could go, the selection's first. The first is
+  // shown at once as added, the next few drawn as ghosts to move it to; with one, it is
+  // kept at once; none says so. One shown before is kept first.
   const offer = useCallback(
     (item: string, label: string) => {
+      keepOffered();
       setPlacing(undefined);
       setFloorAt(undefined);
       setSelected(undefined);
@@ -1453,37 +1474,40 @@ function Builder({
         return;
       }
       if (options.length === 1) {
-        const intent = pickIntent(
-          interaction.state.adding as NonNullable<typeof adding>,
-          0,
-        );
-        interaction.dispatch({ type: "stop-offering" });
-        if (!intent) return;
-        void act(intent, "Won't fit there", (result, redone) =>
-          reportPlaced(item, result, redone),
-        );
+        keepOffered();
         return;
       }
-      const shown = Math.min(options.length, MAX_GHOSTS);
+      const others = options.length - 1;
+      const shown = Math.min(others, MAX_GHOSTS);
       setStatus({
         tone: "info",
-        text: `${label}: ${options.length} places it could go${options.length > shown ? `, the best ${shown} shown` : ""}. Click a ghost to add it there; Esc cancels.`,
+        text: `${options[0]?.label ?? label}. ${others} other place${others === 1 ? "" : "s"} it could go${others > shown ? `, the best ${shown} shown` : ""}: click a ghost to move it there. Esc or anything else keeps it; Undo takes it away.`,
       });
     },
-    [interaction, act, reportPlaced],
+    [interaction, keepOffered],
   );
+  // A ghost clicked: the item shown there instead, still not kept.
   const pickOffered = useCallback(
-    (index: number) => {
-      const state = interaction.state.adding;
-      const intent = state && pickIntent(state, index);
-      interaction.dispatch({ type: "stop-offering" });
-      if (!state || !intent) return;
-      void act(intent, "Won't fit there", (result, redone) =>
-        reportPlaced(state.item, result, redone),
-      );
+    (ghost: number) => {
+      const index = offered[ghost]?.index;
+      if (index === undefined) return;
+      interaction.dispatch({ type: "show-offered", index });
+      const option = interaction.state.adding?.options[index];
+      if (option)
+        setStatus({
+          tone: "info",
+          text: `${option.label}. Click another ghost to move it; Esc or anything else keeps it; Undo takes it away.`,
+        });
     },
-    [interaction, act, reportPlaced],
+    [interaction, offered],
   );
+  // Undo while one is shown: taken away, as nothing was kept.
+  const dropOffered = useCallback(() => {
+    if (!interaction.state.adding) return false;
+    interaction.dispatch({ type: "stop-offering" });
+    setStatus({ tone: "info", text: "Nothing added." });
+    return true;
+  }, [interaction]);
 
   const placeSet = useCallback(
     (point: Vec3 | undefined, _free?: boolean, ray?: Ray) => {
@@ -1575,7 +1599,7 @@ function Builder({
         setHovered(undefined);
         setFloorAt(undefined);
         dragPointer.current = pointer;
-        interaction.dispatch({ type: "stop-offering" });
+        keepOffered();
         interaction.dispatch({
           type: "drag",
           item: id,
@@ -1660,10 +1684,10 @@ function Builder({
     },
     [store, finishHold],
   );
-  const undoLast = useCallback(
-    () => void travelHistory("undo"),
-    [travelHistory],
-  );
+  const undoLast = useCallback(() => {
+    if (dropOffered()) return;
+    void travelHistory("undo");
+  }, [travelHistory, dropOffered]);
   const redoLast = useCallback(
     () => void travelHistory("redo"),
     [travelHistory],
@@ -2960,12 +2984,19 @@ function Builder({
         if (e.key === "Escape") aiming.onCancel();
         return;
       }
-      if (adding && e.key === "Escape") {
+      // Click to add under way: Esc or Enter keeps it where it is shown; Undo takes it
+      // away (below); any other key keeps it and then does what it does.
+      if (adding && (e.key === "Escape" || e.key === "Enter")) {
         e.preventDefault();
-        interaction.dispatch({ type: "stop-offering" });
-        setStatus({ tone: "info", text: "Nothing added." });
+        keepOffered();
         return;
       }
+      if (
+        adding &&
+        !((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") &&
+        !["Shift", "Meta", "Control", "Alt"].includes(e.key)
+      )
+        keepOffered();
       if (connecting !== undefined && e.key === "Escape") {
         e.preventDefault();
         setConnecting(undefined);
@@ -3163,6 +3194,7 @@ function Builder({
     setChosenPlane,
     setChosen,
     adding,
+    keepOffered,
   ]);
 
   // The palette's buttons, one function per kind, so each domain's section lists its own.
@@ -3502,20 +3534,26 @@ function Builder({
           onPick={pick}
           selected={outlined}
           onSelect={
-            selected || placing || drawing || paletteDrag || adding
-              ? undefined
-              : selectPart
+            adding
+              ? keepOffered
+              : selected || placing || drawing || paletteDrag
+                ? undefined
+                : selectPart
           }
           chosenPlane={chosenPlane}
           onPickPlane={
-            selected || placing || drawing || paletteDrag || adding
-              ? undefined
-              : pickPlane
+            adding
+              ? keepOffered
+              : selected || placing || drawing || paletteDrag
+                ? undefined
+                : pickPlane
           }
           onSelectAssembly={
-            selected || placing || drawing || paletteDrag || adding
-              ? undefined
-              : chooseAssembly
+            adding
+              ? keepOffered
+              : selected || placing || drawing || paletteDrag
+                ? undefined
+                : chooseAssembly
           }
           sketch={sketch}
           camera={camera}
