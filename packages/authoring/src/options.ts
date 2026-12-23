@@ -194,20 +194,25 @@ export function addOptions(
     order: readonly number[];
     on: string;
     lastResort: number;
+    extra: boolean;
   })[] = [];
   for (const probe of probes) {
-    // No better than what is found already, so it would not be listed.
-    if (
-      !thorough &&
-      (probe.lacking || (probe.bare && selected.size === 0)) &&
-      found.some((o) => o.lastResort === 0)
-    )
-      continue;
+    // No better than what is found already, so it would not be listed; tried only where
+    // every place is, and then only as an extra: one that never hides a place the short
+    // search finds, so the full list holds every place of the short one.
+    const extra =
+      (probe.lacking === true ||
+        (probe.bare === true && selected.size === 0)) &&
+      found.some((o) => !o.extra && o.lastResort === 0);
+    if (extra && !thorough) continue;
+    // What this one is weighed against: an extra against every place found, any other
+    // only against those the short search finds too.
+    const against = extra ? found : found.filter((o) => !o.extra);
     // Asked where one is found already, it would land there again.
     const [asked] = probe.asks;
     if (
       asked?.at &&
-      found.some((o) => samePose(o.pose, asked.at as Vec3, asked.yaw ?? 0))
+      against.some((o) => samePose(o.pose, asked.at as Vec3, asked.yaw ?? 0))
     )
       continue;
     let tried: { ask: PlaceAsk; result: ActionResult } | undefined;
@@ -244,11 +249,10 @@ export function addOptions(
     const entity = result.step.entity;
     const pose = placement(after, entity);
     if (!pose) continue;
-    const same = found.some((o) => samePose(o.pose, pose.position, pose.yaw));
     // Over a part where a row's own place, at the row's height, is offered already.
     if (
       probe.guide &&
-      found.some(
+      against.some(
         (o) =>
           o.offered &&
           linedUp(o.preview.editor.model, o.entity, probe.guide as Guide),
@@ -258,11 +262,13 @@ export function addOptions(
     // A free middle, or the place beside it all, standing on what another free one
     // stands on already, such as the same top, is that one; not one against an end.
     const on = standsOn(after, result.step.created, entity);
-    const again =
-      !probe.offered &&
-      !probe.end &&
-      found.some((o) => !o.offered && !o.end && o.on === on);
-    if (same || again) continue;
+    const twin = (o: (typeof found)[number]) =>
+      samePose(o.pose, pose.position, pose.yaw) ||
+      (!probe.offered && !probe.end && !o.offered && !o.end && o.on === on);
+    if (against.some(twin)) continue;
+    // An extra this one is: it takes that one's place.
+    for (let i = found.length - 1; i >= 0; i--)
+      if (twin(found[i] as (typeof found)[number])) found.splice(i, 1);
     const bySelection = touches(after, result.step.created, entity, selected);
     const lacking = openNeeds(after, entity).length > 0;
     const hung = hangs(after, result.step.created, entity);
@@ -289,6 +295,7 @@ export function addOptions(
       ],
       on,
       lastResort,
+      extra,
       order: [
         bySelection ? 0 : 1,
         probe.offered ? 0 : 1,
@@ -310,13 +317,15 @@ export function addOptions(
     order: _,
     on: __,
     lastResort: ___,
+    extra: ____,
     ...option
   }: (typeof found)[number]): PlaceOption => option;
   const stripped = new Map(ranked.map((o) => [o, strip(o)]));
   const as = (o: (typeof found)[number]) => stripped.get(o) as PlaceOption;
   const every = ranked.map(as);
-  const best = Math.min(...found.map((o) => o.lastResort));
-  const short = ranked.filter((o) => o.lastResort === best && !o.end).map(as);
+  const kept = ranked.filter((o) => !o.extra);
+  const best = Math.min(...kept.map((o) => o.lastResort));
+  const short = kept.filter((o) => o.lastResort === best && !o.end).map(as);
   const listed = ask.all ? every : short;
   // The first place as the behaviours the item carries choose it, from every place.
   for (const { type, choose } of choosers) {

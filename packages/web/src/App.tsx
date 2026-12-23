@@ -2,8 +2,10 @@ import {
   copyOn,
   neededBy,
   offeredConnectors,
+  type PlaceOption,
   placement,
   replaceWithReference,
+  samePlace,
   updateReference,
 } from "@space-model/authoring";
 import {
@@ -1450,7 +1452,13 @@ function Builder({
     if (!state) return;
     const intent = keepIntent(state);
     interaction.dispatch({ type: "stop-offering" });
-    if (!intent) return;
+    if (!intent) {
+      setStatus({
+        tone: "info",
+        text: "Nothing added: nowhere left to add it.",
+      });
+      return;
+    }
     void act(intent, "Won't fit there", (result, redone) =>
       reportPlaced(state.item, result, redone),
     );
@@ -1477,6 +1485,7 @@ function Builder({
         keepOffered();
         return;
       }
+      shownPlace.current = options[0];
       const others = options.length - 1;
       const shown = Math.min(others, MAX_GHOSTS);
       setStatus({
@@ -1491,6 +1500,7 @@ function Builder({
     (ghost: number) => {
       const index = offered[ghost]?.index;
       if (index === undefined) return;
+      shownPlace.current = interaction.state.adding?.options[index];
       interaction.dispatch({ type: "show-offered", index });
       const option = interaction.state.adding?.options[index];
       if (option)
@@ -1501,6 +1511,43 @@ function Builder({
     },
     [interaction, offered],
   );
+  // Worked out again when others change the model (see "The web view" under "Click to
+  // add" in the spec): where the item shown moves, or has nowhere left to go, the status
+  // says so rather than leaving it to be seen.
+  const shownPlace = useRef<PlaceOption | undefined>(undefined);
+  useEffect(() => {
+    if (!adding) {
+      shownPlace.current = undefined;
+      return;
+    }
+    const now = shownOf(adding);
+    const before = shownPlace.current;
+    shownPlace.current = now;
+    if (!now) {
+      interaction.dispatch({ type: "stop-offering" });
+      setStatus({
+        tone: "info",
+        text: "Others changed the model: nowhere is left to add it, so nothing was added.",
+      });
+    } else if (before && !samePlace(before, now))
+      setStatus({
+        tone: "info",
+        text: `Others changed the model, so it is shown elsewhere: ${now.label}. Click a ghost to move it; Esc or anything else keeps it; Undo takes it away.`,
+      });
+  }, [adding, interaction]);
+  // A press outside the scene while one is shown, such as on a panel's button or a link
+  // to another model, keeps it first, as any other action does; Undo takes it away
+  // instead. The scene sees to its own clicks.
+  useEffect(() => {
+    if (!adding) return;
+    const onPress = (e: PointerEvent) => {
+      const at = e.target;
+      if (at instanceof Element && at.closest("canvas, [data-undo]")) return;
+      keepOffered();
+    };
+    document.addEventListener("pointerdown", onPress, true);
+    return () => document.removeEventListener("pointerdown", onPress, true);
+  }, [adding, keepOffered]);
   // Undo while one is shown: taken away, as nothing was kept.
   const dropOffered = useCallback(() => {
     if (!interaction.state.adding) return false;
@@ -1688,10 +1735,11 @@ function Builder({
     if (dropOffered()) return;
     void travelHistory("undo");
   }, [travelHistory, dropOffered]);
-  const redoLast = useCallback(
-    () => void travelHistory("redo"),
-    [travelHistory],
-  );
+  // Redo while one is shown keeps it first, as any other action does.
+  const redoLast = useCallback(() => {
+    keepOffered();
+    void travelHistory("redo");
+  }, [travelHistory, keepOffered]);
 
   const choose = useCallback(
     (entity: string | undefined) => {
@@ -2993,7 +3041,11 @@ function Builder({
       }
       if (
         adding &&
-        !((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") &&
+        !(
+          (e.metaKey || e.ctrlKey) &&
+          !e.shiftKey &&
+          e.key.toLowerCase() === "z"
+        ) &&
         !["Shift", "Meta", "Control", "Alt"].includes(e.key)
       )
         keepOffered();
@@ -3534,26 +3586,20 @@ function Builder({
           onPick={pick}
           selected={outlined}
           onSelect={
-            adding
-              ? keepOffered
-              : selected || placing || drawing || paletteDrag
-                ? undefined
-                : selectPart
+            selected || placing || drawing || paletteDrag || adding
+              ? undefined
+              : selectPart
           }
           chosenPlane={chosenPlane}
           onPickPlane={
-            adding
-              ? keepOffered
-              : selected || placing || drawing || paletteDrag
-                ? undefined
-                : pickPlane
+            selected || placing || drawing || paletteDrag || adding
+              ? undefined
+              : pickPlane
           }
           onSelectAssembly={
-            adding
-              ? keepOffered
-              : selected || placing || drawing || paletteDrag
-                ? undefined
-                : chooseAssembly
+            selected || placing || drawing || paletteDrag || adding
+              ? undefined
+              : chooseAssembly
           }
           sketch={sketch}
           camera={camera}
@@ -3578,6 +3624,8 @@ function Builder({
           offerHovered={offerHovered}
           onHoverOffered={setOfferHovered}
           onPickOffered={pickOffered}
+          // Click to add: a click on anything but a ghost keeps the item where it is shown.
+          onMissed={adding ? keepOffered : undefined}
           floor={
             placing
               ? { onHover: hoverFloor, onPick: placeSet }
@@ -3893,7 +3941,9 @@ function Builder({
                 <button
                   type="button"
                   onClick={undoLast}
-                  disabled={history.undo === undefined}
+                  // With an item shown, Undo takes it away, though nothing is kept yet.
+                  disabled={!adding && history.undo === undefined}
+                  data-undo
                   title={history.undo ? `Undo ${history.undo}` : undefined}
                 >
                   Undo

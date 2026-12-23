@@ -194,6 +194,22 @@ describe("the full list", () => {
     );
   });
 
+  it("holds every place of the short list, wherever the short search stops early", () => {
+    // Places the short search leaves untried, such as bare walls once a row offers
+    // better, are tried for the full list but never hide one the short list has.
+    const rooms = [
+      room(),
+      along(room(), [PLAIN, "sink-cabinet@4"], -1),
+      along(room(), [PLAIN, PLAIN], 0.85),
+    ];
+    for (const s of rooms)
+      for (const item of [PLAIN, CABINET, FRIDGE, "wall-cabinet@2"]) {
+        const all = addOptions(s, item, { all: true }).map(where);
+        for (const o of addOptions(s, item))
+          expect(all).toContainEqual(where(o));
+      }
+  });
+
   it("puts the same place first as the short list, and picks from it", () => {
     const s = room();
     const all = addOptions(s, CABINET, { all: true });
