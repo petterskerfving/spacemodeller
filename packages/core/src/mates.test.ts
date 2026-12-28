@@ -345,6 +345,62 @@ describe("Connect validation", () => {
     ]);
   });
 
+  it("rejects connectors whose kinds do not fit, whichever way round", () => {
+    const { editor, make, rest } = setup();
+    make("pin", "pin@1", { position: [0, 0, 0] });
+    make("cap", "cap@1");
+    const before = editor.model;
+    // No type here carries a behaviour: the core checks it for all of them.
+    expect(codes(rest("cap", "base", "pin", "peg"))).toEqual([
+      "connector-incompatible",
+    ]);
+    expect(codes(rest("pin", "peg", "cap", "base"))).toEqual([
+      "connector-incompatible",
+    ]);
+    expect(editor.model).toBe(before);
+    expect(rest("cap", "base", "pin", "ledge").ok).toBe(true);
+  });
+
+  it("takes kinds that fit when only one of them names the other", () => {
+    const editor = createEditor({ actor: "test" });
+    const part = (id: string, kind: string) => ({
+      id,
+      connectors: [
+        { name: "c", kind, frame: { position: [0, 0, 0] as const } },
+      ],
+    });
+    editor.install({
+      name: "one-way",
+      connectorKinds: {
+        foot: { matesWith: ["floor"] },
+        floor: { matesWith: [] },
+      },
+      types: [part("chair@1", "foot"), part("floor@1", "floor")],
+    });
+    for (const [chair, floor, from, to] of [
+      ["c1", "f1", "c1", "f1"],
+      ["c2", "f2", "f2", "c2"],
+    ] as const) {
+      editor.dispatch({
+        type: "CreateEntity",
+        id: chair,
+        instanceOf: "chair@1",
+      });
+      editor.dispatch({
+        type: "CreateEntity",
+        id: floor,
+        instanceOf: "floor@1",
+      });
+      expect(
+        editor.dispatch({
+          type: "Connect",
+          from: { entity: from, connector: "c" },
+          to: { entity: to, connector: "c" },
+        }).ok,
+      ).toBe(true);
+    }
+  });
+
   it("records the mate on both entities", () => {
     const { editor, make, plugIn } = setup();
     make("plate", "plate@1", { position: [0, 0, 0] });

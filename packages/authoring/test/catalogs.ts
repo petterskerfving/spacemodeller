@@ -8,10 +8,7 @@ import type {
   Vec3,
 } from "@space-model/core";
 
-const solid: readonly BehaviourSpec[] = [
-  { type: "connector-compatibility" },
-  { type: "no-overlap" },
-];
+const solid: readonly BehaviourSpec[] = [{ type: "no-overlap" }];
 
 const seat = (name: string, position: Vec3, yaw?: number): ConnectorDef => ({
   name,

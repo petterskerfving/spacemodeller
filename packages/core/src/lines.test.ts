@@ -20,7 +20,7 @@ const catalog: Catalog = {
   name: "rails",
   connectorKinds: {
     track: { matesWith: ["hook"] },
-    hook: { matesWith: ["track"] },
+    hook: { matesWith: ["track", "hook"] },
   },
   types: [
     {
