@@ -711,6 +711,34 @@ describe("edit actions", () => {
     );
   });
 
+  it("refuses to move a wall cabinet over a window in its wall", async () => {
+    // Wall furniture leaves windows clear (see the spec): `sm move` is the transform
+    // intent every client uses.
+    const model = join(dir, "window-clear.json");
+    for (const args of [
+      ["new", model, "--catalog", "kitchen", "--catalog", "architecture"],
+      ["space", model, "room"],
+      ["wall", model, "room", "w1", "--through", "0,-2", "--facing", "0,1"],
+      ["place", model, "window", "--at", "2,1.5,-2"],
+      ["place", model, "wall-cabinet@2", "--at", "0.5,1.45,-1.78"],
+    ]) {
+      const result = await cli(...args);
+      expect(result.err).toBe("");
+    }
+    const over = await cli("move", model, "wall-cabinet-1", "--by", "1.5,0,0");
+    expect(over.code).toBe(1);
+    expect(over.err).toContain("covers-hole");
+    expect(over.err).toContain("would cover window-1");
+    const beside = await cli(
+      "move",
+      model,
+      "wall-cabinet-1",
+      "--by",
+      "2.5,0,0",
+    );
+    expect(beside.err).toBe("");
+  });
+
   it("deletes a section from the middle of a row, the row closing up behind it", async () => {
     // One delete for every client (see "Three intents" in the spec): the row's own
     // `deleted` lifecycle function closes it up, which `sm delete` used to skip. Lined up
@@ -1141,10 +1169,12 @@ describe("doors and windows from the CLI", () => {
     ).toBe(0);
     expect((await cli("opening", "leave", model, "window-2")).code).toBe(0);
     const text = (await cli("get", model)).out;
+    // Placed by a point, a part's middle goes nearest it: a window's, since `window@2`,
+    // is half a centimetre behind the wall's face, as it was asked facing along w1.
     expect(text).toContain(
       [
         "  wall w1: open",
-        "    window on its own window-2 at -2 m: 0.879 m by 1.319 m, 0.7 m up",
+        "    window on its own window-2 at -1.995 m: 0.879 m by 1.319 m, 0.7 m up",
         "  wall w2: open",
         "    door door@2 door-1 at 1 m: 0.972 m by 2.019 m, 0 m up",
         "    window window-1 at 3 m: 0.879 m by 1.319 m, 0.7 m up",

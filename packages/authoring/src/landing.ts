@@ -7,6 +7,7 @@
 import {
   alongLine,
   behavioursOn,
+  COVERS_HOLE,
   type Command,
   type ConnectorDef,
   type ConnectorRef,
@@ -1306,6 +1307,9 @@ export function landOn(
   }
   const first = land(editor, by, step);
   if (first.ok) return first;
+  // Covering a window it is kept out of, it is not pushed clear of the wall instead: that
+  // would not take it off the window (see "Wall furniture leaves windows clear").
+  if (first.violations.some((v) => v.code === COVERS_HOLE)) return first;
   // Refused where what moves would cross a wall, however the landing words it, or
   // where the place it landed on would, or the way there.
   if (
@@ -1639,13 +1643,16 @@ function landed(
   // off onto a place further off, such as the wall across the room: it stops against
   // the wall (see "Walls keep furniture out" in the spec; fixed after the owner found a
   // base section jump out of a sharp corner, 19 Dec 2026).
-  // So too where what it holds has no room (see `Landing.ownLine`).
+  // So too where what it holds has no room (see `Landing.ownLine`), and wherever it
+  // would cover a window it is kept out of: refused there, it is not taken onto another
+  // wall (see "Wall furniture leaves windows clear" in the spec).
   const stopsAt = (landing: Landing, violations: readonly Violation[]) =>
     !turn &&
     violations.some(
       (v) =>
         (v.code === "crosses-obstacle" && holding(landing)) ||
-        (v.code === HELD_NO_ROOM && landing.ownLine === true),
+        (v.code === HELD_NO_ROOM && landing.ownLine === true) ||
+        v.code === COVERS_HOLE,
     );
   // What it needs itself besides standing, such as a section's back on a wall.
   const needs = new Set(

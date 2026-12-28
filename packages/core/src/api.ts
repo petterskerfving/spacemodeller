@@ -810,12 +810,22 @@ export interface Obstacle {
   readonly lets?: readonly EntityId[];
 }
 
-/** A hole in an obstacle: across from `from` to `to`, and up from `bottom` to `top`. */
+/**
+ * A hole in an obstacle: across from `from` to `to`, and up from `bottom` to `top`. Parts
+ * pass through it; some may not cover it, seen square to the obstacle, such as what hangs
+ * on a wall in front of a window (see "Wall furniture leaves windows clear" in the spec).
+ */
 export interface ObstacleHole {
   readonly from: number;
   readonly to: number;
   readonly bottom: number;
   readonly top: number;
+  /** What the hole is, such as a window: named in what it refuses or advises. */
+  readonly entity?: EntityId;
+  /** Parts refused where they would cover it, as crossing the obstacle is. */
+  readonly keepsOut?: readonly EntityId[];
+  /** Parts advised not to cover it: reported, never refused. */
+  readonly advises?: readonly EntityId[];
 }
 
 /** One side's view of a connection between two connectors. */

@@ -1,6 +1,8 @@
 import type { Behaviour } from "../api.js";
 import { connectorCompatibility } from "./connector-compatibility.js";
 import {
+  COVERS_HOLE,
+  coveredHoles,
   crossedObstacles,
   noOverlap,
   obstacleCrossings,
@@ -24,7 +26,9 @@ import { snapToGrid } from "./snap-to-grid.js";
 
 export { set } from "./set.js";
 export {
+  COVERS_HOLE,
   connectorCompatibility,
+  coveredHoles,
   crossedObstacles,
   formRow,
   hangingTogether,

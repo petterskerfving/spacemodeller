@@ -10,6 +10,7 @@ import {
   worldOf,
 } from "@space-model/authoring";
 import {
+  coveredHoles,
   crossedObstacles,
   type EntityId,
   type Model,
@@ -884,7 +885,8 @@ export interface StoreyWarning {
 /**
  * What the storeys of a model warn of, in words: matched doors whose sides drifted
  * apart, rooms whose walls cut into each other, floors off their storey's height (see
- * "Connecting rooms through doors" in the spec), and parts through a wall. Advice,
+ * "Connecting rooms through doors" in the spec), parts through a wall and parts on a wall
+ * in front of a window. Advice,
  * never a refusal.
  */
 export function storeyWarnings(model: Model): StoreyWarning[] {
@@ -923,6 +925,19 @@ export function storeyWarnings(model: Model): StoreyWarning[] {
       key: `through/${c.entity}`,
       text: `${name(c.entity)} goes through wall ${name(c.obstacle)}; move it clear of the wall.`,
       entities: [c.entity],
+    });
+  }
+  // Parts on a wall in front of its doors and windows: advice for what stands on the
+  // floor, and for what hangs, only in a model saved before it was refused (see "Wall
+  // furniture leaves windows clear" in the spec).
+  for (const c of coveredHoles(model)) {
+    const hole = name(c.hole ?? c.obstacle);
+    out.push({
+      key: `covers/${c.entity}/${c.hole ?? c.obstacle}`,
+      text: c.refused
+        ? `${name(c.entity)} hangs in front of ${hole}; move it clear.`
+        : `${name(c.entity)} stands in front of ${hole}. Keep doors and windows clear of the furniture along their wall.`,
+      entities: [c.entity, ...(c.hole !== undefined ? [c.hole] : [])],
     });
   }
   return out;

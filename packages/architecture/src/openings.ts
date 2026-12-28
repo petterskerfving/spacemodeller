@@ -121,7 +121,7 @@ export function wallLine(model: Model, wall: EntityId): WallLine | undefined {
 }
 
 /** The window type `addOpening` makes a window of. */
-export const WINDOW_TYPE: TypeRef = "window@1";
+export const WINDOW_TYPE: TypeRef = "window@2";
 
 /** The wall–floor edge of a wall: what its openings mate, its junction or the wall above. */
 export function wallEdgeOf(model: Model, wall: EntityId): EntityId | undefined {
