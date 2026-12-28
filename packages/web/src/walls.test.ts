@@ -433,3 +433,32 @@ describe("walls keep furniture out", () => {
     ]);
   });
 });
+
+describe("what stands on the floor", () => {
+  it("is refused on a wall by the core, whoever sends the command", () => {
+    const { editor } = room();
+    editor.dispatch({
+      type: "CreateEntity",
+      id: "chair",
+      instanceOf: installed(editor.model, "chair"),
+    });
+    const connect = (
+      entity: EntityId,
+      connector: string,
+      [along, up]: readonly [number, number],
+    ) =>
+      editor.dispatch({
+        type: "Connect",
+        from: { entity: "chair", connector: "bottom" },
+        to: { entity, connector },
+        along,
+        up,
+      });
+    const hung = connect("w2~room-floor", "wall", [1, 1.5]);
+    expect(hung.ok ? [] : hung.violations.map((v) => v.code)).toEqual([
+      "connector-incompatible",
+    ]);
+    // The same chair, on the open floor.
+    expect(connect("room-floor", "floor", [0, 0]).ok).toBe(true);
+  });
+});

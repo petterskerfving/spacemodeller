@@ -10,6 +10,7 @@ import type {
 } from "./api.js";
 import {
   alongProblem,
+  kindsFit,
   lookupConnector,
   refLabel,
   yawProblem,
@@ -89,6 +90,18 @@ export function resolveConnect(
     violations.push({
       code: "self-mate",
       message: `${from.entity} cannot be connected to itself`,
+      entity: from.entity,
+    });
+  } else if (
+    fromFound.ok &&
+    toFound.ok &&
+    !kindsFit(model, fromFound.def.kind, toFound.def.kind)
+  ) {
+    // Whatever the types carry: what does not fit is never in a model (see "What the
+    // core refuses, and what it reports" in the spec).
+    violations.push({
+      code: "connector-incompatible",
+      message: `${refLabel(from)} (${fromFound.def.kind}) cannot mate with ${refLabel(to)} (${toFound.def.kind})`,
       entity: from.entity,
     });
   }

@@ -329,6 +329,17 @@ export function surfaceProblem(surface: ConnectorSurface): string | undefined {
 }
 
 /**
+ * True if connectors of the kinds `a` and `b` fit: either kind lists the other in its
+ * `matesWith`. `Connect` refuses any other pair.
+ */
+export function kindsFit(model: Model, a: string, b: string): boolean {
+  return (
+    model.connectorKinds.get(a)?.matesWith.includes(b) === true ||
+    model.connectorKinds.get(b)?.matesWith.includes(a) === true
+  );
+}
+
+/**
  * Looks up a connector reference in the model, among its type's connectors and then those
  * its domain modules derive, and validates its lattice coordinates.
  */

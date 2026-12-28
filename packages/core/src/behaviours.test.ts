@@ -226,48 +226,21 @@ describe("snap-to-grid", () => {
 });
 
 describe("connector-compatibility", () => {
-  const attached = { "a@1": [{ type: "connector-compatibility" }] };
-  const connect = (
-    editor: ReturnType<typeof setup>["editor"],
-    from: [string, string],
-    to: [string, string],
-  ) =>
-    editor.dispatch({
-      type: "Connect",
-      from: { entity: from[0], connector: from[1] },
-      to: { entity: to[0], connector: to[1] },
+  it("is still taken on a type, where the core's own check says it once", () => {
+    // Published types name it, and a published type never changes.
+    const { editor, create } = setup({
+      "a@1": [{ type: "connector-compatibility" }],
     });
-
-  it("accepts kinds that fit and rejects those that do not", () => {
-    const { editor, create } = setup(attached);
     create("a", "a@1", [0, 0, 0]);
     create("b", "b@1");
-    create("b2", "b@1");
-
-    expect(connect(editor, ["b", "peg"], ["a", "hole"]).ok).toBe(true);
-    const before = editor.model;
-    const result = connect(editor, ["b2", "stud"], ["a", "stud"]);
-    expect(codes(result)).toEqual(["connector-incompatible"]);
-    expect(editor.model).toBe(before);
-  });
-
-  it("applies when only one side carries it, whichever side", () => {
-    const { editor, create } = setup(attached);
-    create("a", "a@1", [0, 0, 0]);
-    create("b", "b@1");
-    expect(codes(connect(editor, ["a", "stud"], ["b", "stud"]))).toEqual([
-      "connector-incompatible",
-    ]);
-    expect(codes(connect(editor, ["b", "stud"], ["a", "stud"]))).toEqual([
-      "connector-incompatible",
-    ]);
-  });
-
-  it("is opt in", () => {
-    const { editor, create } = setup();
-    create("a", "a@1", [0, 0, 0]);
-    create("b", "b@1");
-    expect(connect(editor, ["b", "stud"], ["a", "stud"]).ok).toBe(true);
+    const connect = (from: string, to: string) =>
+      editor.dispatch({
+        type: "Connect",
+        from: { entity: "b", connector: from },
+        to: { entity: "a", connector: to },
+      });
+    expect(codes(connect("stud", "stud"))).toEqual(["connector-incompatible"]);
+    expect(connect("peg", "hole").ok).toBe(true);
   });
 });
 
