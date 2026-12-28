@@ -241,6 +241,31 @@ describe("the outbox", () => {
     ]);
   });
 
+  it("keeps an action the server took though its answer was lost", async () => {
+    const dropped: string[] = [];
+    const outbox = await setUp({ dropped: (label) => dropped.push(label) });
+    const answered = fetch;
+    let lost = false;
+    vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
+      const res = await answered(address, init);
+      if (lost) return res;
+      lost = true;
+      throw new TypeError("Failed to fetch");
+    });
+    outbox.submit(place(0));
+    outbox.submit(place(2));
+    await outbox.idle();
+    vi.stubGlobal("fetch", answered);
+    expect(lost).toBe(true);
+    expect(dropped).toEqual([]);
+    expect(entities(outbox)).toEqual(["id-1", "id-2"]);
+    expect(labels((await fetchLog(me)) ?? [])).toEqual([
+      "Set the scene",
+      "Add Box 1",
+      "Add Box 2",
+    ]);
+  });
+
   it("queues undo behind pending actions and shows it once confirmed", async () => {
     const outbox = await setUp();
     shut();
@@ -376,12 +401,18 @@ describe("undo and redo take back only what they were asked for", () => {
       await answered(address, init);
       throw new TypeError("Failed to fetch");
     });
-    outbox.submit(place(0));
-    outbox.travel("undo");
-    await outbox.idle();
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      outbox.submit(place(0));
+      outbox.travel("undo");
+      await vi.advanceTimersByTimeAsync(10_000);
+      await outbox.idle();
+    } finally {
+      vi.useRealTimers();
+    }
     vi.stubGlobal("fetch", answered);
     expect(await logged()).toEqual(["Set the scene", "Add Box 1"]);
-    expect(dropped).toEqual(["Add Box 1: server", "Undo: server"]);
+    expect(dropped).toEqual(["Add Box 1: no-answer", "Undo: server"]);
     // The stream brings it, and undo asked again takes it back.
     outbox.receive(((await fetchLog(me)) ?? []).slice(1));
     expect(entities(outbox)).toEqual(["id-1"]);

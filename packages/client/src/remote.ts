@@ -16,6 +16,7 @@ import {
   type DomainModule,
   type Editor,
   type LogEntry,
+  parseCommand,
   type Violation,
 } from "@space-model/core";
 
@@ -64,12 +65,49 @@ function failure(message: string): Violation[] {
   return [{ code: "server", message }];
 }
 
-/** Sends a write built on the first `after` entries of the log. */
+/** How long to wait before sending a write again that got no answer, in milliseconds. */
+const SEND_AGAIN_AFTER = [100, 500, 2000];
+
+/**
+ * Sends a write built on the first `after` entries of the log. One that gets no answer
+ * is sent again: the server takes a write only while its log has exactly `after`
+ * entries, so it never takes the same one twice. If it had taken it the first time, it
+ * answers that others wrote first, and what they wrote is this very write: then it was
+ * accepted. Without any answer in the end it is rejected as `no-answer`, and the server
+ * may have kept it all the same.
+ */
 export async function send(
   remote: Remote,
   after: number,
   body: Body,
 ): Promise<Sent> {
+  let answer = await sendOnce(remote, after, body);
+  for (const wait of SEND_AGAIN_AFTER) {
+    if (answer.kind !== "none") return answer;
+    await new Promise((resolve) => setTimeout(resolve, wait));
+    answer = await sendOnce(remote, after, body);
+    if (answer.kind !== "stale") continue;
+    const own = ownEntries(remote, body, answer.entries);
+    if (own) return { kind: "accepted", entries: own };
+  }
+  if (answer.kind !== "none") return answer;
+  return {
+    kind: "rejected",
+    violations: [
+      {
+        code: "no-answer",
+        message: `${answer.why}; it may have kept it all the same, so look before doing it again`,
+      },
+    ],
+  };
+}
+
+/** The server's answer to a write, or `none` and why: it may have taken the write or not. */
+async function sendOnce(
+  remote: Remote,
+  after: number,
+  body: Body,
+): Promise<Sent | { kind: "none"; why: string }> {
   let res: Response;
   try {
     res = await fetch(url(remote, "/actions"), {
@@ -83,23 +121,62 @@ export async function send(
       }),
     });
   } catch {
-    return {
-      kind: "rejected",
-      violations: failure("The server cannot be reached"),
-    };
+    return { kind: "none", why: "The server cannot be reached" };
   }
   const data = (await res.json().catch(() => ({}))) as {
     entries?: LogEntry[];
     violations?: Violation[];
     error?: string;
   };
-  if (res.status === 200)
-    return { kind: "accepted", entries: data.entries ?? [] };
-  if (res.status === 409) return { kind: "stale", entries: data.entries ?? [] };
+  if (res.status === 200 || res.status === 409) {
+    // Cut off on its way.
+    if (!data.entries)
+      return { kind: "none", why: "The server's answer was cut off" };
+    return {
+      kind: res.status === 200 ? "accepted" : "stale",
+      entries: data.entries,
+    };
+  }
+  // The server, or something between, failed: it did not refuse the write.
+  if (res.status >= 500)
+    return {
+      kind: "none",
+      why: data.error ?? `The server failed (HTTP ${res.status})`,
+    };
   return {
     kind: "rejected",
     violations: data.violations ?? failure(data.error ?? `HTTP ${res.status}`),
   };
+}
+
+/**
+ * The entries `body` became, if the server took it before what else is in `entries`,
+ * those after the ones it was built on. Whoever sends the same thing under the same name
+ * at the same point meant the same, so it needs no mark of its own.
+ */
+function ownEntries(
+  remote: Remote,
+  body: Body,
+  entries: readonly LogEntry[],
+): readonly LogEntry[] | undefined {
+  const first = entries[0];
+  if (!first) return undefined;
+  if (first.actor !== remote.actor || first.application !== remote.application)
+    return undefined;
+  const own = entries.filter((e) => e.action === first.action);
+  if ("history" in body) {
+    const type = body.history === "undo" ? "Undo" : "Redo";
+    return first.command.type === type ? own : undefined;
+  }
+  if (first.label !== body.label || own.length !== body.commands.length)
+    return undefined;
+  // As the server reads and stores them.
+  const sent = body.commands.map((c) =>
+    JSON.stringify(parseCommand(JSON.parse(JSON.stringify(c)))),
+  );
+  return sent.every((c, i) => c === JSON.stringify(own[i]?.command))
+    ? own
+    : undefined;
 }
 
 /**
