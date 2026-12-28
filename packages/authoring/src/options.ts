@@ -513,7 +513,8 @@ function offeredProbes(made: Made): Probe[] {
 
 /**
  * Where to ask for the item at the middle of each line or surface, and on each free point,
- * that a point connector of it (or of an article its template fills) mates with: as its
+ * that a point connector of it (or of an article its template fills, but for one standing
+ * on another of its articles, such as a plant on its table) mates with: as its
  * domain says (`middleAsDomainSays`), where a line says things usually go on it, or the
  * middle of its bounds; up a surface that has no top, as high as the item usually hangs
  * (`hangsAt`). A line or surface without bounds whose domain names no middle, such as the
@@ -530,7 +531,7 @@ function middleProbes(
     ? []
     : (model.types.get(item)?.connectors ?? []).filter(isPoint);
   const types = template
-    ? template.slots.flatMap((s) => (s.fill === undefined ? [] : [s.fill]))
+    ? template.slots.flatMap((s) => (s.fill && !s.on ? [s.fill] : []))
     : [item];
   const kinds = new Map<string, ConnectorDef | undefined>();
   for (const type of types)
