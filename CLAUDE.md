@@ -9,7 +9,7 @@ Packages: `core`, `authoring` (actions turned into commands, shared by clients),
 2. `core` and `authoring` never import from a domain package (`storage`, later `architecture`). Dependencies point towards `core` only.
 3. Commands are the only way to change a model. No other code path mutates model state.
 4. Behaviours and authoring actions are pure and deterministic: same inputs, same outputs, no clocks, randomness or I/O.
-5. Every change comes with tests.
+5. Every change comes with tests. They live in the package's `test` directory, never among the sources in `src`.
 6. Ask before choosing anything the spec does not cover. Do not decide silently; record the answer in the spec.
 7. Follow "Principles for structuring the code" in the spec's Architecture section: never branch on what a thing is (its type, domain, or whether it is a reference) to decide what it does; it follows from its connectors, components and behaviours. If a change seems to need such a branch, stop and raise it instead of adding it.
 8. `docs/external-reference/` holds other systems' specs (e.g. OFML) for study only. It never describes this system and is never a source of requirements.
