@@ -8,6 +8,7 @@
 
 import {
   alongLine,
+  COVERS_HOLE,
   type Command,
   type ConnectorRef,
   connectorDefinition,
@@ -1430,20 +1431,34 @@ function holdMakingWay(
       surface && hung.length > 0
         ? waysRound(editor.model, surface, hung, on)
         : [new Map<EntityId, number>()];
+    // Where one of them would cover a window it is kept out of, wherever the rest go,
+    // that is why (see "Wall furniture leaves windows clear" in the spec).
+    let covers: Failure | undefined;
     const hold = (by: ReadonlyMap<EntityId, number>) => {
       const tried = editor.fork();
       const sent: Command[] = [];
       if (shiftHung(tried, sent, hung, by)) return undefined;
-      for (const { part } of group)
-        if (holdOn(tried, sent, part.entity, part.line, part.along))
-          return undefined;
+      for (const { part } of group) {
+        const failed = holdOn(tried, sent, part.entity, part.line, part.along);
+        if (!failed) continue;
+        if (
+          failed.violations.some(
+            (v) =>
+              v.code === COVERS_HOLE &&
+              group.some((g) => g.part.entity === v.entity),
+          )
+        )
+          covers = failed;
+        return undefined;
+      }
       return sent;
     };
     let sent: Command[] | undefined;
     for (const by of ways) {
       sent = hold(by);
-      if (sent) break;
+      if (sent || covers) break;
     }
+    if (covers) return covers;
     if (!sent) {
       const { entity, line } = (group[0] as (typeof going)[number]).part;
       return refuse(

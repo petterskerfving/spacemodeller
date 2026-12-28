@@ -188,6 +188,33 @@
           "type": "architecture/opening"
         }
       ]
+    },
+    {
+      "id": "window@2",
+      "label": "Window",
+      "categories": ["window"],
+      "envelope": {
+        "size": [0.8794, 1.3191, 0.01],
+        "min": [-0.4397, 0, -0.01]
+      },
+      "connectors": [
+        {
+          "name": "wall",
+          "kind": "wall-surface-back",
+          "frame": {
+            "position": [0, 0, 0]
+          },
+          "required": true
+        }
+      ],
+      "behaviours": [
+        {
+          "type": "architecture/opening"
+        },
+        {
+          "type": "architecture/walls-clear"
+        }
+      ]
     }
   ],
   "label": "Rooms"

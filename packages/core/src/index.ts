@@ -7,7 +7,9 @@ export {
 } from "./arrangements.js";
 export {
   builtInBehaviours,
+  COVERS_HOLE,
   connectorCompatibility,
+  coveredHoles,
   crossedObstacles,
   formRow,
   hangingTogether,

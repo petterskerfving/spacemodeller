@@ -3,12 +3,19 @@ import type {
   EntityId,
   Model,
   Obstacle,
+  ObstacleHole,
   Vec3,
   Violation,
 } from "../api.js";
 import { type Frame, lookupConnector, rotateY } from "../connectors.js";
 import { rulesFor } from "../domains.js";
 import { solve } from "../placement.js";
+
+/**
+ * The code of the refusal of a part that would cover a hole it is kept out of, such as a
+ * wall cabinet in front of a window.
+ */
+export const COVERS_HOLE = "covers-hole";
 
 /** Penetration (metres) that still counts as touching. */
 const TOUCH = 1e-6;
@@ -168,6 +175,59 @@ function crossing(box: Box, obstacle: Obstacle): boolean {
       hole.top >= hi - TOUCH,
   );
 }
+
+/**
+ * Whether `box` covers `hole` of `obstacle` by more than touching, seen square to the
+ * obstacle: its stretch along the obstacle's foot and its heights overlap the hole's, by
+ * more than touching. How far it stands from the obstacle does not count.
+ */
+function covering(box: Box, obstacle: Obstacle, hole: ObstacleHole): boolean {
+  const p: [number, number] = [obstacle.from[0], obstacle.from[2]];
+  const q: [number, number] = [obstacle.to[0], obstacle.to[2]];
+  const length = Math.hypot(q[0] - p[0], q[1] - p[1]);
+  if (length <= TOUCH) return false;
+  const d: [number, number] = [(q[0] - p[0]) / length, (q[1] - p[1]) / length];
+  const middle = (box.cx - p[0]) * d[0] + (box.cz - p[1]) * d[1];
+  const half =
+    box.hx * Math.abs(box.u[0] * d[0] + box.u[1] * d[1]) +
+    box.hz * Math.abs(box.v[0] * d[0] + box.v[1] * d[1]);
+  const foot = Math.min(obstacle.from[1], obstacle.to[1]);
+  return (
+    Math.min(middle + half, hole.to) - Math.max(middle - half, hole.from) >
+      TOUCH &&
+    Math.min(box.y1, foot + hole.top) - Math.max(box.y0, foot + hole.bottom) >
+      TOUCH
+  );
+}
+
+/**
+ * The first hole of `obstacles` that `id`, in `box`, is kept out of and covers, of those
+ * `judge` says to judge.
+ */
+function coveredBy(
+  obstacles: readonly Obstacle[],
+  id: EntityId,
+  box: Box,
+  judge: (o: Obstacle, hole: ObstacleHole) => boolean,
+): { obstacle: Obstacle; hole: ObstacleHole } | undefined {
+  for (const obstacle of obstacles)
+    for (const hole of obstacle.holes ?? [])
+      if (
+        hole.keepsOut?.includes(id) &&
+        judge(obstacle, hole) &&
+        covering(box, obstacle, hole)
+      )
+        return { obstacle, hole };
+  return undefined;
+}
+
+/** Whether two holes are the same rectangle, the same thing. */
+const sameHole = (a: ObstacleHole, b: ObstacleHole) =>
+  a.from === b.from &&
+  a.to === b.to &&
+  a.bottom === b.bottom &&
+  a.top === b.top &&
+  a.entity === b.entity;
 
 /**
  * How far to push `ids`, each where it is moved by `by`, across the floor so the first
@@ -344,15 +404,67 @@ export function crossedObstacles(
   return out.sort((a, b) => (a.entity < b.entity ? -1 : 1));
 }
 
-/** Whether two obstacles are the same rectangle with the same holes. */
+/**
+ * Every part with no-overlap covering a hole as the model stands, with the hole and the
+ * obstacle it is in: those kept out of it (`refused`), as in a model saved before the
+ * rule, and those only advised not to (see "Wall furniture leaves windows clear" in the
+ * spec). For a report, one line per part and hole.
+ */
+export function coveredHoles(model: Model): {
+  entity: EntityId;
+  obstacle: EntityId;
+  hole?: EntityId;
+  refused: boolean;
+}[] {
+  const obstacles = obstaclesOf(model);
+  const out: ReturnType<typeof coveredHoles> = [];
+  if (!obstacles.some((o) => o.holes?.some((h) => h.keepsOut || h.advises)))
+    return out;
+  for (const [id, at] of solve(model).placements) {
+    if (!keptOut(model, id)) continue;
+    const box = boxOf(model, id, at);
+    if (!box) continue;
+    for (const o of obstacles)
+      for (const hole of o.holes ?? []) {
+        const refused = hole.keepsOut?.includes(id) ?? false;
+        if (!refused && !hole.advises?.includes(id)) continue;
+        if (!covering(box, o, hole)) continue;
+        out.push({
+          entity: id,
+          obstacle: o.entity,
+          ...(hole.entity !== undefined ? { hole: hole.entity } : {}),
+          refused,
+        });
+      }
+  }
+  return out.sort((a, b) =>
+    a.entity === b.entity
+      ? (a.hole ?? "") < (b.hole ?? "")
+        ? -1
+        : 1
+      : a.entity < b.entity
+        ? -1
+        : 1,
+  );
+}
+
+/**
+ * Whether two obstacles are the same rectangle with the same holes in it: which parts it
+ * lets through or keeps out of a hole does not count, so a part coming onto a wall does
+ * not have every part judged again.
+ */
 function sameObstacle(a: Obstacle, b: Obstacle): boolean {
   const near = (x: Vec3, y: Vec3) =>
     Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) <= 1e-9;
+  const holes = (o: Obstacle) =>
+    JSON.stringify(
+      (o.holes ?? []).map((h) => [h.from, h.to, h.bottom, h.top, h.entity]),
+    );
   return (
     near(a.from, b.from) &&
     near(a.to, b.to) &&
     a.height === b.height &&
-    JSON.stringify(a.holes ?? []) === JSON.stringify(b.holes ?? [])
+    holes(a) === holes(b)
   );
 }
 
@@ -414,20 +526,42 @@ function crossingsAfter(
     if (!keptOut(after, id)) continue;
     const box = boxOf(after, id, now);
     if (!box) continue;
-    for (const o of obstacles) {
-      if (o.lets?.includes(id)) continue;
-      const changed = !(old.get(o.entity) ?? []).some((b) =>
-        sameObstacle(o, b),
-      );
-      if (!moved && !changed) continue;
-      if (!crossing(box, o)) continue;
+    const changed = (o: Obstacle) =>
+      !(old.get(o.entity) ?? []).some((b) => sameObstacle(o, b));
+    const through = obstacles.find(
+      (o) => !o.lets?.includes(id) && (moved || changed(o)) && crossing(box, o),
+    );
+    if (through) {
       violations.push({
         code: "crosses-obstacle",
-        message: `${labelOf(after, id)} would go through ${labelOf(after, o.entity)}`,
+        message: `${labelOf(after, id)} would go through ${labelOf(after, through.entity)}`,
         entity: id,
       });
-      break;
+      continue;
     }
+    // Kept out of a hole, such as a wall cabinet out of a window, it may not cover it:
+    // judged where it moved, the hole changed or it was not kept out of it before, as a
+    // hood just held again by its stove where it already was.
+    const keptOutBefore = (o: Obstacle, hole: ObstacleHole) =>
+      (old.get(o.entity) ?? []).some(
+        (b) =>
+          sameObstacle(o, b) &&
+          (b.holes ?? []).some(
+            (h) => sameHole(h, hole) && h.keepsOut?.includes(id),
+          ),
+      );
+    const covered = coveredBy(
+      obstacles,
+      id,
+      box,
+      (o, hole) => moved || !keptOutBefore(o, hole),
+    );
+    if (covered)
+      violations.push({
+        code: COVERS_HOLE,
+        message: `${labelOf(after, id)} would cover ${labelOf(after, covered.hole.entity ?? covered.obstacle.entity)}`,
+        entity: id,
+      });
   }
   return violations;
 }

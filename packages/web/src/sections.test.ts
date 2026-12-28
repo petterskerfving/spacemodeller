@@ -75,7 +75,7 @@ describe("the palette's sections", () => {
       "door@2",
       "door-glass@2",
       "doorway@2",
-      "window@1",
+      "window@2",
     ]);
     const [storage, diningSection, living, kitchen] = sections;
     expect(storage?.parts.map((p) => p.id)).toEqual(["shelf-pin@1", "shelf@1"]);

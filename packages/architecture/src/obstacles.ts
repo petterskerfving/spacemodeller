@@ -7,13 +7,14 @@
 
 import {
   type Behaviour,
+  connectorDefinition,
   type EntityId,
   type Model,
   type Obstacle,
   obstacleCrossings,
   type Vec3,
 } from "@space-model/core";
-import { edgeOf } from "./components.js";
+import { CORNER, CORNER_EDGE, edgeOf, JUNCTION, WALL } from "./components.js";
 import { spacesIn } from "./describe.js";
 import { openingsIn } from "./openings.js";
 import {
@@ -60,6 +61,64 @@ function matedWithWalls(model: Model): Map<EntityId, Set<EntityId>> {
   return out;
 }
 
+/**
+ * How a part is attached to a wall by the connector of the wall's edge it mates with
+ * (decided with the owner 23 Dec 2026, see "Wall furniture leaves windows clear" in the
+ * spec): on the junction with the floor or a corner's point on the floor it stands, on
+ * the wall's surface or up a corner's edge it hangs. One held on a line of a part
+ * attached to a wall, as a hood over its stove, hangs on that wall too.
+ */
+const ATTACHED: Readonly<Record<string, "stands" | "hangs">> = {
+  [JUNCTION]: "stands",
+  [CORNER]: "stands",
+  [WALL]: "hangs",
+  [CORNER_EDGE]: "hangs",
+};
+
+/**
+ * For each wall, the parts standing on it and those hanging on it, as `ATTACHED` says,
+ * with those held on a line of either; a part doing both hangs. Doors and windows are
+ * the building's, so in neither.
+ */
+function attachedToWalls(
+  model: Model,
+  openings: ReadonlySet<EntityId>,
+): Map<EntityId, { stands: Set<EntityId>; hangs: Set<EntityId> }> {
+  const out = new Map<
+    EntityId,
+    { stands: Set<EntityId>; hangs: Set<EntityId> }
+  >();
+  for (const [id, e] of model.entities) {
+    if (openings.has(id)) continue;
+    for (const m of e.components.mates ?? []) {
+      const how = ATTACHED[m.other.connector];
+      const edge = how && edgeOf(model, m.other.entity);
+      if (!edge) continue;
+      for (const wall of edge.planes) {
+        const on = out.get(wall) ?? { stands: new Set(), hangs: new Set() };
+        on[how].add(id);
+        out.set(wall, on);
+      }
+    }
+  }
+  // Held on a line of a part on a wall, such as a hood over a stove (decided with the
+  // owner 23 Dec 2026): what stands on a part's top is held by no line, so not counted.
+  const on = [...out].map(
+    ([wall, a]) => [wall, new Set([...a.stands, ...a.hangs])] as const,
+  );
+  for (const [id, e] of model.entities) {
+    if (openings.has(id)) continue;
+    for (const m of e.components.mates ?? []) {
+      if (!connectorDefinition(model, m.other)?.line) continue;
+      for (const [wall, parts] of on)
+        if (parts.has(m.other.entity) && !parts.has(id))
+          out.get(wall)?.hangs.add(id);
+    }
+  }
+  for (const a of out.values()) for (const id of a.hangs) a.stands.delete(id);
+  return out;
+}
+
 /** A room's level floor: its height in the world and its closed outlines from above. */
 interface Floor {
   readonly space: EntityId;
@@ -100,7 +159,8 @@ const placed = new WeakMap<Model, readonly Obstacle[]>();
  * between its corners, and to its drawn end where nothing meets it yet (`ROOM_REACH`), up
  * from its floor to the floor above it or without end (`heightUnder`), with its doors and
  * windows as holes. It lets through the
- * parts mated with it or its edges, and every door and window.
+ * parts mated with it or its edges, and every door and window. What hangs on it is kept
+ * out of its holes, and what stands on it advised to keep clear of them.
  */
 export function wallObstacles(model: Model): readonly Obstacle[] {
   let out = placed.get(model);
@@ -109,6 +169,7 @@ export function wallObstacles(model: Model): readonly Obstacle[] {
   // Doors and windows are the building's, not furniture: a door matched between rooms
   // reaches into the wall beside its own (chosen while building).
   const openings = openingsIn(model);
+  const attached = attachedToWalls(model, new Set(openings));
   const list: Obstacle[] = [];
   const floors: Floor[] = [];
   for (const space of spacesIn(model)) {
@@ -141,12 +202,20 @@ export function wallObstacles(model: Model): readonly Obstacle[] {
         from,
         to,
         ...(height !== undefined ? { height } : {}),
-        holes: span.holes.map((h) => ({
-          from: h.from,
-          to: h.to,
-          bottom: h.bottom,
-          top: h.top,
-        })),
+        // What hangs on the wall may not cover its doors and windows; what stands on
+        // it is advised not to (see "Wall furniture leaves windows clear").
+        holes: span.holes.map((h) => {
+          const on = attached.get(span.wall);
+          return {
+            from: h.from,
+            to: h.to,
+            bottom: h.bottom,
+            top: h.top,
+            entity: h.opening,
+            ...(on && on.hangs.size > 0 ? { keepsOut: [...on.hangs] } : {}),
+            ...(on && on.stands.size > 0 ? { advises: [...on.stands] } : {}),
+          };
+        }),
         lets: [...new Set([...(mated.get(span.wall) ?? []), ...openings])],
       });
     }
