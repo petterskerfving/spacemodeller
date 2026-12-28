@@ -71,8 +71,8 @@ export function place(
   if (!template && !type)
     return refusal("unknown-type", `${item} is not installed`);
   const yaw = normalizeYaw(ask.yaw ?? 0);
-  const at =
-    (ask.aim && aimedAt(session, item, ask.aim, yaw, ask.step)) ?? ask.at;
+  const aimed = ask.aim && aimedAt(session, item, ask.aim, yaw, ask.step);
+  const at = aimed?.at ?? ask.at;
   if (!at)
     return refusal(
       "nowhere-asked",
@@ -121,6 +121,7 @@ export function place(
     const landed = landOn(editor, id, by, ask.step, false, {
       ...(ask.snap ? { snap: true } : {}),
       ...(ask.onto ? { onto: ask.onto } : {}),
+      ...(aimed ? { aimed: aimed.on } : {}),
       made: true,
     });
     if (!landed.ok) return landed;
@@ -146,7 +147,7 @@ export function place(
  * part its template fills) mates with, such as a top for a vase, a wall for a wall
  * cabinet or the floor for a chair, along and up it in whole `step`s from the surface's
  * own place; its middle there, seen along the surface, so it is drawn round the pointer.
- * Undefined where the ray meets no such surface.
+ * With it, the connector met there (`on`). Undefined where the ray meets no such surface.
  */
 function aimedAt(
   session: Session,
@@ -154,7 +155,7 @@ function aimedAt(
   ray: Ray,
   yaw: number,
   step?: number,
-): Vec3 | undefined {
+): { at: Vec3; on: ConnectorRef } | undefined {
   const model = session.editor.model;
   const template = model.templates.get(item);
   const types = template
@@ -172,6 +173,7 @@ function aimedAt(
         up: number;
         axes: Axes;
         foot: boolean;
+        on: ConnectorRef;
       }
     | undefined;
   for (const [id] of model.entities) {
@@ -204,7 +206,8 @@ function aimedAt(
         ray.origin[2] + d[2] * hit.distance,
       ];
       if (!covers(model, ref, point)) continue;
-      best = { ...hit, axes: axesOf(model, ref), foot };
+      const on = { entity: id, connector: mine.name };
+      best = { ...hit, axes: axesOf(model, ref), foot, on };
     }
   }
   if (!best) return undefined;
@@ -244,11 +247,12 @@ function aimedAt(
   const round = (v: number) => (step ? Math.round(v / step) * step + 0 - v : 0);
   const da = round(along);
   const db = round(up);
-  return [
+  const at: Vec3 = [
     hit[0] - off[0] + da * a[0] + db * b[0],
     hit[1] - off[1] + da * a[1] + db * b[1],
     hit[2] - off[2] + da * a[2] + db * b[2],
   ];
+  return { at, on: best.on };
 }
 
 const dot = (p: Vec3, q: Vec3) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];

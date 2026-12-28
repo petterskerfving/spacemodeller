@@ -22,8 +22,11 @@ import { kitchenCatalog } from "@space-model/kitchen";
 import {
   addSpace,
   addWall,
+  architectureCatalog,
   domainModules,
+  openingsOn,
 } from "@space-model/products/modules";
+import { VirtualTimeScheduler } from "rxjs";
 import { describe, expect, it } from "vitest";
 import {
   DRAG_FLOOR_STEP,
@@ -38,13 +41,14 @@ function done(result: ActionResult): Session {
   return result.session;
 }
 
-/** Drags `item` from the palette, aims it with `rays` in turn, and lets go. */
+/** Drags `item` from the palette, aims it with `rays`, one a frame, and lets go. */
 function dragged(
   s: Session,
   item: string,
   ...rays: (Ray | undefined)[]
 ): PaletteDrop | undefined {
-  const i = createInteraction(initialState(s));
+  const frame = new VirtualTimeScheduler();
+  const i = createInteraction(initialState(s), { frame });
   let told: PaletteDrop | undefined;
   const sub = i.drops$.subscribe((d) => {
     told = d;
@@ -54,8 +58,10 @@ function dragged(
     item,
     ask: { yaw: 0, step: DRAG_FLOOR_STEP, snap: true },
   });
-  for (const ray of rays)
+  for (const ray of rays) {
     i.dispatch(ray ? { type: "aim", ray } : { type: "aim" });
+    frame.flush();
+  }
   i.dispatch({ type: "drop" });
   sub.unsubscribe();
   i.close();
@@ -124,6 +130,40 @@ describe("dragging from the palette onto the scene", () => {
       placeOnFloorAt(s, "wall-cabinet@1", undefined, 0, ray),
     );
     expect(placed.editor.model).toEqual(clicked.editor.model);
+  });
+
+  it("keeps a window where it last fitted while aimed at another", () => {
+    let s = startSession(architectureCatalog, [], {
+      actor: "test",
+      modules: domainModules,
+    });
+    // Two walls facing each other, 4 m apart.
+    s = done(addSpace(s, { id: "room" }));
+    s = done(
+      addWall(s, { space: "room", id: "w1", through: [0, -2], facing: [0, 1] }),
+    );
+    s = done(
+      addWall(s, { space: "room", id: "w2", through: [0, 2], facing: [0, -1] }),
+    );
+    const at = (x: number): Ray => ({
+      origin: [x, 1.4, 0],
+      direction: [0, 0, -1],
+    });
+    s = commit(s, dragged(s, "window@2", at(0)));
+    const [first] = openingsOn(s.editor.model, "w1");
+    // Over the first window, it stays at the last place it fitted, on the same wall.
+    s = commit(s, dragged(s, "window@2", at(2), at(1.5), at(0.3)));
+    expect(openingsOn(s.editor.model, "w2")).toEqual([]);
+    const second = openingsOn(s.editor.model, "w1").find((o) => o !== first);
+    expect(worldTransform(s.editor.model, second as string).position[0]).toBe(
+      1.5,
+    );
+    // Aimed only there, it fits nowhere: refused, saying why.
+    const d = dragged(s, "window@2", at(0.3));
+    expect(d?.result).toMatchObject({
+      ok: false,
+      violations: [{ code: "openings-overlap" }],
+    });
   });
 
   it("drops nothing when let go back over the palette", () => {

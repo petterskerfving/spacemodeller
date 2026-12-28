@@ -162,6 +162,11 @@ export interface LandingAsk {
    */
   readonly onto?: ConnectorRef;
   /**
+   * The connector the pointer is on, by the place intent's ray: only a preference, unless
+   * a behaviour of the thing says it stays where it is aimed (`LandingRules.staysWhereAimed`).
+   */
+  readonly aimed?: ConnectorRef;
+  /**
    * Whether every place offered is listed, however far from where it is asked to go,
    * such as each free slot of every set (18 Dec 2026, for click to add's options, see
    * "Click to add" in the spec); a drag draws in only those near it.
@@ -246,6 +251,13 @@ export interface LandingRules {
    * only where it is asked for high enough up (see "Furniture domain: legs" in the spec).
    */
   allows?(model: Model, part: EntityId, by: Vec3, landing: Landing): boolean;
+  /**
+   * Whether what carries the behaviour, aimed at a surface it can stand by, goes there or
+   * nowhere: refused where it does not fit, rather than taken to another that has room,
+   * as a kitchen section is. So a new window aimed at a door stays off the wall across
+   * the room (see "Doors and windows" in the spec).
+   */
+  readonly staysWhereAimed?: boolean;
   /**
    * The landings of `entity`, moved by `by`, given those found for its connectors
    * (`found`, nearest first): the rules may keep, change, replace or add to them. With
@@ -1582,8 +1594,14 @@ function landed(
   });
   // With more than the thing selected, only landings that move all of it will do.
   const all = together ? found.filter((l) => l.movesAll) : found;
-  // Asked onto a connector, the places mating with it, where there are any.
-  const onto = ask.onto;
+  const rules = rulesOf(model, entity);
+  // Asked onto a connector, the places mating with it, where there are any. What stays
+  // where it is aimed goes there or nowhere.
+  const aimedOnly =
+    ask.onto === undefined &&
+    ask.aimed !== undefined &&
+    rules.some((r) => r.staysWhereAimed);
+  const onto = aimedOnly ? ask.aimed : ask.onto;
   const ontoIt = onto
     ? all.filter(
         (l) =>
@@ -1591,7 +1609,7 @@ function landed(
           l.target.connector === onto.connector,
       )
     : [];
-  const landings = ontoIt.length > 0 ? ontoIt : all;
+  const landings = ontoIt.length > 0 || aimedOnly ? ontoIt : all;
   if (together && landings.length === 0)
     return fail(
       "apart-from-selection",
@@ -1666,7 +1684,6 @@ function landed(
   let fallback:
     | { tried: Command[]; model: Model; named: string | undefined }
     | undefined;
-  const rules = rulesOf(model, entity);
   // Whether a landing is on the line or surface its part already mates by that connector.
   const holding = (landing: Landing) =>
     landing.target !== undefined &&
@@ -1892,6 +1909,7 @@ function landed(
           return { ok: false, violations: sent.violations };
         if (slides && stopsAt(landing, sent.violations))
           return { ok: false, violations: sent.violations };
+        if (aimedOnly) refused ??= { ok: false, violations: sent.violations };
         continue;
       }
       // Onto another part with a label of its own, the step names it, as "Move Vase onto
@@ -1990,6 +2008,8 @@ function landed(
   // With nothing it needs, or needing only to stand, the first refusal says why, such as
   // what it would overlap.
   if ((needed.length === 0 || standingOnly) && refused) return refused;
+  // So too where it goes only where it is aimed, such as over another opening there.
+  if (aimedOnly && refused) return refused;
   // Where it has places unturned, the turn is why it has none: a place there sets its
   // facing, as a wall does a wall cabinet's.
   if (

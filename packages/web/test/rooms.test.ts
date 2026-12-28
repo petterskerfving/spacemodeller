@@ -358,6 +358,51 @@ describe("doors and windows in the 3D view", () => {
     expect(openingOf(after, w)?.along).toBeCloseTo(2.5, 9);
   });
 
+  describe("a new door or window aimed where it does not fit", () => {
+    // From the room's middle, level, at a point of w2 (z = 0), w3 (x = 4) or w4 (z = 3).
+    const EYE: Vec3 = [12, 1.5, 6.5];
+    const at = (x: number, z: number) => ({
+      origin: EYE,
+      direction: [10 + x - EYE[0], 0, 5 + z - EYE[2]] as Vec3,
+    });
+    const placed = (s: Session, item: string, ray: ReturnType<typeof at>) => {
+      const r = placeOnFloorAt(s, item, undefined, 0, ray);
+      if (!r.ok) return r.violations.map((v) => v.code);
+      const o = openingOf(r.session.editor.model, r.step.entity);
+      return `${o?.plane} at ${o?.along.toFixed(2)}`;
+    };
+
+    it("is refused there, not taken to another wall", () => {
+      const s = withOpenings();
+      // d1 is 1 m along w2 and win1 3 m along it.
+      expect(placed(s, "window@2", at(1, 0))).toContain("openings-overlap");
+      expect(placed(s, "window@2", at(3, 0))).toContain("openings-overlap");
+      expect(placed(s, "door@2", at(1.3, 0))).toContain("openings-overlap");
+      expect(placed(s, "door@2", at(3, 0))).toContain("openings-overlap");
+    });
+
+    it("is refused past its wall's end, as a dragged one is", () => {
+      expect(placed(room(), "window@2", at(0.2, 0))).toEqual([
+        "opening-off-wall",
+      ]);
+      expect(placed(room(), "door@2", at(4, 0.2))).toEqual([
+        "opening-off-wall",
+      ]);
+    });
+
+    it("goes where it is aimed on every wall where it fits", () => {
+      const s = withOpenings();
+      expect(placed(s, "window@2", at(2, 0))).toBe("w2 at 2.00");
+      expect(placed(s, "window@2", at(4, 1))).toBe("w3 at 1.00");
+      expect(placed(s, "door@2", at(1, 3))).toBe("w4 at -1.00");
+    });
+
+    it("asked for at a point, not aimed, goes to the nearest place it fits", () => {
+      const r = placeOnFloorAt(withOpenings(), "window@2", [11, 0, 5.1]);
+      expect(r.ok).toBe(true);
+    });
+  });
+
   it("draws a door as a part and a window only by its wall's pane", () => {
     const model = withOpenings().editor.model;
     const drawn = parts(model).map((p) => p.id);
