@@ -39,7 +39,10 @@ export interface Store {
    * core's answer; a refusal changes nothing.
    */
   submit(intent: Intent): ReturnType<Intent>;
-  /** Undoes or redoes the newest action, whoever took it; when shared, once confirmed. */
+  /**
+   * Undoes or redoes the newest action, whoever took it; when shared, once confirmed, and
+   * given up if by then another action is the newest.
+   */
   travel(which: "undo" | "redo"): void;
   /** Resolves once nothing is waiting. */
   idle(): Promise<void>;
