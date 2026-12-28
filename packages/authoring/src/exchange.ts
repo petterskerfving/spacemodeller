@@ -3,16 +3,18 @@
 // section. Which may be exchanged for which is catalog data, the exchange groups; nothing
 // here names a group or a kind of product.
 
-import type {
-  Command,
-  EntityId,
-  Model,
-  TypeRef,
-  Violation,
+import {
+  behavioursOn,
+  type Command,
+  type Editor,
+  type EntityId,
+  type Model,
+  type TypeRef,
+  type Violation,
 } from "@space-model/core";
 import { heldBy } from "./assembly.js";
 import { exchangeRunPart, isRunPart } from "./runs.js";
-import { type ActionResult, act, type Session } from "./session.js";
+import { type ActionResult, act, type Maker, type Session } from "./session.js";
 import {
   exchangeArticleOn,
   exchangeSlotTypeWith,
@@ -163,9 +165,13 @@ export function exchange(
     const commands: Command[] = [];
     const created: EntityId[] = [];
     for (const entity of changing) {
-      const done = isRunPart(editor.model, entity)
-        ? exchangeRunPart(editor, make, entity, type)
-        : exchangeArticleOn(editor, make, entity, type);
+      // Gone with one exchanged before it, as the legs of one row change together.
+      if (!editor.model.entities.has(entity)) continue;
+      const done =
+        ownExchange(editor, make, entity, type) ??
+        (isRunPart(editor.model, entity)
+          ? exchangeRunPart(editor, make, entity, type)
+          : exchangeArticleOn(editor, make, entity, type));
       if (!done.ok) return done;
       commands.push(...done.commands);
       created.push(done.id);
@@ -181,6 +187,25 @@ export function exchange(
       created,
     };
   });
+}
+
+/** What exchanging one entity came to: the commands sent, and the new one's id. */
+export type Exchanged =
+  | { ok: true; commands: Command[]; id: EntityId }
+  | { ok: false; violations: readonly Violation[] };
+
+/** The exchange a behaviour `entity` carries does itself, if any (see `exchange` there). */
+function ownExchange(
+  editor: Editor,
+  make: Maker,
+  entity: EntityId,
+  type: TypeRef,
+): Exchanged | undefined {
+  for (const { behaviour } of behavioursOn(editor.model, entity)) {
+    const done = behaviour.exchange?.(editor, make, entity, type);
+    if (done) return done;
+  }
+  return undefined;
 }
 
 /**

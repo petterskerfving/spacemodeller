@@ -7,14 +7,18 @@
 import {
   type Behaviour,
   type Editor,
+  type EntityId,
   type Model,
   rowGroup,
   rowMember,
   set,
+  type TypeRef,
 } from "@space-model/core";
+import type { Exchanged } from "./exchange.js";
 import type { LandingRules, PlaceOffers } from "./landing.js";
 import type { PlaceOption } from "./options.js";
 import { rowGroupLanding, rowLanding } from "./runs.js";
+import type { Maker } from "./session.js";
 import { setOffers } from "./templates.js";
 
 declare module "@space-model/core" {
@@ -33,6 +37,18 @@ declare module "@space-model/core" {
       options: readonly PlaceOption[],
       params: P,
     ): number | undefined;
+    /**
+     * Exchanges what carries it for a new part of `type` where that takes more than
+     * putting one in the other's place (see "Exchanging articles" in the spec), such as a
+     * leg, which its row never stands without: sends the commands to `editor`. Undefined
+     * to leave it to the exchange.
+     */
+    exchange?(
+      editor: Editor,
+      make: Maker,
+      entity: EntityId,
+      type: TypeRef,
+    ): Exchanged | undefined;
   }
 }
 

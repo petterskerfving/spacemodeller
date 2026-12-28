@@ -136,6 +136,7 @@ export function derivedConnector(
         ...(found.line ? { line: found.line } : {}),
         ...(found.surface ? { surface: found.surface } : {}),
         ...(found.required === undefined ? {} : { required: found.required }),
+        ...(found.instead === undefined ? {} : { instead: found.instead }),
       };
   }
   return undefined;

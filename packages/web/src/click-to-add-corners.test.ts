@@ -188,7 +188,7 @@ describe("the full list", () => {
     for (const o of all.filter((o) => o.end))
       expect(o.why).toContain("against a line's end");
     // A wall cabinet's bare walls, which the short list keeps only with nothing better.
-    const hung = addOptions(s, "wall-cabinet@2", { all: true });
+    const hung = addOptions(s, "wall-cabinet@3", { all: true });
     expect(hung.every((o) => o.why.includes("only where nothing better"))).toBe(
       true,
     );
@@ -203,7 +203,7 @@ describe("the full list", () => {
       along(room(), [PLAIN, PLAIN], 0.85),
     ];
     for (const s of rooms)
-      for (const item of [PLAIN, CABINET, FRIDGE, "wall-cabinet@2"]) {
+      for (const item of [PLAIN, CABINET, FRIDGE, "wall-cabinet@3"]) {
         const all = addOptions(s, item, { all: true }).map(where);
         for (const o of addOptions(s, item))
           expect(all).toContainEqual(where(o));

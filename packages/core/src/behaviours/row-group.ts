@@ -32,15 +32,16 @@ import {
 import { groundAt, makeGroundAt } from "../ground.js";
 import { relativeFrame, solve, worldFrame } from "../placement.js";
 import { previewCommand } from "../preview.js";
-import { GENERIC_ROW_TYPE, rowTypeOf } from "../rows.js";
+import { GENERIC_ROW_TYPE } from "../rows.js";
 import {
   beyond,
   neighbour,
+  partRow,
   pastLineEnd,
   rowlessRunOf,
-  rowOf,
   type Side,
   sideOf,
+  waysOfPart,
 } from "./row.js";
 
 type Connect = Extract<Command, { type: "Connect" }>;
@@ -49,9 +50,9 @@ type Placements = ReadonlyMap<EntityId, Frame>;
 
 const opposite = (side: Side): Side => (side === "left" ? "right" : "left");
 
-/** The connectors `entity` lines up in rows by, if it does. */
+/** The connectors `entity` lines up in rows by as it stands now, if it does. */
 function runOf(model: Model, entity: EntityId) {
-  return rowOf(model, model.entities.get(entity)?.components.instanceOf);
+  return partRow(model, entity);
 }
 
 /**
@@ -182,8 +183,8 @@ function heldElsewhere(
 }
 
 /**
- * The command that stands `part` where it stands now, by its connector of the same name
- * as a part of its row stands by: on the line or surface that part stands on, its back
+ * The command that stands `part` where it stands now, by its back or its bottom as a part
+ * of its row does: on the line or surface that part stands on, its back
  * on a wall or its bottom on the floor, or, where it cannot mate with that, as beside a
  * corner part, on one it lies on (see `lyingOn`). Nothing where it stands already, or no
  * part given stands.
@@ -199,7 +200,14 @@ function standing(
   );
   const mate = holder === undefined ? undefined : standMateOf(model, holder);
   if (!mate) return [];
-  const from = { entity: part, connector: mate.connector };
+  // By its own back where the other stands by its back, whatever each calls it, as a wall
+  // cabinet's feet among base sections; else by its own bottom, or the like-named one.
+  const own = runOf(model, part);
+  const byBack =
+    holder !== undefined && mate.connector === runOf(model, holder)?.back;
+  const connector = byBack ? own?.back : (own?.bottom ?? mate.connector);
+  if (own === undefined || connector === undefined) return [];
+  const from = { entity: part, connector };
   if (!connectorDefinition(model, from)) return [];
   const placements = solve(model).placements;
   // On the line or surface its neighbour stands on, as along a straight row; else, where
@@ -362,11 +370,16 @@ export function rowOfPart(
     : undefined;
 }
 
-/** The parts of `row`: its children, in the order the model holds them. */
+/**
+ * The parts of `row`: its children that line up in rows, in the order the model holds
+ * them. A row may own others, such as legs under its parts, which are none of its line
+ * (see "A row can own parts that do not line up in it" in the spec).
+ */
 export function partsOfRow(model: Model, row: EntityId): EntityId[] {
   const parts: EntityId[] = [];
   for (const [id, entity] of model.entities)
-    if (entity.components.parent === row) parts.push(id);
+    if (entity.components.parent === row && waysOfPart(model, id).length > 0)
+      parts.push(id);
   return parts;
 }
 
@@ -388,14 +401,8 @@ function kindOf(
 ): { readonly rowType?: TypeRef; readonly parent?: EntityId } {
   const row = rowOfPart(model, entity);
   const own = model.entities.get(row ?? entity)?.components;
-  const type = model.entities.get(entity)?.components.instanceOf;
   const rowType =
-    row !== undefined
-      ? own?.rowType
-      : (() => {
-          const t = type === undefined ? undefined : model.types.get(type);
-          return t ? rowTypeOf(t) : undefined;
-        })();
+    row !== undefined ? own?.rowType : partRow(model, entity)?.type;
   return {
     ...(rowType === undefined ? {} : { rowType }),
     ...(own?.parent === undefined ? {} : { parent: own.parent }),
@@ -424,7 +431,7 @@ export function sharedRowType(
 
 /** Whether `connector` is one of the sides `entity` lines up in rows by. */
 function isSide(model: Model, entity: EntityId, connector: string): boolean {
-  const run = rowOf(model, model.entities.get(entity)?.components.instanceOf);
+  const run = runOf(model, entity);
   return (
     run !== undefined && (run.left === connector || run.right === connector)
   );
@@ -666,8 +673,7 @@ function formRun(
   run: readonly EntityId[],
 ): Command[] {
   const self = model.entities.get(entity)?.components;
-  const type = self?.instanceOf ? model.types.get(self.instanceOf) : undefined;
-  const formed = type ? rowTypeOf(type) : undefined;
+  const formed = partRow(model, entity)?.type;
   if (!formed) return [];
   // A run of older parts and newer ones forms a row of the newer ones' row type.
   const rowType =
@@ -743,6 +749,44 @@ function formingBySide(
   return stand.length === 0 ? [] : [...made, ...stand];
 }
 
+/**
+ * A part of a row that comes to stand, or is joined, by another of the ways it lines up
+ * (see "A second way to line up" in the spec), such as a wall cabinet taken down from its
+ * wall row to stand among base sections: its old row is not one it lines up in any more,
+ * so it leaves it, for a row of its own where it stands by the new way, or, joined by a
+ * side, for the row it is joined to. Nothing while it still hangs together with others of
+ * its old row.
+ */
+function changingWay(
+  command: Connect,
+  entity: EntityId,
+  model: Model,
+): Command[] {
+  const ways = waysOfPart(model, entity);
+  if (ways.length < 2) return [];
+  const row = rowOfPart(model, entity) as EntityId;
+  const { rowType, parent } = model.entities.get(row)?.components ?? {};
+  const way = partRow(model, entity);
+  const by = [command.from, command.to].find((r) => r.entity === entity);
+  if (
+    !way ||
+    !by ||
+    way.type === rowType ||
+    !ways.some((w) => w.type === rowType) ||
+    ![way.back, way.left, way.right, way.bottom].includes(by.connector)
+  )
+    return [];
+  if (standMateOf(model, entity)?.connector === by.connector)
+    return formRow(model, [entity], way.type, parent);
+  return [
+    { type: "SetParent", entity, ...(parent === undefined ? {} : { parent }) },
+    // Placed, it is given its place in the world as it leaves.
+    ...(solve(model).placements.has(entity)
+      ? [{ type: "ClearTransform" as const, entity }]
+      : []),
+  ];
+}
+
 export const rowMember: Behaviour = {
   type: "row-member",
 
@@ -754,8 +798,9 @@ export const rowMember: Behaviour = {
   // behaviours always (the owner, 20 Dec 2026, the eighth slice of "Rows are entities"):
   // coming to stand, or connected side by side to a part in no row, it makes a row.
   react(command, entity, model) {
-    if (command.type !== "Connect" || rowOfPart(model, entity.id) !== undefined)
-      return [];
+    if (command.type !== "Connect") return [];
+    if (rowOfPart(model, entity.id) !== undefined)
+      return changingWay(command, entity.id, model);
     return [
       ...forming(command, entity.id, model),
       ...formingBySide(command, entity.id, model),

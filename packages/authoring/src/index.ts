@@ -28,6 +28,7 @@ export { type RemoveResult, remove } from "./delete.js";
 export {
   canExchange,
   canExchangeSlotType,
+  type Exchanged,
   exchange,
   exchangeable,
   exchangeSlotType,
@@ -59,6 +60,7 @@ export {
 } from "./guides.js";
 export {
   type Frame,
+  frameOnLine,
   type Hosting,
   type HostNear,
   heldConnectorOf,
@@ -94,6 +96,7 @@ export {
 export {
   addOptions,
   type FirstPlace,
+  hangsOrStands,
   type OptionsAsk,
   type PlaceOption,
   pickOption,

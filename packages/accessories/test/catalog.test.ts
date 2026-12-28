@@ -15,6 +15,7 @@ import { diningCatalog } from "@space-model/dining";
 // The GLB reader is the dining package's tooling, used here by tests only.
 import { bounds, readGlb } from "@space-model/dining/glb";
 import { kitchenCatalog, kitchenModule } from "@space-model/kitchen";
+import { legsModule } from "@space-model/legs";
 import { describe, expect, it } from "vitest";
 import { accessoriesCatalog, assetFor, assetManifest } from "../src/index.js";
 
@@ -29,7 +30,10 @@ const assetPath = (file: string) =>
 describe("the accessories catalog", () => {
   it("installs beside the dining and kitchen catalogs", () => {
     // The kitchen's newest sections carry its module's behaviours.
-    const editor = createEditor({ actor: "test", modules: [kitchenModule] });
+    const editor = createEditor({
+      actor: "test",
+      modules: [kitchenModule, legsModule],
+    });
     for (const catalog of [diningCatalog, kitchenCatalog, accessoriesCatalog])
       expect(editor.install(catalog).ok, catalog.name).toBe(true);
     expect(standsOnTops(editor.model, PLANT)).toBe(true);
@@ -180,7 +184,7 @@ describe("accessories on tables and counters", () => {
     let n = 0;
     let session = startSession(catalog, [], {
       actor: "test",
-      modules: [kitchenModule],
+      modules: [kitchenModule, legsModule],
       newId: (type) => `${type.split("@")[0]}-${++n}`,
     });
     session = ok(placeAt(session, "table@2", { position: [0, 0, 0], yaw: 0 }));

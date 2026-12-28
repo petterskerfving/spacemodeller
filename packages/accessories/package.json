@@ -17,6 +17,7 @@
   "devDependencies": {
     "@space-model/authoring": "workspace:*",
     "@space-model/dining": "workspace:*",
-    "@space-model/kitchen": "workspace:*"
+    "@space-model/kitchen": "workspace:*",
+    "@space-model/legs": "workspace:*"
   }
 }

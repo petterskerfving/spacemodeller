@@ -96,7 +96,7 @@ function base(s: Session, types: readonly string[], from = -1) {
 }
 
 /** `item` hung on the back wall at `x`, its bottom at `y`. */
-const hang = (s: Session, x: number, y = 1.45, item = "wall-cabinet@2") =>
+const hang = (s: Session, x: number, y = 1.45, item = "wall-cabinet@3") =>
   adding(s, (on) => place(on, item, { at: [x, y, -1.78] }));
 
 /** Wall cabinets at `xs`. */

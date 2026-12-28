@@ -12,7 +12,7 @@ import type {
   Model,
   TypeRef,
 } from "./api.js";
-import { typeRowOf } from "./behaviours/row.js";
+import { partRow, typeRowOf } from "./behaviours/row.js";
 
 /** The id of the generic row type, which the core always knows. */
 export const GENERIC_ROW_TYPE: TypeRef = "row@1";
@@ -70,12 +70,11 @@ export function rowBehavioursOf(
     parent === undefined
       ? undefined
       : model.entities.get(parent)?.components.rowType;
-  const ownType =
-    components?.instanceOf === undefined
-      ? undefined
-      : model.types.get(components.instanceOf);
-  const memberOf =
-    parentRow ?? (ownType === undefined ? undefined : rowTypeOf(ownType));
+  // Only a part that lines up is a member: a row's other children, such as legs under its
+  // parts, are its own but take no part in its order (see "A row can own parts that do not
+  // line up in it" in the spec).
+  const way = partRow(model, entity);
+  const memberOf = way && (parentRow ?? way.type);
   const from = (
     rowType: TypeRef | undefined,
     list: "behaviours" | "members",

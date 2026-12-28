@@ -18,6 +18,7 @@ export {
   obstacleOnTheWay,
   obstacleRefusal,
   obstacleShift,
+  partRow,
   partsOfRow,
   rowGroup,
   rowKindOf,
@@ -31,6 +32,8 @@ export {
   standMateOf,
   standRow,
   typeRowOf,
+  waysOf,
+  waysOfPart,
 } from "./behaviours/index.js";
 export {
   alongLine,

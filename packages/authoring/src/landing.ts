@@ -28,6 +28,7 @@ import {
   type Transform,
   type Vec3,
   type Violation,
+  waysOfPart,
 } from "@space-model/core";
 import { type Commands, heldBy, moveOn } from "./assembly.js";
 import {
@@ -239,11 +240,18 @@ function offeredTo(
  */
 export interface LandingRules {
   /**
+   * Whether `part`, which carries the behaviour, may land at `landing` when moved by `by`:
+   * asked of every place found for a connector of its own, also where it moves with
+   * others, such as in its row, before any `landings`. So a wall cabinet on legs hangs
+   * only where it is asked for high enough up (see "Furniture domain: legs" in the spec).
+   */
+  allows?(model: Model, part: EntityId, by: Vec3, landing: Landing): boolean;
+  /**
    * The landings of `entity`, moved by `by`, given those found for its connectors
    * (`found`, nearest first): the rules may keep, change, replace or add to them. With
    * `everywhere` they list every place, however far (see `LandingAsk.everywhere`).
    */
-  landings(
+  landings?(
     model: Model,
     entity: EntityId,
     by: Vec3,
@@ -257,7 +265,7 @@ export interface LandingRules {
    * nothing of its own lets go of its other mates, such as a section leaving its row,
    * which closes up behind it.
    */
-  leave(editor: Editor, entity: EntityId): Commands;
+  leave?(editor: Editor, entity: EntityId): Commands;
   /**
    * Where click to add ranks a place it offers (see `addOptions`), once `entity` has
    * landed there in `model`: compared number by number, lowest first, after whether the
@@ -364,6 +372,21 @@ function yawKeeping(
 function rulesOf(model: Model, entity: EntityId): LandingRules[] {
   return behavioursOn(model, entity).flatMap(({ behaviour }) =>
     behaviour.landing ? [behaviour.landing] : [],
+  );
+}
+
+/**
+ * Whether the behaviours `part` carries let it land at `landing`, moved by `by` (see
+ * `LandingRules.allows`).
+ */
+export function allowedAt(
+  model: Model,
+  part: EntityId,
+  by: Vec3,
+  landing: Landing,
+): boolean {
+  return rulesOf(model, part).every(
+    (r) => r.allows?.(model, part, by, landing) ?? true,
   );
 }
 
@@ -617,7 +640,8 @@ interface Sought extends Needed {
  * a hood's `back`, is met by either, so the landing looks for places for both. The one
  * stood in for, while its stand-in is mated with something that does not move with it
  * and so not in `needed`; and the stand-in, unless needed itself, within
- * `STAND_IN_REACH` only.
+ * `STAND_IN_REACH` only, or, one the part lines up by, such as a wall cabinet's feet on
+ * its legs, anywhere, as the connector it stands in for is.
  */
 function eitherOr(
   model: Model,
@@ -654,10 +678,21 @@ function eitherOr(
       )
         out.push({ part, def });
       if (!has(part, standIn.name) && !matedInside(standIn.name))
-        out.push({ part, def: standIn, reach: STAND_IN_REACH });
+        out.push({
+          part,
+          def: standIn,
+          ...(linesUpBy(model, part, standIn.name)
+            ? {}
+            : { reach: STAND_IN_REACH }),
+        });
     }
   }
   return out;
+}
+
+/** Whether `connector` is the back `part` lines up by, one of the ways it does. */
+function linesUpBy(model: Model, part: EntityId, connector: string): boolean {
+  return waysOfPart(model, part).some((w) => w.back === connector);
 }
 
 /** How far apart `a` and `b` are across the floor, their heights left out. */
@@ -1013,16 +1048,18 @@ export function landingsOf(
     return true;
   });
   if (options.connectors) return found;
+  found = found.filter((l) => allowedAt(model, l.part, by, l));
   for (const rules of rulesOf(model, entity))
-    found = rules.landings(
-      model,
-      entity,
-      by,
-      found,
-      inside,
-      options.turn ?? 0,
-      options.everywhere === true,
-    );
+    found =
+      rules.landings?.(
+        model,
+        entity,
+        by,
+        found,
+        inside,
+        options.turn ?? 0,
+        options.everywhere === true,
+      ) ?? found;
   return [...found].sort(nearestFirst);
 }
 
@@ -1056,7 +1093,7 @@ function stays(
   standingOnly = false,
 ): string {
   const standIns = connectorsOf(model, entity).filter(
-    (d) => d.instead !== undefined,
+    (d) => d.instead !== undefined && !linesUpBy(model, entity, d.name),
   );
   const holder = (model.entities.get(entity)?.components.mates ?? []).find(
     (m) =>
@@ -1703,7 +1740,8 @@ function landed(
       // stands by all its articles at once (decided with the owner 17 Dec 2026).
       let left = true;
       for (const r of rules) {
-        const gone = r.leave(fork, entity);
+        const gone = r.leave?.(fork, entity);
+        if (gone === undefined) continue;
         if (!gone.ok) {
           left = false;
           break;
@@ -1771,7 +1809,8 @@ function landed(
       let ok = true;
       // What its behaviours tie it to first, such as its row, which closes up.
       for (const r of rules) {
-        const left = r.leave(fork, entity);
+        const left = r.leave?.(fork, entity);
+        if (left === undefined) continue;
         if (!left.ok) {
           ok = false;
           break;
@@ -1844,7 +1883,10 @@ function landed(
         if (
           slides &&
           connectorsOf(model, entity).some(
-            (d) => d.name === own && d.instead !== undefined,
+            (d) =>
+              d.name === own &&
+              d.instead !== undefined &&
+              !linesUpBy(fork.model, entity, own),
           )
         )
           return { ok: false, violations: sent.violations };

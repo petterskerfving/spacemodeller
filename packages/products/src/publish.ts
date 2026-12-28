@@ -27,6 +27,11 @@ import {
   assetsFolder as kitchenFolder,
 } from "@space-model/kitchen";
 import {
+  assetManifest as legsAssets,
+  legsCatalog,
+  assetsFolder as legsFolder,
+} from "@space-model/legs";
+import {
   assetManifest as livingAssets,
   livingCatalog,
   assetsFolder as livingFolder,
@@ -62,6 +67,7 @@ export const registered: readonly Registered[] = [
   { catalog: diningCatalog, assets: diningAssets, folder: diningFolder },
   { catalog: livingCatalog, assets: livingAssets, folder: livingFolder },
   { catalog: kitchenCatalog, assets: kitchenAssets, folder: kitchenFolder },
+  { catalog: legsCatalog, assets: legsAssets, folder: legsFolder },
   {
     catalog: accessoriesCatalog,
     assets: accessoriesAssets,

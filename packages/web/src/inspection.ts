@@ -151,6 +151,7 @@ const HOOKS: Readonly<Record<HookName, true>> = {
   landing: true,
   offers: true,
   firstPlace: true,
+  exchange: true,
 };
 
 /** A hook, and which of an entity's behaviours implement it, in the order they run. */

@@ -11,7 +11,7 @@ import type {
   TypeRef,
   Violation,
 } from "./api.js";
-import { typeRowOf } from "./behaviours/row.js";
+import { typeRowOf, waysOf } from "./behaviours/row.js";
 import { resolveConnect, resolveDisconnect, resolveSlide } from "./connect.js";
 import {
   lineProblem,
@@ -705,12 +705,15 @@ export function resolve(model: Model, command: Command): DispatchResult {
             );
           }
         }
-        const rowType = type.row?.type;
-        if (
-          rowType !== undefined &&
-          !rowTypeIn(model, rowType) &&
-          !(catalog.rowTypes ?? []).some((r) => r.id === rowType)
-        ) {
+        for (const { type: rowType } of [
+          ...(type.row ? [type.row] : []),
+          ...(type.otherRows ?? []),
+        ]) {
+          if (
+            rowTypeIn(model, rowType) ||
+            (catalog.rowTypes ?? []).some((r) => r.id === rowType)
+          )
+            continue;
           violations.push(
             violation(
               "unknown-row-type",
@@ -1093,10 +1096,24 @@ function runConnectorsProblem(type: CatalogType): string | undefined {
     return "it has both a run and a row: give one";
   }
   const run = typeRowOf(type);
+  if (type.otherRows?.length && !run) {
+    return "it has other rows but no row of its own: give that first";
+  }
   if (!run) return undefined;
   const names = [run.back, run.left, run.right];
   if (new Set(names).size !== 3) {
     return "its run names the same connector twice";
+  }
+  // The connectors of its other rows may be a domain module's, so only their names are
+  // judged here: no two ways to line up may share one, or a mate would not say which.
+  const all = waysOf(type).flatMap((w) => [
+    w.back,
+    w.left,
+    w.right,
+    ...(w.bottom === undefined ? [] : [w.bottom]),
+  ]);
+  if (new Set(all).size !== all.length) {
+    return "two of its rows name the same connector";
   }
   for (const name of names) {
     const def = type.connectors?.find((c) => c.name === name);

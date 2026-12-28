@@ -29,7 +29,7 @@ import { placeOnFloorAt } from "./session.js";
 const HOOD = "hood-modern@3";
 const BASE = "base-cabinet@5";
 const STOVE = "stove@6";
-const WALL_CABINET = "wall-cabinet@2";
+const WALL_CABINET = "wall-cabinet@3";
 /** The width of every base section, wall cabinet and hood here. */
 const W = 0.86;
 /** Half the width of the window: its middle at 2, it runs from 1.56 to 2.44. */

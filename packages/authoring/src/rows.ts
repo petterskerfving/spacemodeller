@@ -9,8 +9,8 @@ import {
   formRow,
   hangingTogether,
   type Model,
+  partRow,
   rowKindOf,
-  rowOf,
   rowOfPart,
   rowTypeOf,
   standMateOf,
@@ -28,8 +28,7 @@ import { type ActionResult, act, type Session } from "./session.js";
  * (see `formRows`).
  */
 export function rowlessRuns(model: Model): EntityId[][] {
-  const backOf = (id: EntityId) =>
-    rowOf(model, model.entities.get(id)?.components.instanceOf)?.back;
+  const backOf = (id: EntityId) => partRow(model, id)?.back;
   const rowless = [...model.entities.keys()].filter(
     (id) => backOf(id) !== undefined && rowOfPart(model, id) === undefined,
   );

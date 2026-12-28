@@ -1,0 +1,18 @@
+{
+  "assets": [
+    {
+      "type": "leg-10@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "leg-10.glb",
+      "source": "Made for this package by scripts/make-assets.ts",
+      "licence": "Own work"
+    },
+    {
+      "type": "leg-15@1",
+      "purposes": ["proxy", "real-time"],
+      "file": "leg-15.glb",
+      "source": "Made for this package by scripts/make-assets.ts",
+      "licence": "Own work"
+    }
+  ]
+}

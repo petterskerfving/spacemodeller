@@ -238,12 +238,24 @@ export interface CatalogType {
    * names them. A type gives `run` or `row`, not both.
    */
   readonly row?: PartRow;
+  /**
+   * Other rows the part lines up in beside its `row`, each by connectors of its own, such
+   * as a wall cabinet that hangs in a wall row and stands in a base row (see "A second way
+   * to line up" in the spec). What it is mated by says which one counts. Their connectors
+   * may be ones a domain module derives.
+   */
+  readonly otherRows?: readonly PartRow[];
 }
 
 /** What a part type says of the rows it forms: its row type and its connectors. */
 export interface PartRow extends RunConnectors {
   /** The row type, in the same catalog or installed before. */
   readonly type: TypeRef;
+  /**
+   * The connector it stands on a floor by in this row, where no line holds its back. Only
+   * needed in `otherRows`, to tell which row a part standing so lines up in.
+   */
+  readonly bottom?: string;
 }
 
 /** The connectors of a part that lines up in a run along a line, by name. */
@@ -709,6 +721,8 @@ export interface DerivedConnector {
   readonly surface?: ConnectorSurface;
   /** As on a catalog connector: a gap in the incomplete status until it has a mate. */
   readonly required?: boolean | "when-available";
+  /** As on a catalog connector: the connector it stands in for once mated. */
+  readonly instead?: string;
 }
 
 /**
