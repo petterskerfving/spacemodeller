@@ -1,7 +1,9 @@
 // Click to add, in one client (see "Click to add" in the spec): the places offered for
-// an item picked in the palette, shown as ghosts until one is picked or Esc lets go. Its
-// own part of the interaction state (`adding`), apart from the selection and from any
-// gesture another card adds. Placing itself is the place intent, in `authoring`.
+// an item picked in the palette. Since 23 Dec 2026 (see "A domain chooses the first
+// place"), the first is shown at once as if added, the others as ghosts to move it to,
+// and it is kept, as one step, on whatever the person does next. Its own part of the
+// interaction state (`adding`), apart from the selection and from any gesture another
+// card adds. Placing itself is the place intent, in `authoring`.
 
 import {
   type ActionResult,
@@ -9,6 +11,7 @@ import {
   type PlaceOption,
   place,
   type Session,
+  samePlace,
 } from "@space-model/authoring";
 import type { EntityId, TypeRef } from "@space-model/core";
 import type { Selection } from "./state.js";
@@ -22,6 +25,11 @@ export interface Adding {
   readonly item: TypeRef;
   /** Every place it could go, best first (see `addOptions`). */
   readonly options: readonly PlaceOption[];
+  /**
+   * The option shown as if added (counted from 0): the first, until a ghost moves it.
+   * Nothing is in the model until it is kept (see `keepIntent`).
+   */
+  readonly shown: number;
 }
 
 /** What is selected: the chosen entity and those beside it, and the plane picked. */
@@ -43,16 +51,43 @@ export function offerIn(
   session: Session,
   item: TypeRef,
   selection: Selection,
+  was?: Adding,
 ): Adding {
-  return {
-    item,
-    options: addOptions(session, item, { selection: selected(selection) }),
-  };
+  const options = addOptions(session, item, {
+    selection: selected(selection),
+  });
+  // Worked out again, it is shown where it was where that place is still offered.
+  const before = was?.options[was.shown];
+  const kept = before ? options.findIndex((o) => samePlace(o, before)) : -1;
+  return { item, options, shown: kept < 0 ? 0 : kept };
 }
 
-/** The options shown as ghosts: the best `MAX_GHOSTS`. */
-export function ghostsOf(adding: Adding): readonly PlaceOption[] {
-  return adding.options.slice(0, MAX_GHOSTS);
+/** The option shown as if added, if there is one. */
+export function shownOf(adding: Adding): PlaceOption | undefined {
+  return adding.options[adding.shown];
+}
+
+/**
+ * The options drawn as ghosts, to move it to: the best `MAX_GHOSTS` but the one shown,
+ * each with its index among the options.
+ */
+export function ghostsOf(
+  adding: Adding,
+): readonly { readonly option: PlaceOption; readonly index: number }[] {
+  return adding.options
+    .map((option, index) => ({ option, index }))
+    .filter(({ index }) => index !== adding.shown)
+    .slice(0, MAX_GHOSTS);
+}
+
+/**
+ * What a client does to keep the item where it is shown, as one step: the place intent
+ * asked as that option says. Undefined where there is none.
+ */
+export function keepIntent(
+  adding: Adding,
+): ((session: Session) => ActionResult) | undefined {
+  return pickIntent(adding, adding.shown);
 }
 
 /**

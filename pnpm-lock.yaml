@@ -112,6 +112,9 @@ importers:
 
   packages/kitchen:
     dependencies:
+      '@space-model/authoring':
+        specifier: workspace:*
+        version: link:../authoring
       '@space-model/core':
         specifier: workspace:*
         version: link:../core
@@ -119,9 +122,6 @@ importers:
       '@space-model/architecture':
         specifier: workspace:*
         version: link:../architecture
-      '@space-model/authoring':
-        specifier: workspace:*
-        version: link:../authoring
       '@space-model/dining':
         specifier: workspace:*
         version: link:../dining

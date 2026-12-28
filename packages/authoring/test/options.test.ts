@@ -1,4 +1,9 @@
-import { type Catalog, worldTransform } from "@space-model/core";
+import {
+  type Behaviour,
+  type Catalog,
+  type DomainModule,
+  worldTransform,
+} from "@space-model/core";
 import { describe, expect, it } from "vitest";
 import {
   type ActionResult,
@@ -213,5 +218,74 @@ describe("click to add", () => {
     expect(
       ok(pickOption(picked, "vase@1", 2, {}, again)).steps.at(-1)?.label,
     ).toBe(again[1]?.label);
+  });
+});
+
+describe("a behaviour choosing the first place", () => {
+  // A vase that wants the last place it is offered, given which with its parameters, and
+  // one that names none: neither is asked what the item is (see "A domain chooses the
+  // first place" under "Click to add" in the spec).
+  const seen: { options: number; params: unknown }[] = [];
+  const last: Behaviour<{ skip: boolean }> = {
+    type: "test/last",
+    parse: (spec) => ({ ok: true, params: { skip: spec.skip === true } }),
+    firstPlace(_model, options, params) {
+      seen.push({ options: options.length, params });
+      return params.skip ? undefined : options.length - 1;
+    },
+  };
+  const module: DomainModule = {
+    name: "test",
+    components: {},
+    behaviours: [last as Behaviour],
+  };
+  const choosy = (skip: boolean): Catalog => ({
+    ...catalog,
+    types: [
+      ...catalog.types,
+      {
+        id: "picky-vase@1",
+        label: "Picky vase",
+        connectors: [
+          { name: "bottom", kind: "foot", frame: { position: [0, 0, 0] } },
+        ],
+        envelope: { size: [0.2, 0.3, 0.2], min: [-0.1, 0, -0.1] },
+        behaviours: [{ type: "no-overlap" }, { type: "test/last", skip }],
+      },
+    ],
+  });
+  function tables(skip: boolean): Session {
+    let n = 0;
+    let session = startSession(choosy(skip), [], {
+      actor: "test",
+      modules: [module],
+      newId: (type) => `${type.split("@")[0]}-${++n}`,
+    });
+    session = ok(placeAt(session, "table@1", { position: [0, 0, 0], yaw: 0 }));
+    return ok(placeAt(session, "table@1", { position: [3, 0, 0] }));
+  }
+
+  it("puts the place it names first, saying so, the rest as before", () => {
+    seen.length = 0;
+    const s = tables(false);
+    const options = addOptions(s, "picky-vase@1");
+    expect(options.map((o) => o.label)).toEqual([
+      "Add Picky vase 1 onto Table 2",
+      "Add Picky vase 1 onto Table 1",
+    ]);
+    expect(options[0]?.why).toEqual(["chosen by test/last"]);
+    expect(seen.at(-1)?.params).toEqual({ skip: false });
+    // Picking the first adds it there.
+    const picked = pickOption(s, "picky-vase@1", 1);
+    if (!picked.ok) throw new Error("not picked");
+    expect(at(picked.session, picked.step.entity)).toEqual([3, 0.75, 0]);
+  });
+
+  it("keeps the order where it names none", () => {
+    const s = tables(true);
+    expect(addOptions(s, "picky-vase@1").map((o) => o.label)).toEqual([
+      "Add Picky vase 1 onto Table 1",
+      "Add Picky vase 1 onto Table 2",
+    ]);
   });
 });

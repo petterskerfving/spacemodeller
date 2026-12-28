@@ -89,11 +89,15 @@ Commands:
                                       Add a part of a type, or a set of a template, asked
                                       to go at a point in the world, facing --yaw; it
                                       lands at the nearest place where what it needs mates
-  add <model> <item>                  List the places an item (a type or a template, by its
-                                      id or label) could be added, numbered, best first
-  pick <model> <item> <n> [--seen v]  Add the item at option n of that list, worked out
-                                      again; with --seen, the model's version the list was
-                                      made at, refused if option n is no longer the same
+  add <model> <item> [--all]          List the places an item (a type or a template, by its
+                                      id or label) could be added, numbered, best first, as
+                                      its domain chooses the first; with --all every legal
+                                      place, each with why it ranks where it does
+  pick <model> <item> <n> [--seen v] [--all]
+                                      Add the item at option n of that list (with --all,
+                                      of the full one), worked out again; with --seen, the
+                                      model's version the list was made at, refused if
+                                      option n is no longer the same
   move <model> <entity> (--to x,y,z | --by dx,dy,dz) [--yaw r] [--with a,b]
                                       Move an entity and what is in it to a point (relative
                                       to its parent, if any) or by a distance, turned to
@@ -157,6 +161,7 @@ interface Args {
   depth: string | undefined;
   server: string | undefined;
   seen: string | undefined;
+  all: boolean;
   help: boolean;
 }
 
@@ -179,6 +184,7 @@ function parseArgs(args: string[]): Args {
     depth: undefined,
     server: undefined,
     seen: undefined,
+    all: false,
     help: false,
   };
   for (let i = 0; i < args.length; i++) {
@@ -205,6 +211,7 @@ function parseArgs(args: string[]): Args {
     else if (arg === "--depth") parsed.depth = value();
     else if (arg === "--server") parsed.server = value();
     else if (arg === "--seen") parsed.seen = value();
+    else if (arg === "--all") parsed.all = true;
     else if (arg.startsWith("-"))
       throw new CliError(`unknown option ${arg}`, 2);
     else parsed.positional.push(arg);
@@ -463,17 +470,22 @@ function editorAt(editor: Editor, version: number): Editor {
   return old;
 }
 
-/** An option as a line of the numbered list. */
-function optionLine(option: PlaceOption, n: number): string {
+/**
+ * An option as a line of the numbered list; with `why`, its notes after it, as why it
+ * ranks where it does (see "A domain chooses the first place" in the spec).
+ */
+function optionLine(option: PlaceOption, n: number, why = false): string {
   const at = option.pose.position.map((v) => +v.toFixed(3) + 0).join(",");
   const deg = +((option.pose.yaw * 180) / Math.PI).toFixed(1) + 0;
-  return `${String(n).padStart(3)}. ${option.label}, at ${at} facing ${deg}°`;
+  const notes =
+    why && option.why.length > 0 ? ` (${option.why.join("; ")})` : "";
+  return `${String(n).padStart(3)}. ${option.label}, at ${at} facing ${deg}°${notes}`;
 }
 
 // Click to add (see "Click to add" in the spec): the places an item could go, numbered,
 // best first; `sm pick` adds it at one of them.
 async function addList(args: Args, env: Env, io: Io): Promise<void> {
-  const usage = "add <model> <item>";
+  const usage = "add <model> <item> [--all]";
   expectArgs(args.positional.slice(1), 2, 2, usage);
   const [, modelName, name] = args.positional as [string, string, string];
   const target = targetOf(args, env, io);
@@ -489,21 +501,26 @@ async function addList(args: Args, env: Env, io: Io): Promise<void> {
       `${name} is in catalog ${catalog}, which ${target.where} lacks; the next action that writes, such as sm place, adds it`,
     );
   }
-  const options = addOptions(sessionFor(editor), item);
+  const all = args.all;
+  const options = addOptions(sessionFor(editor), item, { all });
   if (options.length === 0) {
     io.out(`Nowhere to add ${name} in ${target.where}.`);
     return;
   }
   const version = versionOf(editor);
-  io.out(`Places for ${name} in ${target.where} (version ${version}):`);
+  io.out(
+    `${all ? "Every legal place" : "Places"} for ${name} in ${target.where} (version ${version}):`,
+  );
   options.forEach((o, i) => {
-    io.out(optionLine(o, i + 1));
+    io.out(optionLine(o, i + 1, all));
   });
-  io.out(`Pick one: sm pick ${modelName} ${name} <n> --seen ${version}`);
+  io.out(
+    `Pick one: sm pick ${modelName} ${name} <n> --seen ${version}${all ? " --all" : ""}`,
+  );
 }
 
 async function pick(args: Args, env: Env, io: Io): Promise<void> {
-  const usage = "pick <model> <item> <n> [--seen v]";
+  const usage = "pick <model> <item> <n> [--seen v] [--all]";
   expectArgs(args.positional.slice(1), 3, 3, usage);
   const [, , name, index] = args.positional as [string, string, string, string];
   const n = number(index, "<n>");
@@ -516,11 +533,12 @@ async function pick(args: Args, env: Env, io: Io): Promise<void> {
     await target.perform((s) => {
       const item = resolveItem(s.editor.model, name);
       // Where the model has changed since the list, the list it was then.
+      const ask = { all: args.all };
       const offered =
         seen === undefined || seen === versionOf(s.editor)
           ? undefined
-          : addOptions(sessionFor(editorAt(s.editor, seen)), item);
-      return pickOption(s, item, n, {}, offered);
+          : addOptions(sessionFor(editorAt(s.editor, seen)), item, ask);
+      return pickOption(s, item, n, ask, offered);
     }),
     target,
     io,
@@ -1204,6 +1222,9 @@ export async function run(
     }
     if (command !== "pick" && args.seen !== undefined) {
       throw new CliError("--seen is an option of pick only", 2);
+    }
+    if (command !== "add" && command !== "pick" && args.all) {
+      throw new CliError("--all is an option of add and pick only", 2);
     }
     if (command !== "connect" && args.depth !== undefined) {
       throw new CliError("--depth is an option of connect only", 2);

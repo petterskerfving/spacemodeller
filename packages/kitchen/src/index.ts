@@ -1,12 +1,22 @@
 // Furniture domain: kitchen. Base sections (cabinets, a sink, stoves and a built-in
 // fridge) that stand against a wall on the room's wall–floor junction, and wall sections
 // (wall cabinets and hoods) that hang anywhere on the wall above it; both line up side by
-// side in runs. Data and assets only, with no code of its own: the run actions are the
-// authoring layer's. See "Furniture domain: kitchen" and "Runs along a line" in the spec.
+// side in runs. Data and assets, and one module of code: where click to add puts a section
+// first (see "A domain chooses the first place" under "Click to add"); the run actions are
+// the authoring layer's. See "Furniture domain: kitchen" and "Runs along a line" in the
+// spec.
 
 import { type Catalog, parseCatalog, type TypeRef } from "@space-model/core";
 import manifestJson from "../assets/manifest.json" with { type: "json" };
 import kitchenJson from "../catalogs/kitchen.json" with { type: "json" };
+
+export {
+  FROM_CORNER,
+  fromCorner,
+  IN_CORNER,
+  inCorner,
+  kitchenModule,
+} from "./corners.js";
 
 /**
  * The kitchen sections, with origins at the bottom centre and fronts at +z. A base section

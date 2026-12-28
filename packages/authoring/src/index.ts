@@ -93,6 +93,7 @@ export {
 } from "./lines.js";
 export {
   addOptions,
+  type FirstPlace,
   type OptionsAsk,
   type PlaceOption,
   pickOption,

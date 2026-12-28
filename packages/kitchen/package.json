@@ -12,11 +12,11 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@space-model/authoring": "workspace:*",
     "@space-model/core": "workspace:*"
   },
   "devDependencies": {
     "@space-model/architecture": "workspace:*",
-    "@space-model/authoring": "workspace:*",
     "@space-model/dining": "workspace:*"
   }
 }

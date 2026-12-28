@@ -148,6 +148,12 @@ interface Props {
   onHoverOffered?: (index: number | undefined) => void;
   onPickOffered?: (index: number) => void;
   /**
+   * A click that hits nothing that takes the pointer. While click to add is under way
+   * the scene's parts and planes take none, so a ghost behind a wall can still be
+   * clicked, and a click anywhere else lands here.
+   */
+  onMissed?: (() => void) | undefined;
+  /**
    * When given, the floor takes the pointer, for placing something on it: where the
    * pointer is on the floor (y = 0), and a click there, each with whether Option or Shift
    * is held.
@@ -1139,8 +1145,9 @@ export function Viewport(props: Props) {
         // a click that would add to it, which may just have missed a part.
         const [x, y] = pressed.current;
         const moved = Math.hypot(e.clientX - x, e.clientY - y);
-        if (e.type === "click" && moved <= CLICK_SLOP && !adds(e))
-          props.onSelect?.(undefined);
+        if (e.type !== "click" || moved > CLICK_SLOP) return;
+        props.onMissed?.();
+        if (!adds(e)) props.onSelect?.(undefined);
       }}
     >
       <CameraRef to={props.camera} />
