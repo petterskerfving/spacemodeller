@@ -109,4 +109,45 @@ describe("click to add with the domains", () => {
     expect(options[0]?.bySelection).toBe(true);
     expect(options[1]?.offered).toBe(false);
   });
+
+  it("does not try a set on worktops for the plant that stands on its own table", () => {
+    // Counted by the ids handed out, one for each entity every try makes.
+    const tried = (s: Session) => {
+      let ids = 0;
+      const fresh = s.newId;
+      const options = addOptions(
+        {
+          ...s,
+          newId: (type) => {
+            ids++;
+            return fresh ? fresh(type) : `t${ids}`;
+          },
+        },
+        "dining-set@7",
+      );
+      return { ids, options };
+    };
+    let s = startDemoSession({ seed: [] });
+    const plant = s.editor.model.templates
+      .get("dining-set@7")
+      ?.slots.find((slot) => slot.on !== undefined);
+    expect(plant?.fill).toBeDefined();
+    s = done(addSpace(s, { id: "room" }));
+    s = done(
+      addWall(s, { space: "room", id: "w1", through: [0, -2], facing: [0, 1] }),
+    );
+    for (const at of [0, 0.86])
+      s = done(placeOnFloorAt(s, "base-cabinet@5", [at, 0, -1]));
+    const two = tried(s);
+    for (const at of [1.72, 2.58, 3.44, 4.3])
+      s = done(placeOnFloorAt(s, "base-cabinet@5", [at, 0, -1]));
+    const six = tried(s);
+    // On the floor, and no more tries for a longer worktop.
+    expect(
+      six.options.map(
+        (o) => worldTransform(o.preview.editor.model, o.entity).position[1],
+      ),
+    ).toEqual([0]);
+    expect(six.ids).toBe(two.ids);
+  });
 });
