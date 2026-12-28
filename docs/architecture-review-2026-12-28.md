@@ -6,7 +6,7 @@ The review of 17 December (`docs/architecture-review.md`) repeated on today's co
 
 - **The main recommendation was carried out, and it worked.** Place, transform and delete are one function each in `authoring`, shared by the web and the CLI. Domains can bring their own behaviours, and three do.
 - **Of the 16 problems, 6 are fixed, 4 partly, 3 remain and 3 are worse.** What got worse is the inside of the landing, the number of places that work out which connectors mate, and the number of hooks only architecture uses.
-- **This time there are also bugs users can meet.** Eight are listed first below. One, a freeze of several seconds when a dining set was clicked with a kitchen in the model, was fixed the same day (petterskerfving/spacemodeller#176), and so were the undo that could remove another user's work and the saved step reported as lost.
+- **This time there are also bugs users can meet.** Eight are listed first below. One, a freeze of several seconds when a dining set was clicked with a kitchen in the model, was fixed the same day (petterskerfving/spacemodeller#176), and so were the undo that could remove another user's work, the saved step reported as lost, and the new window that jumped to the opposite wall.
 
 ## How it was done
 
@@ -52,7 +52,7 @@ Nothing was tested in a browser. File and line numbers are for 760fc3d. The legs
 | C | **A saved step can be reported as lost.** **Fixed 28 Dec 2026.** If the server saves a step but its answer is lost, the view drops the step and says "The server cannot be reached". | `client/remote.ts` `send` treats every failed fetch as a refusal. | reproduced |
 | D | **Two people starting a room at the same time end up in one room.** The second one's walls are drawn into the first one's room. | Both get the id `room-1`, and `App.tsx` `drawAt` keeps drawing after its own room was refused. | run in a trace, code read |
 | E | **Furniture dropped with the pointer on a wall lands outside the room.** Pointing 1.2 m up the back wall put a chair 8.7 m behind it. | `interaction/drag.ts` `askFor` follows the ray through the wall to the level y = 0. | reproduced |
-| F | **A new window aimed at a door jumps to the opposite wall.** | This was fixed for dragging an existing one, by holding it to its wall (`onto` in `web/session.ts:604`). Placing does not pass `onto`. | reproduced |
+| F | **A new window aimed at a door jumps to the opposite wall.** | This was fixed for dragging an existing one, by holding it to its wall (`onto` in `web/session.ts:604`). Placing does not pass `onto`. **Fixed 28 Dec 2026.** | reproduced |
 | G | **Held arrow keys cannot reorder a row.** 12 presses of 10 cm on the end section did nothing; one move of 0.9 m swaps it. | `web/held-key.ts:49` drops the distance of a refused press. A test fixes that rule, so changing it is the owner's decision. | reproduced |
 | H | **Moving a set's group of chairs goes through walls.** | `transform` does not check the way for things that say how they move; only `pushSlotType` does. The web uses the latter, so this is met through `sm move`. | reproduced |
 

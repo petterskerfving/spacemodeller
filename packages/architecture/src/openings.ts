@@ -607,11 +607,13 @@ function keep(model: Model, id: EntityId): Command[] {
 /**
  * Openings stay on a wall of their room, within its ends, apart from each other, judged
  * where they end up. A window coming onto a wall is put at its group's sill, and a mate
- * made or moved is followed by what keeps the opening as the spec says (`keep`).
+ * made or moved is followed by what keeps the opening as the spec says (`keep`). Aimed at
+ * a wall where it does not fit, one is refused rather than put in another wall.
  */
 export const openingRule: Behaviour<null> = {
   type: OPENING,
   parse: () => ({ ok: true, params: null }),
+  landing: { staysWhereAimed: true },
   adjust(command: Command, entity: Entity, model: Model) {
     const sides = otherOf(command, entity.id);
     if (!sides || sides.theirs.connector !== WALL) return command;
