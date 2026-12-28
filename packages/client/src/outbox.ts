@@ -20,7 +20,7 @@ type Done = Extract<ReturnType<Intent>, { ok: true }>;
 interface Target {
   /** Its number in the server's log; none while it is pending, or if it was dropped. */
   action?: number | undefined;
-  /** The server did not answer, or not with a refusal of the core's: it may have it. */
+  /** The server never answered (`no-answer`): it may have it. */
   unsure?: boolean;
 }
 
@@ -228,7 +228,7 @@ export function createOutbox(
       commands: head.commands,
     });
     if (sent.kind === "rejected") {
-      head.unsure = sent.violations.some((v) => v.code === "server");
+      head.unsure = sent.violations.some((v) => v.code === "no-answer");
       queue.shift();
       tell.dropped(head.label, sent.violations);
       return;

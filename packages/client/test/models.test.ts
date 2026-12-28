@@ -151,10 +151,14 @@ describe("the models SDK", () => {
     const reach = fetchHere;
     let posts = 0;
     fetchHere = (address, init) =>
-      init?.method === "POST" && ++posts === 3
+      init?.method === "POST" && ++posts >= 3
         ? Promise.reject(new TypeError("refused"))
         : reach(address, init);
-    const saved = await models.save("kitchen", local().log, author);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const saving = models.save("kitchen", local().log, author);
+    await vi.advanceTimersByTimeAsync(10_000);
+    vi.useRealTimers();
+    const saved = await saving;
     expect(saved).toMatchObject({
       ok: false,
       reason: "stopped",
@@ -164,6 +168,25 @@ describe("the models SDK", () => {
     fetchHere = reach;
     expect(await models.list()).toEqual([
       expect.objectContaining({ name: "kitchen", actions: 2 }),
+    ]);
+  });
+
+  it("carries on when only an answer was lost, saving each action once", async () => {
+    const models = createModels({ server });
+    const reach = fetchHere;
+    let posts = 0;
+    fetchHere = async (address, init) => {
+      const res = await reach(address, init);
+      // The first makes the model: its answer lost, the name is not taken by another.
+      if (init?.method === "POST" && [1, 4].includes(++posts))
+        throw new TypeError("cut off");
+      return res;
+    };
+    const saved = await models.save("kitchen", local().log, author);
+    expect(saved).toEqual({ ok: true, actions: 4 });
+    fetchHere = reach;
+    expect(await models.list()).toEqual([
+      expect.objectContaining({ name: "kitchen", actions: 4 }),
     ]);
   });
 
