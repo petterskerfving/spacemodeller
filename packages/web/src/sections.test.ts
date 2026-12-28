@@ -51,13 +51,14 @@ describe("the palette's sections", () => {
     expect(paletteSections(paletteOf([]))).toEqual([]);
   });
 
-  it("gives the demo a Storage, a Dining, a Living, a Kitchen and an Accessories section", () => {
+  it("gives the demo a Storage, a Dining, a Living, a Kitchen, a Legs and an Accessories section", () => {
     const sections = paletteSections(paletteOf(demoCatalogs()));
     expect(sections.map((s) => s.label)).toEqual([
       "Storage",
       "Dining",
       "Living",
       "Kitchen",
+      "Legs",
       "Accessories",
       "Rooms",
     ]);
@@ -69,6 +70,7 @@ describe("the palette's sections", () => {
       "Dining",
       "Living",
       "Kitchen",
+      "Legs",
       "Accessories",
     ]);
     expect(split.openings.map((o) => o.id)).toEqual([

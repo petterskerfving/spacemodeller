@@ -203,7 +203,7 @@ describe("a corner wall cabinet", () => {
     expect(at(s, "k1")).toEqual([-1.79, 1.45, -1.785]);
     // The pointer on w1 just past it, 1.84 m up: the cabinet's middle.
     s = done(
-      placeOnFloorAt(s, "wall-cabinet@2", [-1, 0, -1.5], 0, {
+      placeOnFloorAt(s, "wall-cabinet@3", [-1, 0, -1.5], 0, {
         origin: [-1, 1.84, 0],
         direction: [0, 0, -1],
       }),
@@ -274,13 +274,13 @@ describe("a whole L row", () => {
     );
     s = done(shift(s, "k1", [0, 1.45, 0]));
     s = done(
-      placeOnFloorAt(s, "wall-cabinet@2", [-1, 0, -1.5], 0, {
+      placeOnFloorAt(s, "wall-cabinet@3", [-1, 0, -1.5], 0, {
         origin: [-1, 1.84, 0],
         direction: [0, 0, -1],
       }),
     );
     s = done(
-      placeOnFloorAt(s, "wall-cabinet@2", [-1.5, 0, -1], 0, {
+      placeOnFloorAt(s, "wall-cabinet@3", [-1.5, 0, -1], 0, {
         origin: [0, 1.84, -1],
         direction: [-1, 0, 0],
       }),

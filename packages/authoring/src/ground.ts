@@ -203,19 +203,17 @@ function standsOnFloor(model: Model, entity: EntityId): boolean {
   return reference !== undefined && floorMatesOf(model, reference).length > 0;
 }
 
-/** The level surface of `ground` that `entity`'s type stands on, and the part's own connector. */
+/** The level surface of `ground` that `entity` stands on, and the part's own connector. */
 export function floorConnectorOf(
   model: Model,
   entity: EntityId,
   ground: EntityId,
 ): { own: ConnectorDef; floor: ConnectorDef } | undefined {
-  const type = model.entities.get(entity)?.components.instanceOf;
-  if (type === undefined) return undefined;
   const floors = connectorsOf(model, ground).filter(
     (d) => d.surface !== undefined && isLevel(d.surface),
   );
   if (floors.length === 0) return undefined;
-  for (const own of model.types.get(type)?.connectors ?? []) {
+  for (const own of connectorsOf(model, entity)) {
     if (own.line || own.surface || own.grid || own.snap) continue;
     const kinds = compatibleKinds(model, own.kind);
     const floor = floors.find((f) => kinds.has(f.kind));
@@ -496,12 +494,20 @@ export function standFreeOn(
     return refuse("not-placed", "The floor there is not placed", entity);
   const lifted = liftOn(editor, commands, entity);
   if (lifted) return lifted;
-  // On a floor, a part with a connector for it, or a group, stands at the floor's height.
-  const height =
-    ground !== undefined &&
-    (isGroup(model, entity) || floorConnectorOf(model, entity, ground))
+  // On a floor, a part with a connector for it, or a group, stands at the floor's height:
+  // a part by that connector, which may be lower than its origin, as at the foot of legs.
+  const foot =
+    ground === undefined || isGroup(model, entity)
+      ? undefined
+      : floorConnectorOf(model, entity, ground);
+  const level =
+    ground !== undefined && (isGroup(model, entity) || foot)
       ? floorHeight(model, ground)
       : undefined;
+  const height =
+    level === undefined
+      ? undefined
+      : level - (foot?.own.frame.position[1] ?? 0);
   const target: Frame =
     height === undefined
       ? at

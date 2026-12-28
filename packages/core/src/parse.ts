@@ -11,6 +11,7 @@ import type {
   ConnectorKind,
   ConnectorRef,
   Json,
+  PartRow,
   SlotOn,
   Transform,
   Vec3,
@@ -285,6 +286,28 @@ function connectorDef(value: unknown, path: string): ConnectorDef {
   };
 }
 
+function partRow(value: unknown, path: string): PartRow {
+  const row = record(value, path, [
+    "type",
+    "back",
+    "left",
+    "right",
+    "up",
+    "bottom",
+  ]);
+  return {
+    type: versionedId(row.type, `${path}.type`),
+    back: string(row.back, `${path}.back`),
+    left: string(row.left, `${path}.left`),
+    right: string(row.right, `${path}.right`),
+    ...maybe(
+      "up",
+      optional(row, "up", path, (x, q) => number(x, q)),
+    ),
+    ...maybe("bottom", optional(row, "bottom", path, string)),
+  };
+}
+
 function catalogType(value: unknown, path: string): CatalogType {
   const rec = record(value, path, [
     "id",
@@ -296,24 +319,16 @@ function catalogType(value: unknown, path: string): CatalogType {
     "behaviours",
     "run",
     "row",
+    "otherRows",
   ]);
   return {
     id: versionedId(rec.id, `${path}.id`),
+    ...maybe("row", optional(rec, "row", path, partRow)),
     ...maybe(
-      "row",
-      optional(rec, "row", path, (v, p) => {
-        const row = record(v, p, ["type", "back", "left", "right", "up"]);
-        return {
-          type: versionedId(row.type, `${p}.type`),
-          back: string(row.back, `${p}.back`),
-          left: string(row.left, `${p}.left`),
-          right: string(row.right, `${p}.right`),
-          ...maybe(
-            "up",
-            optional(row, "up", p, (x, q) => number(x, q)),
-          ),
-        };
-      }),
+      "otherRows",
+      optional(rec, "otherRows", path, (v, p) =>
+        array(v, p).map((r, i) => partRow(r, `${p}[${i}]`)),
+      ),
     ),
     ...maybe(
       "run",

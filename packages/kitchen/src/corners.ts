@@ -16,7 +16,7 @@ import {
   type EntityId,
   lineSpan,
   type Model,
-  rowOf,
+  partRow,
   type Vec3,
   worldTransform,
 } from "@space-model/core";
@@ -121,7 +121,7 @@ function extentOn(
 /** The line `entity` stands on by its row's back, in the world, if it is a bounded line. */
 function standingLine(model: Model, entity: EntityId): WorldLine | undefined {
   const e = model.entities.get(entity);
-  const back = rowOf(model, e?.components.instanceOf)?.back;
+  const back = partRow(model, entity)?.back;
   const mate = e?.components.mates?.find((m) => m.connector === back);
   return mate && worldLine(model, mate.other);
 }
@@ -229,7 +229,7 @@ function roomAt(model: Model, corner: Corner, except: EntityId): number {
 function sidesJoined(option: PlaceOption): number {
   const model = option.preview.editor.model;
   const e = model.entities.get(option.entity);
-  const row = rowOf(model, e?.components.instanceOf);
+  const row = partRow(model, option.entity);
   if (!row) return 0;
   const sides = new Set([row.left, row.right]);
   return new Set(

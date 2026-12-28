@@ -10,6 +10,7 @@ import type {
   ConnectorRef,
   EntityId,
   Model,
+  PartRow,
   RunConnectors,
   TypeRef,
   Vec3,
@@ -25,6 +26,7 @@ import {
   unit,
 } from "../connectors.js";
 import { solve, worldFrame } from "../placement.js";
+import { GENERIC_ROW_TYPE } from "../rows.js";
 import {
   hangingTogether,
   rowOfPart,
@@ -70,9 +72,51 @@ export function rowOf(
   return t ? typeRowOf(t) : undefined;
 }
 
-/** The row `entity` lines up in, if it does. */
-function partRow(model: Model, entity: EntityId): RunConnectors | undefined {
-  return rowOf(model, model.entities.get(entity)?.components.instanceOf);
+/**
+ * Every way parts of `type` line up in rows, each with its row type: its `row` (or older
+ * `run`) first, then its `otherRows` (see "A second way to line up" in the spec). Empty
+ * for a type that does not line up.
+ */
+export function waysOf(type: CatalogType): readonly PartRow[] {
+  const own = typeRowOf(type);
+  if (!own) return [];
+  return [
+    { ...own, type: type.row?.type ?? GENERIC_ROW_TYPE },
+    ...(type.otherRows ?? []),
+  ];
+}
+
+/** Every way `entity` lines up in rows (see `waysOf`). */
+export function waysOfPart(model: Model, entity: EntityId): readonly PartRow[] {
+  const ref = model.entities.get(entity)?.components.instanceOf;
+  const type = ref === undefined ? undefined : model.types.get(ref);
+  return type ? waysOf(type) : [];
+}
+
+/**
+ * The way `entity` lines up in rows now: of the ways its type has, the one it stands by
+ * (its back's mate, or its bottom's), else the one a side of it is mated by, else the one
+ * of the row it is in, else its type's first. So a wall cabinet lines up by its top while
+ * it hangs and by its feet while it stands. Undefined for a part that does not line up.
+ */
+export function partRow(model: Model, entity: EntityId): PartRow | undefined {
+  const ways = waysOfPart(model, entity);
+  if (ways.length < 2) return ways[0];
+  const mated = new Set(
+    (model.entities.get(entity)?.components.mates ?? []).map(
+      (m) => m.connector,
+    ),
+  );
+  const row = rowOfPart(model, entity);
+  const rowType =
+    row === undefined ? undefined : model.entities.get(row)?.components.rowType;
+  return (
+    ways.find((w) => mated.has(w.back)) ??
+    ways.find((w) => w.bottom !== undefined && mated.has(w.bottom)) ??
+    ways.find((w) => mated.has(w.left) || mated.has(w.right)) ??
+    ways.find((w) => w.type === rowType) ??
+    ways[0]
+  );
 }
 
 /** Which side of its row `connector` is, if it is one. */

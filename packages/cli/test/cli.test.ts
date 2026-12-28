@@ -139,7 +139,7 @@ describe("new", () => {
     const result = await cli("new", model, "--catalog", "ikea");
     expect(result.code).toBe(1);
     expect(result.err).toMatch(
-      /unknown catalog ikea \(known: demo-shelf, dining, living, kitchen, accessories, architecture\)/,
+      /unknown catalog ikea \(known: demo-shelf, dining, living, kitchen, legs, accessories, architecture\)/,
     );
     expect((await cli("get", model)).code).toBe(1); // no file
   });
@@ -720,7 +720,7 @@ describe("edit actions", () => {
       ["space", model, "room"],
       ["wall", model, "room", "w1", "--through", "0,-2", "--facing", "0,1"],
       ["place", model, "window", "--at", "2,1.5,-2"],
-      ["place", model, "wall-cabinet@2", "--at", "0.5,1.45,-1.78"],
+      ["place", model, "wall-cabinet@3", "--at", "0.5,1.45,-1.78"],
     ]) {
       const result = await cli(...args);
       expect(result.err).toBe("");

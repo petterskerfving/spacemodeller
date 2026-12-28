@@ -10,7 +10,15 @@ import {
   obstacleRefusal,
   obstacleShift,
 } from "./no-overlap.js";
-import { rowlessRunOf, rowOf, rowParts, typeRowOf } from "./row.js";
+import {
+  partRow,
+  rowlessRunOf,
+  rowOf,
+  rowParts,
+  typeRowOf,
+  waysOf,
+  waysOfPart,
+} from "./row.js";
 import {
   formRow,
   hangingTogether,
@@ -37,6 +45,7 @@ export {
   obstacleOnTheWay,
   obstacleRefusal,
   obstacleShift,
+  partRow,
   partsOfRow,
   rowGroup,
   rowKindOf,
@@ -49,6 +58,8 @@ export {
   standMateOf,
   standRow,
   typeRowOf,
+  waysOf,
+  waysOfPart,
 };
 
 /** The behaviours every editor knows by default. */

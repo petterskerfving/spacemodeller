@@ -9,6 +9,7 @@ import {
   type CatalogCheck,
   type ConnectorRef,
   connectorDefinition,
+  connectorsOf,
   type EntityId,
   lineSpan,
   type Model,
@@ -144,7 +145,7 @@ function front(model: Model, id: EntityId) {
   const type = entity?.components.instanceOf;
   const def = type ? model.types.get(type) : undefined;
   const run = runConnectorsOf(model, id);
-  const back = def?.connectors?.find((c) => c.name === run?.back);
+  const back = connectorsOf(model, id).find((c) => c.name === run?.back);
   if (!at || !def || !back) return undefined;
   const envelope = def.envelope;
   const reach = envelope

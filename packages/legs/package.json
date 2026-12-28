@@ -1,0 +1,22 @@
+{
+  "name": "@space-model/legs",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./assets/*": "./assets/*"
+  },
+  "scripts": {
+    "test": "vitest run --passWithNoTests",
+    "typecheck": "tsc -p tsconfig.json",
+    "make-assets": "tsx scripts/make-assets.ts"
+  },
+  "dependencies": {
+    "@space-model/authoring": "workspace:*",
+    "@space-model/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@space-model/dining": "workspace:*"
+  }
+}

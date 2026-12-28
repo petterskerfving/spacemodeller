@@ -4,6 +4,7 @@
 import {
   type ConnectorDef,
   type ConnectorRef,
+  connectorDefinition,
   type EntityId,
   type Model,
   type TypeRef,
@@ -122,12 +123,7 @@ export function connectorPosition(
   model: Model,
   ref: ConnectorRef,
 ): Vec3 | undefined {
-  const typeRef = model.entities.get(ref.entity)?.components.instanceOf;
-  const def = typeRef
-    ? model.types
-        .get(typeRef)
-        ?.connectors?.find((c) => c.name === ref.connector)
-    : undefined;
+  const def = connectorDefinition(model, ref);
   const at = placement(model, ref.entity);
   if (!def || !at) return undefined;
   return add(at.position, rotateY(localPosition(def, ref.at), at.yaw));

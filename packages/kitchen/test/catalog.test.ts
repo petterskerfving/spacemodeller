@@ -34,6 +34,7 @@ import {
 } from "@space-model/core";
 // The GLB reader is the dining package's tooling, used here by tests only.
 import { bounds, readGlb } from "@space-model/dining/glb";
+import { legsModule } from "@space-model/legs";
 import { describe, expect, it } from "vitest";
 import {
   assetFor,
@@ -120,6 +121,9 @@ const WALL_SECTIONS = [
   "wall-cabinet@2",
   "wall-cabinet-double@2",
   "wall-cabinet-low@2",
+  "wall-cabinet@3",
+  "wall-cabinet-double@3",
+  "wall-cabinet-low@3",
   "hood-modern@3",
   "hood-large@3",
 ];
@@ -134,7 +138,10 @@ const wallTypes = kitchenCatalog.types.filter((t) =>
 describe("the kitchen catalog", () => {
   it("installs the base and wall sections that line up in runs", () => {
     // Its newest sections carry the kitchen module's behaviours.
-    const editor = createEditor({ actor: "test", modules: [kitchenModule] });
+    const editor = createEditor({
+      actor: "test",
+      modules: [kitchenModule, legsModule],
+    });
     expect(editor.install(kitchenCatalog).ok).toBe(true);
     expect([...editor.model.types.keys()]).toEqual(SECTIONS);
     for (const type of baseTypes) {
@@ -152,7 +159,15 @@ describe("the kitchen catalog", () => {
       });
     }
     for (const type of wallTypes) {
-      expect(type.behaviours?.map((b) => b.type)).toEqual(["no-overlap"]);
+      // The newest cabinets also say they can stand on legs, and how they line up there
+      // (see "Furniture domain: legs" in the spec).
+      const stands = /^wall-cabinet.*@3$/.test(type.id);
+      expect(type.behaviours?.map((b) => b.type)).toEqual(
+        stands ? ["no-overlap", "legs/on-legs"] : ["no-overlap"],
+      );
+      expect(type.otherRows?.map((r) => r.type)).toEqual(
+        stands ? ["kitchen/base-row@1"] : undefined,
+      );
       expect(type.categories).toContain("kitchen-wall-section");
       // Hung by its top: a row's top line, 2.23 m up the wall unless placed otherwise.
       const { type: _, ...row } = type.row ?? { type: "" };
@@ -283,7 +298,7 @@ describe("the kitchen catalog", () => {
     // Its door types carry the architecture module's behaviours.
     const editor = createEditor({
       actor: "test",
-      modules: [architectureModule, kitchenModule],
+      modules: [architectureModule, kitchenModule, legsModule],
     });
     expect(editor.install(architectureCatalog).ok).toBe(true);
     expect(editor.install(kitchenCatalog).ok).toBe(true);
@@ -297,7 +312,10 @@ describe("the kitchen catalog", () => {
         type.connectors?.find((c) => c.name === name);
       expect(at("back")?.frame.position).toEqual([0, h, -d / 2]);
       expect(at("back")?.kind).toBe("wall-surface-back");
-      expect(at("back")?.required).toBe(true);
+      // From its third version a cabinet can stand on legs instead (28 Dec 2026).
+      expect(at("back")?.required).toBe(
+        /^wall-cabinet.*@3$/.test(type.id) ? "when-available" : true,
+      );
       // At the back, so a deeper hood and a cabinet both stand flat against the wall.
       expect(at("left")?.frame.position).toEqual([-0.43, h, -d / 2]);
       expect(at("right")?.frame.position).toEqual([0.43, h, -d / 2]);
@@ -529,7 +547,10 @@ describe("the tops of the base sections", () => {
   };
 
   function counter(section = "base-cabinet@2") {
-    const editor = createEditor({ actor: "test", modules: [kitchenModule] });
+    const editor = createEditor({
+      actor: "test",
+      modules: [kitchenModule, legsModule],
+    });
     expect(editor.install(kitchenCatalog).ok).toBe(true);
     expect(editor.install(cupCatalog).ok).toBe(true);
     expect(
@@ -665,7 +686,7 @@ describe("kitchen sections in a room", () => {
     let n = 0;
     let session = startSession(catalog, [], {
       actor: "test",
-      modules: [architectureModule, kitchenModule],
+      modules: [architectureModule, kitchenModule, legsModule],
       newId: () => `k${++n}`,
     });
     session = ok(addSpace(session, { id: "kitchen" }));
@@ -728,9 +749,9 @@ describe("kitchen sections in a room", () => {
 
   it("lines the newest wall cabinets and a hood on the wall up in one wall row", () => {
     // See "Rows are entities" in the spec, the fifth slice.
-    let session = ok(placeAlong(room(), "wall-cabinet@2", wall, 1));
+    let session = ok(placeAlong(room(), "wall-cabinet@3", wall, 1));
     session = ok(placeAlong(session, "hood-modern@3", wall, 1.86));
-    session = ok(placeAlong(session, "wall-cabinet-low@2", wall, 2.72));
+    session = ok(placeAlong(session, "wall-cabinet-low@3", wall, 2.72));
     const model = session.editor.model;
     const row = rowOfPart(model, "k1");
     expect(row).toBeDefined();
@@ -754,7 +775,7 @@ describe("kitchen sections in a room", () => {
     // of the catalog's row type.
     let session = ok(placeAlong(room(), "wall-cabinet@1", wall, 1));
     session = ok(placeAlong(session, "wall-cabinet@1", wall, 1.86));
-    session = ok(placeAlong(session, "wall-cabinet@2", wall, 2.72));
+    session = ok(placeAlong(session, "wall-cabinet@3", wall, 2.72));
     const model = session.editor.model;
     const row = rowOfPart(model, "k3") as string;
     expect(["k1", "k2"].map((id) => rowOfPart(model, id))).toEqual([row, row]);
@@ -777,7 +798,7 @@ describe("kitchen sections in a room", () => {
     let session = ok(placeAlong(room(), "wall-cabinet@1", wall, 1));
     session = ok(placeAlong(session, "wall-cabinet@1", wall, 1.86));
     session = ok(placeAlong(session, "wall-cabinet@1", wall, 2.72));
-    session = ok(exchange(session, ["k2"], "wall-cabinet@2"));
+    session = ok(exchange(session, ["k2"], "wall-cabinet@3"));
     const model = session.editor.model;
     const parts = [...model.entities.keys()].filter((id) =>
       model.entities.get(id)?.components.instanceOf?.startsWith("wall-cabinet"),
@@ -794,7 +815,7 @@ describe("kitchen sections in a room", () => {
   it("holds a newest hood over a stove by the stove, apart from the wall row beside it", () => {
     let session = ok(placeAlong(room(), "stove@5", junction, 1));
     session = ok(placeAlong(session, "hood-modern@3", wall, 1.1));
-    session = ok(placeAlong(session, "wall-cabinet@2", wall, 1.86));
+    session = ok(placeAlong(session, "wall-cabinet@3", wall, 1.86));
     const model = session.editor.model;
     // Hung on its stove's line by its `stove` connector instead of its back, the hood is
     // in no row, as the hoods before it.
@@ -1025,7 +1046,7 @@ describe("kitchen sections in a room", () => {
       ["a", "left", "right"],
       ["b", "right", "left"],
     ] as const) {
-      send(session, { type: "CreateEntity", id, instanceOf: "wall-cabinet@2" });
+      send(session, { type: "CreateEntity", id, instanceOf: "wall-cabinet@3" });
       send(session, {
         type: "Connect",
         from: { entity: id, connector: side },

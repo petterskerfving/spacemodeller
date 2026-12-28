@@ -1,0 +1,43 @@
+{
+  "name": "legs",
+  "label": "Legs",
+  "connectorKinds": {
+    "leg-top": { "matesWith": ["leg-mount"] },
+    "leg-mount": { "matesWith": ["leg-top"] }
+  },
+  "types": [
+    {
+      "id": "leg-10@1",
+      "label": "Leg 10 cm",
+      "categories": ["leg"],
+      "connectors": [
+        {
+          "name": "top",
+          "kind": "leg-top",
+          "frame": { "position": [0, 0.1, 0] },
+          "required": true
+        }
+      ],
+      "envelope": { "size": [0.04, 0.1, 0.04], "min": [-0.02, 0, -0.02] },
+      "behaviours": [{ "type": "legs/leg" }]
+    },
+    {
+      "id": "leg-15@1",
+      "label": "Leg 15 cm",
+      "categories": ["leg"],
+      "connectors": [
+        {
+          "name": "top",
+          "kind": "leg-top",
+          "frame": { "position": [0, 0.15, 0] },
+          "required": true
+        }
+      ],
+      "envelope": { "size": [0.04, 0.15, 0.04], "min": [-0.02, 0, -0.02] },
+      "behaviours": [{ "type": "legs/leg" }]
+    }
+  ],
+  "exchangeGroups": [
+    { "id": "legs@1", "label": "Legs", "types": ["leg-10@1", "leg-15@1"] }
+  ]
+}

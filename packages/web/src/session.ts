@@ -30,6 +30,7 @@ import {
   placement,
   runOf,
   runPartUp,
+  runRootOf,
   type Session,
   slotOf,
   slotTypeMembers,
@@ -55,6 +56,7 @@ import {
   rowOfPart,
   type TypeRef,
   type Vec3,
+  waysOfPart,
 } from "@space-model/core";
 import {
   installedVersionIn,
@@ -675,6 +677,16 @@ export function onEmptyFloor(id: string, point: Vec3, yaw = 0): PartView[] {
   return result.ok ? parts(result.session.editor.model) : [];
 }
 
+/**
+ * True for a type whose parts are exchanged by a behaviour of their own (its `exchange`
+ * hook), as a leg by its unit: one is exchanged where it is, not placed or moved.
+ */
+export function onlyExchanged(model: Model, type: TypeRef): boolean {
+  return (model.types.get(type)?.behaviours ?? []).some(
+    (b) => model.behaviours?.get(b.type)?.exchange !== undefined,
+  );
+}
+
 /** True for an article: a part whose type has categories, such as a chair or a sofa. */
 export function isArticle(model: Model, entity: EntityId): boolean {
   return categoriesOf(model, entity).length > 0;
@@ -861,11 +873,15 @@ export function dragAxis(model: Model, entity: EntityId): DragAxis | undefined {
   // On a top: dragged across it, on the level of the point pressed.
   if (topOf(model, entity)) return { along: "floor", step: DRAG_FLOOR_STEP };
   if (isRunPart(model, entity)) {
-    // Hung on a wall: dragged on the wall's plane, along it and up and down.
-    const at =
-      runPartUp(model, entity) === undefined && !hostOf(model, entity)
-        ? undefined
-        : placement(model, entity);
+    // Hung on a wall: dragged on the wall's plane, along it and up and down. So too
+    // standing at its foot with another way to line up there, as a wall cabinet on legs,
+    // which hangs once raised (see "Furniture domain: legs" in the spec).
+    const upright =
+      runPartUp(model, entity) !== undefined ||
+      hostOf(model, entity) !== undefined ||
+      (waysOfPart(model, entity).length > 1 &&
+        runRootOf(model, entity) !== undefined);
+    const at = upright ? placement(model, entity) : undefined;
     if (at) {
       return {
         along: "wall",

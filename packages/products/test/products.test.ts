@@ -60,6 +60,7 @@ describe("the SDK", () => {
       "dining",
       "living",
       "kitchen",
+      "legs",
       "accessories",
       "architecture",
     ]);

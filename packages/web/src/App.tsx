@@ -1,5 +1,6 @@
 import {
   copyOn,
+  hangsOrStands,
   neededBy,
   offeredConnectors,
   type PlaceOption,
@@ -144,6 +145,7 @@ import {
   movesOnFloor,
   needsALine,
   onEmptyFloor,
+  onlyExchanged,
   openingHint,
   type PartItem,
   paletteSections,
@@ -1436,7 +1438,7 @@ function Builder({
                     )
                     .join(
                       "",
-                    )}. ${needsALine(result.session.editor.model, result.session.editor.model.entities.get(result.step.entity)?.components.instanceOf ?? "") ? "Drag it on the wall to move it along and up or down; ↑/↓ raise or lower its row" : "Drag it along the wall to move it"}; click it twice to select its whole row.${redone ? REDONE : ""}`
+                    )}. ${dragAxis(result.session.editor.model, result.step.entity)?.along === "wall" ? "Drag it on the wall to move it along and up or down; ↑/↓ raise or lower its row" : "Drag it along the wall to move it"}; click it twice to select its whole row.${redone ? REDONE : ""}`
                 : isSet
                   ? `${result.step.label}, with ${result.step.created.length - 1} parts (${result.step.commands.length} commands). ${howToMove(result.session.editor.model, result.step.created)}${redone ? REDONE : ""}`
                   : `${result.step.label}. Drag it to move it; dropped near a set with a place for it, it joins that set.${redone ? REDONE : ""}`,
@@ -1803,6 +1805,13 @@ function Builder({
         setStatus({
           tone: "info",
           text: `Selected ${e.components.label ?? entity} and all its parts. Drag it along the floor, or use the arrow keys: ${FLOOR_STEP * 100} cm a press, Shift ${FINE_STEP * 100} cm; Option/Alt + ←/→ turns it 90°, with Shift 15°.${deleteNotOffered(model, [entity]) ? "" : " Backspace deletes it with all its parts."} Click one of its parts to go a level down; ${levelUp(model, entity) === undefined ? "Esc lets go." : "Esc goes up a level."}`,
+        });
+        return;
+      }
+      if (onlyExchanged(model, e?.components.instanceOf ?? "")) {
+        setStatus({
+          tone: "info",
+          text: `Selected ${e?.components.label ?? entity}. It stays where it is needed. ${EXCHANGE_HINT} Esc lets go.`,
         });
         return;
       }
@@ -3365,11 +3374,15 @@ function Builder({
             {item.missing
               ? NOT_IN_MODEL
               : exchanging === undefined
-                ? standsOnTops(model, item.id)
-                  ? "on a top"
-                  : needsALine(model, item.id)
-                    ? "on a wall"
-                    : "on the floor"
+                ? onlyExchanged(model, item.id)
+                  ? "select one to exchange it"
+                  : standsOnTops(model, item.id)
+                    ? "on a top"
+                    : needsALine(model, item.id)
+                      ? "on a wall"
+                      : hangsOrStands(model, item.id)
+                        ? "on a wall or the floor"
+                        : "on the floor"
                 : current
                   ? exchanging.length === 1 && !slotLevel
                     ? "this one"

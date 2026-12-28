@@ -25,6 +25,8 @@ import {
   lineSpan,
   middleAsDomainSays,
   rowOf,
+  typeRowOf,
+  waysOf,
 } from "@space-model/core";
 import {
   addresses,
@@ -176,13 +178,19 @@ export function addOptions(
     ...offers.filter((p) => p.lacking),
     ...middles.filter((p) => p.bare && !p.end),
     ...hanging,
-    {
-      asks: [{ at: besideAll(model, made), yaw }],
-      offered: false,
-      // On a wall it is only where the floor's point met it: no place for what is
-      // offered one as high as it hangs.
-      ...(hanging.length > 0 ? { hung: false } : {}),
-    },
+    // What hangs and may stand as well, such as a wall cabinet on legs, is offered only
+    // where it hangs (the owner, 28 Dec 2026, see "Furniture domain: legs" in the spec).
+    ...(hangsOrStands(model, item)
+      ? []
+      : [
+          {
+            asks: [{ at: besideAll(model, made), yaw }],
+            offered: false,
+            // On a wall it is only where the floor's point met it: no place for what is
+            // offered one as high as it hangs.
+            ...(hanging.length > 0 ? { hung: false } : {}),
+          },
+        ]),
     ...middles.filter((p) => p.end),
   ];
   const selected = selectionAround(
@@ -413,16 +421,34 @@ interface Made {
   readonly away: number;
 }
 
-/** `item` made on a fork of the session, past everything in the model, facing `yaw`. */
+/** True for a type that hangs in its own row and lines up another way as well. */
+export function hangsOrStands(model: Model, item: TypeRef): boolean {
+  const type = model.types.get(item);
+  return (
+    type !== undefined &&
+    typeRowOf(type)?.up !== undefined &&
+    waysOf(type).length > 1
+  );
+}
+
+/**
+ * `item` made on a fork of the session, past everything in the model, facing `yaw`: as
+ * high as it hangs, if it may stand as well, so the places found are those it hangs in.
+ */
 function madeAway(
   session: Session,
   item: TypeRef,
   yaw: number,
 ): Made | undefined {
   const editor = session.editor.fork();
+  const model = editor.model;
   const make = makerFor(session, editor);
   const away = pastEverything(editor.model);
-  const transform = { position: [away, 0, 0] as Vec3, yaw };
+  const [mine] = hangsOrStands(model, item)
+    ? hungBeside(model, item, [0, 0, 0], yaw)
+    : [];
+  const high = mine?.asks[0]?.at?.[1] ?? 0;
+  const transform = { position: [away, high, 0] as Vec3, yaw };
   if (editor.model.templates.has(item)) {
     const made = fillTemplate(editor, make, [], [], item, { transform });
     return typeof made === "string" ? { editor, id: made, away } : undefined;

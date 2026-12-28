@@ -47,7 +47,7 @@ const sm = (...args: string[]) => cli({}, "--server", SERVER, ...args);
 
 /** What the first action on a model made with only demo-shelf adds before it. */
 const ADDED =
-  "note: Add catalogs dining, living, kitchen, accessories and architecture";
+  "note: Add catalogs dining, living, kitchen, legs, accessories and architecture";
 
 async function newUnit(): Promise<void> {
   expect((await sm("new", "unit", "--catalog", "demo-shelf")).code).toBe(0);
@@ -78,20 +78,21 @@ describe("the CLI against the server", () => {
   it("lists the history by action, with who did each", async () => {
     await newUnit();
     const lines = (await sm("history", "unit")).out.split("\n");
-    expect(lines.slice(0, 9)).toEqual([
+    expect(lines.slice(0, 10)).toEqual([
       "Set the scene (cli, 2026-12-12 09:30 UTC)",
       "   1  InstallCatalog demo-shelf",
-      "Add catalogs dining, living, kitchen, accessories and architecture (cli, 2026-12-12 09:30 UTC)",
+      "Add catalogs dining, living, kitchen, legs, accessories and architecture (cli, 2026-12-12 09:30 UTC)",
       "   2  InstallCatalog dining",
       "   3  InstallCatalog living",
       "   4  InstallCatalog kitchen",
-      "   5  InstallCatalog accessories",
-      "   6  InstallCatalog architecture",
+      "   5  InstallCatalog legs",
+      "   6  InstallCatalog accessories",
+      "   7  InstallCatalog architecture",
       expect.stringMatching(
         /^Apply .*shelving-unit\.commands\.json \(cli, 2026-12-12 09:30 UTC\)$/,
       ),
     ]);
-    expect(lines[9]).toBe("   7  CreateEntity unit");
+    expect(lines[10]).toBe("   8  CreateEntity unit");
   });
 
   it("adds the catalogs the server offers that a model lacks, before its next action only", async () => {
@@ -140,7 +141,7 @@ describe("the CLI against the server", () => {
     const unknown = await sm("new", "other", "--catalog", "nope");
     expect(unknown.code).toBe(1);
     expect(unknown.err).toBe(
-      "error: unknown catalog nope (known: demo-shelf, dining, living, kitchen, accessories, architecture)",
+      "error: unknown catalog nope (known: demo-shelf, dining, living, kitchen, legs, accessories, architecture)",
     );
   });
 
@@ -206,7 +207,7 @@ describe("the CLI against the server", () => {
     const applied = await sm("apply", "m", file);
     expect(applied.code).toBe(0);
     expect(applied.err).toBe(
-      "note: Add catalogs living, kitchen, accessories and architecture",
+      "note: Add catalogs living, kitchen, legs, accessories and architecture",
     );
     expect((await sm("history", "m")).out).toContain("InstallCatalog dining");
   });

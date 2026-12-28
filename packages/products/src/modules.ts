@@ -7,6 +7,7 @@ import { architectureModule } from "@space-model/architecture";
 import { type DomainModule, referenceModule } from "@space-model/core";
 import { diningModule } from "@space-model/dining";
 import { kitchenModule } from "@space-model/kitchen";
+import { legsModule } from "@space-model/legs";
 
 export * from "@space-model/architecture";
 export {
@@ -19,5 +20,6 @@ export const domainModules: readonly DomainModule[] = [
   architectureModule,
   diningModule,
   kitchenModule,
+  legsModule,
   referenceModule,
 ];

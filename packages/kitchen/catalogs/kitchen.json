@@ -2968,6 +2968,216 @@
       }
     },
     {
+      "id": "wall-cabinet@3",
+      "label": "Wall cabinet",
+      "categories": ["kitchen-wall-section", "cabinet"],
+      "connectors": [
+        {
+          "name": "back",
+          "kind": "wall-surface-back",
+          "frame": {
+            "position": [0, 0.78, -0.22]
+          },
+          "required": "when-available"
+        },
+        {
+          "name": "left",
+          "kind": "kitchen-wall-side",
+          "frame": {
+            "position": [-0.43, 0.78, -0.22]
+          }
+        },
+        {
+          "name": "right",
+          "kind": "kitchen-wall-side",
+          "frame": {
+            "position": [0.43, 0.78, -0.22]
+          }
+        },
+        {
+          "name": "below",
+          "kind": "wall-section-guided",
+          "frame": {
+            "position": [0, 0, -0.22]
+          },
+          "snap": true
+        }
+      ],
+      "envelope": {
+        "size": [0.86, 0.78, 0.44],
+        "min": [-0.43, 0, -0.22]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        },
+        {
+          "type": "legs/on-legs",
+          "leg": "leg-15@1",
+          "back": "wall-floor-back",
+          "side": "kitchen-side",
+          "bottom": "floor-surface-bottom",
+          "forward": 0.45
+        }
+      ],
+      "row": {
+        "type": "kitchen/wall-row@1",
+        "back": "back",
+        "left": "left",
+        "right": "right",
+        "up": 2.23
+      },
+      "otherRows": [
+        {
+          "type": "kitchen/base-row@1",
+          "back": "foot-back",
+          "left": "foot-left",
+          "right": "foot-right",
+          "bottom": "foot-bottom"
+        }
+      ]
+    },
+    {
+      "id": "wall-cabinet-double@3",
+      "label": "Double wall cabinet",
+      "categories": ["kitchen-wall-section", "cabinet"],
+      "connectors": [
+        {
+          "name": "back",
+          "kind": "wall-surface-back",
+          "frame": {
+            "position": [0, 0.78, -0.22]
+          },
+          "required": "when-available"
+        },
+        {
+          "name": "left",
+          "kind": "kitchen-wall-side",
+          "frame": {
+            "position": [-0.43, 0.78, -0.22]
+          }
+        },
+        {
+          "name": "right",
+          "kind": "kitchen-wall-side",
+          "frame": {
+            "position": [0.43, 0.78, -0.22]
+          }
+        },
+        {
+          "name": "below",
+          "kind": "wall-section-guided",
+          "frame": {
+            "position": [0, 0, -0.22]
+          },
+          "snap": true
+        }
+      ],
+      "envelope": {
+        "size": [0.86, 0.78, 0.44],
+        "min": [-0.43, 0, -0.22]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        },
+        {
+          "type": "legs/on-legs",
+          "leg": "leg-15@1",
+          "back": "wall-floor-back",
+          "side": "kitchen-side",
+          "bottom": "floor-surface-bottom",
+          "forward": 0.45
+        }
+      ],
+      "row": {
+        "type": "kitchen/wall-row@1",
+        "back": "back",
+        "left": "left",
+        "right": "right",
+        "up": 2.23
+      },
+      "otherRows": [
+        {
+          "type": "kitchen/base-row@1",
+          "back": "foot-back",
+          "left": "foot-left",
+          "right": "foot-right",
+          "bottom": "foot-bottom"
+        }
+      ]
+    },
+    {
+      "id": "wall-cabinet-low@3",
+      "label": "Low wall cabinet",
+      "categories": ["kitchen-wall-section", "cabinet"],
+      "connectors": [
+        {
+          "name": "back",
+          "kind": "wall-surface-back",
+          "frame": {
+            "position": [0, 0.39, -0.22]
+          },
+          "required": "when-available"
+        },
+        {
+          "name": "left",
+          "kind": "kitchen-wall-side",
+          "frame": {
+            "position": [-0.43, 0.39, -0.22]
+          }
+        },
+        {
+          "name": "right",
+          "kind": "kitchen-wall-side",
+          "frame": {
+            "position": [0.43, 0.39, -0.22]
+          }
+        },
+        {
+          "name": "below",
+          "kind": "wall-section-guided",
+          "frame": {
+            "position": [0, 0, -0.22]
+          },
+          "snap": true
+        }
+      ],
+      "envelope": {
+        "size": [0.86, 0.39, 0.44],
+        "min": [-0.43, 0, -0.22]
+      },
+      "behaviours": [
+        {
+          "type": "no-overlap"
+        },
+        {
+          "type": "legs/on-legs",
+          "leg": "leg-15@1",
+          "back": "wall-floor-back",
+          "side": "kitchen-side",
+          "bottom": "floor-surface-bottom",
+          "forward": 0.45
+        }
+      ],
+      "row": {
+        "type": "kitchen/wall-row@1",
+        "back": "back",
+        "left": "left",
+        "right": "right",
+        "up": 2.23
+      },
+      "otherRows": [
+        {
+          "type": "kitchen/base-row@1",
+          "back": "foot-back",
+          "left": "foot-left",
+          "right": "foot-right",
+          "bottom": "foot-bottom"
+        }
+      ]
+    },
+    {
       "id": "hood-modern@3",
       "label": "Hood",
       "categories": ["kitchen-wall-section", "hood", "appliance"],
@@ -3416,6 +3626,21 @@
         "wall-cabinet-double@2",
         "wall-cabinet-low@1",
         "wall-cabinet-low@2"
+      ]
+    },
+    {
+      "id": "wall-sections@3",
+      "label": "Wall cabinets",
+      "types": [
+        "wall-cabinet@1",
+        "wall-cabinet@2",
+        "wall-cabinet@3",
+        "wall-cabinet-double@1",
+        "wall-cabinet-double@2",
+        "wall-cabinet-double@3",
+        "wall-cabinet-low@1",
+        "wall-cabinet-low@2",
+        "wall-cabinet-low@3"
       ]
     },
     {

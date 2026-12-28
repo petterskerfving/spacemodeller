@@ -22,8 +22,8 @@ import { placeOnFloorAt } from "./session.js";
 // in the spec): in a wall row first, then over a base section, then on a bare wall, at a
 // height that makes sense, never on or below the floor.
 
-const CABINET = "wall-cabinet@2";
-const LOW = "wall-cabinet-low@2";
+const CABINET = "wall-cabinet@3";
+const LOW = "wall-cabinet-low@3";
 const HOOD = "hood-modern@3";
 const CORNER = "wall-corner-cabinet@1";
 
