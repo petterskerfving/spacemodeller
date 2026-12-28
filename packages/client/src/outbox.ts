@@ -5,13 +5,26 @@
 // the shared store (see "One store, local or shared" in the spec).
 
 import type { Session } from "@space-model/authoring";
-import type { EntityId, LogEntry, Violation } from "@space-model/core";
+import {
+  type EntityId,
+  historyOf,
+  type LogEntry,
+  type Violation,
+} from "@space-model/core";
 import { catchUp, type Intent, type Remote, send } from "./remote.js";
 import { listeners, type Store, type StoreListener } from "./store.js";
 
 type Done = Extract<ReturnType<Intent>, { ok: true }>;
 
-interface PendingAction {
+/** An action undo or redo can be for, whether the server has it yet or not. */
+interface Target {
+  /** Its number in the server's log; none while it is pending, or if it was dropped. */
+  action?: number | undefined;
+  /** The server did not answer, or not with a refusal of the core's: it may have it. */
+  unsure?: boolean;
+}
+
+interface PendingAction extends Target {
   readonly kind: "action";
   readonly intent: Intent;
   /** The label, commands and new ids it had when last worked out. */
@@ -25,6 +38,8 @@ interface PendingAction {
 interface PendingTravel {
   readonly kind: "history";
   readonly which: "undo" | "redo";
+  /** What it was asked to take back or do again; none if there was nothing. */
+  readonly target: Target | undefined;
 }
 
 type Pending = PendingAction | PendingTravel;
@@ -35,8 +50,9 @@ export type OutboxListener = StoreListener;
 /**
  * The shared store. The followed session follows exactly the server's log. `submit`
  * shows an action at once and queues it, `travel` queues undo or redo behind the pending
- * actions, shown once the server confirms it, and `close` drops what is pending (unsent;
- * one already on its way is not called back) and shows the followed session.
+ * actions, shown once the server confirms it and sent only if it still acts on the action
+ * it was asked for, and `close` drops what is pending (unsent; one already on its way is
+ * not called back) and shows the followed session.
  */
 export interface Outbox extends Store {
   /** Entries from the server's event stream. */
@@ -132,20 +148,78 @@ export function createOutbox(
     return true;
   }
 
+  /**
+   * What undo or redo asked for now is for: the newest action to take back or do again,
+   * once everything pending is through.
+   */
+  function targetOf(which: "undo" | "redo"): Target | undefined {
+    const known = historyOf(base.editor.log);
+    const done: Target[] = known.done.map(({ action }) => ({ action }));
+    let undone: Target[] = known.undone.map(({ action }) => ({ action }));
+    for (const item of queue) {
+      if (item.kind === "action") {
+        done.push(item);
+        undone = [];
+        continue;
+      }
+      const [from, to] =
+        item.which === "undo" ? [done, undone] : [undone, done];
+      const top = from.pop();
+      if (top) to.push(top);
+    }
+    return (which === "undo" ? done : undone).at(-1);
+  }
+
+  /** What undo or redo would act on in the server's log, as followed. */
+  function newest(which: "undo" | "redo") {
+    const { done, undone } = historyOf(base.editor.log);
+    return (which === "undo" ? done : undone).at(-1);
+  }
+
+  /** Says that undo or redo was given up, since it would act on something else by now. */
+  function tellChanged(which: "undo" | "redo") {
+    // None for an action that cannot be undone, such as one installing a catalog.
+    const label = base.editor.history[which];
+    tell.dropped(
+      which === "undo" ? "Undo" : "Redo",
+      failure(
+        label !== undefined
+          ? `The model changed meanwhile; ${which} again to ${which} ${label}`
+          : `The model changed meanwhile; there is nothing to ${which}`,
+      ),
+    );
+  }
+
   async function sendHead(head: Pending): Promise<void> {
     const after = base.editor.log.length;
     if (head.kind === "history") {
-      const sent = await send(remote, after, { history: head.which });
+      const { which, target } = head;
+      if (target && target.action === undefined) {
+        // For an action that was dropped: it is gone already, and that was told. Unless
+        // the server may have kept it after all.
+        queue.shift();
+        if (target.unsure) {
+          tell.dropped(
+            which === "undo" ? "Undo" : "Redo",
+            failure(
+              `The server did not say whether it kept the action to ${which}; if it shows, ${which} again`,
+            ),
+          );
+        }
+        return;
+      }
+      // Never on an action the user did not ask it for, such as one others wrote since.
+      if (newest(which)?.action !== target?.action) {
+        queue.shift();
+        tellChanged(which);
+        return;
+      }
+      const sent = await send(remote, after, { history: which });
       queue.shift();
       if (sent.kind === "rejected") {
-        tell.dropped(head.which === "undo" ? "Undo" : "Redo", sent.violations);
+        tell.dropped(which === "undo" ? "Undo" : "Redo", sent.violations);
       } else if (follow(sent.entries) && sent.kind === "stale") {
-        tell.dropped(
-          head.which === "undo" ? "Undo" : "Redo",
-          failure(
-            `The model changed meanwhile; ${head.which} again to ${head.which} ${base.editor.history[head.which] ?? "the newest action"}`,
-          ),
-        );
+        tellChanged(which);
       }
       return;
     }
@@ -154,12 +228,14 @@ export function createOutbox(
       commands: head.commands,
     });
     if (sent.kind === "rejected") {
+      head.unsure = sent.violations.some((v) => v.code === "server");
       queue.shift();
       tell.dropped(head.label, sent.violations);
       return;
     }
     if (!follow(sent.entries)) return;
     if (sent.kind === "accepted") {
+      head.action = sent.entries[0]?.action;
       queue.shift();
       return;
     }
@@ -234,7 +310,7 @@ export function createOutbox(
         tell.dropped(which === "undo" ? "Undo" : "Redo", failure(closed));
         return;
       }
-      queue.push({ kind: "history", which });
+      queue.push({ kind: "history", which, target: targetOf(which) });
       changed();
       kick();
     },

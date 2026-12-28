@@ -53,6 +53,7 @@ export {
   middleAsDomainSays,
 } from "./ground.js";
 export { children, containerOf, contents, parentOf } from "./hierarchies.js";
+export { historyOf, type Undoable } from "./history.js";
 export { ulid } from "./ids.js";
 export { applyChanges, emptyModel } from "./model.js";
 export { ParseError, parseCatalog, parseCommand } from "./parse.js";

@@ -259,6 +259,151 @@ describe("the outbox", () => {
   });
 });
 
+describe("undo and redo take back only what they were asked for", () => {
+  const setUpTold = async () => {
+    const dropped: string[] = [];
+    const outbox = await setUp({
+      dropped: (label, violations) =>
+        dropped.push(`${label}: ${violations[0]?.code}`),
+    });
+    return { outbox, dropped };
+  };
+  const logged = async () => labels((await fetchLog(me)) ?? []);
+
+  it("leaves others' work when the action to undo was refused", async () => {
+    const { outbox, dropped } = await setUpTold();
+    shut();
+    outbox.submit(place(0));
+    outbox.travel("undo");
+    // Their box is where ours goes, so ours is refused and theirs is the newest action.
+    await others("Theirs", box("theirs", 0.2));
+    open();
+    await outbox.idle();
+    expect(entities(outbox)).toEqual(["theirs"]);
+    expect(await logged()).toEqual(["Set the scene", "Theirs"]);
+    expect(outbox.pending()).toEqual([]);
+    // Ours is gone, which is what the undo was for: only the refusal is told.
+    expect(dropped).toEqual(["Add Box 1: parts-overlap"]);
+  });
+
+  it("leaves others' work when a second undo was for an older action", async () => {
+    const { outbox, dropped } = await setUpTold();
+    outbox.submit(place(5));
+    await outbox.idle();
+    shut();
+    outbox.submit(place(0));
+    outbox.travel("undo");
+    outbox.travel("undo");
+    await others("Theirs", box("theirs", 0.2));
+    open();
+    await outbox.idle();
+    expect(entities(outbox).sort()).toEqual(["id-1", "theirs"]);
+    expect(await logged()).toEqual(["Set the scene", "Add Box 1", "Theirs"]);
+    expect(dropped).toEqual(["Add Box 2: parts-overlap", "Undo: server"]);
+  });
+
+  it("leaves what others wrote after the action, before the undo was sent", async () => {
+    const told: string[] = [];
+    const outbox = await setUp({
+      dropped: (label, violations) =>
+        told.push(`${label}: ${violations[0]?.message}`),
+    });
+    shut("answer");
+    outbox.submit(place(0));
+    outbox.travel("undo");
+    await vi.waitFor(async () => {
+      const res = await app.request("/api/models/m");
+      const { entries } = (await res.json()) as { entries: LogEntry[] };
+      expect(labels(entries)).toContain("Add Box 1");
+    });
+    // The stream brings theirs before the answer to ours.
+    outbox.receive(await others("Theirs", box("theirs", 3)));
+    open();
+    await outbox.idle();
+    expect(entities(outbox).sort()).toEqual(["id-1", "theirs"]);
+    expect(await logged()).toEqual(["Set the scene", "Add Box 1", "Theirs"]);
+    expect(told).toEqual([
+      "Undo: The model changed meanwhile; undo again to undo Theirs",
+    ]);
+    // Asked again, now that theirs is seen, it takes theirs back.
+    outbox.travel("undo");
+    await outbox.idle();
+    expect(entities(outbox)).toEqual(["id-1"]);
+  });
+
+  it("still undoes an action worked out again on what others wrote", async () => {
+    const { outbox, dropped } = await setUpTold();
+    shut();
+    outbox.submit(place(0));
+    outbox.travel("undo");
+    await others("Theirs", box("theirs", 3));
+    open();
+    await outbox.idle();
+    expect(entities(outbox)).toEqual(["theirs"]);
+    expect(await logged()).toEqual([
+      "Set the scene",
+      "Theirs",
+      "Add Box 1",
+      "Undo Add Box 1",
+    ]);
+    expect(dropped).toEqual([]);
+  });
+
+  it("takes several back and does them again, queued behind pending actions", async () => {
+    const { outbox, dropped } = await setUpTold();
+    shut();
+    outbox.submit(place(0));
+    outbox.submit(place(2));
+    outbox.travel("undo");
+    outbox.travel("undo");
+    outbox.travel("redo");
+    open();
+    await outbox.idle();
+    expect(entities(outbox)).toEqual(["id-1"]);
+    expect((await logged()).slice(3)).toEqual([
+      "Undo Add Box 2",
+      "Undo Add Box 1",
+      "Redo Add Box 1",
+    ]);
+    expect(dropped).toEqual([]);
+  });
+
+  it("says so when the server may have kept the action after all", async () => {
+    const { outbox, dropped } = await setUpTold();
+    const answered = fetch;
+    // The server takes the action, but its answer never comes.
+    vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
+      await answered(address, init);
+      throw new TypeError("Failed to fetch");
+    });
+    outbox.submit(place(0));
+    outbox.travel("undo");
+    await outbox.idle();
+    vi.stubGlobal("fetch", answered);
+    expect(await logged()).toEqual(["Set the scene", "Add Box 1"]);
+    expect(dropped).toEqual(["Add Box 1: server", "Undo: server"]);
+    // The stream brings it, and undo asked again takes it back.
+    outbox.receive(((await fetchLog(me)) ?? []).slice(1));
+    expect(entities(outbox)).toEqual(["id-1"]);
+    outbox.travel("undo");
+    await outbox.idle();
+    expect(entities(outbox)).toEqual([]);
+  });
+
+  it("drops a redo with the undo it was for", async () => {
+    const { outbox, dropped } = await setUpTold();
+    shut();
+    outbox.submit(place(0));
+    outbox.travel("undo");
+    outbox.travel("redo");
+    await others("Theirs", box("theirs", 0.2));
+    open();
+    await outbox.idle();
+    expect(await logged()).toEqual(["Set the scene", "Theirs"]);
+    expect(dropped).toEqual(["Add Box 1: parts-overlap"]);
+  });
+});
+
 describe("closing the outbox", () => {
   it("drops what is pending, sends nothing more and refuses what comes after", async () => {
     const dropped: string[] = [];
